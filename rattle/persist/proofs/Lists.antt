@@ -1,0 +1,140 @@
+-- Reading and writing a list a thing at a time, for any thing that has bits.
+
+mod Lists where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.bit_buffer.specs use Buffer, Read, append, low_bits, number
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from Rattle.codec.specs.Lemmas.Reading use first_then_second, never_both, past_both, read_number, same_ok
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.persist.specs use AreValid, IsNext, each_item, past
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
+from native.List use get_elem?, length-append, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A C : Type 0} (bits : C → A → List Bool) (Valid : C → A → Type 0) (context : C) where
+  pub each_item_snoc : (items : List A) (place : ℕ) (item : A) → get_elem? items place ≡ Some item
+      → each_item bits context (take (place + 1) items) ≡ each_item bits context (take place items) ++ bits context item
+  each_item_snoc [] _ _ found = absurd (grind only found)
+  each_item_snoc (first ∷ rest) zero item found = grind only (found, append-nil (bits context first))
+  each_item_snoc (first ∷ rest) (suc place) item found =
+      let shifted : suc place + 1 ≡ suc (place + 1) = omega in
+      ap (λ k. each_item bits context (take k (first ∷ rest))) shifted
+      ∙ ap (λ it. bits context first ++ it) (each_item_snoc rest place item found)
+      ∙ sym (append_assoc (bits context first) (each_item bits context (take place rest)) (bits context item))
+
+  pub each_item_rest : (items : List A) (place : ℕ) (item : A) → get_elem? items place ≡ Some item
+      → each_item bits context (drop place items) ≡ bits context item ++ each_item bits context (drop (place + 1) items)
+  each_item_rest [] _ _ found = absurd (grind only found)
+  each_item_rest (first ∷ rest) zero item found = grind only found
+  each_item_rest (first ∷ rest) (suc place) item found =
+      let shifted : suc place + 1 ≡ suc (place + 1) = omega in
+      each_item_rest rest place item found
+      ∙ ap (λ k. bits context item ++ each_item bits context (drop k (first ∷ rest))) (sym shifted)
+
+  pub take_snoc : (items : List A) (place : ℕ) (item : A) → get_elem? items place ≡ Some item
+      → take (place + 1) items ≡ take place items ++ [ item ]
+  take_snoc [] _ _ found = absurd (grind only found)
+  take_snoc (first ∷ rest) zero item found = grind only found
+  take_snoc (first ∷ rest) (suc place) item found =
+      let shifted : suc place + 1 ≡ suc (place + 1) = omega in
+      ap (λ k. take k (first ∷ rest)) shifted ∙ ap (λ it. first ∷ it) (take_snoc rest place item found)
+
+  -- What the items read so far are, and, if the bits are a list, where in it the reader is.
+  pub record ListSoFar (start now : Buffer) (read : List A) (count end : ℕ) : Type 0 where
+    pub length_is : length read ≡ count
+    pub each : (place : ℕ) (item : A) → get_elem? read place ≡ Some item → Valid context item
+    pub table : (items : List A) → AreValid Valid context items
+        → IsNext (low_bits 32 (length items) ++ each_item bits context items) start
+        → (end ≡ length items) × (read ≡ take count items)
+          × IsNext (each_item bits context (drop count items)) now
+          × (now ≡ past (low_bits 32 (length items) ++ each_item bits context (take count items)) start)
+
+  pub started : (start middle : Buffer) (result : Result ℕ BitBufferError) (end : ℕ)
+      → Read 32 start middle result (λ value bits'. value ≡ number bits') → result ≡ Ok end
+      → ListSoFar start middle [] 0 end
+  started start middle result end reads is_ok = record {
+    length_is = refl;
+    each = λ place item found. absurd (grind only found);
+    table = λ items are next.
+      let (first, rest) = first_then_second (low_bits 32 (length items)) (each_item bits context items) start next in
+      let (is_count, moved) = read_number 32 (length items) start middle result first are.few (omega) reads in
+      (same_ok end (length items) is_ok is_count, refl, subst (IsNext (each_item bits context items)) (sym moved) rest,
+        moved ∙ ap (λ bits'. past bits' start) (sym (append-nil (low_bits 32 (length items)))));
+  }
+
+  record AtItem (now : Buffer) (count : ℕ) (items : List A) : Type 0 where
+    item : A
+    at_item : get_elem? items count ≡ Some item
+    valid : Valid context item
+    next : IsNext (bits context item) now
+    after : IsNext (each_item bits context (drop (count + 1) items)) (past (bits context item) now)
+
+  at_item : (start now : Buffer) (read : List A) (count end : ℕ) (items : List A)
+      → ListSoFar start now read count end → count < end → AreValid Valid context items
+      → IsNext (low_bits 32 (length items) ++ each_item bits context items) start → AtItem now count items
+  at_item start now read count end items so below are next =
+      let (end_is, _, rest_next, _) = so.table items are next in
+      let (item, found) = has_some items count (omega only (below, end_is)) in
+      let split = each_item_rest items count item found in
+      let (here, after) = first_then_second (bits context item) (each_item bits context (drop (count + 1) items)) now
+            (subst (λ it. IsNext it now) split rest_next) in
+      record { item = item; at_item = found; valid = are.each count item found; next = here; after = after; }
+
+  pub next_item : {E : Type 0} (start now after : Buffer) (read : List A) (count end : ℕ) (result : Result A E) (item : A)
+      → ListSoFar start now read count end → count < end
+      → ((it : A) → Valid context it → IsNext (bits context it) now → (result ≡ Ok it) × (after ≡ past (bits context it) now))
+      → ((it : A) → result ≡ Ok it → Valid context it)
+      → result ≡ Ok item
+      → ListSoFar start after (read ++ [ item ]) (count + 1) end
+  next_item start now after read count end result item so below reads_back checked is_ok = record {
+    length_is = omega only (length-append read [ item ], so.length_is);
+    each = λ place it found. elim (at_pushed read item place it found) [
+      | inl (_, is) ↦ subst (Valid context) (sym is) (checked item is_ok)
+      | inr old ↦ so.each place it old
+    ];
+    table = λ items are next.
+      let (end_is, read_is, _, now_is) = so.table items are next in
+      let it = at_item start now read count end items so below are next in
+      let (is_ok', moved) = reads_back it.item it.valid it.next in
+      let same : item ≡ it.item = same_ok item it.item is_ok is_ok' in
+      let low = low_bits 32 (length items) in
+      (end_is,
+        (λ i. read_is i ++ [ same i ]) ∙ sym (take_snoc items count it.item it.at_item),
+        subst (IsNext (each_item bits context (drop (count + 1) items))) (sym moved) it.after,
+        moved ∙ ap (past (bits context it.item)) now_is
+          ∙ past_both (low ++ each_item bits context (take count items)) (bits context it.item) start
+          ∙ ap (λ bits'. past bits' start)
+              (append_assoc low (each_item bits context (take count items)) (bits context it.item)
+                ∙ ap (λ rest. low ++ rest) (sym (each_item_snoc items count it.item it.at_item))));
+  }
+
+  pub item_failed : {E : Type 0} (start now after : Buffer) (read : List A) (count end : ℕ) (result : Result A E) (error : E)
+      → ListSoFar start now read count end → count < end
+      → ((it : A) → Valid context it → IsNext (bits context it) now → (result ≡ Ok it) × (after ≡ past (bits context it) now))
+      → result ≡ Err error
+      → (items : List A) → AreValid Valid context items
+      → IsNext (low_bits 32 (length items) ++ each_item bits context items) start → ⊥
+  item_failed start now after read count end result error so below reads_back failed items are next =
+      let it = at_item start now read count end items so below are next in
+      never_both it.item error (reads_back it.item it.valid it.next).0 failed
+
+  pub finished : (start now : Buffer) (read : List A) (count end : ℕ)
+      → ListSoFar start now read count end → end ≤ count → count ≤ end
+      → (items : List A) → AreValid Valid context items
+      → IsNext (low_bits 32 (length items) ++ each_item bits context items) start
+      → (read ≡ items) × (now ≡ past (low_bits 32 (length items) ++ each_item bits context items) start)
+  finished start now read count end so done within items are next =
+      let (end_is, read_is, _, now_is) = so.table items are next in
+      let all : take count items ≡ items = take_of_length-le items (omega only (done, within, end_is)) in
+      (read_is ∙ all, now_is ∙ ap (λ list. past (low_bits 32 (length items) ++ each_item bits context list) start) all)
+
+  pub all_valid : (start now : Buffer) (read : List A) (count end : ℕ)
+      → ListSoFar start now read count end → count ≤ end → end < 2 ^ 32 → AreValid Valid context read
+  all_valid start now read count end so within few = record {
+    few = omega only (so.length_is, within, few);
+    each = so.each;
+  }

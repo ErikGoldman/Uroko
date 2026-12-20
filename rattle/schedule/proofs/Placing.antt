@@ -1,0 +1,109 @@
+-- `Placed` survives placing the next job in the earliest stage that is clear of conflicts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Placing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    List, [], cond, eqb, false, length, refl, true, ℕ, ◌&&◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≤◌, ◌≢◌, ◌⊎◌, inl, inr
+from Rattle.schedule.crate.invariants use Placed
+from Rattle.schedule.crate.proofs.Stages use
+    appearances-place, appears, clear_of, length-place, member-place, met, structural_conflicts, within_stages
+from Rattle.schedule.specs use
+    conflict_at, idle, In, meets, place, stage_at, Earliest, NoIdleStage, Ordered, StructuralAlone
+from Rattle.schedule.types use JobAccess
+from native.List use get_or
+from native.Decide use dec_lt, ℕ_discrete
+use std.Logic.Dec
+from std.Path use subst, sym
+
+pub nothing_placed : (jobs : List JobAccess) → Placed jobs 0 []
+nothing_placed jobs = record {
+  once = λ job. grind;
+  ordered = λ early late stage stage' _ _ is _. absurd (grind only is);
+  earliest = λ job before is. absurd (grind only is);
+  no_idle_stage = λ stage within. absurd (omega only within);
+}
+
+mod _ (jobs : List JobAccess) (new : ℕ) (stages : List (List ℕ)) (placed : Placed jobs new stages) where
+  pub below : (stage job : ℕ) → In stages stage job → job < new
+  below stage job is = grind only (appears stages stage job is, placed.once job)
+
+  mod _ (stage : ℕ) (within : stage ≤ length stages)
+      (clear : (later : ℕ) → stage ≤ later → meets jobs (stage_at stages later) new ≡ false)
+      (blocked : 0 < stage → meets jobs (stage_at stages (stage - 1)) new ≡ true) where
+    abbrev after : List (List ℕ)
+    after = place stages stage new
+
+    stays : (at job : ℕ) → In stages at job → In after at job
+    stays at job is = grind only (member-place stages stage new within at job, is)
+
+    new_is_in : In after stage new
+    new_is_in = grind only (member-place stages stage new within stage new)
+
+    was : (at job : ℕ) → In after at job → In stages at job ⊎ ((at ≡ stage) × (job ≡ new))
+    was at job is = grind only (member-place stages stage new within at job, is)
+
+    ordered : Ordered jobs after
+    ordered early late at at' before conflicts is is' = go (was at early is) (was at' late is')
+      where
+        go : In stages at early ⊎ ((at ≡ stage) × (early ≡ new))
+            → In stages at' late ⊎ ((at' ≡ stage) × (late ≡ new)) → at < at'
+        go (inl old) (inl old') = placed.ordered early late at at' before conflicts old old'
+        go (inr (_, is_new)) (inl old') = absurd (omega only (below at' late old', is_new, before))
+        go (inr (_, is_new)) (inr (_, is_new')) = absurd (omega only (is_new, is_new', before))
+        go (inl old) (inr (here, is_new)) = decide (dec_lt at stage)
+          where
+            decide : Dec (at < stage) → at < at'
+            decide (yes less) = omega only (less, here)
+            decide (no more) = absurd (grind only
+                (clear_of jobs (stage_at stages at) new early (clear at (omega only more)) old, conflicts, is_new))
+
+    earliest : Earliest jobs after
+    earliest job before is = go (was (suc before) job is)
+      where
+        Blocked : Type 0
+        Blocked = (other : ℕ) × (other < job) × (conflict_at jobs other job ≡ true) × In after before other
+        go : In stages (suc before) job ⊎ ((suc before ≡ stage) × (job ≡ new)) → Blocked
+        go (inl old) =
+            let (other, less, conflicts, there) = placed.earliest job before old in
+            (other, less, conflicts, stays before other there)
+        go (inr (here, is_new)) =
+            let is_before : stage - 1 ≡ before = omega only here in
+            let is_met = subst (λ it. meets jobs (stage_at stages it) new ≡ true) is_before
+                  (blocked (omega only here)) in
+            let (other, there, conflicts) = met jobs (stage_at stages before) new is_met in
+            (other, omega only (below before other there, is_new),
+              subst (λ it. conflict_at jobs other it ≡ true) (sym is_new) conflicts,
+              stays before other there)
+
+    no_idle_stage : NoIdleStage after
+    no_idle_stage at inside = decide (ℕ_discrete at stage)
+      where
+        decide : Dec (at ≡ stage) → (job : ℕ) × In after at job
+        decide (yes here) = (new, subst (λ it. In after it new) (sym here) new_is_in)
+        decide (no elsewhere) =
+            let (job, there) = placed.no_idle_stage at (still_inside elsewhere) in (job, stays at job there)
+          where
+            still_inside : at ≢ stage → at < length stages
+            still_inside elsewhere = grind only (length-place stages stage new within, inside, elsewhere)
+
+    pub placed_next : Placed jobs (suc new) (place stages stage new)
+    placed_next = record {
+      once = λ job. grind only (appearances-place stages stage new job, placed.once job);
+      ordered = ordered;
+      earliest = earliest;
+      no_idle_stage = no_idle_stage;
+    }
+
+pub structural_alone : (jobs : List JobAccess) (stages : List (List ℕ))
+    → Ordered jobs stages → StructuralAlone jobs stages
+structural_alone jobs stages ordered job other stage structural is is' =
+    decide (dec_lt other job) (dec_lt job other)
+  where
+    conflicts : (conflict_at jobs job other ≡ true) × (conflict_at jobs other job ≡ true)
+    conflicts = structural_conflicts jobs job other structural
+    decide : Dec (other < job) → Dec (job < other) → other ≡ job
+    decide (yes before) _ = absurd (omega only (ordered other job stage stage before conflicts.1 is' is))
+    decide (no _) (yes after) = absurd (omega only (ordered job other stage stage after conflicts.0 is is'))
+    decide (no not_before) (no not_after) = omega only (not_before, not_after)

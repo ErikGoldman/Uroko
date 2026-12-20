@@ -1,0 +1,4 @@
+module(name = "ashiato")
+
+# Rattle isn't in a registry, so user.bazelrc has to say where its checkout is. See README.md.
+bazel_dep(name = "rattle")

@@ -1,0 +1,68 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, false, length, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, min
+from Rattle.schedule.crate.given use
+    fit-given, latest_of-given, raise-given, schedule-given, table_size-given, threading-impl-Threading-split-given
+from native.List use get_elem?, get_or, take
+from RattleGenerated.Prelude use Option, Some, cond, ◌-◌, ◌⊎◌
+use Rattle.schedule.specs as specs
+from Rattle.schedule.types use JobAccess
+
+-- What holds of the stages once the jobs `0..placed` are in them.
+pub record Placed (jobs : List JobAccess) (placed : ℕ) (stages : List (List ℕ)) : Type 0 where
+  pub once : specs.EachOnce placed stages
+  pub ordered : specs.Ordered jobs stages
+  pub earliest : specs.Earliest jobs stages
+  pub no_idle_stage : specs.NoIdleStage stages
+
+abbrev pub schedule {𝓁} : schedule-given {𝓁, _}
+schedule = record {
+  loop-job = λ now. Placed now.jobs.now now.job now.stages
+      × specs.Tracks now.jobs.now now.stages now.latest.writes now.latest.reads now.latest.structural
+      × (length now.latest.writes ≡ now.size) × (length now.latest.reads ≡ now.size)
+      × specs.Fits now.jobs.now now.size;
+}
+
+abbrev pub table_size {𝓁} : table_size-given {𝓁, _}
+table_size = record {
+  loop-job = λ now. (job component : ℕ) → job < now.job
+      → (specs.member component (get_or now.jobs.now job specs.idle).reads ≡ true
+          ⊎ specs.member component (get_or now.jobs.now job specs.idle).writes ≡ true)
+      → component < now.size;
+  loop-job-measure = λ now. length now.jobs - now.job;
+}
+
+abbrev pub fit {𝓁} : fit-given {𝓁, _}
+fit = record {
+  loop-which = λ now. (now.args.size ≤ now.size)
+      × ((place component : ℕ) → place < now.which → get_elem? now.components.now place ≡ Some component
+          → component < now.size);
+  loop-which-measure = λ now. length now.components - now.which;
+}
+
+abbrev pub latest_of {𝓁} : latest_of-given {𝓁, _}
+latest_of = record {
+  loop-which = λ now. (now.args.start ≤ now.latest)
+      × ((place component : ℕ) → place < now.which → get_elem? now.components.now place ≡ Some component
+          → get_or now.table.now component 0 ≤ now.latest)
+      × ((now.latest ≡ now.args.start)
+          ⊎ ((place component : ℕ) × (place < now.which) × (get_elem? now.components.now place ≡ Some component)
+              × (now.latest ≡ get_or now.table.now component 0)));
+  loop-which-measure = λ now. length now.components - now.which;
+}
+
+abbrev pub raise {𝓁} : raise-given {𝓁, _}
+raise = record {
+  loop-which = λ now. specs.Raised now.args.table.old now.table.old (take now.which now.components.now) now.end;
+  loop-which-measure = λ now. length now.components - now.which;
+}
+
+abbrev pub threading-impl-Threading-split {𝓁} : threading-impl-Threading-split-given {𝓁, _}
+threading-impl-Threading-split = record {
+  loop-thread = λ now.
+      (length now.ranges ≡ now.thread)
+      × (now.start ≡ now.thread * now.shortest + min now.thread now.longer)
+      × specs.Tiles 0 now.start now.ranges
+      × specs.Even now.shortest now.ranges;
+}

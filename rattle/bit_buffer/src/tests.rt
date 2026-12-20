@@ -1,0 +1,388 @@
+use crate::{BitBuffer, BitBufferError};
+
+#[test]
+#[partial]
+fn writes_and_reads_bits_bytes_and_bools()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_bool(true);
+    buffer.write_bits(0b101, 3);
+    buffer.write_bytes(b"AZ");
+
+    assert!(buffer.bit_size() == 20);
+    assert!(buffer.byte_size() == 3);
+    assert!(buffer.read_bool() == Ok(true));
+    assert!(buffer.read_bits(3) == Ok(0b101));
+    let mut bytes = [0u8; 2];
+    assert!(buffer.read_bytes(&mut bytes) == Ok(()));
+    assert!(bytes == *b"AZ");
+    assert!(buffer.read_bool() == Err(BitBufferError::ReadPastEnd));
+}
+
+#[test]
+#[partial]
+fn preserves_exact_unaligned_frame_lengths()
+    panics_only_if { ⊤ }
+{
+    let mut source = BitBuffer::new();
+    source.write_bits(0b101, 3);
+    source.write_unsigned_bits(0xcafebabe, 32);
+
+    let mut loaded = BitBuffer::from_bytes(source.bytes().to_vec(), source.bit_size()).unwrap();
+    assert!(loaded.bit_size() == 35);
+    assert!(loaded.read_bits(3) == Ok(0b101));
+    assert!(loaded.read_unsigned_bits(32) == Ok(0xcafebabe));
+    assert!(loaded.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn clears_stale_tail_bits_of_a_payload()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::from_bytes(vec![0xfe], 1).unwrap();
+    buffer.write_bool(false);
+    assert!(buffer.bit_size() == 2);
+    assert!(buffer.read_bool() == Ok(false));
+    assert!(buffer.read_bool() == Ok(false));
+}
+
+#[test]
+#[partial]
+fn drops_surplus_payload_bytes()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::from_bytes(vec![0xff, 0xff, 0xff], 4).unwrap();
+    assert!(buffer.bytes() == &[0x0f]);
+    buffer.write_bits(0, 4);
+    buffer.write_u8(0xab);
+    assert!(buffer.bytes() == &[0x0f, 0xab]);
+}
+
+#[test]
+#[partial]
+fn copies_only_logical_bits_of_an_unaligned_source()
+    panics_only_if { ⊤ }
+{
+    let source = BitBuffer::from_bytes(vec![0xfe], 1).unwrap();
+    let mut copied = BitBuffer::new();
+    copied.write_buffer_bits(&source);
+    copied.write_bool(false);
+    assert!(copied.bit_size() == 2);
+    assert!(copied.read_bool() == Ok(false));
+    assert!(copied.read_bool() == Ok(false));
+}
+
+#[test]
+#[partial]
+fn rejects_a_bit_size_past_the_payload()
+    panics_only_if { ⊤ }
+{
+    assert!(BitBuffer::from_bytes(Vec::new(), 1) == Err(BitBufferError::BitSizeExceedsPayload));
+    assert!(BitBuffer::from_bytes(vec![0], usize::MAX) == Err(BitBufferError::BitSizeExceedsPayload));
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn writing_more_than_64_bits_panics()
+    panics_only_if { ⊤ }
+{
+    BitBuffer::new().write_bits(0, 65);
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn reading_more_than_64_bits_panics()
+    panics_only_if { ⊤ }
+{
+    let _ = BitBuffer::new().read_unsigned_bits(65);
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn overwriting_more_than_64_bits_panics()
+    panics_only_if { ⊤ }
+{
+    BitBuffer::new().overwrite_unsigned_bits(0, 0, 65);
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn overwriting_past_the_end_panics()
+    panics_only_if { ⊤ }
+{
+    BitBuffer::new().overwrite_unsigned_bits(1, 0, 1);
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn truncating_past_the_end_panics()
+    panics_only_if { ⊤ }
+{
+    BitBuffer::new().truncate_bits(1);
+}
+
+#[test]
+#[partial]
+fn supports_aligned_operations()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.reserve_bytes(8);
+    buffer.write_unsigned_bits(0x1234, 16);
+    buffer.write_bytes(b"xy");
+
+    assert!(!buffer.is_empty());
+    assert!(buffer.byte_size() == 4);
+    assert!(buffer.remaining_bits() == 32);
+    assert!(buffer.read_unsigned_bits(16) == Ok(0x1234));
+    let mut bytes = [0u8; 2];
+    assert!(buffer.read_bytes(&mut bytes) == Ok(()));
+    assert!(bytes == *b"xy");
+    assert!(buffer.remaining_bits() == 0);
+
+    buffer.clear();
+    assert!(buffer.is_empty());
+    assert!(buffer.bit_size() == 0);
+    assert!(buffer.read_offset_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn supports_unaligned_operations()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_bool(true);
+    buffer.write_unsigned_bits(0x1ff, 9);
+    buffer.write_bytes(b"A");
+    assert!(buffer.read_bool() == Ok(true));
+    assert!(buffer.read_unsigned_bits(9) == Ok(0x1ff));
+    assert!(buffer.read_u8() == Ok(b'A'));
+    assert!(buffer.remaining_bits() == 0);
+
+    let mut source = BitBuffer::new();
+    source.write_bool(false);
+    source.write_bool(true);
+    let mut copied = BitBuffer::new();
+    copied.write_bool(true);
+    copied.write_buffer_bits(&source);
+    assert!(copied.bit_size() == 3);
+    assert!(copied.read_unsigned_bits(3) == Ok(0b101));
+
+    let mut frame = BitBuffer::new();
+    frame.write_bool(false);
+    frame.write_bytes(b"B");
+    let mut extracted = BitBuffer::new();
+    assert!(frame.read_buffer_bits(&mut extracted, 9) == Ok(()));
+    assert!(extracted.read_bool() == Ok(false));
+    assert!(extracted.read_u8() == Ok(b'B'));
+}
+
+#[test]
+#[partial]
+fn moves_buffers_longer_than_one_word()
+    panics_only_if { ⊤ }
+{
+    let pattern: Vec<u8> = (0..40).collect();
+    let mut source = BitBuffer::new();
+    source.write_bool(true);
+    source.write_bytes(&pattern);
+
+    let mut copied = BitBuffer::new();
+    copied.write_bits(0, 5);
+    copied.write_buffer_bits(&source);
+    assert!(copied.skip_bits(5) == Ok(()));
+    let mut extracted = BitBuffer::new();
+    assert!(copied.read_buffer_bits(&mut extracted, 321) == Ok(()));
+    assert!(extracted == source);
+    assert!(copied.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn overwrites_aligned_unaligned_and_wide_ranges()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_unsigned_bits(0, 16);
+    buffer.overwrite_unsigned_bits(0, 0xabcd, 16);
+    assert!(buffer.read_unsigned_bits(16) == Ok(0xabcd));
+    buffer.reset_read();
+    buffer.overwrite_unsigned_bits(3, 0x1f, 5);
+    assert!(buffer.skip_bits(3) == Ok(()));
+    assert!(buffer.read_unsigned_bits(5) == Ok(0x1f));
+
+    let mut wide = BitBuffer::new();
+    wide.write_bool(false);
+    wide.write_unsigned_bits(0, 64);
+    wide.overwrite_unsigned_bits(1, u64::MAX, 64);
+    assert!(wide.skip_bits(1) == Ok(()));
+    assert!(wide.read_unsigned_bits(64) == Ok(u64::MAX));
+}
+
+#[test]
+#[partial]
+fn overwriting_leaves_neighbours_alone()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_unsigned_bits(0xffff, 16);
+    buffer.overwrite_unsigned_bits(5, 0, 6);
+    assert!(buffer.read_unsigned_bits(5) == Ok(0x1f));
+    assert!(buffer.read_unsigned_bits(6) == Ok(0));
+    assert!(buffer.read_unsigned_bits(5) == Ok(0x1f));
+}
+
+#[test]
+#[partial]
+fn accepts_empty_operations()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_unsigned_bits(123, 0);
+    buffer.write_bytes(&[]);
+    assert!(buffer.read_bytes(&mut []) == Ok(()));
+    let mut out = BitBuffer::new();
+    assert!(buffer.read_buffer_bits(&mut out, 0) == Ok(()));
+    assert!(buffer.read_bits(0) == Ok(0));
+    assert!(buffer.is_empty());
+    assert!(out.is_empty());
+}
+
+#[test]
+#[partial]
+fn reads_an_unaligned_word()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_bool(true);
+    buffer.write_unsigned_bits(0x0123456789abcdef, 64);
+    buffer.write_bool(false);
+    assert!(buffer.read_bool() == Ok(true));
+    assert!(buffer.read_unsigned_bits(64) == Ok(0x0123456789abcdef));
+    assert!(buffer.read_bool() == Ok(false));
+    assert!(buffer.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn scalars_are_little_endian()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_u8(0x12);
+    buffer.write_u16_le(0x3456);
+    buffer.write_u32_le(0x789abcde);
+    buffer.write_u64_le(0x0123456789abcdef);
+    let expected = [
+        0x12, 0x56, 0x34, 0xde, 0xbc, 0x9a, 0x78, 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01,
+    ];
+    assert!(buffer.bytes() == &expected);
+    assert!(buffer.read_u8() == Ok(0x12));
+    assert!(buffer.read_u16_le() == Ok(0x3456));
+    assert!(buffer.read_u32_le() == Ok(0x789abcde));
+    assert!(buffer.read_u64_le() == Ok(0x0123456789abcdef));
+    assert!(buffer.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn round_trips_signed_scalars()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_i8(-2);
+    buffer.write_i16_le(-1234);
+    buffer.write_i32_le(-12345678);
+    buffer.write_i64_le(-123456789012345678);
+    assert!(buffer.read_i8() == Ok(-2));
+    assert!(buffer.read_i16_le() == Ok(-1234));
+    assert!(buffer.read_i32_le() == Ok(-12345678));
+    assert!(buffer.read_i64_le() == Ok(-123456789012345678));
+    assert!(buffer.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn scalars_work_at_unaligned_offsets()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_bool(true);
+    buffer.write_u16_le(0x1234);
+    buffer.write_i32_le(-42);
+    buffer.write_f32_le(-0.0);
+    buffer.write_bool(false);
+    assert!(buffer.read_bool() == Ok(true));
+    assert!(buffer.read_u16_le() == Ok(0x1234));
+    assert!(buffer.read_i32_le() == Ok(-42));
+    assert!(buffer.read_f32_le().unwrap().to_bits() == 0x80000000);
+    assert!(buffer.read_bool() == Ok(false));
+    assert!(buffer.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn floats_keep_their_exact_bits()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    buffer.write_f32_le(f32::from_bits(0x7fc12345));
+    buffer.write_f64_le(f64::from_bits(0x7ff8123456789abc));
+    let expected = [0x45, 0x23, 0xc1, 0x7f, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12, 0xf8, 0x7f];
+    assert!(buffer.bytes() == &expected);
+    assert!(buffer.read_f32_le().unwrap().to_bits() == 0x7fc12345);
+    assert!(buffer.read_f64_le().unwrap().to_bits() == 0x7ff8123456789abc);
+}
+
+#[test]
+#[partial]
+fn failed_reads_leave_the_cursor_alone()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::from_bytes(vec![0x34], 8).unwrap();
+    assert!(buffer.read_u16_le() == Err(BitBufferError::ReadPastEnd));
+    assert!(buffer.read_u8() == Ok(0x34));
+}
+
+/// This is proved for any arguments, with the theorem in `lemmas/Sequences.antt`.
+fn writes_then_reads(
+    buffer: &mut BitBuffer,
+    is_alive: bool,
+    health: u64,
+    offset: i16,
+    angle: f32,
+) -> (Result<bool, BitBufferError>, Result<u64, BitBufferError>, Result<i16, BitBufferError>, Result<f32, BitBufferError>)
+    requires { buffer.old.cursor ≡ length buffer.old.bits }
+    ensures { result ≡ (Ok is_alive, Ok (health % 2 ^ 7), Ok offset, Ok angle) }
+    ensures all_read { buffer.new.cursor ≡ length buffer.new.bits }
+{
+    buffer.write_bool(is_alive);
+    buffer.write_unsigned_bits(health, 7);
+    buffer.write_i16_le(offset);
+    buffer.write_f32_le(angle);
+
+    let read_is_alive = buffer.read_bool();
+    let read_health = buffer.read_unsigned_bits(7);
+    let read_offset = buffer.read_i16_le();
+    let read_angle = buffer.read_f32_le();
+    (read_is_alive, read_health, read_offset, read_angle)
+}
+
+#[test]
+#[partial]
+fn reads_a_mixed_sequence_back()
+    panics_only_if { ⊤ }
+{
+    let mut buffer = BitBuffer::new();
+    let read = writes_then_reads(&mut buffer, true, 100, -300, 0.1);
+    assert!(read == (Ok(true), Ok(100), Ok(-300), Ok(0.1)));
+    assert!(buffer.remaining_bits() == 0);
+}

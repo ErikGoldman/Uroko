@@ -1,0 +1,348 @@
+use core::marker::Model;
+
+use crate::index_map::IndexMap;
+use crate::{Entity, NO_INDEX};
+
+/// An entity that left a set since its changes were last cleared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub entity: Entity,
+    pub entity_destroyed: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Changes {
+    pub dirty: bool,
+    pub added: bool,
+}
+
+const UNCHANGED: Changes = Changes { dirty: false, added: false };
+
+/// Which entities have a component, and how that has changed since the changes were last cleared.
+///
+/// Members are packed into positions from 0 on, in no lasting order. An index has at most one
+/// recorded removal, its latest, and that can be of an earlier entity than the index's member.
+#[derive(Drop)]
+pub struct SparseSet {
+    members: Vec<u32>,
+    changes: Vec<Changes>,
+    positions: IndexMap,
+    removals: Vec<Removal>,
+    removal_positions: IndexMap,
+    ghost paired: { length changes ≡ length members },
+    ghost placed: { specs.AreInverse members positions },
+    ghost removals_placed: { specs.AreInverse (specs.indices_of removals) removal_positions },
+    ghost in_range: { specs.AreIndices members },
+    ghost removals_in_range: { specs.AreIndices (specs.indices_of removals) },
+}
+
+impl Model for SparseSet {
+    ghost Value = { specs.Set };
+    ghost SparseSet = {
+        λ members changes _ removals _. record {
+          members = members;
+          changes = changes;
+          removals = specs.latest_in removals;
+        }
+    };
+}
+
+/// A set's changes, lent without the rest of it: a borrower can mark members dirty but can't change who they are.
+#[derive(Drop)]
+pub struct Changing<'a> {
+    members: &'a [u32],
+    positions: &'a IndexMap,
+    changes: &'a mut [Changes],
+    ghost placed: { specs.AreInverse members.now positions.now },
+    ghost paired: { length changes.old ≡ length members.now },
+}
+
+impl<'a> Model for Changing<'a> {
+    ghost Value = { specs.Changing };
+    ghost Changing = { λ members _ changes. record { members = members.now; changes = changes } };
+}
+
+impl<'a> Changing<'a> {
+    pub fn members(&self) -> &[u32]
+        ensures { result.now ≡ self.now.members }
+        ensures paired { length self.now.changes.old ≡ length self.now.members }
+    {
+        let _ = &self.positions;
+        self.members
+    }
+
+    pub fn position(&self, index: u32) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members index }
+    {
+        let _ = &self.members;
+        let _ = &self.changes;
+        self.positions.get(index)
+    }
+
+    pub fn mark_dirty(&mut self, position: usize)
+        requires { position < length self.old.members }
+        ensures members { self.new.members ≡ self.old.members }
+        ensures changes { self.new.changes.old ≡ (specs.with_dirty (specs.as_set self.old) position).changes }
+        ensures ends { self.new.changes.new ≡ self.old.changes.new }
+    {
+        let _ = &self.positions;
+        self.changes[position].dirty = true;
+    }
+}
+
+impl SparseSet {
+    pub fn new() -> SparseSet
+        ensures { result ≡ specs.empty_set }
+    {
+        SparseSet {
+            members: Vec::new(),
+            changes: Vec::new(),
+            positions: IndexMap::new(),
+            removals: Vec::new(),
+            removal_positions: IndexMap::new(),
+        }
+    }
+
+    /// Lends the changes, for `Changing::mark_dirty`.
+    pub fn changing(&mut self) -> Changing<'_>
+        ensures members { result.members ≡ self.old.members }
+        ensures lends { result.changes.old ≡ self.old.changes }
+        ensures writes_back { self.new ≡ record self.old { changes = result.changes.new } }
+    {
+        Changing { members: &self.members, positions: &self.positions, changes: &mut self.changes }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.members }
+    {
+        self.members.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ true ↔ self.now.members ≡ [] }
+    {
+        self.members.len() == 0
+    }
+
+    /// The members' entity indices, by position.
+    pub fn members(&self) -> &[u32]
+        ensures { result.now ≡ self.now.members }
+        ensures distinct { specs.NoneTwice result.now }
+    {
+        let _ = &self.positions;
+        &self.members
+    }
+
+    pub fn position(&self, index: u32) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members index }
+        ensures fits { length self.now.members < 2 ^ usize_bits }
+    {
+        self.positions.get(index)
+    }
+
+    pub fn contains(&self, index: u32) -> bool
+        ensures { result ≡ specs.is_some (specs.place_of self.now.members index) }
+    {
+        match self.position(index) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// Adds an entity whose index isn't a member yet at the last position, as dirty and added.
+    /// Adding an entity back forgets its removal.
+    pub fn insert(&mut self, entity: Entity)
+        ensures { self.new ≡ specs.with_member self.old entity }
+        ensures is_new { specs.place_of self.old.members entity.index ≡ None }
+        panics_only_if { specs.IsIn entity.index self.old.members ⊎ entity.index ≡ types.NO_INDEX }
+    {
+        let index = entity.index();
+        assert!(index != NO_INDEX, "ashiato entity index is reserved");
+        assert!(!self.contains(index), "ashiato entity already has this component");
+        if let Some(removal) = self.removal(index) {
+            if removal.entity == entity {
+                self.forget_removal(index);
+            }
+        }
+        self.positions.set(index, self.members.len());
+        self.members.push(index);
+        self.changes.push(Changes { dirty: true, added: true });
+    }
+
+    /// Adds a member at the last position with the changes that a snapshot gives it. Unlike `insert`, it leaves
+    /// removals alone, since a snapshot gives those too.
+    pub fn push_restored(&mut self, index: u32, dirty: bool)
+        requires { (¬ specs.IsIn index self.old.members) × (index < types.NO_INDEX) }
+        ensures { self.new ≡ specs.with_restored self.old index dirty }
+    {
+        self.positions.set(index, self.members.len());
+        self.members.push(index);
+        self.changes.push(Changes { dirty, added: false });
+    }
+
+    /// Records a snapshot's removal, unless its index has one already. Returns whether it did.
+    pub fn restore_removal(&mut self, removal: Removal) -> bool
+        requires { removal.entity.index < types.NO_INDEX }
+        ensures recorded {
+            result ≡ true → (self.old.removals removal.entity.index ≡ None)
+              × (self.new ≡ specs.with_removal self.old removal.entity.index (Some removal))
+        }
+        ensures refused { result ≡ false → (self.new ≡ self.old) × (self.old.removals removal.entity.index ≢ None) }
+    {
+        if self.removal(removal.entity.index()).is_some() {
+            return false;
+        }
+        self.record_removal(removal);
+        true
+    }
+
+    /// Moves the last member to the position that this frees, which it returns.
+    pub fn swap_remove(&mut self, entity: Entity, entity_destroyed: bool) -> Option<usize>
+        ensures position { result ≡ specs.place_of self.old.members entity.index }
+        ensures set { self.new ≡ specs.without_member self.old entity entity_destroyed }
+    {
+        let index = entity.index();
+        let Some(position) = self.position(index) else {
+            return None;
+        };
+        self.positions.clear(index);
+        self.members.swap_remove(position);
+        self.changes.swap_remove(position);
+        if position < self.members.len() {
+            self.positions.set(self.members[position], position);
+        }
+        self.record_removal(Removal { entity, entity_destroyed });
+        Some(position)
+    }
+
+    pub fn swap(&mut self, left: usize, right: usize)
+        requires { left < length self.old.members × right < length self.old.members }
+        ensures { self.new ≡ specs.with_swapped self.old left right }
+    {
+        self.members.swap(left, right);
+        self.changes.swap(left, right);
+        self.positions.set(self.members[left], left);
+        self.positions.set(self.members[right], right);
+    }
+
+    /// Gives a member the changes that a snapshot gives it.
+    pub fn restore_changes(&mut self, position: usize, dirty: bool)
+        requires { position < length self.old.members }
+        ensures { self.new ≡ specs.with_changes_at self.old position (λ _. record { dirty = dirty; added = false }) }
+    {
+        self.changes[position] = Changes { dirty, added: false };
+    }
+
+    pub fn mark_dirty(&mut self, position: usize)
+        requires { position < length self.old.members }
+        ensures { self.new ≡ specs.with_dirty self.old position }
+    {
+        self.changes[position].dirty = true;
+    }
+
+    /// Whether the index's member was written or added or, if it has none, was removed.
+    pub fn is_dirty(&self, index: u32) -> bool
+        ensures { result ≡ specs.is_dirty self.now index }
+    {
+        match self.position(index) {
+            Some(position) => self.changes[position].dirty,
+            None => match self.removal(index) {
+                Some(_) => true,
+                None => false,
+            },
+        }
+    }
+
+    /// Returns whether the index has a member or, if not, had a removal.
+    pub fn clear_dirty(&mut self, index: u32) -> bool
+        ensures { self.new ≡ specs.without_dirty self.old index }
+        ensures had_changes { result ≡ specs.has_record self.old index }
+    {
+        match self.position(index) {
+            Some(position) => {
+                self.changes[position] = UNCHANGED;
+                true
+            }
+            None => self.forget_removal(index),
+        }
+    }
+
+    pub fn clear_added(&mut self, index: u32)
+        ensures { self.new ≡ specs.without_added self.old index }
+    {
+        if let Some(position) = self.position(index) {
+            self.changes[position].added = false;
+        }
+    }
+
+    pub fn clear_all_dirty(&mut self)
+        ensures { self.new ≡ specs.without_changes self.old }
+    {
+        self.changes.fill(UNCHANGED);
+        for removal in &self.removals {
+            self.removal_positions.clear(removal.entity.index());
+        }
+        self.removals.clear();
+    }
+
+    pub fn is_dirty_at(&self, position: usize) -> bool
+        requires { position < length self.now.members }
+        ensures { result ≡ specs.is_dirty_at self.now position }
+    {
+        self.changes[position].dirty
+    }
+
+    pub fn is_added_at(&self, position: usize) -> bool
+        requires { position < length self.now.members }
+        ensures { result ≡ specs.is_added_at self.now position }
+    {
+        self.changes[position].added
+    }
+
+    /// Each index's latest removal, in no lasting order.
+    pub fn removals(&self) -> &[Removal]
+        ensures { self.now.removals ≡ specs.latest_in result.now }
+        ensures distinct { specs.NoneTwice (specs.indices_of result.now) }
+    {
+        let _ = &self.removal_positions;
+        &self.removals
+    }
+
+    fn removal(&self, index: u32) -> Option<Removal>
+        ensures { result ≡ self.now.removals index }
+    {
+        match self.removal_positions.get(index) {
+            Some(position) => Some(self.removals[position]),
+            None => None,
+        }
+    }
+
+    fn record_removal(&mut self, removal: Removal)
+        requires { removal.entity.index < types.NO_INDEX }
+        ensures { self.new ≡ specs.with_removal self.old removal.entity.index (Some removal) }
+    {
+        let index = removal.entity.index();
+        match self.removal_positions.get(index) {
+            Some(position) => self.removals[position] = removal,
+            None => {
+                self.removal_positions.set(index, self.removals.len());
+                self.removals.push(removal);
+            }
+        }
+    }
+
+    fn forget_removal(&mut self, index: u32) -> bool
+        ensures { self.new ≡ specs.with_removal self.old index None }
+        ensures had_one { result ≡ specs.is_some (self.old.removals index) }
+    {
+        let Some(position) = self.removal_positions.get(index) else {
+            return false;
+        };
+        self.removal_positions.clear(index);
+        self.removals.swap_remove(position);
+        if position < self.removals.len() {
+            self.removal_positions.set(self.removals[position].entity.index(), position);
+        }
+        true
+    }
+}

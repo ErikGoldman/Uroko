@@ -1,0 +1,15 @@
+-- How an erased column's fields hold its contents.
+from Rattle.erased.specs.Raw use Contents
+from RattleLanguage.Types use Concrete
+from RattleOwnership.Model use Model
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub IsOfKind : Option Contents → Concrete → Type 0
+IsOfKind none _ = record {}
+IsOfKind (some column) kind = kind ≡ column.component
+
+abbrev pub items_if_some : Option Contents → List Model
+items_if_some none = []
+items_if_some (some column) = column.items

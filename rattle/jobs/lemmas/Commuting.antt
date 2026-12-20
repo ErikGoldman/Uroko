@@ -1,0 +1,93 @@
+-- Two jobs that don't conflict give the same components whichever runs first.
+
+from RattleGenerated.Prelude use Bool, List, [], eqb, false, inl, inr, refl, true, ℕ, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.jobs.specs.Effects use Components, Stays
+from Rattle.schedule.specs use In, Ordered, conflict, conflict_at, idle, member, overlap
+from native.List use get_or
+from Rattle.schedule.types use JobAccess
+from native.Bool use eqb-eq-true_iff
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+neither : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+neither false b is = (refl, is)
+neither true _ is = absurd (grind only is)
+
+either : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either true _ _ = inl refl
+either false _ is = inr is
+
+-- What two lists that don't overlap can't both have.
+pub apart : (xs ys : List ℕ) (index : ℕ) → overlap xs ys ≡ false → member index xs ≡ true → member index ys ≢ true
+apart [] _ _ _ is_in _ = absurd (grind only is_in)
+apart (first ∷ rest) ys index none is_in both =
+    let (first_not, rest_not) = neither (member first ys) (overlap rest ys) none in
+    elim (either (eqb index first) (member index rest) is_in) [
+      | inl same ↦
+          let is_first = (eqb-eq-true_iff index first).0 same in
+          absurd (grind only (sym (subst (λ it. member it ys ≡ true) is_first both) ∙ first_not))
+      | inr later ↦ apart rest ys index rest_not later both
+    ]
+
+apart_back : (xs ys : List ℕ) (index : ℕ) → overlap xs ys ≡ false → member index ys ≡ true → member index xs ≢ true
+apart_back xs ys index none in_ys in_xs = apart xs ys index none in_xs in_ys
+
+is_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≢ true)
+is_or_not true = inl refl
+is_or_not false = inr λ is. grind only is
+
+mod _ (a_reads a_writes b_reads b_writes : List ℕ) (a b : Components → Components)
+    (a_stays : Stays a_reads a_writes a) (b_stays : Stays b_reads b_writes b)
+    (writes_apart : overlap a_writes b_writes ≡ false) (a_writes_unread : overlap a_writes b_reads ≡ false)
+    (b_writes_unread : overlap a_reads b_writes ≡ false) where
+
+  -- Running the other first leaves what this one reads or writes as it was.
+  pub commute : (components : Components) → a (b components) ≡ b (a components)
+  commute components = fun_ext λ index.
+      elim (is_or_not (member index a_writes)) [
+        | inl in_a ↦
+            a_stays.local (b components) components
+              (λ j used. b_stays.framed components j (elim used [
+                | inl read ↦ apart a_reads b_writes j b_writes_unread read
+                | inr written ↦ apart a_writes b_writes j writes_apart written
+              ]))
+              index in_a
+            ∙ sym (b_stays.framed (a components) index (apart a_writes b_writes index writes_apart in_a))
+        | inr not_a ↦ elim (is_or_not (member index b_writes)) [
+            | inl in_b ↦
+                a_stays.framed (b components) index not_a
+                ∙ sym (b_stays.local (a components) components
+                    (λ j used. a_stays.framed components j (elim used [
+                      | inl read ↦ apart_back a_writes b_reads j a_writes_unread read
+                      | inr written ↦ apart_back a_writes b_writes j writes_apart written
+                    ]))
+                    index in_b)
+            | inr not_b ↦
+                a_stays.framed (b components) index not_a ∙ b_stays.framed components index not_b
+                ∙ sym (b_stays.framed (a components) index not_b ∙ a_stays.framed components index not_a)
+          ]
+      ]
+
+-- The same, for the accesses that the scheduler sees: two jobs that it may put in one stage commute.
+pub commute_jobs : (left right : JobAccess) (a b : Components → Components)
+    → Stays left.reads left.writes a → Stays right.reads right.writes b
+    → conflict left right ≡ false → (components : Components) → a (b components) ≡ b (a components)
+commute_jobs left right a b a_stays b_stays apart_jobs =
+    let (_, rest) = neither left.structural _ apart_jobs in
+    let (_, overlaps) = neither right.structural _ rest in
+    let (writes_apart, rest') = neither (overlap left.writes right.writes) _ overlaps in
+    let (a_unread, b_unread) = neither (overlap left.writes right.reads) _ rest' in
+    commute left.reads left.writes right.reads right.writes a b a_stays b_stays writes_apart a_unread b_unread
+
+-- Two jobs of one stage of a schedule don't conflict, so a stage may run its jobs in any order.
+pub same_stage_commute : (jobs : List JobAccess) (stages : List (List ℕ)) → Ordered jobs stages
+    → (stage early late : ℕ) → early < late → In stages stage early → In stages stage late
+    → (a b : Components → Components)
+    → Stays (get_or jobs early idle).reads (get_or jobs early idle).writes a
+    → Stays (get_or jobs late idle).reads (get_or jobs late idle).writes b
+    → (components : Components) → a (b components) ≡ b (a components)
+same_stage_commute jobs stages ordered stage early late before in_early in_late a b a_stays b_stays =
+    commute_jobs (get_or jobs early idle) (get_or jobs late idle) a b a_stays b_stays
+      (elim (is_or_not (conflict_at jobs early late)) [
+        | inl conflicting ↦ absurd (omega only (ordered early late stage stage before conflicting in_early in_late))
+        | inr not ↦ grind only not
+      ])

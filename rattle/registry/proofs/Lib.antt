@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub mod Component
+pub mod Events
+pub mod Removals
+pub mod Registry
+pub mod Worlds
+pub mod Visits
+pub mod Views
+pub mod Lending
+pub mod Rebuilds
+pub mod Restore
+pub from Component use *
+pub from Registry use *

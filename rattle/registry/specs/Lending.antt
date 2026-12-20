@@ -1,0 +1,72 @@
+-- What a component lent for writing holds, and what writing through it does.
+
+from RattleGenerated.Prelude use List, None, Option, Some, cond, true, ℕ, ◌≡◌
+from Rattle.storage.specs.Columns use value_in
+from Rattle.storage.specs.Handles use Entities, is_alive
+from Rattle.storage.specs.Lists use changed_at, place_of
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Changes as Changes
+from Rattle.erased.specs.Raw use Reading
+from Rattle.registry.specs.Components use Component, typed_items
+from RattleOwnership.References use MutValue
+from RattleOwnership.Ends use Ends
+from native.List use get_elem?, set
+
+pub record Lent (T : Type 0) : Type 0 where
+  pub alive : Entities
+  pub members : List ℕ
+  pub values : MutValue (List T)
+  pub changes : MutValue (List Changes)
+
+-- A component shown for reading: its members by position and the value at each.
+pub record Shown (T : Type 0) : Type 0 where
+  pub alive : Entities
+  pub members : List ℕ
+  pub values : List T
+
+abbrev pub lent_value : {T : Type 0} → Lent T → Entity → Option T
+lent_value lent entity = cond (is_alive lent.alive entity) (value_in lent.members lent.values.old entity.index) None
+
+abbrev pub written_at : {T : Type 0} → List T → Option ℕ → T → List T
+written_at values None _ = values
+written_at values (Some place) value = set values place value
+
+abbrev pub dirty_at : List Changes → Option ℕ → List Changes
+dirty_at changes None = changes
+dirty_at changes (Some place) = changed_at changes place λ it. record { dirty = true; added = it.added }
+
+-- What `Write::write` does: the borrower writes the value in place, and it is marked dirty.
+abbrev pub LentWrites : {T : Type 0} → (old : Lent T) → Entity → Option (MutValue T) → (new : Lent T) → Type 0
+LentWrites old entity None new = (lent_value old entity ≡ None) × (new ≡ old)
+LentWrites old entity (Some it) new =
+    (lent_value old entity ≡ Some it.old)
+    × (new ≡ record old {
+        values = record { old = written_at old.values.old (place_of old.members entity.index) it.new; new = old.values.new };
+        changes = record { old = dirty_at old.changes.old (place_of old.members entity.index); new = old.changes.new };
+      })
+
+-- Writing the value at a position, which marks it dirty.
+abbrev pub LentWritesAt : {T : Type 0} → (old : Lent T) → ℕ → MutValue T → (new : Lent T) → Type 0
+LentWritesAt old place it new =
+    (get_elem? old.values.old place ≡ Some it.old)
+    × (new ≡ record old {
+        values = record { old = set old.values.old place it.new; new = old.values.new };
+        changes = record { old = dirty_at old.changes.old (Some place); new = old.changes.new };
+      })
+
+mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
+  -- What a component lends: its members, its values as code of their type sees them, and their changes.
+  abbrev pub ShownFrom : Shown T → Component → Type 0
+  ShownFrom shown component =
+      (shown.members ≡ component.entities.members) × (shown.values ≡ typed_items reading ends component.values)
+
+  abbrev pub LentFrom : Lent T → Component → Type 0
+  LentFrom lent component =
+      (lent.members ≡ component.entities.members)
+      × (lent.values.old ≡ typed_items reading ends component.values)
+      × (lent.changes.old ≡ component.entities.changes)
+
+  -- What the component is once the loan ends: the values and changes that the borrower left, and nothing else new.
+  abbrev pub WrittenBack : Lent T → (old new : Component) → Type 0
+  WrittenBack lent old new =
+      (typed_items reading ends new.values ≡ lent.values.new)
+      × (new.entities ≡ record old.entities { changes = lent.changes.new })

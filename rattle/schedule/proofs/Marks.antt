@@ -1,0 +1,232 @@
+-- How the marks in `schedule`'s tables tell which stages hold a job that conflicts with the next one.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.schedule.crate.proofs.Stages use length-place, member-place, structural_conflicts
+from Rattle.schedule.specs use
+    Latest, Raised, Tracks, conflict_at, idle, In, meets, member, overlap, place, raised, reads_of, stage_at,
+    structural_of, writes_of
+from Rattle.schedule.types use JobAccess
+from native.Bool use eqb-eq-true_iff
+from native.List use get_or
+from std.Path use subst, sym
+
+-- ---- Conflicts, one job at a time
+
+not_true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not_true true never = absurd (never refl)
+not_true false _ = refl
+
+pub unmet : (jobs : List JobAccess) (stage : List ℕ) (job : ℕ)
+    → ((other : ℕ) → member other stage ≡ true → conflict_at jobs other job ≡ false) → meets jobs stage job ≡ false
+unmet jobs [] job _ = refl
+unmet jobs (first ∷ rest) job clear =
+    grind only (clear first (grind only ((eqb-eq-true_iff first first).1 refl)),
+      unmet jobs rest job (λ other is. clear other (grind only is)))
+
+pub meets_of : (jobs : List JobAccess) (stage : List ℕ) (job other : ℕ)
+    → member other stage ≡ true → conflict_at jobs other job ≡ true → meets jobs stage job ≡ true
+meets_of jobs [] job other is _ = absurd (grind only is)
+meets_of jobs (first ∷ rest) job other is conflicts = decide (eqb other first) refl (λ there. meets_of jobs rest job other there conflicts)
+  where
+    decide : (here : Bool) → eqb other first ≡ here → (member other rest ≡ true → meets jobs rest job ≡ true)
+        → meets jobs (first ∷ rest) job ≡ true
+    decide true same _ =
+        let first_conflicts = subst (λ it. conflict_at jobs it job ≡ true) ((eqb-eq-true_iff other first).0 same) conflicts in
+        grind only first_conflicts
+    decide false apart later = grind only (later (grind only (is, apart)))
+
+pub shared : (left right : List ℕ) → overlap left right ≡ true
+    → (component : ℕ) × (member component left ≡ true) × (member component right ≡ true)
+shared [] _ never = absurd (grind only never)
+shared (first ∷ rest) right is = decide (member first right) refl (shared rest right)
+  where
+    decide : (here : Bool) → member first right ≡ here
+        → (overlap rest right ≡ true → (component : ℕ) × (member component rest ≡ true) × (member component right ≡ true))
+        → (component : ℕ) × (member component (first ∷ rest) ≡ true) × (member component right ≡ true)
+    decide true inside _ = (first, grind only ((eqb-eq-true_iff first first).1 refl), inside)
+    decide false outside later = let (component, there, inside) = later (grind only (is, outside)) in
+        (component, grind only there, inside)
+
+pub overlapping : (component : ℕ) (left right : List ℕ)
+    → member component left ≡ true → member component right ≡ true → overlap left right ≡ true
+overlapping _ [] _ never _ = absurd (grind only never)
+overlapping component (first ∷ rest) right here there = decide (eqb component first) refl (overlapping component rest right)
+  where
+    decide : (is : Bool) → eqb component first ≡ is
+        → (member component rest ≡ true → member component right ≡ true → overlap rest right ≡ true)
+        → overlap (first ∷ rest) right ≡ true
+    decide true same _ =
+        grind only (subst (λ it. member it right ≡ true) ((eqb-eq-true_iff component first).0 same) there)
+    decide false apart later = grind only (later (grind only (here, apart)) there)
+
+pub past_end : (stages : List (List ℕ)) (at : ℕ) → length stages ≤ at → stage_at stages at ≡ []
+past_end [] _ _ = refl
+past_end (_ ∷ _) zero past = absurd (omega only past)
+past_end (_ ∷ rest) (suc at) past = past_end rest at (omega only past)
+
+-- ---- One mark
+
+pub nothing_marked : (uses : ℕ → Bool) → Latest [] uses 0
+nothing_marked uses = record {
+  bound = λ stage job is _. absurd (grind only is);
+  witness = λ positive. absurd (omega only positive);
+  within = omega;
+}
+
+rises : (b : Bool) (mark end : ℕ) → mark ≤ cond b (raised mark end) mark
+rises true mark end = grind
+rises false mark end = grind
+
+reaches : (b : Bool) (mark end : ℕ) → b ≡ true → end ≤ cond b (raised mark end) mark
+reaches true mark end _ = grind
+reaches false mark end never = absurd (grind only never)
+
+choice : (b : Bool) (mark end : ℕ)
+    → (cond b (raised mark end) mark ≡ mark) ⊎ ((b ≡ true) × (cond b (raised mark end) mark ≡ end))
+choice true mark end = decide (ltb mark end) refl
+  where
+    decide : (less : Bool) → ltb mark end ≡ less
+        → (cond true (raised mark end) mark ≡ mark) ⊎ ((true ≡ true) × (cond true (raised mark end) mark ≡ end))
+    decide true below = inr (refl, grind only below)
+    decide false above = inl (grind only above)
+choice false mark end = inl refl
+
+mod _ (stages : List (List ℕ)) (uses : ℕ → Bool) (mark : ℕ) (latest : Latest stages uses mark)
+    (stage job : ℕ) (within : stage ≤ length stages) where
+  abbrev after : List (List ℕ)
+  after = place stages stage job
+
+  stays : (at other : ℕ) → In stages at other → In after at other
+  stays at other is = grind only (member-place stages stage job within at other, is)
+
+  new_is_in : In after stage job
+  new_is_in = grind only (member-place stages stage job within stage job)
+
+  was : (at other : ℕ) → In after at other → In stages at other ⊎ ((at ≡ stage) × (other ≡ job))
+  was at other is = grind only (member-place stages stage job within at other, is)
+
+  grown : (stage < length after) × (length stages ≤ length after)
+  grown = grind only (length-place stages stage job within, within)
+
+  abbrev Witness : ℕ → Type 0
+  Witness marked = (other : ℕ) × In after (marked - 1) other × (uses other ≡ true)
+
+  witness : 0 < cond (uses job) (raised mark (stage + 1)) mark → Witness (cond (uses job) (raised mark (stage + 1)) mark)
+  witness positive = elim (choice (uses job) mark (stage + 1)) [
+    | inl same ↦
+        let (other, is, used) = latest.witness (omega only (positive, same)) in
+        subst Witness (sym same) (other, stays (mark - 1) other is, used)
+    | inr (used, is_end) ↦
+        let back : stage + 1 - 1 ≡ stage = omega in
+        subst Witness (sym is_end) (job, subst (λ at. In after at job) (sym back) new_is_in, used)
+  ]
+
+  pub latest_placed : Latest after uses (cond (uses job) (raised mark (stage + 1)) mark)
+  latest_placed = record {
+    bound = λ at other is used. elim (was at other is) [
+      | inl old ↦ omega only (latest.bound at other old used, rises (uses job) mark (stage + 1))
+      | inr (here, is_job) ↦
+          omega only (here, reaches (uses job) mark (stage + 1) (subst (λ it. uses it ≡ true) is_job used))
+    ];
+    witness = witness;
+    within = elim (choice (uses job) mark (stage + 1)) [
+      | inl same ↦ omega only (same, latest.within, grown.1)
+      | inr (_, is_end) ↦ omega only (is_end, grown.0)
+    ];
+  }
+
+-- ---- All of the marks
+
+pub nothing_tracked : (jobs : List JobAccess) (writes reads : List ℕ)
+    → ((component : ℕ) → get_or writes component 0 ≡ 0) → ((component : ℕ) → get_or reads component 0 ≡ 0)
+    → Tracks jobs [] writes reads 0
+nothing_tracked jobs writes reads unwritten unread = record {
+  written = λ component. subst (λ it. Latest [] (writes_of jobs component) it) (sym (unwritten component))
+    (nothing_marked (writes_of jobs component));
+  read = λ component. subst (λ it. Latest [] (reads_of jobs component) it) (sym (unread component))
+    (nothing_marked (reads_of jobs component));
+  barrier = nothing_marked (structural_of jobs);
+}
+
+pub tracks_placed : (jobs : List JobAccess) (stages : List (List ℕ)) (writes reads : List ℕ) (structural : ℕ)
+    → Tracks jobs stages writes reads structural → (stage job : ℕ) → stage ≤ length stages
+    → (writes' reads' : List ℕ) (structural' : ℕ)
+    → Raised writes writes' (get_or jobs job idle).writes (stage + 1)
+    → Raised reads reads' (get_or jobs job idle).reads (stage + 1)
+    → structural' ≡ cond (get_or jobs job idle).structural (raised structural (stage + 1)) structural
+    → Tracks jobs (place stages stage job) writes' reads' structural'
+tracks_placed jobs stages writes reads structural tracks stage job within writes' reads' structural' written read barrier =
+  record {
+    written = λ component. subst (λ it. Latest (place stages stage job) (writes_of jobs component) it)
+      (sym (written.each component))
+      (latest_placed stages (writes_of jobs component) _ (tracks.written component) stage job within);
+    read = λ component. subst (λ it. Latest (place stages stage job) (reads_of jobs component) it)
+      (sym (read.each component))
+      (latest_placed stages (reads_of jobs component) _ (tracks.read component) stage job within);
+    barrier = subst (λ it. Latest (place stages stage job) (structural_of jobs) it) (sym barrier)
+      (latest_placed stages (structural_of jobs) _ tracks.barrier stage job within);
+  }
+
+-- ---- The stage the marks give a job
+
+mod _ (jobs : List JobAccess) (stages : List (List ℕ)) (writes reads : List ℕ) (structural : ℕ)
+    (tracks : Tracks jobs stages writes reads structural) (job : ℕ) where
+  abbrev access : JobAccess
+  access = get_or jobs job idle
+
+  -- The stage is past every mark that the job's components and the barrier have.
+  pub record Past (stage : ℕ) : Type 0 where
+    pub barrier : structural ≤ stage
+    pub written_read : (component : ℕ) → member component access.reads ≡ true → get_or writes component 0 ≤ stage
+    pub written_written : (component : ℕ) → member component access.writes ≡ true → get_or writes component 0 ≤ stage
+    pub read_written : (component : ℕ) → member component access.writes ≡ true → get_or reads component 0 ≤ stage
+
+  -- The stage is one of those marks.
+  abbrev pub Source : ℕ → Type 0
+  Source stage = (stage ≡ structural)
+      ⊎ (((component : ℕ) × (member component access.reads ≡ true) × (stage ≡ get_or writes component 0))
+      ⊎ (((component : ℕ) × (member component access.writes ≡ true) × (stage ≡ get_or writes component 0))
+      ⊎ ((component : ℕ) × (member component access.writes ≡ true) × (stage ≡ get_or reads component 0))))
+
+  pub clear_past : (flat : access.structural ≡ false) (stage : ℕ) → Past stage
+      → (later : ℕ) → stage ≤ later → meets jobs (stage_at stages later) job ≡ false
+  clear_past flat stage past later after = unmet jobs (stage_at stages later) job (λ other is.
+      let theirs = get_or jobs other idle in
+      let alone = not_true theirs.structural (λ s. omega only (tracks.barrier.bound later other is s, past.barrier, after)) in
+      let ww = not_true (overlap theirs.writes access.writes) (λ both.
+            let (component, written, writing) = shared theirs.writes access.writes both in
+            omega only ((tracks.written component).bound later other is written, past.written_written component writing, after)) in
+      let wr = not_true (overlap theirs.writes access.reads) (λ both.
+            let (component, written, reading) = shared theirs.writes access.reads both in
+            omega only ((tracks.written component).bound later other is written, past.written_read component reading, after)) in
+      let rw = not_true (overlap theirs.reads access.writes) (λ both.
+            let (component, read, writing) = shared theirs.reads access.writes both in
+            omega only ((tracks.read component).bound later other is read, past.read_written component writing, after)) in
+      grind only (alone, flat, ww, wr, rw))
+
+  blocked_by : (uses : ℕ → Bool) (mark : ℕ) → Latest stages uses mark
+      → ((other : ℕ) → uses other ≡ true → conflict_at jobs other job ≡ true)
+      → 0 < mark → meets jobs (stage_at stages (mark - 1)) job ≡ true
+  blocked_by uses mark latest conflicts positive =
+      let (other, is, used) = latest.witness positive in
+      meets_of jobs (stage_at stages (mark - 1)) job other is (conflicts other used)
+
+  abbrev pub Blocks : ℕ → Type 0
+  Blocks stage = 0 < stage → meets jobs (stage_at stages (stage - 1)) job ≡ true
+
+  pub blocked_at : (stage : ℕ) → Source stage → Blocks stage
+  blocked_at stage source = elim source [
+    | inl barrier ↦ subst Blocks (sym barrier) (blocked_by (structural_of jobs) structural tracks.barrier
+        (λ other alone. (structural_conflicts jobs other job alone).0))
+    | inr (inl (component, reading, is)) ↦ subst Blocks (sym is) (blocked_by (writes_of jobs component) _
+        (tracks.written component)
+        (λ other written. grind only (overlapping component (get_or jobs other idle).writes access.reads written reading)))
+    | inr (inr (inl (component, writing, is))) ↦ subst Blocks (sym is) (blocked_by (writes_of jobs component) _
+        (tracks.written component)
+        (λ other written. grind only (overlapping component (get_or jobs other idle).writes access.writes written writing)))
+    | inr (inr (inr (component, writing, is))) ↦ subst Blocks (sym is) (blocked_by (reads_of jobs component) _
+        (tracks.read component)
+        (λ other read. grind only (overlapping component (get_or jobs other idle).reads access.writes read writing)))
+  ]

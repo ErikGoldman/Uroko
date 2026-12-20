@@ -1,0 +1,230 @@
+-- The bits that a buffer's fields stand for, when its bytes change.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], drop, false, length, ltb, refl, take, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌,
+    ◌≡◌, ◌≤◌
+from Rattle.bit_buffer.specs.Lemmas.Bits use
+    get_or-bits_of, get_or-joined, get_or-low_bits, length-bits_of, length-low_bits, low_bits-number, same_list,
+    test_bit-number
+from Rattle.bit_buffer.specs use
+    Buffer, Cut, Stored, ZeroFrom, bit_at, bits_of, bytes_for, low_bits, number, slice
+from native.Bits use eq_of_test_bit-eq, test_bit, test_bit_of_lt-two-pow, zero-test_bit
+from native.Decide use dec_lt
+from native.List use
+    drop-drop, drop-nil, drop-take, get_or, get_or-drop, get_or-eq_default, length-append, length-drop,
+    length-replicate, length-take, replicate, set, take-add, take-nil, take-take, take_of_length-le
+from native.Nat use pow-succ'
+use std.Logic.Dec
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub view : (bytes : List ℕ) (size : ℕ) → List Bool
+view bytes size = take size (bits_of bytes)
+
+pub same_buffer : (left right : Buffer) → left.bits ≡ right.bits → left.cursor ≡ right.cursor → left ≡ right
+same_buffer _ _ bits cursor = λ i. record { bits = bits i; cursor = cursor i }
+
+pub get_or-taken : (count : ℕ) (xs : List Bool) (i : ℕ)
+    → get_or (take count xs) i false ≡ (ltb i count && get_or xs i false)
+get_or-taken zero xs i = grind
+get_or-taken (suc count) [] i = grind
+get_or-taken (suc count) (x ∷ xs) zero = grind
+get_or-taken (suc count) (x ∷ xs) (suc i) = grind (get_or-taken count xs i)
+
+pub length-view : (bytes : List ℕ) (size : ℕ) → size ≤ 8 * length bytes → length (view bytes size) ≡ size
+length-view bytes size within = length-take size (bits_of bytes) ∙ omega (length-bits_of bytes, within)
+
+pub get_or-view : (bytes : List ℕ) (size i : ℕ) → get_or (view bytes size) i false ≡ (ltb i size && bit_at bytes i)
+get_or-view bytes size i =
+    get_or-taken size (bits_of bytes) i ∙ ap (λ bit. ltb i size && bit) (get_or-bits_of bytes i)
+
+pub appended : (old grown new : List ℕ) (start end value : ℕ) → start ≤ end
+    → start ≤ 8 * length old → end ≤ 8 * length new
+    → ((i : ℕ) → i < start → bit_at grown i ≡ bit_at old i) → Stored start end value grown new
+    → view new end ≡ view old start ++ low_bits (end - start) value
+appended old grown new start end value order within within' kept stored =
+    same_list false _ _
+      (length-view new end within'
+        ∙ omega (length-append (view old start) (low_bits (end - start) value), length-view old start within,
+            length-low_bits (end - start) value, order))
+      (λ i. get_or-view new end i
+        ∙ grind (stored i, kept i, order, length-view old start within, get_or-view old start i,
+            get_or-joined (view old start) (low_bits (end - start) value) i,
+            get_or-low_bits (end - start) value (i - start)))
+
+pub overwritten : (old new : List ℕ) (size start end value : ℕ) → start ≤ end → end ≤ size
+    → size ≤ 8 * length old → length new ≡ length old → Stored start end value old new
+    → view new size
+      ≡ take start (view old size) ++ (low_bits (end - start) value ++ drop end (view old size))
+overwritten old new size start end value order inside within same stored = same_list false _ _
+    (length-view new size (omega only (within, same))
+      ∙ omega (length-append (take start (view old size)) (low_bits (end - start) value ++ drop end (view old size)),
+          length-append (low_bits (end - start) value) (drop end (view old size)), length-take start (view old size),
+          length-low_bits (end - start) value, length-drop end (view old size), length-view old size within, order,
+          inside))
+    (λ i. get_or-view new size i ∙ sym (joined i))
+  where
+    front : List Bool
+    front = take start (view old size)
+    middle : List Bool
+    middle = low_bits (end - start) value
+    back : List Bool
+    back = drop end (view old size)
+    joined : (i : ℕ) → get_or (front ++ (middle ++ back)) i false ≡ (ltb i size && bit_at new i)
+    joined i = grind only (get_or-joined front (middle ++ back) i, get_or-joined middle back (i - length front),
+        get_or-taken start (view old size) i, get_or-low_bits (end - start) value (i - length front),
+        get_or-drop end (view old size) (i - length front - length middle) false,
+        get_or-view old size i, get_or-view old size (end + (i - length front - length middle)), stored i,
+        length-take start (view old size), length-low_bits (end - start) value, length-view old size within,
+        ap (bit_at old) {x = end + (i - length front - length middle)} {y = i}, order, inside)
+
+pub cut_view : (old new : List ℕ) (size kept : ℕ) → kept ≤ size → size ≤ 8 * length old
+    → kept ≤ 8 * length new → Cut kept old new → view new kept ≡ take kept (view old size)
+cut_view old new size kept order within within' cuts = same_list false _ _
+    (length-view new kept within' ∙ sym (length-take kept (view old size) ∙ omega (length-view old size within, order)))
+    (λ i. get_or-view new kept i
+      ∙ grind (cuts i, order, get_or-taken kept (view old size) i, get_or-view old size i))
+
+-- A slice of a buffer's bits is one of its bytes' bits.
+pub slice_view : (bytes : List ℕ) (size start end : ℕ) → end ≤ size
+    → slice start end (view bytes size) ≡ slice start end (bits_of bytes)
+slice_view bytes size start end inside =
+    ap (take (end - start)) (drop-take start size (bits_of bytes))
+    ∙ take-take (end - start) (size - start) (drop start (bits_of bytes))
+    ∙ ap (λ count. take count (drop start (bits_of bytes))) {y = end - start} (omega only inside)
+
+pub length-slice : (start end : ℕ) (bits : List Bool) → start ≤ end → end ≤ length bits
+    → length (slice start end bits) ≡ end - start
+length-slice start end bits order within =
+    length-take (end - start) (drop start bits) ∙ omega (length-drop start bits, order, within)
+
+pub number_of : (value start end : ℕ) (bytes : List ℕ)
+    → ((i : ℕ) → test_bit value i ≡ (ltb i (end - start) && bit_at bytes (start + i)))
+    → value ≡ number (slice start end (bits_of bytes))
+number_of value start end bytes loaded = eq_of_test_bit-eq _ _ (λ i.
+    loaded i
+    ∙ ap (λ bit. ltb i (end - start) && bit)
+        (sym (get_or-drop start (bits_of bytes) i false ∙ get_or-bits_of bytes (start + i)))
+    ∙ sym (test_bit-number (slice start end (bits_of bytes)) i
+        ∙ get_or-taken (end - start) (drop start (bits_of bytes)) i))
+
+-- Two slices that meet make one.
+pub slices_meet : (start middle end : ℕ) (bits : List Bool) → start ≤ middle → middle ≤ end
+    → slice start middle bits ++ slice middle end bits ≡ slice start end bits
+slices_meet start middle end bits order order' =
+    ap (λ it. take (middle - start) (drop start bits) ++ take (end - middle) it)
+      (ap (λ count. drop count bits) {y = start + (middle - start)} (omega only order)
+        ∙ sym (drop-drop (middle - start) start bits))
+    ∙ sym (take-add (middle - start) (end - middle) (drop start bits))
+    ∙ ap (λ count. take count (drop start bits)) {y = end - start} (omega only (order, order'))
+
+pub number-lt : (bits : List Bool) → number bits < 2 ^ length bits
+number-lt [] = omega
+number-lt (bit ∷ rest) =
+    let twice : 2 ^ suc (length rest) ≡ 2 * 2 ^ length rest = pow-succ' 2 (length rest) in
+    grind only (number-lt rest, twice)
+
+-- `bytes_for` is as many bytes as hold the bits.
+pub covers : (bytes : List ℕ) (size : ℕ) → length bytes ≡ bytes_for size → size ≤ 8 * length bytes
+covers bytes size exact = omega only exact
+
+-- What `resize` makes. Each bit reads as before, since those past the end read as zeros.
+abbrev pub grown : (bytes : List ℕ) (count : ℕ) → List ℕ
+grown bytes count = take count bytes ++ replicate (count - length bytes) 0
+
+pub length-grown : (bytes : List ℕ) (count : ℕ) → length bytes ≤ count → length (grown bytes count) ≡ count
+length-grown bytes count longer =
+    length-append (take count bytes) (replicate (count - length bytes) 0)
+    ∙ omega (length-take count bytes, length-replicate (count - length bytes) zero, longer)
+
+zeros : (count k : ℕ) → get_or (replicate count 0) k zero ≡ zero
+unfolding replicate
+zeros zero k = refl
+zeros (suc count) zero = refl
+zeros (suc count) (suc k) = zeros count k
+
+padded : (bytes : List ℕ) (count k : ℕ) → get_or (bytes ++ replicate count 0) k zero ≡ get_or bytes k 0
+padded [] count k = zeros count k
+padded (x ∷ bytes) count zero = refl
+padded (x ∷ bytes) count (suc k) = padded bytes count k
+
+pub grown_bits : (bytes : List ℕ) (count i : ℕ) → length bytes ≤ count → bit_at (grown bytes count) i ≡ bit_at bytes i
+grown_bits bytes count i longer =
+    ap (λ front. bit_at (front ++ replicate (count - length bytes) 0) i) (take_of_length-le bytes longer)
+    ∙ ap (λ byte. test_bit byte (i % 8)) (padded bytes (count - length bytes) (i / 8))
+
+pub slice_of : (buffer : Buffer) (bytes : List ℕ) (size cursor start end : ℕ)
+    → buffer ≡ record { bits = view bytes size; cursor = cursor } → end ≤ size
+    → slice start end (bits_of bytes) ≡ slice start end buffer.bits
+slice_of buffer bytes size cursor start end is inside =
+    sym (ap (λ (it : Buffer). slice start end it.bits) is ∙ slice_view bytes size start end inside)
+
+-- Writing what was read from a slice writes the slice.
+pub rewritten : (value start end : ℕ) (bits : List Bool) → start ≤ end → end ≤ length bits
+    → value ≡ number (slice start end bits) → low_bits (end - start) value ≡ slice start end bits
+rewritten value start end bits order within is =
+    ap (low_bits (end - start)) is
+    ∙ ap (λ count. low_bits count (number (slice start end bits))) (sym (length-slice start end bits order within))
+    ∙ low_bits-number (slice start end bits)
+
+-- ---- Whole bytes
+
+-- Spelled out, so that a byte's eight bits compute away.
+abbrev eight_past : ℕ → ℕ
+eight_past n = suc (suc (suc (suc (suc (suc (suc (suc n)))))))
+
+pub bits_of-take : (count : ℕ) (bytes : List ℕ) → bits_of (take count bytes) ≡ take (8 * count) (bits_of bytes)
+bits_of-take zero bytes = refl
+bits_of-take (suc count) [] = sym (take-nil (8 * suc count))
+bits_of-take (suc count) (byte ∷ bytes) =
+    ap (λ it. low_bits 8 byte ++ it) (bits_of-take count bytes)
+    ∙ ap (λ size. take size (bits_of (byte ∷ bytes))) {x = eight_past (8 * count)} {y = 8 * suc count} (omega)
+
+pub bits_of-drop : (count : ℕ) (bytes : List ℕ) → bits_of (drop count bytes) ≡ drop (8 * count) (bits_of bytes)
+bits_of-drop zero bytes = refl
+bits_of-drop (suc count) [] = sym (drop-nil (8 * suc count))
+bits_of-drop (suc count) (byte ∷ bytes) =
+    bits_of-drop count bytes ∙ eight_more
+  where
+    eight_more : drop (8 * count) (bits_of bytes) ≡ drop (8 * suc count) (bits_of (byte ∷ bytes))
+    eight_more = ap (λ size. drop size (bits_of (byte ∷ bytes))) {x = eight_past (8 * count)} {y = 8 * suc count} (omega)
+
+pub all_bits : (bytes : List ℕ) (size : ℕ) → size ≡ 8 * length bytes → view bytes size ≡ bits_of bytes
+all_bits bytes size whole = take_of_length-le (bits_of bytes) (omega (length-bits_of bytes, whole))
+
+pub past_end : (bytes : List ℕ) (i : ℕ) → 8 * length bytes ≤ i → bit_at bytes i ≡ false
+past_end bytes i past =
+    ap (λ byte. test_bit byte (i % 8)) (get_or-eq_default bytes 0 {n = i / 8} (omega only past)) ∙ zero-test_bit (i % 8)
+
+pub take_set : (count : ℕ) (bytes : List ℕ) (byte : ℕ) → count < length bytes
+    → take (suc count) (set bytes count byte) ≡ take count bytes ++ (byte ∷ [])
+take_set count [] byte within = absurd (omega only within)
+take_set zero (x ∷ bytes) byte within = refl
+take_set (suc count) (x ∷ bytes) byte within = ap (λ it. x ∷ it) (take_set count bytes byte (omega only within))
+
+-- Two buffers' bytes are the same if their bits are, since their padding is zeros.
+pub same_bytes : (left right : List ℕ) (size : ℕ)
+    → length left ≡ bytes_for size → length right ≡ bytes_for size
+    → ZeroFrom size left → ZeroFrom size right
+    → ((k : ℕ) → get_or left k 0 < 2 ^ 8) → ((k : ℕ) → get_or right k 0 < 2 ^ 8)
+    → view left size ≡ view right size → left ≡ right
+same_bytes left right size exact exact' zero_left zero_right small small' same =
+    same_list 0 left right (exact ∙ sym exact') (λ k. eq_of_test_bit-eq _ _ (each k))
+  where
+    bit : (i : ℕ) → Dec (i < size) → bit_at left i ≡ bit_at right i
+    bit i (yes inside) = grind only
+        (get_or-view left size i, get_or-view right size i, ap (λ bits. get_or bits i false) same, inside)
+    bit i (no outside) = zero_left i (omega only outside) ∙ sym (zero_right i (omega only outside))
+    in_byte : (k j : ℕ) → j < 8 → (bytes : List ℕ) → test_bit (get_or bytes k 0) j ≡ bit_at bytes (8 * k + j)
+    in_byte k j within bytes =
+        ap (λ it. test_bit (get_or bytes it 0) j) {y = (8 * k + j) / 8} (omega only within)
+        ∙ ap (test_bit (get_or bytes ((8 * k + j) / 8) 0)) {y = (8 * k + j) % 8} (omega only within)
+    each : (k j : ℕ) → test_bit (get_or left k 0) j ≡ test_bit (get_or right k 0) j
+    each k j = decide (dec_lt j 8)
+      where
+        decide : Dec (j < 8) → test_bit (get_or left k 0) j ≡ test_bit (get_or right k 0) j
+        decide (yes within) =
+            in_byte k j within left ∙ bit (8 * k + j) (dec_lt (8 * k + j) size) ∙ sym (in_byte k j within right)
+        decide (no past) =
+            test_bit_of_lt-two-pow 8 _ j (small k) (omega only past)
+            ∙ sym (test_bit_of_lt-two-pow 8 _ j (small' k) (omega only past))

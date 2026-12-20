@@ -1,0 +1,194 @@
+-- What follows from the contracts of the registry's methods, for code that calls them.
+
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.registry.specs.Components use Component, typed
+from Rattle.registry.specs.Worlds use
+    Changes, IsKeyOf, IsRegistry, KeyValue, Kind, World, alive, component_at, if_is, is_entity, kind_at, value_of,
+    values_if_some, with_component
+from Rattle.storage.specs.Columns use Values, Writes, with_value, without_value
+from Rattle.storage.specs.Handles use Entities, is_alive
+from Rattle.storage.specs.Lemmas.Lists use eqb_itself, updated_other, updated_same
+from Rattle.storage.specs.Lists use updated
+from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use MutValue
+from native.Bool use eqb-eq-true_iff
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Entities
+
+pub is_live_of : (entities : Entities) (entity : Entity) → is_alive entities entity ≡ true
+    → (entities entity.index).is_live ≡ true
+is_live_of entities entity = go (entities entity.index).is_live
+  where
+    go : (live : Bool) → (live && eqb (entities entity.index).version entity.version) ≡ true → live ≡ true
+    go true _ = refl
+    go false never = never
+
+pub one_alive : (entities : Entities) (one other : Entity) → one.index ≡ other.index
+    → is_alive entities one ≡ true → is_alive entities other ≡ true → one ≡ other
+one_alive entities one other same live live' = λ i. record {
+  version = (version_of one live ∙ ap (λ index. (entities index).version) same ∙ sym (version_of other live')) i;
+  index = same i;
+}
+  where
+    version_of : (entity : Entity) → is_alive entities entity ≡ true → entity.version ≡ (entities entity.index).version
+    version_of entity is = go (entities entity.index).is_live is
+      where
+        go : (live : Bool) → (live && eqb (entities entity.index).version entity.version) ≡ true
+            → entity.version ≡ (entities entity.index).version
+        go true it = sym ((eqb-eq-true_iff (entities entity.index).version entity.version).0 it)
+        go false never = absurd (grind only never)
+
+-- ---- Components
+
+pub is_itself : (entity : Entity) → is_entity entity entity ≡ true
+is_itself entity = λ i. eqb_itself entity.version i && eqb_itself entity.index i
+
+pub same_entity : (left right : Entity) → is_entity left right ≡ true → left ≡ right
+same_entity left right is = λ i. record {
+      version = (eqb-eq-true_iff left.version right.version).0 (both _ _ is).0 i;
+      index = (eqb-eq-true_iff left.index right.index).0 (both _ _ is).1 i;
+    }
+  where
+    both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+    both true _ it = (refl, it)
+    both false _ it = absurd (grind only it)
+
+-- A component is at its own entity.
+pub at_itself : (world : World) (index : ℕ) (component : Component) → IsRegistry world
+    → world.components index ≡ Some component → component_at world component.id ≡ Some component
+at_itself world index component valid found =
+    ap (if_is component.id) (ap world.components (valid.registered index component found).0 ∙ found)
+    ∙ ap (λ is. cond is (Some component) None) (is_itself component.id)
+
+pub found_at : (world : World) (id : Entity) (component : Component) → component_at world id ≡ Some component
+    → (world.components id.index ≡ Some component) × (component.id ≡ id)
+found_at world id component found = go (world.components id.index) refl found
+  where
+    go : (at : Option Component) → world.components id.index ≡ at → if_is id at ≡ Some component
+        → (world.components id.index ≡ Some component) × (component.id ≡ id)
+    go None _ never = absurd (grind only never)
+    go (Some other) at is = checked (is_entity other.id id) refl is
+      where
+        checked : (same : Bool) → is_entity other.id id ≡ same → cond same (Some other) None ≡ Some component
+            → (world.components id.index ≡ Some component) × (component.id ≡ id)
+        checked false _ never = absurd (grind only never)
+        checked true same it =
+            let is_it : other ≡ component = grind only it in
+            (at ∙ it, subst (λ c. c.id ≡ id) is_it (same_entity other.id id same))
+
+
+-- Two keys of one component read its values as one type: what the demo store of erased showed.
+pub one_type : {T U : Type 0} (world : World) (key : KeyValue T) (other : KeyValue U)
+    → IsKeyOf world key → IsKeyOf world other → key.id ≡ other.id
+    → key.reading.component ≡ other.reading.component
+one_type world key other is is_other same =
+    let both : Some (record { values = Some key.reading.component; singleton = false })
+          ≡ Some (record { values = Some other.reading.component; singleton = false }) =
+      sym is ∙ ap (kind_at world) same ∙ is_other in
+    grind only both
+
+-- ---- What a method that changes one component leaves
+
+mod _ {world : MutValue World} {id : Entity} {Holds : (old new : Component) → Type 0} (changes : Changes world id Holds) where
+  pub alive_kept : (entity : Entity) → alive world.new entity ≡ alive world.old entity
+  alive_kept entity = ap (λ it. alive it entity) changes.world_is
+
+  pub found_new : component_at world.new id ≡ Some changes.new
+  found_new =
+      let is_id = changes.same.id ∙ (found_at world.old id changes.old changes.found).1 in
+      ap (λ it. component_at it id) changes.world_is
+      ∙ ap (if_is id) (updated_same world.old.components id.index (Some changes.new))
+      ∙ ap (λ is. cond is (Some changes.new) None) (subst (λ it. is_entity it id ≡ true) (sym is_id) (is_itself id))
+
+  -- Every other component is as it was.
+  pub others_kept : (other : Entity) → other ≢ id → component_at world.new other ≡ component_at world.old other
+  others_kept other apart = elim (same_or_not other.index id.index) [
+        | inl same ↦
+            ap (λ it. component_at it other) changes.world_is
+            ∙ ap (λ at. if_is other at) (ap (updated world.old.components id.index (Some changes.new)) same
+                ∙ updated_same world.old.components id.index (Some changes.new))
+            ∙ not_other changes.new (changes.same.id ∙ (found_at world.old id changes.old changes.found).1)
+            ∙ sym (ap (if_is other) (ap world.old.components same ∙ (found_at world.old id changes.old changes.found).0)
+                ∙ not_other changes.old (found_at world.old id changes.old changes.found).1)
+        | inr different ↦
+            ap (λ it. component_at it other) changes.world_is
+            ∙ ap (if_is other) (updated_other world.old.components id.index (Some changes.new) other.index different)
+      ]
+    where
+      not_other : (component : Component) → component.id ≡ id → if_is other (Some component) ≡ None
+      not_other component is_id = go (is_entity component.id other) refl
+        where
+          go : (is : Bool) → is_entity component.id other ≡ is → cond (is_entity component.id other) (Some component) None ≡ None
+          go true is = absurd (apart (sym (same_entity component.id other is) ∙ is_id))
+          go false is = ap (λ it. cond it (Some component) None) is
+
+mod _ {T : Type 0} (key : KeyValue T) (ends : Ends) where
+  -- What the component's values are, when the entity is alive.
+  abbrev values_in : Component → Values T
+  values_in = typed key.reading ends
+
+  mod _ {world : MutValue World} {Holds : (old new : Component) → Type 0} (changes : Changes world key.id Holds)
+      (entity : Entity) (live : alive world.old entity ≡ true) where
+    value_is : value_of key ends world.new entity ≡ (values_in changes.new).value entity.index
+    value_is =
+        ap (λ is. cond is ((values_if_some key ends (component_at world.new key.id)).value entity.index) None)
+          (alive_kept changes entity ∙ live)
+        ∙ ap (λ at. (values_if_some key ends at).value entity.index) (found_new changes)
+
+    value_was : value_of key ends world.old entity ≡ (values_in changes.old).value entity.index
+    value_was =
+        ap (λ is. cond is ((values_if_some key ends (component_at world.old key.id)).value entity.index) None) live
+        ∙ ap (λ at. (values_if_some key ends at).value entity.index) changes.found
+
+  -- Get after add.
+  pub added_is : {world : MutValue World} {value : T} (entity : Entity)
+      → (changes : Changes world key.id λ old new. values_in new ≡ with_value (values_in old) entity value)
+      → alive world.old entity ≡ true
+      → value_of key ends world.new entity ≡ Some value
+  added_is {world} {value} entity changes live =
+      value_is changes entity live
+      ∙ ap (λ values. values.value entity.index) changes.holds
+      ∙ updated_same (values_in changes.old).value entity.index (Some value)
+
+  -- Get after write: the value that the borrow ended with.
+  pub written_is : {world : MutValue World} {written : MutValue T} (entity : Entity)
+      → (changes : Changes world key.id λ old new. Writes (values_in old) entity.index (Some written) (values_in new))
+      → alive world.old entity ≡ true
+      → value_of key ends world.new entity ≡ Some written.new
+  written_is {world} {written} entity changes live =
+      value_is changes entity live
+      ∙ ap (λ values. values.value entity.index) changes.holds.1
+      ∙ updated_same (values_in changes.old).value entity.index (Some written.new)
+
+  pub removed_is : {world : MutValue World} (entity : Entity)
+      → (changes : Changes world key.id λ old new. values_in new ≡ without_value (values_in old) entity false)
+      → alive world.old entity ≡ true
+      → value_of key ends world.new entity ≡ None
+  removed_is {world} entity changes live =
+      value_is changes entity live
+      ∙ ap (λ values. values.value entity.index) changes.holds
+      ∙ updated_same (values_in changes.old).value entity.index None
+
+  -- Adding a value for one entity leaves every other entity's.
+  pub others_values_kept : {world : MutValue World} {value : T} (entity other : Entity)
+      → (changes : Changes world key.id λ old new. values_in new ≡ with_value (values_in old) entity value)
+      → alive world.old entity ≡ true
+      → other ≢ entity
+      → value_of key ends world.new other ≡ value_of key ends world.old other
+  others_values_kept {world} {value} entity other changes live apart = go (alive world.old other) refl
+    where
+      go : (is : Bool) → alive world.old other ≡ is → value_of key ends world.new other ≡ value_of key ends world.old other
+      go false dead =
+          ap (λ is. cond is ((values_if_some key ends (component_at world.new key.id)).value other.index) None)
+            (alive_kept changes other ∙ dead)
+          ∙ sym (ap (λ is. cond is ((values_if_some key ends (component_at world.old key.id)).value other.index) None) dead)
+      go true other_live =
+          let different : other.index ≢ entity.index =
+            λ same. apart (one_alive world.old.entities.entities other entity same other_live live) in
+          value_is changes other other_live
+          ∙ ap (λ values. values.value other.index) changes.holds
+          ∙ updated_other (values_in changes.old).value entity.index (Some value) other.index different
+          ∙ sym (value_was changes other other_live)

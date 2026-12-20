@@ -1,0 +1,466 @@
+-- The answers to the goals of `Registry`'s methods.
+from RattleGenerated.Prelude use ThisTarget
+mod Registry ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    ◌++◌, ◌∷◌, [], Bool, List, None, Option, Some, cond, false, not, ◌&&◌, inl, inr, refl, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌↔◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.core.specs.cmp use text_eq
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Prim.Native.Nat use suc
+from RattleLanguage.Types use Concrete
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_live_of
+from Rattle.registry.crate.proofs.Removals use removed_from
+from Rattle.registry.crate.proofs.Events use append_assoc, append_nothing, removal_of, removals_taken, take_all
+from Rattle.registry.crate.proofs.Worlds use
+    changed_valid, destroyed_is, joined, others_kept, place_of_value, same_kind, still_in, value_at_place
+from Rattle.registry.specs.Components use Component, IsSame, kind_of, without_row
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.registry.specs.Worlds use
+    Destroys, HasName, IsFreeName, IsRegistry, RemovedFrom, fired_if, removals_from, with_events, IsWithout, World, alive, component_at, destroyed, destroys, if_is, Kind, kind_at, kind_if_some, without_everything
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.storage.specs.Columns use AreValuesOf, now_of, with_entity_at
+from Rattle.storage.specs.Handles use Store, is_alive
+from Rattle.storage.specs.Lists use IsIn, place_of, updated
+from Rattle.storage.specs.Sets use Set, without_member
+from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, set, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- `remove_from_all`
+
+le_self : (n : ℕ) → n ≤ n
+le_self n = omega
+
+next_is : (next here : ℕ) → next ≡ here + 1 → suc here ≡ next
+next_is next here is = omega only is
+
+pub registry-remove_from_all-loop-which-init {𝓁} : needs.registry-remove_from_all-loop-which-init-goal {𝓁}
+registry-remove_from_all-loop-which-init known =
+    (λ place was is at_old at_new. (λ below. absurd (omega only below), λ _. grind only (at_old, at_new)),
+      sym (append_nothing known.args.events.old))
+
+pub registry-remove_from_all-loop-which-preserved {𝓁} : needs.registry-remove_from_all-loop-which-preserved-goal {𝓁}
+registry-remove_from_all-loop-which-preserved known =
+  (λ place was is at_old at_new.
+
+    let here = known.loop-which.which in
+    let now = known.loop-which.components in
+    let after = known.borrow-remove_untyped.new in
+    elim (same_or_not place here) [
+      | inl same ↦
+          let inside = at_bound now here known.element-components.is in
+          let is_after : after ≡ is =
+            grind only (sym (at_set_same now here after inside) ∙ ap (get_elem? (set now here after)) (sym same) ∙ at_new) in
+          let before = (known.loop-which.invariant.0 place was known.element-components.value at_old
+                (ap (get_elem? now) same ∙ known.element-components.is)).1 (omega only same) in
+          (λ _. subst (IsWithout known.args.entity was) is_after
+              (known.remove_untyped.ensures.unnamed-2 ∙ ap (λ it. without_row it known.args.entity true) before,
+                known.remove_untyped.ensures.is_gone),
+            λ later. absurd (omega only (later, same, known.which.is)))
+      | inr apart ↦
+          let unchanged = sym (at_set_other now here place after apart) ∙ at_new in
+          let (done, left) = known.loop-which.invariant.0 place was is at_old unchanged in
+          (λ below. done (omega only (below, apart, known.which.is)),
+            λ later. left (omega only (later, known.which.is)))
+    ],
+    let here = known.loop-which.which in
+    let start = known.args.components.old in
+    let component = known.element-components.value in
+    let entity = known.args.entity in
+    let (was, at_start) = has_some start here
+          (omega only (at_bound known.loop-which.components here known.element-components.is,
+            known.loop-which.components-keeps_length)) in
+    let same : component ≡ was =
+      (known.loop-which.invariant.0 here was component at_start known.element-components.is).1 (le_self here) in
+    let taken = removals_taken start entity here was at_start in
+    let so_far = known.loop-which.invariant.1 in
+    let this : known.after-if-is_watched.events ≡ known.loop-which.events ++ removal_of component entity =
+      elim known.after-if-is_watched.branch [
+        | inl way ↦ way.events-is ∙ way.push.ensures.value
+            ∙ ap (λ it. known.loop-which.events ++ it)
+                (grind only (way.if-is_watched.is, known.is_watched.ensures.value, way.if-has.is, way.has.ensures.value,
+                  way.index.ensures.value, way.id.ensures.value))
+        | inr way ↦
+            let nothing : removal_of component entity ≡ [] = elim way.not-then-is_watched.branch [
+                | inl quiet ↦ grind only (quiet.if-is_watched.is, known.is_watched.ensures.value)
+                | inr quiet ↦ grind only (quiet.if-is_watched.is, known.is_watched.ensures.value, quiet.if-has.is,
+                    quiet.has.ensures.value, quiet.index.ensures.value)
+              ] in
+            way.events-is ∙ sym (append_nothing known.loop-which.events) ∙ ap (λ it. known.loop-which.events ++ it) (sym nothing)
+      ] in
+    this ∙ ap (λ it. it ++ removal_of component entity) so_far
+    ∙ append_assoc known.args.events.old (removals_from (take here start) entity) (removal_of component entity)
+    ∙ ap (λ it. known.args.events.old ++ it)
+        (ap (λ it. removals_from (take here start) entity ++ removal_of it entity) same ∙ sym taken)
+    ∙ ap (λ n. known.args.events.old ++ removals_from (take n start) entity) (next_is known.which.result here known.which.is))
+
+pub registry-remove_from_all-returns-clause-records {𝓁} : needs.registry-remove_from_all-returns-clause-records-goal {𝓁}
+registry-remove_from_all-returns-clause-records known =
+    known.end-events ∙ known.loop-which.invariant.1
+    ∙ ap (λ it. known.args.events.old ++ removals_from it known.args.entity)
+        (take_all known.args.components.old known.loop-which.which
+          (omega only (known.loop-which-test.is, known.len.ensures.value, known.loop-which.components-keeps_length)))
+
+pub registry-remove_from_all-returns-clause-removes {𝓁} : needs.registry-remove_from_all-returns-clause-removes-goal {𝓁}
+registry-remove_from_all-returns-clause-removes known = record {
+  lengths = known.ranges.components-last_length;
+  each = λ place was is at_old at_new.
+    let at = sym (ap (λ all. get_elem? all place) known.end-components) ∙ at_new in
+    (known.loop-which.invariant.0 place was is at_old at).0
+      (omega only (at_bound known.loop-which.components place at, known.len.ensures.value, known.loop-which-test.is));
+}
+
+-- ---- `destroy`
+
+alive_of : {live other : Bool} → (live && not other) ≡ true → live ≡ true
+alive_of {live} {other} = go live
+  where
+    go : (is : Bool) → (is && not other) ≡ true → is ≡ true
+    go true _ = refl
+    go false never = absurd (grind only never)
+
+-- The invariant and the contract both follow from this.
+after_destroy {𝓁} : (known : needs.registry-impl-Registry-destroy_entity-known-4 {𝓁})
+    → let world : World = record {
+        entities = known.fields_of-self.entities;
+        components = known.fields_of-self.components.value;
+        holder = known.fields_of-self.holder;
+        events = known.fields_of-self.events;
+      } in
+      (record {
+          entities = known.borrow-destroy.new;
+          components = known.borrow-values_mut.new.value;
+          holder = known.fields_of-self.holder;
+          events = known.fields_of-self.events;
+        }
+        ≡ without_everything world known.args.entity)
+      × IsRegistry (without_everything world known.args.entity)
+after_destroy known =
+    destroyed_is known.args.entity known.invariant_of-self.valid
+      (known.destroys.ensures.value ∙ ap (λ world. destroys world known.args.entity) known.fields_of-self.is)
+      known.if-not-destroys.is known.destroy.ensures.destroys
+      (record {
+        old = known.fields_of-self.components;
+        between = known.borrow-remove.new;
+        before = known.values_mut.result.old;
+        after = known.borrow.new;
+        is_old = refl;
+        is_between = known.remove.ensures.unnamed-2;
+        are_before = known.values_mut.ensures.lends;
+        changed = known.remove_from_all.ensures.removes;
+        same = known.values_mut.ensures.entities;
+        are_after = subst (AreValuesOf known.borrow-values_mut.new) known.end-value known.values_mut.ensures.writes_back;
+      })
+
+-- `IsRegistry` is not about the events.
+any_events : {entities : Store} {components : ℕ → Option Component} {holder : Entity} {events events' : List ComponentEvent}
+    → IsRegistry (record { entities = entities; components = components; holder = holder; events = events })
+    → IsRegistry (record { entities = entities; components = components; holder = holder; events = events' })
+any_events valid = record {
+  registered = valid.registered;
+  members_live = valid.members_live;
+  holder_alive = valid.holder_alive;
+  holder_in_range = valid.holder_in_range;
+  holder_no_component = valid.holder_no_component;
+  singletons_held = valid.singletons_held;
+  names_differ = valid.names_differ;
+}
+
+pub registry-impl-Registry-destroy_entity-invariant_of-self {𝓁} : needs.registry-impl-Registry-destroy_entity-invariant_of-self-goal {𝓁}
+registry-impl-Registry-destroy_entity-invariant_of-self known =
+    let (is, valid) = after_destroy known in record { valid = any_events (subst IsRegistry (sym is) valid) }
+
+mod _ {𝓁} (known : needs.registry-impl-Registry-destroy_entity-known-5 {𝓁}) where
+  abbrev fired : List ComponentEvent
+  fired = removals_from known.values_mut.result.old known.args.entity
+
+  abbrev world : World
+  world = record {
+    entities = known.fields_of-self.entities;
+    components = known.fields_of-self.components.value;
+    holder = known.fields_of-self.holder;
+    events = known.fields_of-self.events;
+  }
+
+  destroys_it : destroys world known.args.entity ≡ true
+  destroys_it = sym (known.destroys.ensures.value ∙ ap (λ world. destroys world known.args.entity) known.fields_of-self.is)
+      ∙ known.if-not-destroys.is
+
+  pub after_all : known.args.self.new ≡ with_events (without_everything world known.args.entity) fired
+  after_all =
+      known.end-self
+      ∙ ap (λ events. record {
+            entities = known.borrow-destroy.new;
+            components = known.borrow-values_mut.new.value;
+            holder = known.fields_of-self.holder;
+            events = events;
+          }) known.remove_from_all.ensures.records
+      ∙ ap (λ it. with_events it fired) (after_destroy known.at-invariant_of-self).0
+
+  pub destroys_all : Destroys known.args.self known.args.entity
+  destroys_all = record {
+    fired = fired;
+    world_is = after_all
+      ∙ sym (ap (λ it. with_events it fired)
+          (ap (λ old. destroyed old known.args.entity) known.fields_of-self.is
+            ∙ ap (λ is. cond is (without_everything world known.args.entity) world) destroys_it));
+    removed = λ _. subst (λ it. RemovedFrom it known.args.entity fired) (sym known.fields_of-self.is)
+      (removed_from world known.invariant_of-self.valid known.args.entity (alive_of destroys_it)
+        known.fields_of-self.components known.borrow-remove.new known.values_mut.result.old
+        refl known.remove.ensures.unnamed-2 known.values_mut.ensures.lends);
+    quiet = λ no. absurd (grind only
+      (sym no ∙ ap (λ it. destroys it known.args.entity) known.fields_of-self.is ∙ destroys_it));
+  }
+
+pub registry-impl-Registry-destroy_entity-returns-then-not-destroys-clause-destroys {𝓁} :
+    needs.registry-impl-Registry-destroy_entity-returns-then-not-destroys-clause-destroys-goal {𝓁}
+registry-impl-Registry-destroy_entity-returns-then-not-destroys-clause-destroys known =
+    let old = known.args.self.old in
+    let entity = known.args.entity in
+    let kept : destroys old entity ≡ false = sym known.destroys.ensures.value ∙ known.if-not-destroys.is in
+    let same : destroyed old entity ≡ old = ap (λ is. cond is (without_everything old entity) old) kept in
+    record {
+      fired = [];
+      world_is = known.end-self ∙ ap (λ events. record old { events = events }) (sym (append_nothing old.events))
+        ∙ ap (λ it. with_events it []) (sym same);
+      removed = λ yes. absurd (grind only (sym yes ∙ kept));
+      quiet = λ _. refl;
+    }
+
+pub registry-impl-Registry-destroy_entity-returns-clause-destroys {𝓁} :
+    needs.registry-impl-Registry-destroy_entity-returns-clause-destroys-goal {𝓁}
+registry-impl-Registry-destroy_entity-returns-clause-destroys known = destroys_all known
+
+kind_kept {𝓁} : (known : needs.registry-impl-Registry-destroy_entity-known-5 {𝓁}) (id : Entity) → id ≢ known.args.entity
+    → kind_at known.args.self.new id ≡ kind_at known.args.self.old id
+kind_kept known id other =
+    ap (λ world. kind_at world id) (after_all known)
+    ∙ others_kept known.args.entity id other known.invariant_of-self.valid (alive_of (destroys_it known))
+    ∙ ap (λ world. kind_at world id) (sym known.fields_of-self.is)
+
+pub registry-impl-Registry-destroy_entity-returns-clause-keys {𝓁} :
+    needs.registry-impl-Registry-destroy_entity-returns-clause-keys-goal {𝓁}
+registry-impl-Registry-destroy_entity-returns-clause-keys known = kind_kept known
+
+pub registry-impl-Registry-destroy_entity-returns-clause-users {𝓁} :
+    needs.registry-impl-Registry-destroy_entity-returns-clause-users-goal {𝓁}
+registry-impl-Registry-destroy_entity-returns-clause-users known other apart (live, kind) =
+    let alive_now : alive known.args.self.new other ≡ true =
+      ap (λ world. alive world other) known.end-self
+      ∙ known.destroy.ensures.others other apart
+      ∙ ap (λ world. alive world other) (sym known.fields_of-self.is)
+      ∙ live in
+    (alive_now, kind_kept known other apart ∙ kind)
+
+-- ---- `create`
+
+pub registry-impl-Registry-create-returns-clause-user {𝓁} : needs.registry-impl-Registry-create-returns-clause-user-goal {𝓁}
+registry-impl-Registry-create-returns-clause-user known =
+    let self = known.fields_of-self in
+    let entity = known.create.result in
+    let world : World = record { entities = self.entities; components = self.components.value; holder = self.holder; events = self.events } in
+    let free : self.components.value entity.index ≡ None = go (self.components.value entity.index) refl in
+    let now : kind_at known.args.self.new entity ≡ None =
+      ap (λ it. kind_at it entity) known.end-self ∙ ap (λ at. kind_if_some (if_is entity at)) free in
+    (ap (λ it. alive it entity) known.end-self ∙ known.create.ensures.is_alive, now)
+  where
+    go : (at : Option Component) → known.fields_of-self.components.value known.create.result.index ≡ at → at ≡ None
+    go None _ = refl
+    go (Some component) at =
+        let (same, live) = known.invariant_of-self.valid.registered known.create.result.index component at in
+        let is_live = ap (λ i. (known.fields_of-self.entities.entities i).is_live) (sym same)
+              ∙ is_live_of known.fields_of-self.entities.entities component.id live in
+        absurd (grind only (sym is_live ∙ ap (λ at. at.is_live) known.create.ensures.creates.was_free))
+
+-- ---- `find`
+
+is_named : (name wanted compared : List ℕ) (same : Bool) → compared ≡ name → same ≡ text_eq compared wanted
+    → (same ≡ true) ↔ (name ≡ wanted)
+is_named name wanted compared same is_name is_same =
+    let (to, from) = text_eq-eq compared wanted in
+    (λ is. sym is_name ∙ to (sym is_same ∙ is), λ is. is_same ∙ from (is_name ∙ is))
+
+pub registry-impl-Registry-2-find-returns-then-eq {𝓁} : needs.registry-impl-Registry-2-find-returns-then-eq-goal {𝓁}
+registry-impl-Registry-2-find-returns-then-eq known =
+    let self = known.fields_of-self in
+    let component = known.element-components.value in
+    let (index, at) = value_at_place self.components known.values-components.result.now known.values-components.ensures.value
+          known.loop-which.which component known.element-components.is in
+    let world : World = record { entities = self.entities; components = self.components.value; holder = self.holder; events = self.events } in
+    let named = (is_named component.name known.args.name.now known.name.result.now known.eq.result
+          known.name.ensures.value known.eq.ensures.value).0 known.if-eq.is in
+    let found = at_itself world index component known.invariant_of-self.valid at in
+    subst (λ it. HasName it known.id.result known.args.name.now) (sym self.is)
+      (component, subst (λ id. component_at world id ≡ Some component) (sym known.id.ensures.value) found, named)
+
+pub registry-impl-Registry-2-find-loop-which-preserved {𝓁} :
+    needs.registry-impl-Registry-2-find-loop-which-preserved-goal {𝓁}
+registry-impl-Registry-2-find-loop-which-preserved known place component below at named =
+    elim (same_or_not place known.loop-which.which) [
+      | inl same ↦
+          let is_it : component ≡ known.element-components.value =
+            grind only (sym at ∙ ap (get_elem? known.values-components.result.now) same ∙ known.element-components.is) in
+          let is = (is_named known.element-components.value.name known.args.name.now known.name.result.now known.eq.result
+                known.name.ensures.value known.eq.ensures.value).1 (sym (ap (λ it. it.name) is_it) ∙ named) in
+          absurd (grind only (sym known.if-eq.is ∙ is))
+      | inr apart ↦ known.loop-which.invariant place component (omega only (below, apart, known.which.is)) at named
+    ]
+
+pub registry-impl-Registry-2-find-returns {𝓁} : needs.registry-impl-Registry-2-find-returns-goal {𝓁}
+registry-impl-Registry-2-find-returns known =
+    let self = known.fields_of-self in
+    let values = known.values-components.result.now in
+    subst (λ it. IsFreeName it known.args.name.now) (sym self.is) λ index component found _.
+      let (place, at) = place_of_value self.components values known.values-components.ensures.value index component found in
+      known.loop-which.invariant place component
+        (omega only (at_bound values place at, known.len.ensures.value, known.loop-which-test.is)) at
+
+-- ---- The methods that change one component
+
+-- They differ only in which members the component may gain.
+on_fields : {world world' : World} {id id' : Entity} {kind : Option Kind} → world ≡ world' → id ≡ id'
+    → kind_at world id ≡ kind → kind_at world' id' ≡ kind
+on_fields {world} {world'} {id} {id'} {kind} is is_id held =
+    subst (λ it. kind_at world' it ≡ kind) is_id (subst (λ it. kind_at it id ≡ kind) is held)
+
+-- Of a component that isn't a singleton, so that whether the holder of singletons is a member doesn't matter.
+still_valid : {entities : Store} {holder : Entity} {events : List ComponentEvent} {old new : (index : ℕ) → Option Component} {id : Entity}
+    {component : MutValue Component} {values : Option Concrete}
+    → IsRegistry (record { entities = entities; components = old; holder = holder; events = events })
+    → if_is id (old id.index) ≡ Some component.old
+    → kind_at (record { entities = entities; components = old; holder = holder; events = events }) id
+        ≡ Some (record { values = values; singleton = false })
+    → new ≡ updated old id.index (Some component.new)
+    → IsSame component.old component.new
+    → ((n : ℕ) → IsIn n component.new.entities.members
+        → IsIn n component.old.entities.members ⊎ ((entities.entities n).is_live ≡ true))
+    → IsRegistry (record { entities = entities; components = new; holder = holder; events = events })
+still_valid {entities} {holder} {events} {old} {new} {id} {component} valid found kind is_new same members =
+    let ordinary : component.old.singleton ≡ false = grind only (sym (ap kind_if_some found) ∙ kind) in
+    subst (λ all. IsRegistry (record { entities = entities; components = all; holder = holder; events = events })) (sym is_new)
+      (changed_valid (record { entities = entities; components = old; holder = holder; events = events }) id component.old component.new
+        valid found same members λ single. absurd (grind only (sym single ∙ same.singleton ∙ ordinary)))
+
+mod _ {entities : Store} {entity : Entity} {is_alive? : Bool} {old new : Set}
+    (is_was : is_alive? ≡ is_alive entities.entities entity) (live : is_alive? ≡ true) where
+  after_adding : new ≡ with_entity_at old entity (place_of old.members entity.index)
+      → (n : ℕ) → IsIn n new.members → IsIn n old.members ⊎ ((entities.entities n).is_live ≡ true)
+  after_adding is_new n is_in = elim (joined old entity n (subst (λ set. IsIn n set.members) is_new is_in)) [
+    | inl before ↦ inl before
+    | inr is ↦
+        inr (ap (λ i. (entities.entities i).is_live) is ∙ is_live_of entities.entities entity (sym is_was ∙ live))
+  ]
+
+after_removing : {entities : Store} {entity : Entity} {destroyed : Bool} {old new : Set}
+    → new ≡ without_member old entity destroyed
+    → (n : ℕ) → IsIn n new.members → IsIn n old.members ⊎ ((entities.entities n).is_live ≡ true)
+after_removing {entities} {entity} {destroyed} {old} is_new n is_in =
+    inl (still_in old entity destroyed n (subst (λ set. IsIn n set.members) is_new is_in))
+
+pub registry-impl-Registry-4-add_tag-invariant_of-self {𝓁} :
+    needs.registry-impl-Registry-4-add_tag-invariant_of-self-goal {𝓁}
+registry-impl-Registry-4-add_tag-invariant_of-self known =
+    let is_new = known.insert_tag.ensures.value in
+    record {
+      valid = still_valid known.invariant_of-self.valid known.component_mut-component.ensures.lends
+          (on_fields known.fields_of-self.is refl known.requires)
+          known.component_mut-component.ensures.writes_back
+          (record {
+            id = ap (λ it. it.id) is_new;
+            name = ap (λ it. it.name) is_new;
+            kind = ap (λ it. kind_of it.values) is_new;
+            singleton = ap (λ it. it.singleton) is_new;
+            watched = ap (λ it. it.watched) is_new;
+          })
+          (after_adding {entities = known.fields_of-self.entities} known.is_alive.ensures.value known.if-not-is_alive.is (ap (λ it. it.entities) is_new));
+    }
+
+pub registry-impl-Registry-4-remove_by_id-invariant_of-self {𝓁} :
+    needs.registry-impl-Registry-4-remove_by_id-invariant_of-self-goal {𝓁}
+registry-impl-Registry-4-remove_by_id-invariant_of-self known =
+    let is_new = known.remove_untyped-had_it.ensures.unnamed-2 in
+    let old = known.component_mut-component.result.old in
+    record {
+      valid = still_valid known.invariant_of-self.valid known.component_mut-component.ensures.lends
+          (on_fields known.fields_of-self.is refl known.requires.1)
+          known.component_mut-component.ensures.writes_back
+          (record {
+            id = ap (λ it. it.id) is_new;
+            name = ap (λ it. it.name) is_new;
+            kind = ap (λ it. kind_of it.values) is_new ∙ same_kind old.values;
+            singleton = ap (λ it. it.singleton) is_new;
+            watched = ap (λ it. it.watched) is_new;
+          })
+          (after_removing {entities = known.fields_of-self.entities} (ap (λ it. it.entities) is_new));
+    }
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄
+    ⦃column_read : column-Column-read-Hidden {𝓁}⦄ ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub registry-impl-Registry-3-add-invariant_of-self : needs.registry-impl-Registry-3-add-invariant_of-self-goal {𝓁}
+  registry-impl-Registry-3-add-invariant_of-self _ known = record {
+    valid = still_valid known.invariant_of-self.valid known.component_mut-component.ensures.lends
+          (on_fields known.fields_of-self.is (ap (λ key. key.id) known.fields_of-key.is) known.requires)
+        known.component_mut-component.ensures.writes_back known.insert-replaced.ensures.same
+        (after_adding {entities = known.fields_of-self.entities} known.is_alive.ensures.value known.if-not-is_alive.is
+          (ap (λ it. it.entities) known.insert-replaced.ensures.inserts));
+  }
+
+  pub registry-impl-Registry-3-remove-invariant_of-self : needs.registry-impl-Registry-3-remove-invariant_of-self-goal {𝓁}
+  registry-impl-Registry-3-remove-invariant_of-self _ known = record {
+    valid = still_valid known.invariant_of-self.valid known.component_mut-component.ensures.lends
+          (on_fields known.fields_of-self.is (ap (λ key. key.id) known.fields_of-key.is) known.requires)
+        known.component_mut-component.ensures.writes_back known.remove-removed.ensures.same
+        (after_removing {entities = known.fields_of-self.entities}
+          (ap (λ it. it.entities) known.remove-removed.ensures.removes));
+  }
+
+-- ---- Singletons
+
+holder_has : {world : World} {id : Entity} {component : Component} {kind : Option Concrete} → IsRegistry world
+    → component_at world id ≡ Some component
+    → kind_at world id ≡ Some (record { values = kind; singleton = true })
+    → IsIn world.holder.index component.entities.members
+holder_has {world} {id} {component} valid found kind =
+    let (at, _) = found_at world id component found in
+    valid.singletons_held id.index component at (grind only (sym (ap kind_if_some found) ∙ kind))
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄
+    ⦃column_read : column-Column-read-Hidden {𝓁}⦄ ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub registry-impl-Registry-5-singleton-get_member-requires-clause-member :
+      needs.registry-impl-Registry-5-singleton-get_member-requires-clause-member-goal {𝓁}
+  registry-impl-Registry-5-singleton-get_member-requires-clause-member _ known =
+      let self = known.fields_of-self in
+      let world : World = record { entities = self.entities; components = self.components.value; holder = self.holder; events = self.events } in
+      let id_is = ap (λ key. key.id) (known.fields_of-key.is ∙ known.fields_of-key-field-0.is) in
+      let id = known.fields_of-key-field-0.id in
+      let found : Some known.in-Some.field-0.now ≡ component_at world id =
+        sym (ap now_of known.in-Some.is) ∙ known.component_at.ensures.value ∙ ap (λ it. component_at it id) self.is in
+      subst (λ n. IsIn n known.in-Some.field-0.now.entities.members) (sym known.index.ensures.value)
+        (holder_has known.invariant_of-self.valid (sym found)
+          (on_fields self.is id_is known.requires))
+
+-- ---- Events
+
+pub registry-events-impl-Registry-fire_if-returns {𝓁} : needs.registry-events-impl-Registry-fire_if-returns-goal {𝓁}
+registry-events-impl-Registry-fire_if-returns known =
+    let self = known.fields_of-self in
+    let fired = fired_if known.args.fires known.args.kind known.args.component known.args.entity in
+    let events : known.if-fires.self-events ≡ self.events ++ fired = elim known.if-fires.branch [
+      | inl way ↦ way.self-events-is ∙ way.push.ensures.value
+          ∙ ap (λ it. self.events ++ it)
+              (subst (λ b. (record { kind = known.args.kind; component = known.args.component; entity = known.args.entity } ∷ [])
+                ≡ fired_if b known.args.kind known.args.component known.args.entity) (sym way.if-fires.is) refl)
+      | inr way ↦ way.self-events-is ∙ sym (append_nothing self.events)
+          ∙ ap (λ it. self.events ++ it)
+              (subst (λ b. [] ≡ fired_if b known.args.kind known.args.component known.args.entity) (sym way.if-fires.is) refl)
+    ] in
+    known.end-self
+    ∙ ap (λ it. record { entities = self.entities; components = self.components.value; holder = self.holder; events = it }) events
+    ∙ ap (λ it. with_events it fired) (sym self.is)

@@ -1,0 +1,38 @@
+-- The events that the code records, as lists.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, Some, [], false, refl, true, ℕ, ◌++◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌≤◌, length
+from Rattle.registry.specs.Components use Component, has
+from Rattle.registry.specs.Worlds use fired_if, removals_from
+from Rattle.registry.types use Removed, registry-events-ComponentEvent as ComponentEvent
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?, take
+from std.Path use ap, sym, ◌∙◌
+
+pub append_nothing : {A : Type 0} (list : List A) → list ++ [] ≡ list
+append_nothing [] = refl
+append_nothing (first ∷ rest) = ap (λ it. first ∷ it) (append_nothing rest)
+
+pub append_assoc : {A : Type 0} (front middle back : List A) → (front ++ middle) ++ back ≡ front ++ (middle ++ back)
+append_assoc [] _ _ = refl
+append_assoc (first ∷ rest) middle back = ap (λ it. first ∷ it) (append_assoc rest middle back)
+
+pub take_all : {A : Type 0} (list : List A) (count : ℕ) → length list ≤ count → take count list ≡ list
+take_all [] _ _ = grind
+take_all (_ ∷ _) zero past = absurd (omega only past)
+take_all (first ∷ rest) (suc count) past = ap (λ it. first ∷ it) (take_all rest count (omega only past))
+
+abbrev pub removal_of : Component → Entity → List ComponentEvent
+removal_of component entity = fired_if (component.watched && has component entity.index) Removed component.id entity
+
+pub removals_taken : (list : List Component) (entity : Entity) (place : ℕ) (component : Component)
+    → get_elem? list place ≡ Some component
+    → removals_from (take (suc place) list) entity ≡ removals_from (take place list) entity ++ removal_of component entity
+removals_taken [] _ _ _ never = absurd (grind only never)
+removals_taken (first ∷ rest) entity zero component at =
+    let is : first ≡ component = grind only at in
+    ap (λ it. removal_of it entity ++ []) is ∙ append_nothing (removal_of component entity)
+removals_taken (first ∷ rest) entity (suc place) component at =
+    ap (λ it. removal_of first entity ++ it) (removals_taken rest entity place component at)
+    ∙ sym (append_assoc (removal_of first entity) (removals_from (take place rest) entity) (removal_of component entity))
+

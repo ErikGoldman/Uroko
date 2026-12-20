@@ -1,0 +1,96 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use None, Some, true, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.registry.crate.given use
+    registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
+    registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
+    registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, component-impl-Component-3-clear-given,
+    registry-restore-all_live-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
+    registry-restore-restored_set-given
+from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
+from Rattle.registry.crate.proofs.Visits use Visited
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
+from RattleGenerated.Prelude use ◌++◌
+from Rattle.registry.specs use AllLive, Component, Entity, IsCleared, IsWithout, contains, is_alive, removals_from
+from native.List use get_elem?, length-map, take
+
+abbrev pub registry-impl-Registry-2-find {𝓁} : registry-impl-Registry-2-find-given {𝓁, _}
+registry-impl-Registry-2-find = record {
+  loop-which = λ now. (place : ℕ) (component : Component) → place < now.which
+      → get_elem? now.components.now place ≡ Some component → component.name ≢ now.name.now;
+  loop-which-measure = λ now. length now.components - now.which;
+}
+
+abbrev pub registry-remove_from_all {𝓁} : registry-remove_from_all-given {𝓁, _}
+registry-remove_from_all = record {
+  loop-which = λ now. ((place : ℕ) (was is : Component)
+      → get_elem? now.args.components.old place ≡ Some was → get_elem? now.components.old place ≡ Some is
+      → (place < now.which → IsWithout now.entity was is) × (now.which ≤ place → is ≡ was))
+    × (now.events.old ≡ now.args.events.old ++ removals_from (take now.which now.args.components.old) now.entity);
+}
+
+abbrev pub registry-views-impl-Registry-smallest {𝓁} : registry-views-impl-Registry-smallest-given {𝓁, _}
+registry-views-impl-Registry-smallest = record {
+  loop-which = λ now. now.best < length now.ids.now;
+  loop-which-measure = λ now. length now.ids - now.which;
+}
+
+abbrev pub registry-views-impl-Registry-has_all {𝓁} : registry-views-impl-Registry-has_all-given {𝓁, _}
+registry-views-impl-Registry-has_all = record {
+  loop-which = λ now. (place : ℕ) (id : Entity) → place < now.which
+      → get_elem? now.ids.now place ≡ Some id → contains now.self.now id now.entity ≡ true;
+  loop-which-measure = λ now. length now.ids - now.which;
+}
+
+abbrev pub registry-views-impl-Registry-matching {𝓁} : registry-views-impl-Registry-matching-given {𝓁, _}
+registry-views-impl-Registry-matching = record {
+  loop-which = λ now. Visited now.self.now now.ids.now now.members.now now.which now.found;
+  loop-which-measure = λ now. length now.members - now.which;
+}
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+  pub view-Write-is_parametric : view-Write-is_parametric-goal {𝓁}
+  view-Write-is_parametric = grind length-map
+
+pub view-Read-is_parametric {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ → view-Read-is_parametric-goal {𝓁}
+view-Read-is_parametric = grind length-map
+
+abbrev pub component-impl-Component-3-clear {𝓁} : component-impl-Component-3-clear-given {𝓁, _}
+component-impl-Component-3-clear = record {
+  loop-left = λ now. (length now.values.old.items ≡ now.left) × (now.values.old.component ≡ now.values-initial.old.component);
+}
+
+abbrev pub registry-restore-all_live {𝓁} : registry-restore-all_live-given {𝓁, _}
+registry-restore-all_live = record {
+  loop-which = λ now. (place member : ℕ) → place < now.which → get_elem? now.members.now place ≡ Some member
+      → (now.entities.now.entities member).is_live ≡ true;
+  loop-which-measure = λ now. length now.members - now.which;
+}
+
+abbrev pub registry-restore-survive {𝓁} : registry-restore-survive-given {𝓁, _}
+registry-restore-survive = record {
+  loop-which = λ now. (is_alive now.entities.now.entities now.holder ≡ true)
+      × ((place : ℕ) (component : Component) → place < now.which → get_elem? now.components.now place ≡ Some component
+        → (is_alive now.entities.now.entities component.id ≡ true)
+          × (component.singleton ≡ true → AllLive now.entities.now component.entities.members));
+  loop-which-measure = λ now. length now.components - now.which;
+}
+
+abbrev pub registry-restore-clear_ordinary {𝓁} : registry-restore-clear_ordinary-given {𝓁, _}
+registry-restore-clear_ordinary = record {
+  loop-which = λ now. (place : ℕ) (was is : Component)
+      → get_elem? now.args.components.old place ≡ Some was → get_elem? now.components.old place ≡ Some is
+      → (place < now.which → IsCleared was is) × (now.which ≤ place → is ≡ was);
+}
+
+abbrev pub registry-restore-restored_set {𝓁} : registry-restore-restored_set-given {𝓁, _}
+registry-restore-restored_set = record {
+  loop-which = λ now. RowsSoFar now.rows.now now.which now.set × AllLive now.entities.now now.set.members
+      × ((index : ℕ) → now.set.removals index ≡ None);
+  loop-which-measure = λ now. length now.rows - now.which;
+  loop-next = λ now. RowsSoFar now.rows.now (length now.rows.now) now.set × AllLive now.entities.now now.set.members
+      × RemovalsSoFar now.removals.now now.next now.set;
+  loop-next-measure = λ now. length now.removals - now.next;
+}

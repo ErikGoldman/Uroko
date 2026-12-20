@@ -1,0 +1,280 @@
+-- What a snapshot holds of its registry.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    eqb, take, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
+from Rattle.bit_buffer.specs use Buffer
+from Rattle.registry.types use registry-restore-Row as MemberRow
+from Rattle.persist.types use body-Removal as Saved, body-Row as Row, body-Body as Body
+from Rattle.storage.specs.Handles use entity_at, first_or, store_in
+from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
+from Rattle.storage.types use NO_INDEX
+from Rattle.registry.specs.Worlds use KeyValue
+from native.List use get_elem?
+pub from Rattle.bit_buffer.specs use append
+pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
+pub from Rattle.registry.specs use value_at_index, AllCleared, HasName, Changes, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, is_entity, value_of
+pub from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+pub from Rattle.persist.types use body-Storage as Storage
+pub from Rattle.registry.specs.Components use Component
+pub from RattleOwnership.Ends use Ends
+
+mod _ {T C Q : Type 0} where
+  -- The baseline's value, quantized, if there is one.
+  abbrev pub quantized_if : (quantized : C → T → Q) → C → Option T → Option Q
+  quantized_if quantized codec None = None
+  quantized_if quantized codec (Some value) = Some (quantized codec value)
+
+  -- An entity's value as a codec writes it against the baseline's value, or nothing if it has none.
+  abbrev pub payload_of : (quantized : C → T → Q) (encoded : C → Option Q → Q → List Bool) → C → (previous : Option T)
+      → Option T → List Bool
+  payload_of quantized encoded codec _ None = []
+  payload_of quantized encoded codec previous (Some value) =
+      encoded codec (quantized_if quantized codec previous) (quantized codec value)
+
+  -- A value read from a row: what the codec restores from the row's payload, if that is one of its encodings against
+  -- the baseline's quantized value at the row's index.
+  abbrev pub IsValueOf : (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool) (restored : C → Q → T) (codec : C)
+      (previous : ℕ → Option Q) → ℕ → Row → T → Type 0
+  IsValueOf Fits encoded restored codec previous _ row value = (quantized : Q) → Fits codec quantized
+      → row.payload ≡ Some (record { bits = encoded codec (previous row.index) quantized; cursor = 0 })
+      → value ≡ restored codec quantized
+
+abbrev pub listed : Option Component → List Component
+listed None = []
+listed (Some component) = [ component ]
+
+-- The registry's components whose entities' indices are below the count, in the order of those indices.
+abbrev pub components_below : World → ℕ → List Component
+components_below world zero = []
+components_below world (suc count) = components_below world count ++ listed (world.components count)
+
+abbrev pub bits_of : Entity → ℕ
+bits_of entity = entity.version * 2 ^ 32 + entity.index
+
+-- Every removal since the changes were cleared is a dirty one, as C++'s flags have it.
+abbrev pub persisted : Removal → Saved
+persisted removal = record { entity = bits_of removal.entity; flags = cond removal.entity_destroyed 3 1 }
+
+abbrev pub IsSlot : ℕ → Entity → ℕ → Type 0
+IsSlot _ entity bits = bits ≡ bits_of entity
+
+abbrev pub IsSaved : ℕ → Removal → Saved → Type 0
+IsSaved _ removal saved = saved ≡ persisted removal
+
+-- Restoring reads a saved removal back as the removal that saves as it.
+abbrev pub IsLoaded : ℕ → Saved → Removal → Type 0
+IsLoaded _ saved removal = saved ≡ persisted removal
+
+abbrev pub IsRowOf : ℕ → Row → MemberRow → Type 0
+IsRowOf _ row member = member ≡ record { index = row.index; dirty = row.dirty }
+
+-- What capture needs of a serializer: the component it is for and the bits it saves of an entity.
+pub record Entry : Type 0 where
+  pub id : Entity
+  -- Given the world the bits are relative to, if any.
+  pub payload : Ends → Option World → World → Entity → List Bool
+
+abbrev pub entry_of : Entity → (Ends → Option World → World → Entity → List Bool) → Entry
+entry_of id payload = record { id = id; payload = payload }
+
+abbrev pub entry_id : Entry → Entity
+entry_id entry = entry.id
+
+abbrev pub entry_payload : Option World → Entry → Ends → World → Entity → List Bool
+entry_payload baseline entry ends = entry.payload ends baseline
+
+-- The value at an entity index in the baseline, if there is a baseline, whatever the version of the entity there: C++
+-- looks a baseline's values up by index alone.
+abbrev pub baseline_value : {T : Type 0} → KeyValue T → Ends → Option World → ℕ → Option T
+baseline_value _ _ None _ = None
+baseline_value key ends (Some world) index = value_at_index key ends world index
+
+-- The singleton's value in the baseline, if there is one and its holder of singletons is at this index.
+abbrev pub baseline_singleton : {T : Type 0} → KeyValue T → Ends → Option World → ℕ → Option T
+baseline_singleton _ _ None _ = None
+baseline_singleton key ends (Some world) index = cond (eqb world.holder.index index) (value_of key ends world world.holder) None
+
+abbrev pub IsNamed : ℕ → Component → List ℕ → Type 0
+IsNamed _ component name = name ≡ component.name
+
+mod _ {A B : Type 0} where
+  -- Each item has its counterpart at the same place of the other list, which has no more.
+  pub record Pairwise (Related : ℕ → A → B → Type 0) (from : List A) (to : List B) : Type 0 where
+    pub count : length to ≡ length from
+    pub each : (place : ℕ) (item : A) → get_elem? from place ≡ Some item
+        → (other : B) × (get_elem? to place ≡ Some other) × Related place item other
+
+-- The world's entities are those the body's slots stand for.
+pub record HasEntitiesOf (body : Body) (world : World) : Type 0 where
+  pub slots : List Entity
+  pub bits : Pairwise IsSlot slots body.entities
+  pub store : world.entities ≡ store_in slots body.free_head
+
+-- The rows that `keeps` wants by their dirty flag.
+abbrev pub kept_rows : (Bool → Bool) → List Row → List Row
+kept_rows _ [] = []
+kept_rows keeps (row ∷ rest) = cond (keeps row.dirty) (row ∷ kept_rows keeps rest) (kept_rows keeps rest)
+
+abbrev pub every_row : Bool → Bool
+every_row _ = true
+
+abbrev pub dirty_only : Bool → Bool
+dirty_only dirty = dirty
+
+abbrev pub has_any : {A : Type 0} → List A → Bool
+has_any [] = false
+has_any (_ ∷ _) = true
+
+-- Whether a delta has anything of the component.
+abbrev pub is_changed : Storage → Bool
+is_changed storage = has_any storage.rows || has_any storage.removals
+
+abbrev pub changed_storages : List Storage → List Storage
+changed_storages [] = []
+changed_storages (storage ∷ rest) = cond (is_changed storage) (storage ∷ changed_storages rest) (changed_storages rest)
+
+-- The components whose storages are changed, of components and storages paired by place.
+abbrev pub changed_components : List Component → List Storage → List Component
+changed_components (component ∷ components) (storage ∷ storages) =
+    cond (is_changed storage) (component ∷ changed_components components storages) (changed_components components storages)
+changed_components _ _ = []
+
+-- The storages, named by their places in the name table from this one on.
+abbrev pub numbered : ℕ → List Storage → List Storage
+numbered _ [] = []
+numbered name (storage ∷ rest) = record storage { name = name } ∷ numbered (name + 1) rest
+
+-- The previous body has these entities.
+abbrev pub HasSent : Body → List ℕ → Type 0
+HasSent previous bits = (previous.has_entities ≡ true) × (previous.entities ≡ bits)
+
+-- A delta sends the entities, and the free list's head, unless the previous body has the same ones.
+abbrev pub SendsEntities : (previous : Body) (bits : List ℕ) (free_head : ℕ) (body : Body) → Type 0
+SendsEntities previous bits free_head body =
+    ((body.has_entities ≡ true) × (body.entities ≡ bits) × (body.free_head ≡ free_head) × (HasSent previous bits → ⊥))
+    ⊎ ((body.has_entities ≡ false) × (body.entities ≡ []) × (body.free_head ≡ previous.free_head) × HasSent previous bits)
+
+mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → Entity → List Bool) (ends : Ends) (world : World) where
+  abbrev pub first_serializer : List S → Entity → Option S
+  first_serializer [] _ = None
+  first_serializer (serializer ∷ rest) id = cond (is_entity (id_of serializer) id) (Some serializer) (first_serializer rest id)
+
+  -- What a row holds for the member at this index: nothing for a tag's, which has no serializer.
+  abbrev pub payload_at : Option S → ℕ → Option Buffer
+  payload_at None _ = None
+  payload_at (Some serializer) index = Some (record {
+    bits = elim (entity_at world.entities.entities index) [ None ↦ [] | Some entity ↦ payload serializer ends world entity ];
+    cursor = 0;
+  })
+
+  abbrev pub IsRow : (serializer : Option S) (set : Set) → ℕ → ℕ → Row → Type 0
+  IsRow serializer set place index row =
+      row ≡ record { index = index; dirty = is_dirty_at set place; payload = payload_at serializer index }
+
+  abbrev pub serializer_if : (tag : Bool) → List S → Entity → Option S
+  serializer_if true _ _ = None
+  serializer_if false serializers id = first_serializer serializers id
+
+  pub record IsStorageOf (serializers : List S) (component : Component) (name : ℕ) (storage : Storage) : Type 0 where
+    pub name_is : storage.name ≡ name
+    pub tag : storage.tag ≡ true ↔ IsTag world component.id
+    pub singleton : storage.singleton ≡ component.singleton
+    pub rows : Pairwise (IsRow (serializer_if storage.tag serializers component.id) component.entities) component.entities.members storage.rows
+    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
+
+  -- A component's storage of the rows `keeps` wants by their dirty flag: every row for a full snapshot, the dirty ones
+  -- for a delta. The name is the body's to give.
+  pub record IsKeptStorageOf (keeps : Bool → Bool) (serializers : List S) (component : Component) (storage : Storage) : Type 0 where
+    pub tag : storage.tag ≡ true ↔ IsTag world component.id
+    pub singleton : storage.singleton ≡ component.singleton
+    pub every : List Row
+    pub rows_of : Pairwise (IsRow (serializer_if storage.tag serializers component.id) component.entities) component.entities.members every
+    pub rows : storage.rows ≡ kept_rows keeps every
+    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
+
+  abbrev pub IsDeltaStored : (serializers : List S) → ℕ → Component → Storage → Type 0
+  IsDeltaStored serializers _ component storage = IsKeptStorageOf dirty_only serializers component storage
+
+  -- Of these components, every one's delta storage, of which the changed ones are the storages, renumbered, and their
+  -- components' names are the names.
+  pub record IsDeltaSoFar (serializers : List S) (components : List Component) (names : List (List ℕ)) (storages : List Storage)
+      : Type 0 where
+    pub every : List Storage
+    pub each : Pairwise (IsDeltaStored serializers) components every
+    pub storages_are : storages ≡ numbered 0 (changed_storages every)
+    pub names_are : Pairwise IsNamed (changed_components components every) names
+
+  -- A delta snapshot of the world against the previous body, at this state: the entities if they changed, and each
+  -- component that has dirty rows or removals, with just those.
+  pub record IsDeltaOf (serializers : List S) (previous : Body) (state_token : ℕ) (body : Body) : Type 0 where
+    pub state_token_is : body.state_token ≡ state_token
+    pub baseline_token : body.baseline_token ≡ previous.state_token
+    pub slots : List Entity
+    pub bits : List ℕ
+    pub slot_bits : Pairwise IsSlot slots bits
+    pub store : store_in slots (first_or NO_INDEX world.entities.free) ≡ world.entities
+    pub entities : SendsEntities previous bits (first_or NO_INDEX world.entities.free) body
+    pub changes : IsDeltaSoFar serializers (components_below world (length bits)) body.names body.storages
+
+  abbrev pub IsStored : (serializers : List S) → ℕ → Component → Storage → Type 0
+  IsStored serializers place component storage = IsStorageOf serializers component place storage
+
+  -- A full snapshot of the world, at this state.
+  pub record IsCaptureOf (serializers : List S) (state_token : ℕ) (body : Body) : Type 0 where
+    pub state_token_is : body.state_token ≡ state_token
+    pub baseline_token : body.baseline_token ≡ 0
+    pub has_entities : body.has_entities ≡ true
+    pub free_head : body.free_head ≡ first_or NO_INDEX world.entities.free
+    pub slots : (slots : List Entity) × (store_in slots body.free_head ≡ world.entities)
+        × Pairwise IsSlot slots body.entities
+    pub names : Pairwise IsNamed (components_below world (length body.entities)) body.names
+    pub storages : Pairwise (IsStored serializers) (components_below world (length body.entities)) body.storages
+
+-- What restoring a storage makes of its component: the saved removals, and either a tag's rows or what the
+-- serializer installs.
+abbrev pub IsInstalled : Storage → (List Removal → (old new : Component) → Type 0) → (old new : Component) → Type 0
+IsInstalled storage Installs old new =
+    (removals : List Removal) × Pairwise IsLoaded storage.removals removals
+    × (((storage.tag ≡ true) × (rows : List MemberRow) × Pairwise IsRowOf storage.rows rows
+          × Restored rows removals new.entities × (new.values ≡ old.values))
+       ⊎ ((storage.tag ≡ false) × Installs removals old new))
+
+
+abbrev pub Excludes : List Entity → Entity → Type 0
+Excludes ids id = (place : ℕ) → get_elem? ids place ≡ Some id → ⊥
+
+-- The storage's component is the one of its name, and was installed from the cleared world into the restored one.
+pub record IsInstalledIn (installs : Entity → Storage → List Removal → (old new : Component) → Type 0) (names : List (List ℕ))
+    (cleared restored : World) (place : ℕ) (storage : Storage) (id : Entity) : Type 0 where
+  pub text : List ℕ
+  pub named : get_elem? names storage.name ≡ Some text
+  pub has_name : HasName restored id text
+  pub old : Component
+  pub was : component_at cleared id ≡ Some old
+  pub new : Component
+  pub is : component_at restored id ≡ Some new
+  pub installed : IsInstalled storage (installs id storage) old new
+
+-- Partway through restoring: the storages before `place` are installed, each into its own component, the rest are still
+-- the body's, and every other component and the entities are as they were once cleared.
+pub record IsInstalling (installs : Entity → Storage → List Removal → (old new : Component) → Type 0) (body : Body)
+    (cleared now : World) (storages : List Storage) (place : ℕ) (ids : List Entity) : Type 0 where
+  pub entities_of : HasEntitiesOf body now
+  pub count : length storages ≡ length body.storages
+  pub rest : (k : ℕ) → place ≤ k → get_elem? storages k ≡ get_elem? body.storages k
+  pub installed : Pairwise (IsInstalledIn installs body.names cleared now) (take place body.storages) ids
+  pub others : (id : Entity) → Excludes ids id → component_at now id ≡ component_at cleared id
+  pub entities : now.entities ≡ cleared.entities
+
+-- A registry restored from a full snapshot's body: the world with the body's entities and its ordinary components
+-- emptied, then each storage installed into the component of its name, and no other component changed.
+pub record IsRestoreOf (installs : Entity → Ends → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends)
+    (world : World) (body : Body) (restored : World) : Type 0 where
+  pub cleared : World
+  pub entities : cleared.entities ≡ restored.entities
+  pub holder : cleared.holder ≡ world.holder
+  pub emptied : AllCleared world.components cleared.components
+  pub ids : List Entity
+  pub installed : Pairwise (IsInstalledIn (λ id. installs id ends) body.names cleared restored) body.storages ids
+  pub others : (id : Entity) → Excludes ids id → component_at restored id ≡ component_at cleared id

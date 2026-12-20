@@ -1,0 +1,356 @@
+-- The functions of `raw.rt`, which are proved by hand.
+from RattleGenerated.Prelude use ThisTarget
+mod Functions {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.alloc.specs.Heap use allocation
+use Rattle.alloc.contracts {𝓁} as alloc_contracts
+from Rattle.core.specs.Lemmas.Objects.ObjectSteps {𝓁} use past_words
+from Rattle.core.specs.Lemmas.Objects.TypeCodes use code_of, concrete_in, concrete_in_code
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, asking_only, calls_down, naming_latest_pointer, only_starred, passing_in, starred_part, with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Unlimited {𝓁} use implementing_plain
+from Rattle.core.specs.Lemmas.Tokens {𝓁} use bounded_callee, calls_bounded, live_inside
+from Rattle.core.specs.Lemmas.Written use asked_possible, fact_of, to_clause, with_clause
+use Rattle.erased.contracts {𝓁} as contracts
+use Rattle.erased.crate.goals {𝓁} as goals
+from Rattle.erased.crate.proofs.Raw.Laws {𝓁} use
+    Column, Raw, column_is, Reader, hiding, kind_in, look_raw, look_reader, raw_in, raw_out, raw_type, reader_in, component_in
+use Rattle.erased.crate.src
+from Rattle.erased.specs.Raw use column_of, items_in, raw_value
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌
+from RattleAssertions.Shares use whole
+from RattleContracts.Forms.Facts use by_fact
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDescriptions.Callable {𝓁} use Regions
+from RattleDescriptions.Clauses {𝓁} use Arguments
+from RattleDescriptions.Function {𝓁} use lasts_the_call, relaxed
+from RattleDescriptions.Generics.Any {𝓁} use plain_name
+from RattleDescriptions.Mode {𝓁} use throughout
+from RattleDescriptions.Use {𝓁} use Basics
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value, ptr, to_values
+from RattleOwnership.Builtin {𝓁} use Mut
+from RattleOwnership.Formula {𝓁} use fpoints
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use mean, own, place, shared
+from RattleOwnership.Model use Model, left_of, listed, right_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of, life_in
+from RattleOwnership.Place {𝓁} use points
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.References use mut, mut_name, mut_now, scalar_model
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use IsPlace, first_value, other_values, pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Fields {𝓁} use fields_points, points_fields
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing, known_variant
+from RattleSep.Statements.Steps {𝓁} use returning, rewriting
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, along, assoc, first, itself, mono, rotate, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from RattleSpecs.Proofs.SepScript {𝓁} use have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Goal {𝓁} use Budget, IsMet
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Mutable {𝓁} use mut_open, mut_shape
+from RattleTypes.Builtin.Shared {𝓁} use read_close, read_open, ref_in, ref_out
+from RattleTypes.Lifetime use meet_left, meet_right, ⊑_refl
+from RattleTypes.Observing use observed_always
+from RattleTypes.SameName {𝓁} use same_name
+from RattleTypes.Slice.References {𝓁} use mut_onto
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev with_ghosts :
+    {Ghosts : Type 𝓁} → Ghosts → List Value → Arguments (Regions × Ghosts) × Unit {𝓁}
+with_ghosts ghosts values =
+    (record {
+      ghost = (λ _. [], ghosts);
+      models = listed (map scalar_model values);
+      values = to_values values;
+    },
+      tt)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub raw-impl-RawColumn-new-by_hand : goals.raw-impl-RawColumn-new
+  raw-impl-RawColumn-new-by_hand G B g uses met _ =
+      let all = goals.raw-impl-RawColumn-new-uses in
+      let has = use_among G B.callees all uses in
+      let T = g.T.name in
+      let unbox = alloc_contracts.boxed-impl-Box-T-into_raw_linear-contract in
+      implementing_plain src.raw-impl-RawColumn-new [ concrete_of T ]
+        contracts.raw-impl-RawColumn-new-contract none B g (known_by G B.callees all uses) refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let κ = a.ghost.0 0
+          let reader = left_of a.models
+          let column = left_of (right_of a.models)
+          have [ "pre" ] [ "reader", "box" ] (first _ ⨾ mono itself (first _))
+          v ←
+              invoking τ t
+                (bounded_callee G B unbox (record { T = contracts.column-Column-source S.declarations g.T })
+                  (has (calls_function unbox) refl) (tt, (live_inside G B (life_in T) met.0, met.1)))
+                (passing_in [] [ column ] [ first_value (other_values a.values) ]) [ "box" ] "block" refl
+                (⊑_trans lasts (meet_right _ B.witnesses.during)) (passed_on B t _ suits) (calls_down B 1)
+                (alone
+                  ⨾ mono alone (alone ⨾ mono (observed_always λ _. asking_only B.wanted tt) itself))
+          let p = pointer_of v
+          have [ "block" ] [ "block" ]
+              (starred_part _ _ (λ q. place (Column T) column q ∗ mean (allocation (Column T) q 1)) v)
+          have [ "reader" ] [ "reader" ] (ref_out ⦃B = G.runtime.builtins⦄ κ (Reader T) reader (first_value a.values))
+          update [ "reader", "alive" ] [ "reader", "alive" ]
+              (look_reader (has contracts.raw-Reader-ownership refl) T κ τ reader _
+                (⊑_trans lasts (meet_left κ _)))
+          reads ← obtain "reader" itself
+          naming_latest_pointer refl λ typed. typed
+          past_copies refl
+          past_words refl
+          returning refl
+          leaving [ "block" ] refl (
+              along (λ U. place (Column U) column p ∗ mean (allocation (Column U) p 1)) (sym (same_name _ T reads.is_plain))
+              ⨾ choosing _ (hiding (concrete_of T) column) (
+                raw_in (has contracts.raw-RawColumn-ownership refl) (concrete_of T) column p
+                ⨾ with_clause λ _. record {
+                  component = ap concrete_in (sym reads.is_type);
+                  items = refl;
+                }))
+
+  pub raw-impl-Reader-T-new-by_hand : goals.raw-impl-Reader-T-new
+  raw-impl-Reader-T-new-by_hand G B g uses met _ =
+      let all = goals.raw-impl-Reader-T-new-uses in
+      let has = use_among G B.callees all uses in
+      let T = g.T.name in
+      implementing_plain src.raw-impl-Reader-T-new [ concrete_of T, g.T-Any-witness ]
+        contracts.raw-impl-Reader-T-new-contract none B g (known_by G B.callees all uses) refl refl
+        λ _ (a, _) τ t lasts suits. do
+          past_words refl
+          returning refl
+          leaving [] refl (
+              choosing _ (code_of (concrete_of T)) (
+                give (record { is_type = refl; is_plain = fact_of met.0.satisfied })
+                ⨾ reader_in (has contracts.raw-Reader-ownership refl) T (code_of (concrete_of T)) _
+                ⨾ with_plain λ _. tt))
+
+  pub raw-impl-Clone-for-Reader-T-clone-by_hand : goals.raw-impl-Clone-for-Reader-T-clone
+  raw-impl-Clone-for-Reader-T-clone-by_hand G B g uses _ _ =
+      let all = goals.raw-impl-Clone-for-Reader-T-clone-uses in
+      let has = use_among G B.callees all uses in
+      let T = g.T.name in
+      implementing_plain src.raw-impl-Clone-for-Reader-T-clone [ concrete_of T ]
+        contracts.raw-impl-Clone-for-Reader-T-clone-contract none B g (known_by G B.callees all uses)
+        refl refl
+        λ _ (a, _) τ t lasts _. do
+          let κ = a.ghost.0 0
+          let defines = has contracts.raw-Reader-ownership refl
+          let m = left_of a.models
+          have [ "pre" ] [ "reader" ] (
+              first _ ⨾ first _ ⨾ ref_out ⦃B = G.runtime.builtins⦄ κ (Reader T) m (first_value a.values))
+          update [ "reader", "alive" ] [ "evidence", "alive" ]
+              (look_reader defines T κ τ m _ (⊑_trans lasts (meet_left κ _)))
+          past_words refl
+          returning refl
+          leaving [ "evidence" ] refl
+              (choosing _ m (reader_in defines T m _ ⨾ with_clause λ _. refl))
+
+  pub raw-impl-Kind-of-by_hand : goals.raw-impl-Kind-of
+  raw-impl-Kind-of-by_hand G B g uses _ _ =
+      let all = goals.raw-impl-Kind-of-uses in
+      let has = use_among G B.callees all uses in
+      implementing_plain src.raw-impl-Kind-of [ concrete_of g.T.name ]
+        contracts.raw-impl-Kind-of-contract none B g (known_by G B.callees all uses) refl refl
+        λ _ (a, _) τ t lasts _. do
+          let m = left_of a.models
+          past_words refl
+          returning refl
+          leaving [] refl (
+              choosing _ m (
+                kind_in (has contracts.raw-Kind-ownership refl) m _ ⨾ with_clause λ _. refl))
+
+  pub raw-impl-RawColumn-into_typed-by_hand : goals.raw-impl-RawColumn-into_typed
+  raw-impl-RawColumn-into_typed-by_hand G B g uses met _ =
+      let all = goals.raw-impl-RawColumn-into_typed-uses in
+      let has = use_among G B.callees all uses in
+      let T = g.T.name in
+      implementing_plain src.raw-impl-RawColumn-into_typed [ concrete_of T ]
+        contracts.raw-impl-RawColumn-into_typed-contract none B g (known_by G B.callees all uses) refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let κ = a.ghost.0 0
+          let m = left_of a.models
+          let reader = left_of (right_of a.models)
+          let from_raw = alloc_contracts.boxed-impl-Box-T-from_raw-contract
+          have [ "pre" ] [ "raw", "reader", "requires" ] (
+              mono (mono itself (first _)) itself ⨾ assoc _ _ _)
+          asked ← learn [ "requires" ] (asked_possible _)
+          have [ "reader" ] [ "reader" ]
+              (ref_out ⦃B = G.runtime.builtins⦄ κ (Reader T) reader (first_value (other_values a.values)))
+          update [ "reader", "alive" ] [ "reader", "alive" ]
+              (look_reader (has contracts.raw-Reader-ownership refl) T κ τ reader _
+                (⊑_trans lasts (meet_left κ _)))
+          reads ← obtain "reader" itself
+          held ← obtain "raw"
+              (raw_out (has contracts.raw-RawColumn-ownership refl) m (first_value a.values))
+          let z = held.hidden
+          let p = z.address
+          let is_column = column_is T z reads asked.1.0
+          have [ "raw" ] [ "block" ]
+              (along (λ U. place U z.column p ∗ mean (allocation U p 1)) is_column)
+          rewriting 0 refl (sym held.is_value)
+          past_words refl
+          v ←
+              invoking τ t
+                (bounded_callee G B from_raw
+                  (record { T = contracts.column-Column-source S.declarations g.T })
+                  (has (calls_function from_raw) refl) (tt, (live_inside G B (life_in T) met.0, met.1)))
+                (with_ghosts (record { lower = record { model = z.column } }) [ ptr p ])
+                [ "block" ] "box" refl (⊑_trans lasts (meet_right _ B.witnesses.during))
+                (passed_on B t _ suits) (calls_bounded B 1)
+                (only_starred (and_scalar G _ (ptr p) itself) λ _. asking_only B.wanted tt)
+          (boxed, _) ← obtain "box" itself
+          have [ "box" ] [ "box", "_", "same" ] itself
+          _ ← obtain "box" itself
+          is_same ← obtain "same" itself
+          returning refl
+          leaving [ "box" ] refl (
+              choosing _ boxed (
+                itself
+                ⨾ with_clause λ π.
+                    ap (λ n. map (g.T.decode π) (items_in n)) is_same
+                    ∙ ap (λ n. map (g.T.decode π) (items_in (right_of n))) z.is_model))
+
+  pub raw-impl-RawColumn-get-by_hand : goals.raw-impl-RawColumn-get
+  raw-impl-RawColumn-get-by_hand G B g uses met _ =
+      let all = goals.raw-impl-RawColumn-get-uses in
+      let known = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let T = g.T.name in
+      implementing_plain src.raw-impl-RawColumn-get [ concrete_of T ]
+        contracts.raw-impl-RawColumn-get-contract none B g known refl refl
+        λ _ (a, _) τ t lasts _. do
+          let instance builtins = G.runtime.builtins
+          let κ = a.ghost.0 0
+          let κr = a.ghost.0 1
+          let m = left_of a.models
+          let l = pointer_of (first_value a.values)
+          let in_use : τ.lifetime ⊑ κ = ⊑_trans lasts (meet_left κ _)
+          let fields = known_variant {types = [ scalar Ty.raw_pointer ]} known raw_type 0 refl
+          let reader = left_of (right_of a.models)
+          have [ "pre" ] [ "raw", "reader", "requires" ] (
+              mono (mono itself (first _)) itself ⨾ assoc _ _ _)
+          asked ← learn [ "requires" ] (asked_possible _)
+          have [ "reader" ] [ "reader" ]
+              (ref_out κr (Reader T) reader (first_value (other_values a.values)))
+          update [ "reader", "alive" ] [ "reader", "alive" ]
+              (look_reader (has contracts.raw-Reader-ownership refl) T κr τ reader _
+                (⊑_trans lasts (⊑_trans (meet_right κ _) (meet_left κr _))))
+          reads ← obtain "reader" itself
+          have [ "raw" ] [ "raw" ] (ref_out κ Raw m (first_value a.values))
+          update [ "raw", "alive" ] [ "raw", "alive" ]
+              (look_raw (has contracts.raw-RawColumn-ownership refl) κ τ m l in_use)
+          z ← obtain "raw" itself
+          have [ "raw" ] [ "word", "column" ] itself
+          is_place ← obtain "column" itself
+          let p = z.address
+          let is_column = column_is T z reads asked.1.0
+          update [ "word", "alive" ] [ "word" ]
+              (read_open emp τ raw_type l (raw_value raw_type p) in_use)
+          q ← obtain "word" itself
+          have [ "word" ] [ "opened", "word", "rest" ]
+              (mono itself (points_fields q l fields (ptr p, tt)))
+          loading _ _ "word" refl itself
+          have [ "word", "rest" ] [ "word" ] (fields_points q l fields (ptr p, tt))
+          update [ "opened", "word" ] [ "alive" ]
+              (read_close emp κ τ (fpoints raw_type q l (raw_value raw_type p)))
+          past_copies refl
+          addressing refl (subst (λ U. IsPlace (concrete_of U) p) is_column is_place)
+          returning refl
+          leaving [ "column" ] refl (
+              choosing _ z.column (
+                along (λ U. shared U κ z.column p) is_column
+                ⨾ ref_in κ (Column T) z.column (ptr p)
+                ⨾ with_clause λ π.
+                    ap (λ n. map (g.T.decode π) (items_in (right_of n))) z.is_model))
+
+  pub raw-impl-RawColumn-get_mut-by_hand : goals.raw-impl-RawColumn-get_mut
+  raw-impl-RawColumn-get_mut-by_hand G B g uses met _ =
+      let all = goals.raw-impl-RawColumn-get_mut-uses in
+      let known = known_by G B.callees all uses in
+      let has = use_among G B.callees all uses in
+      let T = g.T.name in
+      implementing_plain src.raw-impl-RawColumn-get_mut [ concrete_of T ]
+        contracts.raw-impl-RawColumn-get_mut-contract none B g known refl refl
+        λ _ (a, _) τ t lasts _. do
+          let instance builtins = G.runtime.builtins
+          let κ = a.ghost.0 0
+          let κr = a.ghost.0 1
+          let m = left_of a.models
+          let l = pointer_of (first_value a.values)
+          let in_use : τ.lifetime ⊑ κ = ⊑_trans lasts (meet_left κ _)
+          let fields = known_variant {types = [ scalar Ty.raw_pointer ]} known raw_type 0 refl
+          let reader = left_of (right_of a.models)
+          have [ "pre" ] [ "raw", "reader", "requires" ] (
+              mono (mono itself (first _)) itself ⨾ assoc _ _ _)
+          asked ← learn [ "requires" ] (asked_possible _)
+          have [ "reader" ] [ "reader" ]
+              (ref_out κr (Reader T) reader (first_value (other_values a.values)))
+          update [ "reader", "alive" ] [ "reader", "alive" ]
+              (look_reader (has contracts.raw-Reader-ownership refl) T κr τ reader _
+                (⊑_trans lasts (⊑_trans (meet_right κ _) (meet_left κr _))))
+          reads ← obtain "reader" itself
+          let γ = mut_name m
+          let now = mut_now m
+          is_mut ← learn [ "raw" ] (mut_shape κ Raw m (first_value a.values))
+          have [ "raw" ] [ "raw" ] (along (λ n. own (Mut κ Raw) n (first_value a.values)) is_mut)
+          update [ "raw", "alive" ] [ "opened", "raw" ]
+              (mut_open emp τ Raw γ now (first_value a.values) in_use)
+          v ← obtain "raw" itself
+          have [ "raw" ] [ "word", "raw" ] itself
+          held ← obtain "raw" (raw_out (has contracts.raw-RawColumn-ownership refl) now v)
+          let z = held.hidden
+          let p = z.address
+          let is_column = column_is T z reads asked.1.0
+          have [ "word" ] [ "word", "rest" ] (
+              along (points raw_type whole l) (sym held.is_value)
+              ⨾ points_fields whole l fields (ptr p, tt))
+          loading _ _ "word" refl itself
+          have [ "word", "rest" ] [ "word" ] (fields_points whole l fields (ptr p, tt))
+          past_copies refl
+          have [ "raw" ] [ "column", "block" ] itself
+          is_place ← learn [ "column" ] (for_each λ w. first _ ⨾ points_place _ _ _ w)
+          addressing refl (subst (λ U. IsPlace (concrete_of U) p) is_column is_place)
+          let U = column_of z.component
+          let whole_as = hiding z.component
+          update [ "opened", "column", "word", "block" ] [ "all" ] (
+              mut_onto emp (points raw_type whole l (raw_value raw_type p) ∗ mean (allocation U p 1))
+                κ τ Raw γ (first_value a.values) U z.column p whole_as
+                λ w.
+                  rotate _ _ _
+                  ⨾ choosing _ (raw_value raw_type p)
+                      (mono itself (raw_in (has contracts.raw-RawColumn-ownership refl) z.component w p)))
+          ε ← obtain "all" itself
+          have [ "all" ] [ "reference", "ends", "alive" ] itself
+          returning refl
+          leaving [ "reference", "ends" ] refl (
+              choosing _ (mut ε z.column) (
+                mono (along (λ V. own (Mut κ V) (mut ε z.column) (ptr p)) is_column) (
+                  to_clause λ π ends.
+                    let read = λ (n : Model). map (g.T.decode π) (items_in (right_of n)) in
+                    record {
+                      component =
+                          ap (λ n. concrete_in (left_of n)) ends
+                          ∙ concrete_in_code z.component
+                          ∙ sym (component_in z);
+                      lends = ap read z.is_model;
+                      writes_back = sym (ap read ends);
+                    })))

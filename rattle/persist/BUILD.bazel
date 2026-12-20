@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "persist",
+    visibility = ["//visibility:public"],
+    deps = ["//bit_buffer", "//codec", "//storage", "@rattle//library/std"],
+)
+
+rattle_test(
+    name = "persist_test",
+    size = "small",
+    crate = ":persist",
+)

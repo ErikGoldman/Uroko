@@ -1,0 +1,38 @@
+-- What follows from how `EntityStore` picks indices.
+
+mod Reuse where
+
+from RattleGenerated.Prelude use cond, true, ◌≡◌
+from Rattle.storage.specs.Handles use
+    Creates, Store, is_alive, next_index, without_entity, without_live
+from Rattle.storage.specs.Lists use updated
+from Rattle.storage.types use entity-Entity as Entity
+from std.Path use ap, sym, ◌∙◌
+
+pub last_freed_first : (old destroyed new : Store) (gone entity : Entity)
+    → is_alive old.entities gone ≡ true
+    → destroyed ≡ without_entity old gone
+    → Creates destroyed entity new
+    → entity.index ≡ gone.index
+last_freed_first old destroyed new gone entity alive is made =
+    made.is_next ∙ ap next_index (is ∙ ap (λ is. cond is (without_live old gone) old) alive)
+
+-- So two stores that go through the same calls give the same handles.
+pub same_every_time : (old : Store) (entity entity' : Entity) (new new' : Store)
+    → Creates old entity new → Creates old entity' new' → (entity ≡ entity') × (new ≡ new')
+same_every_time old entity entity' new new' one other = (same, λ i. record {
+      entities = (one.is_live
+        ∙ ap (λ it. updated old.entities it.index (record { version = it.version; is_live = true })) same
+        ∙ sym other.is_live) i;
+      free = (one.free ∙ sym other.free) i;
+      used = (one.used ∙ sym other.used) i;
+    })
+  where
+    index : entity.index ≡ entity'.index
+    index = one.is_next ∙ sym other.is_next
+
+    version : entity.version ≡ entity'.version
+    version = ap (λ it. it.version) (sym one.was_free ∙ ap old.entities index ∙ other.was_free)
+
+    same : entity ≡ entity'
+    same = λ i. record { version = version i; index = index i }

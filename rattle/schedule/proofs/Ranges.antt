@@ -1,0 +1,18 @@
+-- Pushing the next range, and where the ranges end.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], refl, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core.types use ops-range-Range as Range
+from Rattle.schedule.specs use Even, Tiles
+
+pub tiles-append : (start middle : ℕ) (ranges : List (Range ℕ)) (next : Range ℕ)
+    → Tiles start middle ranges → next.start ≡ middle → Tiles start next.end (ranges ++ (next ∷ []))
+tiles-append start middle [] next tiles starts = (omega only (tiles, starts), refl)
+tiles-append start middle (first ∷ rest) next (here, tiles) starts =
+    (here, tiles-append first.end middle rest next tiles starts)
+
+pub even-append : (shortest : ℕ) (ranges : List (Range ℕ)) (next : Range ℕ) → Even shortest ranges
+    → (next.end ≡ next.start + shortest) ⊎ (next.end ≡ next.start + shortest + 1)
+    → Even shortest (ranges ++ (next ∷ []))
+even-append shortest [] next even fits = (fits, tt)
+even-append shortest (first ∷ rest) next (here, even) fits = (here, even-append shortest rest next even fits)

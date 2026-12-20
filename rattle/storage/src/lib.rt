@@ -1,0 +1,19 @@
+//! Entity handles, and the dense storage that components live in.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod column;
+mod entity;
+mod index_map;
+pub mod rows;
+mod sparse_set;
+#[cfg(test)]
+mod tests;
+
+pub use column::Column;
+pub use entity::{Entity, EntityStore};
+pub use sparse_set::{Changes, Changing, Removal, SparseSet};
+
+/// No entity has this index, so tables use it for "none".
+pub const NO_INDEX: u32 = u32::MAX;

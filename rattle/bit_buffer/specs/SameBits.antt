@@ -1,0 +1,26 @@
+-- Whether two lists of bits are the same, and proofs that it decides that.
+
+from RattleGenerated.Prelude use Bool, List, [], false, not, refl, true, ◌&&◌, ◌∷◌, ◌≡◌
+from std.Path use ap
+
+abbrev pub same_bits : List Bool → List Bool → Bool
+same_bits [] [] = true
+same_bits [] (_ ∷ _) = false
+same_bits (_ ∷ _) [] = false
+same_bits (true ∷ xs) (y ∷ ys) = y && same_bits xs ys
+same_bits (false ∷ xs) (y ∷ ys) = not y && same_bits xs ys
+
+pub itself : (xs : List Bool) → same_bits xs xs ≡ true
+itself [] = refl
+itself (true ∷ xs) = itself xs
+itself (false ∷ xs) = itself xs
+
+pub the_same : (xs ys : List Bool) → same_bits xs ys ≡ true → xs ≡ ys
+the_same [] [] _ = refl
+the_same [] (_ ∷ _) is = absurd (grind only is)
+the_same (true ∷ _) [] is = absurd (grind only is)
+the_same (false ∷ _) [] is = absurd (grind only is)
+the_same (true ∷ xs) (true ∷ ys) is = ap (λ it. true ∷ it) (the_same xs ys is)
+the_same (true ∷ _) (false ∷ _) is = absurd (grind only is)
+the_same (false ∷ _) (true ∷ _) is = absurd (grind only is)
+the_same (false ∷ xs) (false ∷ ys) is = ap (λ it. false ∷ it) (the_same xs ys is)

@@ -1,0 +1,158 @@
+-- What `restored_set` has built part way, and how each row and removal changes that.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rebuilds ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, ◌∷◌, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.registry.specs use AllLive, NoneTwice, Restored, updated
+from Rattle.storage.specs.Handles use Store, entity_at
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_itself, no_place, place_of_at, place_of_in, pushed_distinct, updated_other
+from Rattle.storage.specs.Lists use IsIn, is_some, place_of
+from Rattle.storage.specs.Sets use Set, with_removal, with_restored
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+from Rattle.registry.types use registry-restore-Row as Row
+from native.List use get_elem?, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The first `which` rows are members, in order.
+pub record RowsSoFar (rows : List Row) (which : ℕ) (set : Set) : Type 0 where
+  pub lengths : length set.members ≡ which
+  pub changed : length set.changes ≡ which
+  pub bound : which ≤ length rows
+  pub members : (place : ℕ) (row : Row) → place < which → get_elem? rows place ≡ Some row
+      → get_elem? set.members place ≡ Some row.index
+  pub changes : (place : ℕ) (row : Row) → place < which → get_elem? rows place ≡ Some row
+      → get_elem? set.changes place ≡ Some (record { dirty = row.dirty; added = false })
+  pub distinct : NoneTwice set.members
+
+-- The first `next` removals are recorded, and only they are.
+pub record RemovalsSoFar (removals : List Removal) (next : ℕ) (set : Set) : Type 0 where
+  pub bound : next ≤ length removals
+  pub recorded : (place : ℕ) (removal : Removal) → place < next → get_elem? removals place ≡ Some removal
+      → set.removals removal.entity.index ≡ Some removal
+  pub only : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal
+      → (place : ℕ) × (place < next) × (get_elem? removals place ≡ Some removal)
+
+pub no_removals : (removals : List Removal) (set : Set) → ((index : ℕ) → set.removals index ≡ None)
+    → RemovalsSoFar removals 0 set
+no_removals removals set none = record {
+  bound = omega;
+  recorded = λ place _ below _. absurd (omega only below);
+  only = λ index removal found. absurd (grind only (none index, found));
+}
+
+pub live_of : (store : Store) (index : ℕ) (entity : Entity) → entity_at store.entities index ≡ Some entity
+    → (store.entities index).is_live ≡ true
+live_of store index entity found = go (store.entities index).is_live refl
+  where
+    go : (live : Bool) → (store.entities index).is_live ≡ live → (store.entities index).is_live ≡ true
+    go true is = is
+    go false is = absurd (grind only (found, is))
+
+pub at_end_of : {A : Type 0} (list : List A) (x : A) → get_elem? (list ++ [ x ]) (length list) ≡ Some x
+at_end_of [] _ = refl
+at_end_of (_ ∷ rest) x = at_end_of rest x
+
+pub at_before : {A : Type 0} (list : List A) (x : A) (place : ℕ) (y : A) → place < length list
+    → get_elem? list place ≡ Some y → get_elem? (list ++ [ x ]) place ≡ Some y
+at_before [] _ _ _ below _ = absurd (omega only below)
+at_before (_ ∷ _) _ zero _ _ found = found
+at_before (_ ∷ rest) x (suc place) y below found = at_before rest x place y (omega only below) found
+
+mod _ (rows : List Row) (which : ℕ) (set : Set) (row : Row) (so_far : RowsSoFar rows which set)
+    (at : get_elem? rows which ≡ Some row) (fresh : ¬ IsIn row.index set.members) where
+  pub row_pushed : RowsSoFar rows (which + 1) (with_restored set row.index row.dirty)
+  row_pushed = record {
+    lengths = grind (length-append, so_far.lengths);
+    changed = grind (length-append, so_far.changed);
+    bound = omega only (at_bound rows which at);
+    members = λ place row' below found. elim (same_or_not place which) [
+      | inl is ↦
+          let same : row' ≡ row = grind only (is, at, found) in
+          subst (λ p. get_elem? (set.members ++ [ row.index ]) p ≡ Some row'.index) (sym (is ∙ sym so_far.lengths))
+            (subst (λ r. get_elem? (set.members ++ [ row.index ]) (length set.members) ≡ Some r.index) (sym same)
+              (at_end_of set.members row.index))
+      | inr apart ↦ at_before set.members row.index place row'.index (omega only (below, apart, so_far.lengths))
+          (so_far.members place row' (omega only (below, apart)) found)
+    ];
+    changes = λ place row' below found. elim (same_or_not place which) [
+      | inl is ↦
+          let same : row' ≡ row = grind only (is, at, found) in
+          subst (λ p. get_elem? (set.changes ++ [ record { dirty = row.dirty; added = false } ]) p
+              ≡ Some (record { dirty = row'.dirty; added = false }))
+            (sym (is ∙ sym so_far.changed))
+            (subst (λ r. get_elem? (set.changes ++ [ record { dirty = row.dirty; added = false } ]) (length set.changes)
+                ≡ Some (record { dirty = r.dirty; added = false })) (sym same)
+              (at_end_of set.changes _))
+      | inr apart ↦ at_before set.changes _ place _ (omega only (below, apart, so_far.changed))
+          (so_far.changes place row' (omega only (below, apart)) found)
+    ];
+    distinct = pushed_distinct set.members row.index (no_place set.members row.index fresh) so_far.distinct;
+  }
+
+mod _ (removals : List Removal) (next : ℕ) (set : Set) (removal : Removal) (so_far : RemovalsSoFar removals next set)
+    (at : get_elem? removals next ≡ Some removal) (fresh : set.removals removal.entity.index ≡ None) where
+  pub removal_recorded : RemovalsSoFar removals (next + 1) (with_removal set removal.entity.index (Some removal))
+  removal_recorded = record {
+    bound = omega only (at_bound removals next at);
+    recorded = λ place other below found. elim (same_or_not place next) [
+      | inl is ↦
+          let same : other ≡ removal = grind only (is, at, found) in
+          subst (λ r. updated set.removals removal.entity.index (Some removal) r.entity.index ≡ Some r) (sym same)
+            (ap (λ b. cond b (Some removal) (set.removals removal.entity.index)) (eqb_itself removal.entity.index))
+      | inr apart ↦
+          let before = so_far.recorded place other (omega only (below, apart)) found in
+          let differ : other.entity.index ≢ removal.entity.index = λ same. grind only (before, same, fresh) in
+          updated_other set.removals removal.entity.index (Some removal) other.entity.index differ ∙ before
+    ];
+    only = λ index other found. elim (same_or_not index removal.entity.index) [
+      | inl is ↦
+          let here : Some removal ≡ Some other =
+            sym (ap (λ b. cond b (Some removal) (set.removals removal.entity.index)) (eqb_itself removal.entity.index))
+            ∙ ap (updated set.removals removal.entity.index (Some removal)) (sym is) ∙ found in
+          (next, omega, at ∙ here)
+      | inr apart ↦
+          let (place, below, at') = so_far.only index other (sym (updated_other set.removals removal.entity.index (Some removal) index apart) ∙ found) in
+          (place, omega only below, at')
+    ];
+  }
+
+-- At the end, what was built part way is all of it.
+pub restored : (rows : List Row) (removals : List Removal) (set : Set)
+    → RowsSoFar rows (length rows) set → RemovalsSoFar removals (length removals) set → Restored rows removals set
+restored rows removals set built recorded = record {
+  lengths = built.lengths;
+  members = λ place row at. built.members place row (at_bound rows place at) at;
+  changes = λ place row at. built.changes place row (at_bound rows place at) at;
+  recorded = λ place removal at. recorded.recorded place removal (at_bound removals place at) at;
+  only = λ index removal found. let (place, _, at) = recorded.only index removal found in (place, at);
+}
+
+pub in_pushed : (list : List ℕ) (last n : ℕ) → IsIn n (list ++ [ last ]) → IsIn n list ⊎ (n ≡ last)
+in_pushed [] _ _ is_in = elim is_in [ | inl is ↦ inr is | inr never ↦ absurd never ]
+in_pushed (_ ∷ _) _ _ (inl is) = inl (inl is)
+in_pushed (_ ∷ rest) last n (inr later) = elim (in_pushed rest last n later) [
+  | inl before ↦ inl (inr before)
+  | inr is ↦ inr is
+]
+
+pub live_pushed : (store : Store) (members : List ℕ) (index : ℕ) → AllLive store members
+    → (store.entities index).is_live ≡ true → AllLive store (members ++ [ index ])
+live_pushed store members index live here member is_in = elim (in_pushed members index member is_in) [
+  | inl before ↦ live member before
+  | inr is ↦ subst (λ it. (store.entities it).is_live ≡ true) (sym is) here
+]
+
+-- A member that the set doesn't hold isn't in its list.
+pub not_held : (members : List ℕ) (index : ℕ) → NoneTwice members → is_some (place_of members index) ≡ false
+    → ¬ IsIn index members
+not_held members index distinct none is_in =
+    let (place, at) = place_of_in members index is_in in
+    grind only (none, place_of_at members index place distinct at)
+
+pub some_of : {A : Type 0} (it : Option A) → elim it [ Some _ ↦ false | None ↦ true ] ≡ false → (x : A) × (it ≡ Some x)
+some_of None never = absurd (grind only never)
+some_of (Some x) _ = (x, refl)

@@ -1,0 +1,168 @@
+use std::rc::Rc;
+
+use crate::{Column, Entity, EntityStore, Removal};
+
+/// The first entity with this index.
+fn entity(index: u32) -> Entity {
+    Entity::from_bits((1 << 32) + index as u64)
+}
+
+#[partial]
+fn dirty(column: &Column<i32>) -> Vec<u32> {
+    let mut dirty = Vec::new();
+    for &member in column.entities().members() {
+        if column.entities().is_dirty(member) {
+            dirty.push(member);
+        }
+    }
+    dirty
+}
+
+#[partial]
+fn added(column: &Column<i32>) -> Vec<u32> {
+    let set = column.entities();
+    let mut added = Vec::new();
+    let mut position = 0;
+    while position < set.len() {
+        if set.is_added_at(position) {
+            added.push(set.members()[position]);
+        }
+        position += 1;
+    }
+    added
+}
+
+#[test]
+#[partial]
+fn stores_replaces_and_removes_values() {
+    let mut column = Column::new();
+    assert_eq!(column.insert(entity(0), 10), None);
+    assert_eq!(column.insert(entity(2), 30), None);
+    assert_eq!(column.insert(entity(0), 11), Some(10));
+    assert_eq!(column.get(0), Some(&11));
+    assert_eq!(column.get(1), None);
+    assert_eq!(column.get(2), Some(&30));
+    assert_eq!(column.get(99), None);
+
+    assert_eq!(column.remove(entity(0)), Some(11));
+    assert_eq!(column.remove(entity(0)), None);
+    assert_eq!(column.get(0), None);
+    assert_eq!(column.get(2), Some(&30));
+    assert_eq!(column.values(), &[30]);
+}
+
+#[test]
+#[partial]
+fn tells_additions_from_writes() {
+    let mut column = Column::new();
+    column.insert(entity(0), 1);
+    column.insert(entity(1), 2);
+    column.clear_all_dirty();
+    assert!(dirty(&column).is_empty());
+
+    column.insert(entity(2), 3);
+    column.insert(entity(0), 4);
+    *column.write(1).unwrap() = 5;
+    assert_eq!(dirty(&column), [0, 1, 2]);
+    assert_eq!(added(&column), [2]);
+
+    assert!(column.clear_dirty(2));
+    assert_eq!(dirty(&column), [0, 1]);
+    assert!(added(&column).is_empty());
+}
+
+#[test]
+#[partial]
+fn reports_removals_until_they_are_cleared() {
+    let mut column = Column::new();
+    for index in 0..3 {
+        column.insert(entity(index), 0);
+    }
+    column.clear_all_dirty();
+    column.remove(entity(0));
+    column.remove_destroyed(entity(1));
+    assert_eq!(
+        column.entities().removals(),
+        &[
+            Removal { entity: entity(0), entity_destroyed: false },
+            Removal { entity: entity(1), entity_destroyed: true },
+        ]
+    );
+    assert!(column.entities().is_dirty(0));
+
+    assert!(column.clear_dirty(0));
+    assert!(!column.clear_dirty(0));
+    assert_eq!(column.entities().removals(), &[Removal { entity: entity(1), entity_destroyed: true }]);
+    column.clear_all_dirty();
+    assert!(column.entities().removals().is_empty());
+    assert!(!column.entities().is_dirty(1));
+}
+
+#[test]
+#[partial]
+fn adding_back_forgets_the_removal() {
+    let mut column = Column::new();
+    column.insert(entity(1), 1);
+    column.clear_all_dirty();
+
+    column.insert(entity(0), 2);
+    column.remove(entity(0));
+    column.remove(entity(1));
+    column.insert(entity(1), 3);
+    assert_eq!(added(&column), [1]);
+    assert_eq!(column.entities().removals(), &[Removal { entity: entity(0), entity_destroyed: false }]);
+}
+
+#[test]
+#[partial]
+fn a_reused_index_keeps_the_earlier_entitys_removal() {
+    let mut store = EntityStore::new();
+    let original = store.create();
+    let mut column = Column::new();
+    column.insert(original, 1);
+    column.clear_all_dirty();
+    column.remove(original);
+    store.destroy(original);
+
+    let reused = store.create();
+    assert_eq!(reused.index(), original.index());
+    column.insert(reused, 2);
+    assert_eq!(column.entities().removals(), &[Removal { entity: original, entity_destroyed: false }]);
+}
+
+#[test]
+#[partial]
+fn changes_move_with_their_members() {
+    let mut column = Column::new();
+    column.insert(entity(0), 0);
+    column.insert(entity(1), 1);
+    column.insert(entity(2), 2);
+    column.clear_all_dirty();
+    column.write(2);
+    column.remove(entity(0));
+    assert_eq!(column.entities().members(), &[2, 1]);
+    assert_eq!(dirty(&column), [2]);
+
+    column.swap(0, 1);
+    assert_eq!(column.entities().members(), &[1, 2]);
+    assert_eq!(dirty(&column), [2]);
+    assert_eq!(column.get(1), Some(&1));
+    assert_eq!(column.get(2), Some(&2));
+}
+
+#[test]
+#[partial]
+fn drops_each_value_once() {
+    let value = Rc::new(());
+    let mut column = Column::new();
+    for index in 0..3 {
+        column.insert(entity(index), value.clone());
+    }
+    assert_eq!(Rc::strong_count(&value), 4);
+    column.insert(entity(0), value.clone());
+    assert_eq!(Rc::strong_count(&value), 4);
+    column.remove(entity(1));
+    assert_eq!(Rc::strong_count(&value), 3);
+    drop(column);
+    assert_eq!(Rc::strong_count(&value), 1);
+}

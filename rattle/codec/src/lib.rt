@@ -1,0 +1,15 @@
+//! How a component's values become bits, and what a component's author has to prove of that.
+//!
+//! Nothing here knows of entities or a registry. Whoever saves or sends values relies on `write_value` and
+//! `read_value`, and never on how a codec works.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod codec;
+mod error;
+mod frame;
+
+pub use codec::Codec;
+pub use error::{DecodeError, PayloadTooLarge};
+pub use frame::{read_value, write_value};

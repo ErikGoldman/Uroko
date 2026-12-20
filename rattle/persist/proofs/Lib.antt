@@ -1,0 +1,940 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+pub mod Names
+pub mod Lists
+pub mod Fields
+
+from RattleGenerated.Prelude use Err, List, Ok, Option, Result, Some, false, inl, inr, refl, true, ◌<◌, drop, length, take, ℕ, ◌++◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≡◌
+from Bytes use back_of, front_of, joined_again, length_of
+from Names use
+    all_names, append_nothing, append_twice, bounded, each_name_snoc, eq_itself, finished, name_failed, name_repeated,
+    next_name, same_when_eq, started
+from Names use ReadSoFar
+use Lists as L
+from Fields use step, bool_then, storage_start, from_start, no_bits, number_then, payload_of
+from Rattle.bit_buffer.specs.Lemmas.Bits use length-bits_of
+from Rattle.bit_buffer.specs.Lemmas.RoundTrip use bytes_back
+from Rattle.codec.specs.Lemmas.Reading use enough_left, first_then_second, never_both, number_fits, past_both, read_next, read_number, same_ok
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from native.List use take_of_length-le
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+use Rattle.persist.crate.needs as needs
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.persist.specs use AreValid, each_item, AreNames, Fit, IsIn, IsName, IsNext, MAGIC, name_bits, past, VERSION, append, each_name, header, low_bits, names_bits
+from Rattle.bit_buffer.specs use Buffer, Loaded, bits_of, bytes_for
+from Rattle.core.specs.Sequences.Slice use Gets
+from native.List use get_or, length-append, length-replicate, replicate
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from std.List use append-nil, append_assoc
+from Rattle.bit_buffer.specs.Lemmas.Views use length-slice
+from Rattle.bit_buffer.specs use Read, slice
+from Rattle.persist.specs use BodyFits, Decides, SlotValid, Writes, slot_bits, storage_bits, AreValid, HasPayload, RemovalValid, RowValid, StorageValid, list_bits, payload_bits, removal_bits, row_bits
+from RattleGenerated.Prelude use None, [], ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- Each chunk that `read_frame` splits off, when it can.
+got : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (result : Option A) (part : A)
+    → Gets Fits Picks result → result ≡ Some part → Picks part
+got _ part gets is = (subst (Gets _ _) is gets).1
+
+-- The bytes of a frame, regrouped the way `read_frame` takes them apart.
+regrouped : (kind size : ℕ) (packed rest : List ℕ) → header kind size ++ packed ++ rest
+    ≡ little_endian 4 MAGIC ++ (little_endian 4 VERSION ++ (little_endian 4 kind ++ (little_endian 8 size ++ (packed ++ rest))))
+regrouped kind size packed rest = grind (append_assoc)
+
+pub write_frame-returns {𝓁} : needs.write_frame-returns-goal {𝓁}
+write_frame-returns known =
+    let a = known.to_le_bytes.result in
+    let b = known.to_le_bytes-2.result in
+    let c = known.to_le_bytes-3.result in
+    let d = known.to_le_bytes-4.result in
+    let p = known.bytes.result.now in
+    let words : known.args.out.new ≡ (((known.args.out.old ++ a) ++ b) ++ c) ++ d ++ p =
+      known.extend_from_bytes-5.ensures.value ∙ ap (λ it. it ++ p) (known.extend_from_bytes-4.ensures.value
+        ∙ ap (λ it. it ++ d) (known.extend_from_bytes-3.ensures.value
+          ∙ ap (λ it. it ++ c) (known.extend_from_bytes-2.ensures.value
+            ∙ ap (λ it. it ++ b) known.extend_from_bytes.ensures.value))) in
+    let is_header : a ++ b ++ c ++ d ≡ header known.args.kind (length known.args.body.now.bits) =
+      grind only (known.to_le_bytes.ensures.value, known.to_le_bytes-2.ensures.value, known.to_le_bytes-3.ensures.value,
+        known.to_le_bytes-4.ensures.value, known.bit_size.ensures.value) in
+    record {
+      packed = p;
+      packs = (known.bytes.ensures.size, known.bytes.ensures.bits, known.bytes.ensures.padding);
+      appends = words ∙ grind (append_assoc) ∙ ap (λ it. known.args.out.old ++ it ++ p) is_header;
+    }
+
+pub read_frame-returns-clause-reads_back {𝓁} : needs.read_frame-returns-clause-reads_back-goal {𝓁}
+read_frame-returns-clause-reads_back known bits packed rest _ fits packs is_input =
+    let size = length bits in
+    let tail = packed ++ rest in
+    let s0 = known.args.input.now in
+    let c1 = known.in-Some.field-0 in
+    let c2 = known.in-Some-split_first_chunk.field-0 in
+    let c3 = known.in-Some-split_first_chunk-2.field-0 in
+    let c4 = known.in-Some-split_first_chunk-3.field-0 in
+    let c5 = known.in-Some-split_at_checked.field-0 in
+    let at1 = got _ c1 known.split_first_chunk-magic.ensures.value known.in-Some.is in
+    let at2 = got _ c2 known.split_first_chunk-version.ensures.value known.in-Some-split_first_chunk.is in
+    let at3 = got _ c3 known.split_first_chunk-found_kind.ensures.value known.in-Some-split_first_chunk-2.is in
+    let at4 = got _ c4 known.split_first_chunk-size.ensures.value known.in-Some-split_first_chunk-3.is in
+    let at5 = got _ c5 known.split_at_checked-packed.ensures.value known.in-Some-split_at_checked.is in
+    let whole : s0 ≡ little_endian 4 MAGIC ++ (little_endian 4 VERSION ++ (little_endian 4 known.args.kind ++ (little_endian 8 size ++ tail))) =
+      is_input ∙ regrouped known.args.kind size packed rest in
+    let r1 : c1.1.now ≡ little_endian 4 VERSION ++ (little_endian 4 known.args.kind ++ (little_endian 8 size ++ tail)) =
+      at1.1 ∙ ap (drop 4) whole ∙ back_of (little_endian 4 MAGIC) (little_endian 4 VERSION ++ (little_endian 4 known.args.kind ++ (little_endian 8 size ++ tail))) 4 (length_of 4 MAGIC) in
+    let r2 : c2.1.now ≡ little_endian 4 known.args.kind ++ (little_endian 8 size ++ tail) =
+      at2.1 ∙ ap (drop 4) r1 ∙ back_of (little_endian 4 VERSION) (little_endian 4 known.args.kind ++ (little_endian 8 size ++ tail)) 4 (length_of 4 VERSION) in
+    let r3 : c3.1.now ≡ little_endian 8 size ++ tail = at3.1 ∙ ap (drop 4) r2 ∙ back_of (little_endian 4 known.args.kind) (little_endian 8 size ++ tail) 4 (length_of 4 known.args.kind) in
+    let chunk : c4.0.now ≡ little_endian 8 size = at4.0 ∙ ap (take 8) r3 ∙ front_of (little_endian 8 size) tail 8 (length_of 8 size) in
+    let r4 : c4.1.now ≡ tail = at4.1 ∙ ap (drop 8) r3 ∙ back_of (little_endian 8 size) tail 8 (length_of 8 size) in
+    let bit_size : known.bit_size.result ≡ size =
+      known.bit_size.is ∙ known.from_le_bytes-2.ensures.value.0 ∙ ap of_little_endian chunk ∙ joined_again 8 size fits in
+    let byte_size : known.byte_size.result ≡ bytes_for size = elim known.if-bit_size-eq0.branch [
+      | inl way ↦ omega only (known.byte_size.is, way.if-bit_size-eq0.is, way.value-is, bit_size)
+      | inr way ↦ omega only (known.byte_size.is, way.if-bit_size-eq0.is, way.value-is, bit_size)
+    ] in
+    let packed_size : length packed ≡ known.byte_size.result = packs.0 ∙ sym byte_size in
+    let taken : c5.0.now ≡ packed = at5.0 ∙ ap (take known.byte_size.result) r4 ∙ front_of packed rest known.byte_size.result packed_size in
+    let bytes : known.borrow-extend_from_bytes.new ≡ packed =
+      known.extend_from_bytes.ensures.value ∙ ap (λ it. it ++ c5.0.now) known.new-bytes.ensures.value ∙ taken in
+    let loaded = subst (λ it. Loaded it known.bit_size.result known.from_bytes.result) bytes known.from_bytes.ensures.value in
+    let (_, body) = subst (Loaded packed known.bit_size.result) known.in-Ok.is loaded in
+    let header_size : length s0 ≡ 20 + length tail =
+      ap length whole ∙ grind (length-append, length_of 4 MAGIC, length_of 4 VERSION, length_of 4 known.args.kind, length_of 8 size) in
+    let read : (known.len.result - known.len-in-Ok.result) + known.byte_size.result ≡ 20 + length packed =
+      omega only (known.len.ensures.value, known.len-in-Ok.ensures.value, ap length r4, header_size, packed_size) in
+    let body_is : known.in-Ok.field-0 ≡ record { bits = bits; cursor = 0 } =
+      body ∙ (λ i. record { bits = (ap (λ n. take n (bits_of packed)) bit_size ∙ packs.1) i; cursor = 0 }) in
+    λ i. Ok (record { body = body_is i; bytes_read = read i })
+
+-- ---- Names
+
+pub names-contains-returns-then-eq {𝓁} : needs.names-contains-returns-then-eq-goal {𝓁}
+names-contains-returns-then-eq known =
+    let same : known.element-names.value ≡ known.args.name.now =
+      sym known.as_bytes.ensures.same
+      ∙ same_when_eq known.as_bytes.result.now known.as_bytes-2.result.now (sym known.eq.ensures.value ∙ known.if-eq.is)
+      ∙ known.as_bytes-2.ensures.same in
+    (λ _. (known.loop-index.index, known.element-names.is ∙ ap Some same), λ _. refl)
+
+pub names-contains-loop-index-preserved {𝓁} : needs.names-contains-loop-index-preserved-goal {𝓁}
+names-contains-loop-index-preserved known place below found =
+    elim (same_or_not place known.loop-index.index) [
+      | inl here ↦
+          let same : known.element-names.value ≡ known.args.name.now =
+            grind only (found, known.element-names.is, here) in
+          let equal : known.as_bytes.result.now ≡ known.as_bytes-2.result.now =
+            known.as_bytes.ensures.same ∙ same ∙ sym known.as_bytes-2.ensures.same in
+          absurd (grind only (known.if-eq.is, known.eq.ensures.value, equal, eq_itself known.as_bytes-2.result.now))
+      | inr apart ↦
+          known.loop-index.invariant place
+            (omega only (below, apart, known.wide_words.address_space, known.loop-index-test.is, known.len.range)) found
+    ]
+
+pub names-contains-returns {𝓁} : needs.names-contains-returns-goal {𝓁}
+names-contains-returns known =
+    (λ is. absurd (grind only is),
+      λ (place, found). absurd (known.loop-index.invariant place
+        (omega only (at_bound known.args.names.now place found, known.len.ensures.value, known.loop-index-test.is)) found))
+
+pub names-all_fit-returns {𝓁} : needs.names-all_fit-returns-goal {𝓁}
+names-all_fit-returns known =
+    (λ _. (known.loop-index.invariant.0,
+        λ place name found. known.loop-index.invariant.1 place name
+          (omega only (at_bound known.args.names.now place found, known.len-2.ensures.value, known.loop-index-test.is)) found),
+      λ _. refl)
+
+pub names-write_names-loop-index-init {𝓁} : needs.names-write_names-loop-index-init-goal {𝓁}
+names-write_names-loop-index-init known = sym (append_nothing known.borrow-write_unsigned_bits.new)
+
+pub names-write_names-loop-index-preserved {𝓁} : needs.names-write_names-loop-index-preserved-goal {𝓁}
+names-write_names-loop-index-preserved known =
+    let names = known.args.names.now in
+    let index = known.loop-index.index in
+    let name = known.element-names.value in
+    let start = known.borrow-write_unsigned_bits.new in
+    let next : (index + 1) % address_space known.target ≡ index + 1 =
+      mod-eq_of_lt (omega only (known.loop-index-test.is, known.len-2.range)) in
+    let bits : known.as_bytes.result.now ≡ name = known.as_bytes.ensures.same in
+    known.write_bytes.ensures.value
+    ∙ ap (λ it. append it (bits_of known.as_bytes.result.now)) known.write_unsigned_bits-2.ensures.appends
+    ∙ append_twice known.loop-index.out (low_bits 32 known.len-3.result) (bits_of known.as_bytes.result.now)
+    ∙ ap (λ it. append it (low_bits 32 known.len-3.result ++ bits_of known.as_bytes.result.now)) known.loop-index.invariant
+    ∙ append_twice start (each_name (take index names)) (low_bits 32 known.len-3.result ++ bits_of known.as_bytes.result.now)
+    ∙ ap (λ it. append start (each_name (take index names) ++ (low_bits 32 it ++ bits_of known.as_bytes.result.now))) known.len-3.ensures.value
+    ∙ ap (λ it. append start (each_name (take index names) ++ (low_bits 32 (length name) ++ bits_of it))) bits
+    ∙ ap (append start) (sym (each_name_snoc names index name known.element-names.is))
+    ∙ ap (λ it. append start (each_name (take it names))) (sym next)
+
+pub names-write_names-returns {𝓁} : needs.names-write_names-returns-goal {𝓁}
+names-write_names-returns known =
+    let names = known.args.names.now in
+    let all : take known.loop-index.index names ≡ names =
+      take_of_length-le names (omega only (known.loop-index-test.is, known.len-2.ensures.value)) in
+    let written =
+      known.end-out ∙ known.loop-index.invariant ∙ ap (λ it. append known.borrow-write_unsigned_bits.new (each_name it)) all
+      ∙ ap (λ it. append it (each_name names)) known.write_unsigned_bits.ensures.appends
+      ∙ append_twice known.args.out.old (low_bits 32 known.len.result) (each_name names)
+      ∙ ap (λ it. append known.args.out.old (low_bits 32 it ++ each_name names)) known.len.ensures.value in
+    (written, known.all_fit.ensures.value.0 known.if-not-all_fit.is)
+
+-- What `from_utf8` says, once it is known whether it succeeded.
+utf8_of : {E : Type 0} (bytes : List ℕ) (result : Result (List ℕ) E)
+    → elim result [ Ok text ↦ IsUtf8 bytes × (text ≡ bytes) | Err _ ↦ ¬ (IsUtf8 bytes) ] → (text : List ℕ) → result ≡ Ok text
+    → IsUtf8 bytes × (text ≡ bytes)
+utf8_of bytes result says text is = subst (λ it. elim it [ Ok text' ↦ IsUtf8 bytes × (text' ≡ bytes) | Err _ ↦ ¬ (IsUtf8 bytes) ]) is says
+
+not_utf8 : {E : Type 0} (bytes : List ℕ) (result : Result (List ℕ) E)
+    → elim result [ Ok text ↦ IsUtf8 bytes × (text ≡ bytes) | Err _ ↦ ¬ (IsUtf8 bytes) ] → (error : E) → result ≡ Err error
+    → ¬ (IsUtf8 bytes)
+not_utf8 bytes result says error is = subst (λ it. elim it [ Ok text' ↦ IsUtf8 bytes × (text' ≡ bytes) | Err _ ↦ ¬ (IsUtf8 bytes) ]) is says
+
+pub names-read_name-returns-then-size-eq0-clause-reads_back {𝓁} : needs.names-read_name-returns-then-size-eq0-clause-reads_back-goal {𝓁}
+names-read_name-returns-then-size-eq0-clause-reads_back known name (nonempty, small, _, _) next =
+    let (first, _) = first_then_second (low_bits 32 (length name)) (bits_of name) known.args.input.old next in
+    let (is_ok, _) = read_number 32 (length name) known.args.input.old known.borrow-read_unsigned_bits.new
+          known.read_unsigned_bits.result first small (omega) known.read_unsigned_bits.ensures.reads in
+    absurd (omega only (known.if-size-eq0.is, known.size.is, same_ok known.in-Ok.field-0 (length name) known.in-Ok.is is_ok, nonempty))
+
+pub names-read_name-returns-then-remaining_bits-size-clause-reads_back {𝓁} :
+    needs.names-read_name-returns-then-remaining_bits-size-clause-reads_back-goal {𝓁}
+names-read_name-returns-then-remaining_bits-size-clause-reads_back known name (nonempty, small, _, _) next =
+    let old = known.args.input.old in
+    let (first, second) = first_then_second (low_bits 32 (length name)) (bits_of name) old next in
+    let (is_ok, moved) = read_number 32 (length name) old known.borrow-read_unsigned_bits.new
+          known.read_unsigned_bits.result first small (omega) known.read_unsigned_bits.ensures.reads in
+    let enough = enough_left (bits_of name) (past (low_bits 32 (length name)) old) second in
+    absurd (omega only (known.if-remaining_bits-size.is, known.size.is, same_ok known.in-Ok.field-0 (length name) known.in-Ok.is is_ok,
+      known.remaining_bits.ensures.left, ap (λ (it : Buffer). length it.bits) moved, ap (λ (it : Buffer). it.cursor) moved,
+      enough, length-bits_of name, nonempty))
+
+pub names-read_name-returns-clause-reads_back {𝓁} : needs.names-read_name-returns-clause-reads_back-goal {𝓁}
+names-read_name-returns-clause-reads_back known name (nonempty, small, small_bytes, utf8) next =
+    let old = known.args.input.old in
+    let middle = known.borrow-read_unsigned_bits.new in
+    let out = known.deref_mut.result in
+    let (first, second) = first_then_second (low_bits 32 (length name)) (bits_of name) old next in
+    let (is_ok, moved) = read_number 32 (length name) old middle
+          known.read_unsigned_bits.result first small (omega) known.read_unsigned_bits.ensures.reads in
+    let size : known.size.result ≡ length name = known.size.is ∙ same_ok known.in-Ok.field-0 (length name) known.in-Ok.is is_ok in
+    let out_size : length out.old ≡ length name =
+      ap length (known.deref_mut.ensures.before ∙ known.extend_with_copies.ensures.value
+        ∙ ap (λ it. it ++ replicate known.size.result 0) known.new-bytes.ensures.value)
+      ∙ length-replicate known.size.result 0 ∙ size in
+    let (_, _, gives, moved_again) =
+      read_next (λ _ bits. bits_of out.new ≡ bits) (bits_of name) (8 * length out.old) middle known.args.input.new
+        known.read_bytes.result (subst (IsNext (bits_of name)) (sym moved) second)
+        (length-bits_of name ∙ ap (λ n. 8 * n) (sym out_size)) (omega only (out_size, nonempty)) known.read_bytes.ensures.value in
+    let vec_facts = known.ranges-returned-bytes-2.bytes-facts in
+    let read_back : known.borrow-deref_mut.new ≡ name =
+      sym known.deref_mut.ensures.after
+      ∙ bytes_back out.new name (known.read_bytes.ensures.size ∙ out_size)
+          (subst (λ it. (k : ℕ) → get_or it k 0 < 2 ^ 8) (sym known.deref_mut.ensures.after) (bounded known.borrow-deref_mut.new vec_facts.1))
+          small_bytes gives in
+    let ends : known.args.input.new ≡ past (name_bits name) old =
+      moved_again ∙ ap (past (bits_of name)) moved ∙ past_both (low_bits 32 (length name)) (bits_of name) old in
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let (_, text) = utf8_of known.borrow-deref_mut.new known.from_utf8.result known.from_utf8.ensures.value
+                way.in-Ok-from_utf8.field-0 way.in-Ok-from_utf8.is in
+          (way.value-2-is ∙ ap Ok (text ∙ read_back), ends)
+      | inr way ↦
+          absurd (not_utf8 known.borrow-deref_mut.new known.from_utf8.result known.from_utf8.ensures.value
+            way.in-Err-from_utf8.field-0 way.in-Err-from_utf8.is (subst IsUtf8 (sym read_back) utf8))
+    ]
+
+pub names-read_name-returns-clause-checked {𝓁} : needs.names-read_name-returns-clause-checked-goal {𝓁}
+names-read_name-returns-clause-checked known name is_ok =
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let bytes = known.borrow-deref_mut.new in
+          let (utf8, text) = utf8_of bytes known.from_utf8.result known.from_utf8.ensures.value
+                way.in-Ok-from_utf8.field-0 way.in-Ok-from_utf8.is in
+          let is_bytes : name ≡ bytes = same_ok name way.in-Ok-from_utf8.field-0 is_ok way.value-2-is ∙ text in
+          let size : length bytes ≡ known.size.result =
+            ap length (sym known.deref_mut.ensures.after) ∙ known.read_bytes.ensures.size
+            ∙ ap length (known.deref_mut.ensures.before ∙ known.extend_with_copies.ensures.value
+              ∙ ap (λ it. it ++ replicate known.size.result 0) known.new-bytes.ensures.value)
+            ∙ length-replicate known.size.result 0 in
+          let fits = number_fits 32 known.in-Ok.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+                known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in-Ok.is in
+          subst IsName (sym is_bytes)
+            (omega only (size, known.if-size-eq0.is, known.size.is), omega only (size, known.size.is, fits),
+              bounded bytes known.ranges-returned-bytes-2.bytes-facts.1, utf8)
+      | inr way ↦ absurd (grind only (is_ok, way.value-2-is))
+    ]
+
+pub names-read_names-loop-input-init {𝓁} : needs.names-read_names-loop-input-init-goal {𝓁}
+names-read_names-loop-input-init known =
+    subst (λ it. ReadSoFar known.args.input.old known.borrow-read_unsigned_bits.new it 0 known.in-Ok.field-0)
+      (sym known.new-names.ensures.value)
+      (started known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result known.in-Ok.field-0
+        known.read_unsigned_bits.ensures.reads known.in-Ok.is)
+
+pub names-read_names-loop-input-preserved {𝓁} : needs.names-read_names-loop-input-preserved-goal {𝓁}
+names-read_names-loop-input-preserved known =
+    let count = known.loop-input.for-counter in
+    let name = known.in_ok-name.field-0 in
+    let seen : known.deref.result.now ≡ known.loop-input.names = known.deref.ensures.value in
+    let fresh : IsIn name known.loop-input.names → ⊥ =
+      λ found. absurd (grind only (known.if-contains.is, known.contains.ensures.value.1 (subst (IsIn name) (sym seen) found))) in
+    let next : (count + 1) % 2 ^ 64 ≡ count + 1 = mod-eq_of_lt (omega only (known.loop-input-test.is, known.ranges-count.count)) in
+    subst (λ it. ReadSoFar known.args.input.old known.borrow-read_name.new known.borrow-push.new it known.in-Ok.field-0) (sym next)
+      (subst (λ it. ReadSoFar known.args.input.old known.borrow-read_name.new it (count + 1) known.in-Ok.field-0)
+        (sym known.push.ensures.value)
+        (next_name known.args.input.old known.loop-input.input known.borrow-read_name.new known.loop-input.names count
+          known.in-Ok.field-0 known.read_name-name.result name known.loop-input.invariant known.loop-input-test.is
+          known.read_name-name.ensures.reads_back known.read_name-name.ensures.checked known.in_ok-name.is fresh))
+
+pub names-read_names-returns-in_err-name-clause-reads_back {𝓁} : needs.names-read_names-returns-in_err-name-clause-reads_back-goal {𝓁}
+names-read_names-returns-in_err-name-clause-reads_back known names are next =
+    absurd (name_failed known.args.input.old known.loop-input.input known.borrow-read_name.new known.loop-input.names
+      known.loop-input.for-counter known.in-Ok.field-0 known.read_name-name.result known.in_err-name.field-0
+      known.loop-input.invariant known.loop-input-test.is known.read_name-name.ensures.reads_back known.in_err-name.is
+      names are next)
+
+pub names-read_names-returns-then-contains-clause-reads_back {𝓁} : needs.names-read_names-returns-then-contains-clause-reads_back-goal {𝓁}
+names-read_names-returns-then-contains-clause-reads_back known names are next =
+    let name = known.in_ok-name.field-0 in
+    let found : IsIn name known.loop-input.names =
+      subst (IsIn name) known.deref.ensures.value (known.contains.ensures.value.0 known.if-contains.is) in
+    absurd (name_repeated known.args.input.old known.loop-input.input known.borrow-read_name.new known.loop-input.names
+      known.loop-input.for-counter known.in-Ok.field-0 known.read_name-name.result name
+      known.loop-input.invariant known.loop-input-test.is known.read_name-name.ensures.reads_back known.in_ok-name.is found
+      names are next)
+
+pub names-read_names-returns-clause-reads_back {𝓁} : needs.names-read_names-returns-clause-reads_back-goal {𝓁}
+names-read_names-returns-clause-reads_back known names are next =
+    let (read, ends) = finished known.args.input.old known.loop-input.input known.loop-input.names known.loop-input.for-counter
+          known.in-Ok.field-0 known.loop-input.invariant known.loop-input-test.is known.loop-input.is-between names are next in
+    (ap Ok read, known.end-input ∙ ends)
+
+pub names-read_names-returns-clause-checked {𝓁} : needs.names-read_names-returns-clause-checked-goal {𝓁}
+names-read_names-returns-clause-checked known names is_ok =
+    let few = number_fits 32 known.in-Ok.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+          known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in-Ok.is in
+    subst AreNames (same_ok known.loop-input.names names refl is_ok)
+      (all_names known.args.input.old known.loop-input.input known.loop-input.names known.loop-input.for-counter
+        known.in-Ok.field-0 known.loop-input.invariant known.loop-input.is-between few)
+
+-- ---- Lists of anything that has bits
+
+pub wire-write_list-loop-index-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-write_list-loop-index-init-goal {𝓁}
+wire-write_list-loop-index-init generics known = sym (append_nothing known.borrow-write_unsigned_bits.new)
+
+pub wire-write_list-loop-index-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-write_list-loop-index-preserved-goal {𝓁}
+wire-write_list-loop-index-preserved generics known =
+    let bits = generics.T-Wire.bits in
+    let context = known.args.context.now in
+    let items = known.args.items.now in
+    let index = known.loop-index.index in
+    let start = known.borrow-write_unsigned_bits.new in
+    let next : (index + 1) % address_space known.target ≡ index + 1 =
+      mod-eq_of_lt (omega only (known.loop-index-test.is, known.len-2.range)) in
+    known.write.ensures.value
+    ∙ ap (λ it. append it (bits context known.element-items.value)) known.loop-index.invariant
+    ∙ append_twice start (each_item bits context (take index items)) (bits context known.element-items.value)
+    ∙ ap (append start) (sym (L.each_item_snoc bits generics.T-Wire.Valid context items index known.element-items.value known.element-items.is))
+    ∙ ap (λ it. append start (each_item bits context (take it items))) (sym next)
+
+pub wire-write_list-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-write_list-returns-goal {𝓁}
+wire-write_list-returns generics known =
+    let bits = generics.T-Wire.bits in
+    let context = known.args.context.now in
+    let items = known.args.items.now in
+    let all : take known.loop-index.index items ≡ items =
+      take_of_length-le items (omega only (known.loop-index-test.is, known.len-2.ensures.value)) in
+    known.end-out ∙ known.loop-index.invariant
+    ∙ ap (λ it. append known.borrow-write_unsigned_bits.new (each_item bits context it)) all
+    ∙ ap (λ it. append it (each_item bits context items)) known.write_unsigned_bits.ensures.appends
+    ∙ append_twice known.args.out.old (low_bits 32 known.len.result) (each_item bits context items)
+    ∙ ap (λ it. append known.args.out.old (low_bits 32 it ++ each_item bits context items)) known.len.ensures.value
+
+pub wire-read_list-loop-input-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-read_list-loop-input-init-goal {𝓁}
+wire-read_list-loop-input-init generics known =
+    let bits = generics.T-Wire.bits in
+    let Valid = generics.T-Wire.Valid in
+    let context = known.args.context.now in
+    subst (λ it. L.ListSoFar bits Valid context known.args.input.old known.borrow-read_unsigned_bits.new it 0 known.in-Ok.field-0)
+      (sym known.new-items.ensures.value)
+      (L.started bits Valid context known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
+        known.in-Ok.field-0 known.read_unsigned_bits.ensures.reads known.in-Ok.is)
+
+pub wire-read_list-loop-input-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-read_list-loop-input-preserved-goal {𝓁}
+wire-read_list-loop-input-preserved generics known =
+    let bits = generics.T-Wire.bits in
+    let Valid = generics.T-Wire.Valid in
+    let context = known.args.context.now in
+    let count = known.loop-input.for-counter in
+    let next : (count + 1) % 2 ^ 64 ≡ count + 1 = mod-eq_of_lt (omega only (known.loop-input-test.is, known.ranges-count.count)) in
+    subst (λ it. L.ListSoFar bits Valid context known.args.input.old known.borrow-read.new known.borrow-push.new it known.in-Ok.field-0) (sym next)
+      (subst (λ it. L.ListSoFar bits Valid context known.args.input.old known.borrow-read.new it (count + 1) known.in-Ok.field-0)
+        (sym known.push.ensures.value)
+        (L.next_item bits Valid context known.args.input.old known.loop-input.input known.borrow-read.new known.loop-input.items count
+          known.in-Ok.field-0 known.read.result known.in_ok-read.field-0 known.loop-input.invariant known.loop-input-test.is
+          known.read.ensures.reads_back known.read.ensures.checked known.in_ok-read.is))
+
+pub wire-read_list-returns-in_err-read-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-read_list-returns-in_err-read-clause-reads_back-goal {𝓁}
+wire-read_list-returns-in_err-read-clause-reads_back generics known items are next =
+    absurd (L.item_failed generics.T-Wire.bits generics.T-Wire.Valid known.args.context.now known.args.input.old known.loop-input.input
+      known.borrow-read.new known.loop-input.items known.loop-input.for-counter known.in-Ok.field-0 known.read.result
+      known.in_err-read.field-0 known.loop-input.invariant known.loop-input-test.is known.read.ensures.reads_back known.in_err-read.is
+      items are next)
+
+pub wire-read_list-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-read_list-returns-clause-reads_back-goal {𝓁}
+wire-read_list-returns-clause-reads_back generics known items are next =
+    let (read, ends) = L.finished generics.T-Wire.bits generics.T-Wire.Valid known.args.context.now known.args.input.old
+          known.loop-input.input known.loop-input.items known.loop-input.for-counter known.in-Ok.field-0 known.loop-input.invariant
+          known.loop-input-test.is known.loop-input.is-between items are next in
+    (ap Ok read, known.end-input ∙ ends)
+
+pub wire-read_list-returns-clause-checked {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-read_list-returns-clause-checked-goal {𝓁}
+wire-read_list-returns-clause-checked generics known items is_ok =
+    let few = number_fits 32 known.in-Ok.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+          known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in-Ok.is in
+    subst (AreValid generics.T-Wire.Valid known.args.context.now) (same_ok known.loop-input.items items refl is_ok)
+      (L.all_valid generics.T-Wire.bits generics.T-Wire.Valid known.args.context.now known.args.input.old known.loop-input.input
+        known.loop-input.items known.loop-input.for-counter known.in-Ok.field-0 known.loop-input.invariant known.loop-input.is-between few)
+
+-- ---- The body's parts
+
+pub body-impl-Wire-for-u64-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-u64-read-returns-goal {𝓁}
+body-impl-Wire-for-u64-read-returns known =
+    let read = known.in_ok-read_unsigned_bits.field-0 in
+    record {
+      reads_back = λ slot fits next.
+        let (is_ok, moved) = read_number 64 slot known.args.input.old known.args.input.new known.read_unsigned_bits.result
+              next fits omega known.read_unsigned_bits.ensures.reads in
+        (ap Ok (same_ok read slot known.in_ok-read_unsigned_bits.is is_ok), moved);
+      checked = λ slot is_ok. subst (λ it. it < 2 ^ 64) (same_ok read slot refl is_ok) known.ranges-value-field-0.value;
+    }
+
+pub body-impl-Wire-for-Removal-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Removal-write-returns-goal {𝓁}
+body-impl-Wire-for-Removal-write-returns known =
+    let removal = known.args.self.now in
+    known.write_unsigned_bits-2.ensures.appends
+    ∙ ap (λ it. append it (low_bits 8 removal.flags)) known.write_unsigned_bits.ensures.appends
+    ∙ append_twice known.args.out.old (low_bits 64 removal.entity) (low_bits 8 removal.flags)
+
+pub body-impl-Wire-for-Removal-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Removal-read-returns-goal {𝓁}
+body-impl-Wire-for-Removal-read-returns known =
+    let old = known.args.input.old in
+    let middle = known.borrow-read_unsigned_bits.new in
+    let entity = known.in_ok-entity.field-0 in
+    let flags = known.in_ok-read_unsigned_bits.field-0 in
+    record {
+      reads_back = λ removal (entity_fits, flags_fit) next.
+        let (entity_ok, moved, rest) = number_then 64 removal.entity (low_bits 8 removal.flags) old middle
+              known.read_unsigned_bits-entity.result next entity_fits omega known.read_unsigned_bits-entity.ensures.reads in
+        let (flags_ok, moved') = read_number 8 removal.flags middle known.args.input.new known.read_unsigned_bits.result
+              rest flags_fit omega known.read_unsigned_bits.ensures.reads in
+        let same_entity = same_ok entity removal.entity known.in_ok-entity.is entity_ok in
+        let same_flags = known.flags.is ∙ same_ok flags removal.flags known.in_ok-read_unsigned_bits.is flags_ok in
+        ((λ i. Ok (record { entity = same_entity i; flags = same_flags i })),
+          moved' ∙ ap (past (low_bits 8 removal.flags)) moved
+            ∙ past_both (low_bits 64 removal.entity) (low_bits 8 removal.flags) old);
+      checked = λ removal is_ok.
+        let same = same_ok (record { entity = entity; flags = known.flags.result }) removal refl is_ok in
+        (subst (λ it. it.entity < 2 ^ 64) same known.ranges-value-field-0.value,
+          subst (λ it. it.flags < 2 ^ 8) same known.flags.range);
+    }
+
+pub body-impl-Wire-for-Row-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Row-write-returns-goal {𝓁}
+body-impl-Wire-for-Row-write-returns known =
+    let row = known.args.self.now in
+    let out = known.args.out.old in
+    let index_bits = low_bits 32 row.index in
+    let indexed = known.borrow-write_unsigned_bits.new in
+    let flagged = known.borrow-write_bool.new in
+    let head : append flagged (payload_bits row.payload) ≡ append out (index_bits ++ ([ row.dirty ] ++ payload_bits row.payload)) =
+      ap (λ it. append it (payload_bits row.payload)) known.write_bool.ensures.value
+      ∙ append_twice indexed [ row.dirty ] (payload_bits row.payload)
+      ∙ ap (λ it. append it ([ row.dirty ] ++ payload_bits row.payload)) known.write_unsigned_bits.ensures.appends
+      ∙ append_twice out index_bits ([ row.dirty ] ++ payload_bits row.payload) in
+    elim known.after-match-payload.branch [
+      | inl way ↦
+          let payload = way.in-Some.field-0 in
+          let size_bits = low_bits 32 way.bit_size.result in
+          let bits_are : size_bits ++ payload.bits ≡ payload_bits row.payload =
+            ap (λ it. low_bits 32 it ++ payload.bits) way.bit_size.ensures.value ∙ sym (ap payload_bits way.in-Some.is) in
+          way.write_buffer_bits.ensures.value
+          ∙ ap (λ it. append it payload.bits) way.write_unsigned_bits-in-Some.ensures.appends
+          ∙ append_twice flagged size_bits payload.bits
+          ∙ ap (append flagged) bits_are
+          ∙ head
+      | inr way ↦
+          way.end-out
+          ∙ sym (ap (append flagged) (ap payload_bits way.in-None.is) ∙ (λ i. record { bits = append-nil flagged.bits i; cursor = flagged.cursor }))
+          ∙ head
+    ]
+
+pub body-impl-Wire-for-Row-read-cast-index {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Row-read-cast-index-goal {𝓁}
+body-impl-Wire-for-Row-read-cast-index known =
+    number_fits 32 known.in_ok-read_unsigned_bits.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub body-impl-Wire-for-Row-read-returns-then-is_tag {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Row-read-returns-then-is_tag-goal {𝓁}
+body-impl-Wire-for-Row-read-returns-then-is_tag known =
+    let old = known.args.input.old in
+    let indexed = known.borrow-read_unsigned_bits.new in
+    let flagged = known.borrow-read_bool.new in
+    let tag = known.if-is_tag.is in
+    record {
+      reads_back = λ row (fits, has) next.
+        let none : row.payload ≡ None = subst (λ it. HasPayload it row.payload) tag has in
+        let (index_ok, indexed_is, after_index) = number_then 32 row.index ([ row.dirty ] ++ payload_bits row.payload) old indexed
+              known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+        let (dirty_ok, flagged_is, _) = bool_then row.dirty (payload_bits row.payload) indexed flagged
+              known.read_bool-dirty.result after_index known.read_bool-dirty.ensures.value in
+        let same_index = known.index.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 row.index known.in_ok-read_unsigned_bits.is index_ok in
+        let same_dirty = same_ok known.in_ok-dirty.field-0 row.dirty known.in_ok-dirty.is dirty_ok in
+        let rest_is : [ row.dirty ] ≡ [ row.dirty ] ++ payload_bits row.payload =
+          sym (append-nil [ row.dirty ]) ∙ ap (λ it. [ row.dirty ] ++ payload_bits it) (sym none) in
+        ((λ i. Ok (record { index = same_index i; dirty = same_dirty i; payload = sym none i })),
+          known.end-input ∙ flagged_is ∙ ap (past [ row.dirty ]) indexed_is
+            ∙ past_both (low_bits 32 row.index) [ row.dirty ] old
+            ∙ ap (λ it. past (low_bits 32 row.index ++ it) old) rest_is);
+      checked = λ row is_ok.
+        let same = same_ok (record { index = known.index.result; dirty = known.in_ok-dirty.field-0; payload = None }) row refl is_ok in
+        (subst (λ it. it.index < 2 ^ 32) same known.index.range,
+          subst (λ it. HasPayload known.args.is_tag.now it.payload) same (subst (λ it. HasPayload it None) (sym tag) refl));
+    }
+
+pub body-impl-Wire-for-Row-read-returns-in_err-read_buffer_bits {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Row-read-returns-in_err-read_buffer_bits-goal {𝓁}
+body-impl-Wire-for-Row-read-returns-in_err-read_buffer_bits known =
+    let old = known.args.input.old in
+    let indexed = known.borrow-read_unsigned_bits.new in
+    let flagged = known.borrow-read_bool.new in
+    let sized = known.borrow-read_unsigned_bits-2.new in
+    record {
+      reads_back = λ row (fits, has) next.
+        let payload = payload_of row.payload (subst (λ it. HasPayload it row.payload) known.if-is_tag.is has) in
+        let bits = payload.buffer.bits in
+        let (_, _, after_index) = number_then 32 row.index ([ row.dirty ] ++ payload_bits row.payload) old indexed
+              known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+        let (_, _, after_flag) = bool_then row.dirty (payload_bits row.payload) indexed flagged
+              known.read_bool-dirty.result after_index known.read_bool-dirty.ensures.value in
+        let (size_ok, _, after_size) = number_then 32 (length bits) bits flagged sized known.read_unsigned_bits-2.result
+              (subst (λ it. IsNext it flagged) (ap payload_bits payload.is_some) after_flag) payload.few omega
+              known.read_unsigned_bits-2.ensures.reads in
+        let size_is : known.size.result ≡ length bits =
+          known.size.is ∙ same_ok known.in_ok-read_unsigned_bits-2.field-0 (length bits) known.in_ok-read_unsigned_bits-2.is size_ok in
+        let (_, is_ok, _, _) = read_next (λ _ read. known.borrow-read_buffer_bits.new ≡ append known.new-payload.result read)
+              bits known.size.result sized known.args.input.new known.read_buffer_bits.result after_size (sym size_is)
+              (omega only (known.if-size-ne0.is)) known.read_buffer_bits.ensures.value in
+        absurd (never_both _ known.in_err-read_buffer_bits.field-0 is_ok known.in_err-read_buffer_bits.is);
+      checked = λ row is_ok. absurd (never_both row known.from-in_err-read_buffer_bits.result is_ok refl);
+    }
+
+pub body-impl-Wire-for-Row-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Row-read-returns-goal {𝓁}
+body-impl-Wire-for-Row-read-returns known =
+    let old = known.args.input.old in
+    let indexed = known.borrow-read_unsigned_bits.new in
+    let flagged = known.borrow-read_bool.new in
+    let sized = known.borrow-read_unsigned_bits-2.new in
+    let read_payload = known.if-size-ne0.payload in
+    let empty_is = known.new-payload.ensures.value in
+    record {
+      reads_back = λ row (fits, has) next.
+        let payload = payload_of row.payload (subst (λ it. HasPayload it row.payload) known.if-is_tag.is has) in
+        let bits = payload.buffer.bits in
+        let size_bits = low_bits 32 (length bits) in
+        let bits_is : payload_bits row.payload ≡ size_bits ++ bits = ap payload_bits payload.is_some in
+        let (index_ok, indexed_is, after_index) = number_then 32 row.index ([ row.dirty ] ++ payload_bits row.payload) old indexed
+              known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+        let (dirty_ok, flagged_is, after_flag) = bool_then row.dirty (payload_bits row.payload) indexed flagged
+              known.read_bool-dirty.result after_index known.read_bool-dirty.ensures.value in
+        let (size_ok, sized_is, after_size) = number_then 32 (length bits) bits flagged sized known.read_unsigned_bits-2.result
+              (subst (λ it. IsNext it flagged) bits_is after_flag) payload.few omega known.read_unsigned_bits-2.ensures.reads in
+        let size_is : known.size.result ≡ length bits =
+          known.size.is ∙ same_ok known.in_ok-read_unsigned_bits-2.field-0 (length bits) known.in_ok-read_unsigned_bits-2.is size_ok in
+        let (payload_is, ends) : (read_payload ≡ payload.buffer) × (known.args.input.new ≡ past (size_bits ++ bits) flagged) =
+          elim known.if-size-ne0.branch [
+            | inl way ↦
+                let (_, _, gives, moved) = read_next (λ _ read. way.borrow-read_buffer_bits.new ≡ append known.new-payload.result read)
+                      bits known.size.result sized known.args.input.new way.read_buffer_bits.result after_size (sym size_is)
+                      (omega only (way.if-size-ne0.is)) way.read_buffer_bits.ensures.value in
+                (way.payload-is ∙ gives ∙ ap (λ it. append it bits) empty_is ∙ from_start payload.buffer payload.at_start,
+                  moved ∙ ap (past bits) sized_is ∙ past_both size_bits bits flagged)
+            | inr way ↦
+                let nothing : bits ≡ [] = no_bits bits (sym size_is ∙ way.if-size-ne0.is) in
+                (way.payload-is ∙ empty_is ∙ (λ i. record { bits = sym nothing i; cursor = sym payload.at_start i }),
+                  way.end-input ∙ sized_is
+                    ∙ ap (λ it. past it flagged) (sym (append-nil size_bits))
+                    ∙ ap (λ it. past (size_bits ++ it) flagged) (sym nothing))
+          ] in
+        let same_index = known.index.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 row.index known.in_ok-read_unsigned_bits.is index_ok in
+        let same_dirty = same_ok known.in_ok-dirty.field-0 row.dirty known.in_ok-dirty.is dirty_ok in
+        let rest = [ row.dirty ] ++ (size_bits ++ bits) in
+        ((λ i. Ok (record { index = same_index i; dirty = same_dirty i; payload = (ap Some payload_is ∙ sym payload.is_some) i })),
+          ends ∙ ap (past (size_bits ++ bits)) flagged_is
+            ∙ past_both [ row.dirty ] (size_bits ++ bits) indexed
+            ∙ ap (past rest) indexed_is
+            ∙ past_both (low_bits 32 row.index) rest old
+            ∙ ap (λ it. past (low_bits 32 row.index ++ ([ row.dirty ] ++ it)) old) (sym bits_is));
+      checked = λ row is_ok.
+        let same = same_ok (record { index = known.index.result; dirty = known.in_ok-dirty.field-0; payload = Some read_payload })
+              row refl is_ok in
+        let fits_payload : (length read_payload.bits < 2 ^ 32) × (read_payload.cursor ≡ 0) =
+          elim known.if-size-ne0.branch [
+            | inl way ↦
+                let (inside, _, gives) = subst
+                      (λ it. Read known.size.result sized known.args.input.new it
+                        (λ _ read. way.borrow-read_buffer_bits.new ≡ append known.new-payload.result read))
+                      way.in_ok-read_buffer_bits.is way.read_buffer_bits.ensures.value in
+                let read = slice sized.cursor (sized.cursor + known.size.result) sized.bits in
+                let is = way.payload-is ∙ gives ∙ ap (λ it. append it read) empty_is in
+                let size_fits = number_fits 32 known.in_ok-read_unsigned_bits-2.field-0 flagged sized
+                      known.read_unsigned_bits-2.result known.read_unsigned_bits-2.ensures.reads known.in_ok-read_unsigned_bits-2.is in
+                let long = length-slice sized.cursor (sized.cursor + known.size.result) sized.bits (omega) inside in
+                subst (λ it. (length it.bits < 2 ^ 32) × (it.cursor ≡ 0)) (sym is)
+                  (omega only (long, size_fits, known.size.is), refl)
+            | inr way ↦
+                subst (λ it. (length it.bits < 2 ^ 32) × (it.cursor ≡ 0)) (sym (way.payload-is ∙ empty_is)) (omega, refl)
+          ] in
+        (subst (λ it. it.index < 2 ^ 32) same known.index.range,
+          subst (λ it. HasPayload known.args.is_tag.now it.payload) same
+            (subst (λ it. HasPayload it (Some read_payload)) (sym known.if-is_tag.is) fits_payload));
+    }
+
+pub body-read_number-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_number-returns-clause-reads_back-goal {𝓁}
+body-read_number-returns-clause-reads_back known value fits next =
+    let (read_ok, moved) = read_number known.args.bits value known.args.input.old known.args.input.new known.read_unsigned_bits.result
+          next fits (omega only (known.requires)) known.read_unsigned_bits.ensures.reads in
+    elim known.match-read_unsigned_bits.branch [
+      | inl way ↦ (way.value-is ∙ ap Ok (same_ok way.in-Ok.field-0 value way.in-Ok.is read_ok), moved)
+      | inr way ↦ absurd (never_both value way.in-Err.field-0 read_ok way.in-Err.is)
+    ]
+
+pub body-read_number-returns-clause-fits {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_number-returns-clause-fits-goal {𝓁}
+body-read_number-returns-clause-fits known value is_ok =
+    elim known.match-read_unsigned_bits.branch [
+      | inl way ↦
+          subst (λ it. it < 2 ^ known.args.bits) (same_ok way.in-Ok.field-0 value way.value-is is_ok)
+            (number_fits known.args.bits way.in-Ok.field-0 known.args.input.old known.args.input.new known.read_unsigned_bits.result
+              known.read_unsigned_bits.ensures.reads way.in-Ok.is)
+      | inr way ↦ absurd (never_both value _ is_ok way.value-is)
+    ]
+
+pub body-impl-Wire-for-Storage-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Storage-write-returns-goal {𝓁}
+body-impl-Wire-for-Storage-write-returns known =
+    let storage = known.args.self.now in
+    let named = known.borrow-write_unsigned_bits.new in
+    let tagged = known.borrow-write_bool.new in
+    let kinded = known.borrow-write_bool-2.new in
+    let rows = list_bits row_bits storage.tag storage.rows in
+    let removals = list_bits removal_bits tt storage.removals in
+    let lists = rows ++ removals in
+    known.write_list-2.ensures.value
+    ∙ ap (λ it. append known.borrow-write_list.new (list_bits removal_bits tt it)) known.deref-2.ensures.value
+    ∙ ap (λ it. append it removals)
+        (known.write_list.ensures.value ∙ ap (λ it. append kinded (list_bits row_bits storage.tag it)) known.deref.ensures.value)
+    ∙ append_twice kinded rows removals
+    ∙ ap (λ it. append it lists) known.write_bool-2.ensures.value
+    ∙ append_twice tagged [ storage.singleton ] lists
+    ∙ ap (λ it. append it ([ storage.singleton ] ++ lists)) known.write_bool.ensures.value
+    ∙ append_twice named [ storage.tag ] ([ storage.singleton ] ++ lists)
+    ∙ ap (λ it. append it ([ storage.tag ] ++ ([ storage.singleton ] ++ lists))) known.write_unsigned_bits.ensures.appends
+    ∙ append_twice known.args.out.old (low_bits 32 storage.name) ([ storage.tag ] ++ ([ storage.singleton ] ++ lists))
+
+pub body-impl-Wire-for-Storage-read-cast-name {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Storage-read-cast-name-goal {𝓁}
+body-impl-Wire-for-Storage-read-cast-name known =
+    number_fits 32 known.in_ok-read_unsigned_bits.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub body-impl-Wire-for-Storage-read-returns-then-name-names {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Storage-read-returns-then-name-names-goal {𝓁}
+body-impl-Wire-for-Storage-read-returns-then-name-names known =
+    record {
+      reads_back = λ storage (below, fits, _, _) next.
+        let rest = [ storage.tag ] ++ ([ storage.singleton ]
+              ++ (list_bits row_bits storage.tag storage.rows ++ list_bits removal_bits tt storage.removals)) in
+        let (name_ok, _, _) = number_then 32 storage.name rest known.args.input.old known.borrow-read_unsigned_bits.new
+              known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+        let same = known.name.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 storage.name known.in_ok-read_unsigned_bits.is name_ok in
+        absurd (omega only (known.if-name-names.is, same, below));
+      checked = λ storage is_ok. absurd (never_both storage _ is_ok refl);
+    }
+
+
+pub body-impl-Wire-for-Storage-read-returns-in_err-rows {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Storage-read-returns-in_err-rows-goal {𝓁}
+body-impl-Wire-for-Storage-read-returns-in_err-rows known =
+    let old = known.args.input.old in
+    let kinded = known.borrow-read_bool-2.new in
+    record {
+      reads_back = λ storage (_, fits, rows_valid, _) next.
+        let rows = list_bits row_bits storage.tag storage.rows in
+        let removals = list_bits removal_bits tt storage.removals in
+        let (name_ok, tag_ok, singleton_ok, after, ends) = storage_start known.args.names.now storage old
+              known.borrow-read_unsigned_bits.new known.borrow-read_bool.new kinded known.read_unsigned_bits.result
+              known.read_bool-tag.result known.read_bool-singleton.result next fits known.read_unsigned_bits.ensures.reads
+              known.read_bool-tag.ensures.value known.read_bool-singleton.ensures.value in
+        let same_tag = same_ok known.in_ok-tag.field-0 storage.tag known.in_ok-tag.is tag_ok in
+        let (rows_next, removals_after) = first_then_second rows removals kinded after in
+        let (rows_ok, rows_end) = known.read_list-rows.ensures.reads_back storage.rows
+              (subst (λ it. AreValid RowValid it storage.rows) (sym same_tag) rows_valid)
+              (subst (λ it. IsNext (list_bits row_bits it storage.rows) kinded) (sym same_tag) rows_next) in
+        absurd (never_both _ known.in_err-rows.field-0 rows_ok known.in_err-rows.is);
+      checked = λ storage is_ok. absurd (never_both storage _ is_ok refl);
+    }
+
+pub body-impl-Wire-for-Storage-read-returns-in_err-removals {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Storage-read-returns-in_err-removals-goal {𝓁}
+body-impl-Wire-for-Storage-read-returns-in_err-removals known =
+    let old = known.args.input.old in
+    let kinded = known.borrow-read_bool-2.new in
+    record {
+      reads_back = λ storage (_, fits, rows_valid, removals_valid) next.
+        let rows = list_bits row_bits storage.tag storage.rows in
+        let removals = list_bits removal_bits tt storage.removals in
+        let (name_ok, tag_ok, singleton_ok, after, ends) = storage_start known.args.names.now storage old
+              known.borrow-read_unsigned_bits.new known.borrow-read_bool.new kinded known.read_unsigned_bits.result
+              known.read_bool-tag.result known.read_bool-singleton.result next fits known.read_unsigned_bits.ensures.reads
+              known.read_bool-tag.ensures.value known.read_bool-singleton.ensures.value in
+        let same_tag = same_ok known.in_ok-tag.field-0 storage.tag known.in_ok-tag.is tag_ok in
+        let (rows_next, removals_after) = first_then_second rows removals kinded after in
+        let (rows_ok, rows_end) = known.read_list-rows.ensures.reads_back storage.rows
+              (subst (λ it. AreValid RowValid it storage.rows) (sym same_tag) rows_valid)
+              (subst (λ it. IsNext (list_bits row_bits it storage.rows) kinded) (sym same_tag) rows_next) in
+        let (removals_ok, removals_end) = known.read_list-removals.ensures.reads_back storage.removals removals_valid
+              (subst (IsNext removals) (sym rows_end) removals_after) in
+        absurd (never_both _ known.in_err-removals.field-0 removals_ok known.in_err-removals.is);
+      checked = λ storage is_ok. absurd (never_both storage _ is_ok refl);
+    }
+
+pub body-impl-Wire-for-Storage-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-Storage-read-returns-goal {𝓁}
+body-impl-Wire-for-Storage-read-returns known =
+    let old = known.args.input.old in
+    let kinded = known.borrow-read_bool-2.new in
+    record {
+      reads_back = λ storage (_, fits, rows_valid, removals_valid) next.
+        let rows = list_bits row_bits storage.tag storage.rows in
+        let removals = list_bits removal_bits tt storage.removals in
+        let (name_ok, tag_ok, singleton_ok, after, ends) = storage_start known.args.names.now storage old
+              known.borrow-read_unsigned_bits.new known.borrow-read_bool.new kinded known.read_unsigned_bits.result
+              known.read_bool-tag.result known.read_bool-singleton.result next fits known.read_unsigned_bits.ensures.reads
+              known.read_bool-tag.ensures.value known.read_bool-singleton.ensures.value in
+        let same_tag = same_ok known.in_ok-tag.field-0 storage.tag known.in_ok-tag.is tag_ok in
+        let (rows_next, removals_after) = first_then_second rows removals kinded after in
+        let (rows_ok, rows_end) = known.read_list-rows.ensures.reads_back storage.rows
+              (subst (λ it. AreValid RowValid it storage.rows) (sym same_tag) rows_valid)
+              (subst (λ it. IsNext (list_bits row_bits it storage.rows) kinded) (sym same_tag) rows_next) in
+        let (removals_ok, removals_end) = known.read_list-removals.ensures.reads_back storage.removals removals_valid
+              (subst (IsNext removals) (sym rows_end) removals_after) in
+        let same_name = known.name.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 storage.name known.in_ok-read_unsigned_bits.is name_ok in
+        let same_singleton = same_ok known.in_ok-singleton.field-0 storage.singleton known.in_ok-singleton.is singleton_ok in
+        let same_rows = same_ok known.in_ok-rows.field-0 storage.rows known.in_ok-rows.is rows_ok in
+        let same_removals = same_ok known.in_ok-removals.field-0 storage.removals known.in_ok-removals.is removals_ok in
+        ((λ i. Ok (record { name = same_name i; tag = same_tag i; singleton = same_singleton i; rows = same_rows i; removals = same_removals i })),
+          removals_end ∙ ap (past removals) rows_end ∙ past_both rows removals kinded ∙ ends (rows ++ removals));
+      checked = λ storage is_ok.
+        let same = same_ok (record {
+                name = known.name.result; tag = known.in_ok-tag.field-0; singleton = known.in_ok-singleton.field-0;
+                rows = known.in_ok-rows.field-0; removals = known.in_ok-removals.field-0;
+              }) storage refl is_ok in
+        subst (StorageValid known.args.names.now) same
+          (known.if-name-names.is, known.name.range,
+            known.read_list-rows.ensures.checked known.in_ok-rows.field-0 known.in_ok-rows.is,
+            known.read_list-removals.ensures.checked known.in_ok-removals.field-0 known.in_ok-removals.is);
+    }
+
+-- ---- The body
+
+pub body-write_body-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-write_body-returns-goal {𝓁}
+body-write_body-returns known =
+    let body = known.args.body.now in
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+    let (written, fit) = subst (λ it. Writes (names_bits known.deref-2.result.now) (Fit known.deref-2.result.now)
+          known.new-names.result known.borrow-write_names.new it) known.in-Ok.is known.write_names.ensures.value in
+    let names_are : known.borrow-write_names.new.bits ≡ names =
+      ap (λ it. it.bits) (written ∙ ap (λ it. append it (names_bits known.deref-2.result.now)) known.new-names.ensures.value)
+      ∙ ap names_bits known.deref-2.ensures.value in
+    let entities_valid = subst (AreValid SlotValid tt) known.deref.ensures.value
+          (subst (Decides (AreValid SlotValid tt known.deref.result.now)) known.if-not-are_valid.is known.are_valid.ensures.value) in
+    let storages_valid = subst (λ it. AreValid StorageValid it body.storages) known.len.ensures.value
+          (subst (AreValid StorageValid known.len.result) known.deref-else-not-are_valid.ensures.value
+            (subst (Decides (AreValid StorageValid known.len.result known.deref-else-not-are_valid.result.now))
+              known.if-not-are_valid-else-not-are_valid.is known.are_valid-else-not-are_valid.ensures.value)) in
+    let fits : BodyFits body = record {
+      state_token = known.ranges.body-state_token;
+      baseline_token = known.ranges.body-baseline_token;
+      free_head = known.ranges.body-free_head;
+      entities = entities_valid;
+      storages = storages_valid;
+    } in
+    let storages_are = ap (λ it. append known.borrow-write_buffer_bits.new (list_bits storage_bits known.len-2.result it)) known.deref-4.ensures.value
+      ∙ ap (λ it. append known.borrow-write_buffer_bits.new (list_bits storage_bits it body.storages)) known.len-2.ensures.value in
+    (known.write_list-2.ensures.value ∙ storages_are
+      ∙ ap (λ it. append it (storages)) (known.write_buffer_bits.ensures.value ∙ ap (append known.borrow-write_list.new) names_are)
+      ∙ append_twice known.borrow-write_list.new (names) (storages)
+      ∙ ap (λ it. append it (names ++ (storages))) (known.write_list.ensures.value ∙ ap (λ it. append known.borrow-write_unsigned_bits-3.new (list_bits slot_bits tt it)) known.deref-3.ensures.value)
+      ∙ append_twice known.borrow-write_unsigned_bits-3.new (entities) (names ++ (storages))
+      ∙ ap (λ it. append it (entities ++ (names ++ (storages)))) (known.write_unsigned_bits-3.ensures.appends)
+      ∙ append_twice known.borrow-write_bool.new (low_bits 32 body.free_head) (entities ++ (names ++ (storages)))
+      ∙ ap (λ it. append it (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) (known.write_bool.ensures.value)
+      ∙ append_twice known.borrow-write_unsigned_bits-2.new ([ body.has_entities ]) (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))
+      ∙ ap (λ it. append it ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) (known.write_unsigned_bits-2.ensures.appends)
+      ∙ append_twice known.borrow-write_unsigned_bits.new (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))
+      ∙ ap (λ it. append it (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))))) (known.write_unsigned_bits.ensures.appends)
+      ∙ append_twice known.args.out.old (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))),
+      (fits, subst Fit known.deref-2.ensures.value fit))
+
+-- Each early return of read_body: the step there would have read its field, had the bits been a body's.
+
+pub body-read_body-returns-in_err-state_token-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in_err-state_token-clause-reads_back-goal {𝓁}
+body-read_body-returns-in_err-state_token-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        absurd (never_both _ known.in_err-state_token.field-0 st_ok known.in_err-state_token.is)
+
+pub body-read_body-returns-in_err-baseline_token-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in_err-baseline_token-clause-reads_back-goal {𝓁}
+body-read_body-returns-in_err-baseline_token-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        absurd (never_both _ known.in_err-baseline_token.field-0 bt_ok known.in_err-baseline_token.is)
+
+pub body-read_body-returns-in-Err-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-clause-reads_back-goal {𝓁}
+body-read_body-returns-in-Err-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
+        absurd (never_both _ known.in-Err.field-0 he_ok known.in-Err.is)
+
+pub body-read_body-returns-in_err-read_number-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in_err-read_number-clause-reads_back-goal {𝓁}
+body-read_body-returns-in_err-read_number-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
+        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
+              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
+        absurd (never_both _ known.in_err-read_number.field-0 fh_ok known.in_err-read_number.is)
+
+pub body-read_body-returns-in-Err-2-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-2-clause-reads_back-goal {𝓁}
+body-read_body-returns-in-Err-2-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
+        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
+              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
+              (known.read_list.ensures.reads_back body.entities fits.entities) in
+        absurd (never_both _ known.in-Err-read_list.field-0 en_ok known.in-Err-read_list.is)
+
+pub body-read_body-returns-in-Err-3-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-3-clause-reads_back-goal {𝓁}
+body-read_body-returns-in-Err-3-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
+        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
+              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
+              (known.read_list.ensures.reads_back body.entities fits.entities) in
+        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_list.new known.borrow-read_names.new known.read_names.result body.names en_next
+              (known.read_names.ensures.reads_back body.names are_names) in
+        absurd (never_both _ known.in-Err-read_names.field-0 na_ok known.in-Err-read_names.is)
+
+pub body-read_body-returns-in-Err-4-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-4-clause-reads_back-goal {𝓁}
+body-read_body-returns-in-Err-4-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
+        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
+              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
+              (known.read_list.ensures.reads_back body.entities fits.entities) in
+        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_list.new known.borrow-read_names.new known.read_names.result body.names en_next
+              (known.read_names.ensures.reads_back body.names are_names) in
+        let same_count : known.len.result ≡ length body.names = known.len.ensures.value ∙ ap length (same_ok known.in-Ok-read_names.field-0 body.names known.in-Ok-read_names.is na_ok) in
+        let (so_ok, so_end) = known.read_list-2.ensures.reads_back body.storages
+              (subst (λ it. AreValid StorageValid it body.storages) (sym same_count) fits.storages)
+              (subst (λ it. IsNext (list_bits storage_bits it body.storages) known.borrow-read_names.new) (sym same_count) na_next) in
+        absurd (never_both _ known.in-Err-read_list-2.field-0 so_ok known.in-Err-read_list-2.is)
+
+pub body-read_body-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-clause-reads_back-goal {𝓁}
+body-read_body-returns-clause-reads_back known body fits are_names next =
+    let entities = list_bits slot_bits tt body.entities in
+    let names = names_bits body.names in
+    let storages = list_bits storage_bits (length body.names) body.storages in
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
+        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
+        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
+              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
+              (known.read_list.ensures.reads_back body.entities fits.entities) in
+        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_list.new known.borrow-read_names.new known.read_names.result body.names en_next
+              (known.read_names.ensures.reads_back body.names are_names) in
+        let same_count : known.len.result ≡ length body.names = known.len.ensures.value ∙ ap length (same_ok known.in-Ok-read_names.field-0 body.names known.in-Ok-read_names.is na_ok) in
+        let (so_ok, so_end) = known.read_list-2.ensures.reads_back body.storages
+              (subst (λ it. AreValid StorageValid it body.storages) (sym same_count) fits.storages)
+              (subst (λ it. IsNext (list_bits storage_bits it body.storages) known.borrow-read_names.new) (sym same_count) na_next) in
+        let same_st = same_ok known.in_ok-state_token.field-0 body.state_token known.in_ok-state_token.is st_ok in
+        let same_bt = same_ok known.in_ok-baseline_token.field-0 body.baseline_token known.in_ok-baseline_token.is bt_ok in
+        let same_he = same_ok known.in-Ok.field-0 body.has_entities known.in-Ok.is he_ok in
+        let same_fh = known.free_head.is ∙ same_ok known.in_ok-read_number.field-0 body.free_head known.in_ok-read_number.is fh_ok in
+        let same_en = same_ok known.in-Ok-read_list.field-0 body.entities known.in-Ok-read_list.is en_ok in
+        let same_na = same_ok known.in-Ok-read_names.field-0 body.names known.in-Ok-read_names.is na_ok in
+        let same_so = same_ok known.in-Ok-read_list-2.field-0 body.storages known.in-Ok-read_list-2.is so_ok in
+        ((λ i. Ok (record { state_token = same_st i; baseline_token = same_bt i; has_entities = same_he i; free_head = same_fh i;
+            entities = same_en i; names = same_na i; storages = same_so i; })),
+          so_end ∙ ap (λ it. past (list_bits storage_bits it body.storages) known.borrow-read_names.new) same_count
+          ∙ ap (past (storages)) na_is
+          ∙ past_both (names) (storages) known.borrow-read_list.new
+          ∙ ap (past (names ++ (storages))) en_is
+          ∙ past_both (entities) (names ++ (storages)) known.borrow-read_number-3.new
+          ∙ ap (past (entities ++ (names ++ (storages)))) fh_is
+          ∙ past_both (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new
+          ∙ ap (past (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) he_is
+          ∙ past_both ([ body.has_entities ]) (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new
+          ∙ ap (past ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) bt_is
+          ∙ past_both (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new
+          ∙ ap (past (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))))) st_is
+          ∙ past_both (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old)
+
+pub wire-are_valid-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-are_valid-returns-goal {𝓁}
+wire-are_valid-returns generics known = record {
+  few = omega only (known.if-len.is, known.len.ensures.value);
+  each = λ place item found.
+    known.loop-index.invariant place item
+      (omega only (at_bound known.args.items.now place found, known.loop-index-test.is, known.len-2.ensures.value)) found;
+}

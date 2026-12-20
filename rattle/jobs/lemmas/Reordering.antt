@@ -1,0 +1,152 @@
+-- Running jobs in any order that keeps each pair that doesn't commute in its order gives the same components.
+
+from RattleGenerated.Prelude use List, [], inl, inr, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.jobs.specs.Effects use Components
+from Rattle.storage.specs.Lists use IsIn, NoneTwice
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Runs the jobs of these indices in this order.
+abbrev pub run_list : (ℕ → Components → Components) → List ℕ → Components → Components
+run_list _ [] components = components
+run_list run (job ∷ rest) components = run_list run rest (run job components)
+
+-- `a` comes before `b`.
+abbrev pub Precedes : List ℕ → ℕ → ℕ → Type 0
+Precedes [] _ _ = ⊥
+Precedes (first ∷ rest) a b = ((first ≡ a) × IsIn b rest) ⊎ Precedes rest a b
+
+abbrev pub Commute : (ℕ → Components → Components) → ℕ → ℕ → Type 0
+Commute run a b = (components : Components) → run a (run b components) ≡ run b (run a components)
+
+-- Two orders of the same jobs, each once, where each pair that they put in different orders commutes.
+pub record Reorders (run : ℕ → Components → Components) (one other : List ℕ) : Type 0 where
+  pub to_other : (job : ℕ) → IsIn job one → IsIn job other
+  pub to_one : (job : ℕ) → IsIn job other → IsIn job one
+  pub one_once : NoneTwice one
+  pub other_once : NoneTwice other
+  pub differ : (a b : ℕ) → Precedes other a b → Precedes one b a → Commute run a b
+
+-- ---- Lists
+
+pub in_joined : (front back : List ℕ) (n : ℕ) → IsIn n (front ++ back) → IsIn n front ⊎ IsIn n back
+in_joined [] _ _ is_in = inr is_in
+in_joined (_ ∷ _) _ _ (inl is) = inl (inl is)
+in_joined (_ ∷ rest) back n (inr later) = elim (in_joined rest back n later) [
+  | inl before ↦ inl (inr before)
+  | inr after ↦ inr after
+]
+
+pub in_front : (front back : List ℕ) (n : ℕ) → IsIn n front → IsIn n (front ++ back)
+in_front [] _ _ never = absurd never
+in_front (_ ∷ _) _ _ (inl is) = inl is
+in_front (_ ∷ rest) back n (inr later) = inr (in_front rest back n later)
+
+pub in_back : (front back : List ℕ) (n : ℕ) → IsIn n back → IsIn n (front ++ back)
+in_back [] _ _ is_in = is_in
+in_back (_ ∷ rest) back n is_in = inr (in_back rest back n is_in)
+
+pub split_at : (list : List ℕ) (n : ℕ) → IsIn n list
+    → (front : List ℕ) × (back : List ℕ) × (list ≡ front ++ (n ∷ back))
+split_at [] _ never = absurd never
+split_at (first ∷ rest) n (inl is) = ([], rest, ap (λ it. it ∷ rest) (sym is))
+split_at (first ∷ rest) n (inr later) =
+    let (front, back, is) = split_at rest n later in (first ∷ front, back, ap (λ it. first ∷ it) is)
+
+before_it : (front back : List ℕ) (k j : ℕ) → IsIn j front → Precedes (front ++ (k ∷ back)) j k
+before_it [] _ _ _ never = absurd never
+before_it (first ∷ rest) back k j (inl is) = inl (sym is, in_back rest (k ∷ back) k (inl refl))
+before_it (first ∷ rest) back k j (inr later) = inr (before_it rest back k j later)
+
+still_precedes : (front back : List ℕ) (k a b : ℕ) → Precedes (front ++ back) a b → Precedes (front ++ (k ∷ back)) a b
+still_precedes [] back k a b precedes = inr precedes
+still_precedes (first ∷ rest) back k a b (inl (is, later)) = elim (in_joined rest back b later) [
+  | inl before ↦ inl (is, in_front rest (k ∷ back) b before)
+  | inr after ↦ inl (is, in_back rest (k ∷ back) b (inr after))
+]
+still_precedes (_ ∷ rest) back k a b (inr later) = inr (still_precedes rest back k a b later)
+
+-- What a list whose entries differ has, around one of them.
+pub record Around (front back : List ℕ) (k : ℕ) : Type 0 where
+  pub not_front : ¬ IsIn k front
+  pub not_back : ¬ IsIn k back
+  pub rest_once : NoneTwice (front ++ back)
+
+around : (front back : List ℕ) (k : ℕ) → NoneTwice (front ++ (k ∷ back)) → Around front back k
+around [] back k (not_back, rest) = record { not_front = λ never. never; not_back = not_back; rest_once = rest }
+around (first ∷ rest) back k (first_not, rest_once) =
+    let inner = around rest back k rest_once in
+    record {
+      not_front = λ is_in. elim is_in [
+        | inl is ↦ first_not (subst (λ it. IsIn it (rest ++ (k ∷ back))) is (in_back rest (k ∷ back) k (inl refl)))
+        | inr later ↦ inner.not_front later
+      ];
+      not_back = inner.not_back;
+      rest_once = (λ is_in. first_not (elim (in_joined rest back first is_in) [
+          | inl before ↦ in_front rest (k ∷ back) first before
+          | inr after ↦ in_back rest (k ∷ back) first (inr after)
+        ]), inner.rest_once);
+    }
+
+-- ---- Running
+
+-- A job that commutes with each job before it in the list may run first.
+to_front : (run : ℕ → Components → Components) (front back : List ℕ) (k : ℕ)
+    → ((j : ℕ) → IsIn j front → Commute run j k)
+    → (components : Components) → run_list run (front ++ (k ∷ back)) components ≡ run_list run (front ++ back) (run k components)
+to_front run [] back k _ components = refl
+to_front run (first ∷ rest) back k commutes components =
+    to_front run rest back k (λ j later. commutes j (inr later)) (run first components)
+    ∙ ap (run_list run (rest ++ back)) (sym (commutes first (inl refl) components))
+
+nothing_in : (list : List ℕ) → ((job : ℕ) → IsIn job list → ⊥) → list ≡ []
+nothing_in [] _ = refl
+nothing_in (first ∷ _) none = absurd (none first (inl refl))
+
+pub reorder : (run : ℕ → Components → Components) (one other : List ℕ) → Reorders run one other
+    → (components : Components) → run_list run one components ≡ run_list run other components
+reorder run [] other reorders components =
+    sym (ap (λ it. run_list run it components) (nothing_in other (λ job is_in. reorders.to_one job is_in)))
+reorder run (k ∷ rest) other reorders components =
+    let (front, back, is) = split_at other k (reorders.to_other k (inl refl)) in
+    let once = subst NoneTwice is reorders.other_once in
+    let parts = around front back k once in
+    let (k_not_rest, rest_once) = reorders.one_once in
+    let in_other : (job : ℕ) → IsIn job other → IsIn job (front ++ (k ∷ back)) =
+      λ job is_in. subst (IsIn job) is is_in in
+    let commutes : (j : ℕ) → IsIn j front → Commute run j k = λ j in_front_part.
+      let in_one = reorders.to_one j (subst (IsIn j) (sym is) (in_front front (k ∷ back) j in_front_part)) in
+      let later : IsIn j rest = elim in_one [
+        | inl same ↦ absurd (parts.not_front (subst (λ it. IsIn it front) same in_front_part))
+        | inr later ↦ later
+      ] in
+      reorders.differ j k (subst (λ it. Precedes it j k) (sym is) (before_it front back k j in_front_part))
+        (inl (refl, later)) in
+    let smaller : Reorders run rest (front ++ back) = record {
+      to_other = λ job is_in.
+        let apart : job ≢ k = λ same. k_not_rest (subst (λ it. IsIn it rest) same is_in) in
+        elim (in_joined front (k ∷ back) job (in_other job (reorders.to_other job (inr is_in)))) [
+          | inl before ↦ in_front front back job before
+          | inr (inl same) ↦ absurd (apart same)
+          | inr (inr after) ↦ in_back front back job after
+        ];
+      to_one = λ job is_in.
+        let in_all = reorders.to_one job (subst (IsIn job) (sym is) (elim (in_joined front back job is_in) [
+            | inl before ↦ in_front front (k ∷ back) job before
+            | inr after ↦ in_back front (k ∷ back) job (inr after)
+          ])) in
+        elim in_all [
+          | inl same ↦ absurd (elim (in_joined front back job is_in) [
+              | inl before ↦ parts.not_front (subst (λ it. IsIn it front) same before)
+              | inr after ↦ parts.not_back (subst (λ it. IsIn it back) same after)
+            ])
+          | inr later ↦ later
+        ];
+      one_once = rest_once;
+      other_once = parts.rest_once;
+      differ = λ a b precedes rest_precedes.
+        reorders.differ a b (subst (λ it. Precedes it a b) (sym is) (still_precedes front back k a b precedes))
+          (inr rest_precedes);
+    } in
+    reorder run rest (front ++ back) smaller (run k components)
+    ∙ sym (to_front run front back k commutes components)
+    ∙ ap (λ it. run_list run it components) (sym is)

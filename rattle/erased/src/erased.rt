@@ -1,0 +1,111 @@
+//! A column whose values' type is hidden.
+
+use crate::column::Column;
+use crate::key::{Tag, TypeKey};
+use crate::ops::ColumnOps;
+use crate::raw::RawColumn;
+use std::marker::Model;
+use std::rc::Rc;
+
+ghost { from native.List use length };
+
+pub struct ErasedColumn {
+    /// `None` until something borrows it to write.
+    column: Option<RawColumn>,
+    tag: Rc<Tag>,
+    ops: Rc<dyn ColumnOps + Drop>,
+    ghost is_kind: { specs.IsOfKind column tag.kind },
+}
+
+impl Model for ErasedColumn {
+    ghost Value = { specs.Contents };
+    ghost ErasedColumn = { λ column tag _. record { component = tag.kind; items = specs.items_if_some column } };
+}
+
+impl Drop for ErasedColumn {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ }
+    {
+        if let Some(column) = self.column.take() {
+            self.ops.free(&self.tag, column);
+        }
+    }
+}
+
+// ---- What code that knows the type can do
+
+impl ErasedColumn {
+    pub fn new<T: Drop + 'static>(key: &TypeKey<T>) -> ErasedColumn
+        ensures { result ≡ record { component = key.now.component; items = [] } }
+        total_if { ⊤ }
+        panics_only_if { ⊥ }
+    {
+        ErasedColumn { column: None, tag: key.tag.clone(), ops: Rc::new(key.clone()) }
+    }
+
+    /// Whether the column was made with this key or a clone of it.
+    pub fn is_of<T>(&self, key: &TypeKey<T>) -> bool
+        ensures { result ≡ true → self.now.component ≡ key.now.component }
+    {
+        Rc::ptr_eq(&self.tag, &key.tag)
+    }
+
+    pub fn values<'a, T>(&'a self, key: &TypeKey<T>) -> &'a [T]
+        requires { self.now.component ≡ key.now.component }
+        ensures { result.now ≡ specs.seen_by key.now this-call.ends self.now }
+    {
+        match &self.column {
+            Some(column) => &unsafe { column.get(&key.reader) }.items,
+            None => &[],
+        }
+    }
+
+    pub fn values_mut<'a, T>(&'a mut self, key: &TypeKey<T>) -> &'a mut Vec<T>
+        requires { self.old.component ≡ key.now.component }
+        ensures component { self.new.component ≡ self.old.component }
+        ensures lends { result.old ≡ specs.seen_by key.now this-call.ends self.old }
+        ensures writes_back { result.new ≡ specs.seen_by key.now this-call.ends self.new }
+    {
+        if self.column.is_none() {
+            self.column = Some(RawColumn::new(&key.reader, Box::new(Column { items: Vec::new() })));
+        }
+        match &mut self.column {
+            Some(column) => &mut unsafe { column.get_mut(&key.reader) }.items,
+            None => unreachable!(),
+        }
+    }
+}
+
+// ---- What code that doesn't know it can do
+//
+// These go through a `dyn` whose trait has contracts, and Rattle never promises that such a call ends.
+
+impl ErasedColumn {
+    #[partial]
+    pub fn swap(&mut self, one: usize, other: usize)
+        requires { (one < length self.old.items) × (other < length self.old.items) }
+        ensures component { self.new.component ≡ self.old.component }
+        ensures swaps { specs.slice.Swaps (specs.items_of self) one other }
+        panics_only_if { ⊤ }
+    {
+        match &mut self.column {
+            Some(column) => self.ops.swap(&self.tag, column, one, other),
+            None => unreachable!(),
+        }
+    }
+
+    /// Moves the last value into the place of the one that it drops.
+    #[partial]
+    pub fn remove(&mut self, index: usize)
+        requires { index < length self.old.items }
+        ensures component { self.new.component ≡ self.old.component }
+        ensures takes { specs.TakesSome (specs.items_of self) index }
+        panics_only_if { ⊤ }
+    {
+        match &mut self.column {
+            Some(column) => self.ops.remove(&self.tag, column, index),
+            None => unreachable!(),
+        }
+    }
+}

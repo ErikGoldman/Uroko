@@ -1,0 +1,33 @@
+-- The answers to the goals of `Write`'s methods.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lending ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌<◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.storage.specs.Lemmas.Lists use at_place_of
+use Rattle.registry.crate.needs as needs
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden
+from Rattle.storage.specs.Lists use place_of
+from std.Path use ap, sym, ◌∙◌
+
+placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ Some place → place < length members
+placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+  pub view-impl-Write-a-T-get-in_bounds-self-values : needs.view-impl-Write-a-T-get-in_bounds-self-values-goal {𝓁}
+  view-impl-Write-a-T-get-in_bounds-self-values _ known =
+      let inside = placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
+            (sym known.position-position.ensures.value ∙ known.in_ok-position.is) in
+      omega only (inside, known.invariant_of-self.paired)
+
+  pub view-impl-Write-a-T-write-mark_dirty-requires : needs.view-impl-Write-a-T-write-mark_dirty-requires-goal {𝓁}
+  view-impl-Write-a-T-write-mark_dirty-requires _ known =
+      placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
+        (sym known.position-position.ensures.value ∙ known.in_ok-position.is)
+
+  pub view-impl-Write-a-T-write-in_bounds-self-values : needs.view-impl-Write-a-T-write-in_bounds-self-values-goal {𝓁}
+  view-impl-Write-a-T-write-in_bounds-self-values _ known =
+      let inside = placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
+            (sym known.position-position.ensures.value ∙ known.in_ok-position.is) in
+      omega only (inside, known.invariant_of-self.paired)

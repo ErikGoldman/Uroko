@@ -1,0 +1,330 @@
+-- The answers to the goals of `EntityStore`'s methods.
+from RattleGenerated.Prelude use ThisTarget
+mod EntityStore ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, None, Some, [], cond, eqb, false, inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_apart, eqb_itself, past_the_end
+from Rattle.storage.crate.proofs.Slots use
+    created, destroyed, entities_after_push, entities_after_set, first_free_is_not_live, first_is_free, free_is, freed,
+    grown, never_used, none_free, none_from, reused, reused_in_bounds, slot_of_live
+use Rattle.storage.crate.needs as needs
+from Rattle.storage.specs.Lists use updated
+from Rattle.storage.specs.Handles use
+    FreeList, Links, OthersKept, Store, entities_in, first_or, entity_at, free_after_create, index_in, is_alive, next_index, next_version,
+    store_in, used_after_create, without_live
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from native.Bool use eqb-eq-true_iff
+from native.List use get_elem?, length-append, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- `create`
+
+pub entity-impl-EntityStore-create-assert!abort-else-len-allowed {𝓁} : needs.entity-impl-EntityStore-create-assert!abort-else-len-allowed-goal {𝓁}
+entity-impl-EntityStore-create-assert!abort-else-len-allowed known _ index below =
+    let self = known.fields_of-self in
+    let inside : index < length self.slots =
+      omega only (below, known.assert!if-len.is, known.assert!len.ensures.value) in
+    let (slot, found) = has_some self.slots index inside in
+    let list = subst (FreeList self.slots) known.if-index-eq4294967295.is known.invariant_of-self.free_list in
+    let is_live = none_free self.slots known.invariant_of-self.fits list index slot found in
+    ap (λ it. (it.entities index).is_live) self.is
+    ∙ ap (λ it. (index_in it index).is_live) found
+    ∙ (eqb-eq-true_iff slot.index index).1 is_live
+
+pub entity-impl-EntityStore-create-invariant_of-self {𝓁} : needs.entity-impl-EntityStore-create-invariant_of-self-goal {𝓁}
+entity-impl-EntityStore-create-invariant_of-self known =
+    let self = known.fields_of-self in
+    let new : Entity = record { version = 1; index = known.len.result } in
+    let pushed : known.borrow-push.new ≡ self.slots ++ [ record { version = 1; index = length self.slots } ] =
+      known.push.ensures.value ∙ ap (λ n. self.slots ++ [ record { version = 1; index = n } ]) known.len.ensures.value in
+    record {
+      fits = grind (known.len.ensures.value, pushed, length-append);
+      versioned = λ index slot found.
+        elim (at_pushed self.slots new index slot (ap (λ all. get_elem? all index) (sym known.push.ensures.value) ∙ found)) [
+          | inl here ↦ grind only here
+          | inr before ↦ known.invariant_of-self.versioned index slot before
+        ];
+      free_list = subst (λ all. FreeList all self.first_free) (sym pushed)
+        (grown self.slots self.first_free 1 known.invariant_of-self.free_list);
+    }
+
+pub entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-creates {𝓁} : needs.entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-creates-goal {𝓁}
+entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-creates known =
+    let self = known.fields_of-self in
+    let entity_at : ℕ → Entity = λ index. record { version = 1; index = index } in
+    let count : known.len.result ≡ length self.slots = known.len.ensures.value in
+    let pushed = known.push.ensures.value in
+    let none_free_before : known.args.self.old.free ≡ [] =
+      ap (λ it. it.free) self.is
+      ∙ none_from self.slots (length self.slots) self.first_free
+          (omega only (known.if-index-eq4294967295.is, known.invariant_of-self.fits)) in
+    record {
+      is_next = count ∙ sym (ap (λ it. it.used) self.is)
+          ∙ sym (ap (λ free. next_index (record known.args.self.old { free = free })) none_free_before);
+      free =
+        ap (λ it. it.free) known.end-self
+        ∙ none_from known.borrow-push.new (length known.borrow-push.new) self.first_free
+            (grind (known.if-index-eq4294967295.is, pushed, length-append, known.assert!if-len.is, known.assert!len.ensures.value))
+        ∙ sym (ap free_after_create none_free_before);
+      used =
+        ap (λ it. it.used) known.end-self
+        ∙ ap length pushed ∙ length-append self.slots [ entity_at known.len.result ]
+        ∙ sym (ap (λ it. it.used + 1) self.is)
+        ∙ sym (ap (λ free. used_after_create free known.args.self.old.used) none_free_before);
+      was_free = ap (λ it. it.entities known.len.result) self.is ∙ ap (entities_in self.slots) count ∙ never_used self.slots;
+      is_live =
+        ap (λ it. it.entities) known.end-self
+        ∙ ap entities_in known.push.ensures.value
+        ∙ entities_after_push self.slots (entity_at known.len.result)
+        ∙ sym (λ i. updated (self.is i).entities (count i) (record {
+            version = 1;
+            is_live = eqb known.len.result (count i);
+          }))
+        ∙ ap (λ is. updated known.args.self.old.entities known.len.result (record { version = 1; is_live = is }))
+            (eqb_itself known.len.result);
+      in_range = (omega, omega only (known.assert!if-len.is, known.assert!len.ensures.value, count));
+    }
+
+pub entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-was_dead {𝓁} : needs.entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-was_dead-goal {𝓁}
+entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-was_dead known =
+    (created _ _ _ (entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-creates known)).0
+
+pub entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-is_alive {𝓁} : needs.entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-is_alive-goal {𝓁}
+entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-is_alive known =
+    (created _ _ _ (entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-creates known)).1
+
+pub entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-others {𝓁} : needs.entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-others-goal {𝓁}
+entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-others known =
+    (created _ _ _ (entity-impl-EntityStore-create-returns-then-index-eq4294967295-clause-creates known)).2
+
+pub entity-impl-EntityStore-create-in_bounds-value {𝓁} : needs.entity-impl-EntityStore-create-in_bounds-value-goal {𝓁}
+entity-impl-EntityStore-create-in_bounds-value known =
+    let self = known.fields_of-self in
+    subst (λ slots. self.first_free < length slots) (sym known.deref-free.ensures.value)
+      (reused_in_bounds self.slots self.first_free known.invariant_of-self.free_list known.if-index-eq4294967295.is)
+
+pub entity-impl-EntityStore-create-in_bounds-value-2 {𝓁} : needs.entity-impl-EntityStore-create-in_bounds-value-2-goal {𝓁}
+entity-impl-EntityStore-create-in_bounds-value-2 known =
+    let self = known.fields_of-self in
+    subst (λ slots. self.first_free < length slots) (sym known.deref_mut.ensures.before)
+      (reused_in_bounds self.slots self.first_free known.invariant_of-self.free_list known.if-index-eq4294967295.is)
+
+pub entity-impl-EntityStore-create-invariant_of-self-2 {𝓁} : needs.entity-impl-EntityStore-create-invariant_of-self-2-goal {𝓁}
+entity-impl-EntityStore-create-invariant_of-self-2 known =
+    let self = known.fields_of-self in
+    let free = known.element-value.value in
+    let found = ap (λ all. get_elem? all self.first_free) (sym known.deref-free.ensures.value) ∙ known.element-value.is in
+    let new : Entity = record { version = free.version; index = self.first_free } in
+    let written : known.borrow-deref_mut.new ≡ set self.slots self.first_free new =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ all. set all self.first_free new) known.deref_mut.ensures.before in
+    record {
+      fits = grind (written, length-set, known.invariant_of-self.fits);
+      versioned = λ index slot is.
+        elim (at_set self.slots self.first_free index new (ap (λ all. get_elem? all index) (sym written) ∙ is)) [
+          | inl here ↦ subst (λ it. 0 < it.version) (sym here.1) (known.invariant_of-self.versioned self.first_free free found)
+          | inr other ↦ known.invariant_of-self.versioned index slot other.1
+        ];
+      free_list = subst (λ all. FreeList all free.index) (sym written)
+        (reused self.slots self.first_free free.version free known.invariant_of-self.free_list
+          known.if-index-eq4294967295.is found).0;
+    }
+
+pub entity-impl-EntityStore-create-returns-clause-creates {𝓁} : needs.entity-impl-EntityStore-create-returns-clause-creates-goal {𝓁}
+entity-impl-EntityStore-create-returns-clause-creates known =
+    let self = known.fields_of-self in
+    let free = known.element-value.value in
+    let list = known.invariant_of-self.free_list in
+    let some_free = known.if-index-eq4294967295.is in
+    let found = ap (λ all. get_elem? all self.first_free) (sym known.deref-free.ensures.value) ∙ known.element-value.is in
+    let new : Entity = record { version = free.version; index = self.first_free } in
+    let written : known.borrow-deref_mut.new ≡ set self.slots self.first_free new =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ all. set all self.first_free new) known.deref_mut.ensures.before in
+    let fits = known.invariant_of-self.fits in
+    let (after, taken) = reused self.slots self.first_free free.version free list some_free found in
+    let free_before : known.args.self.old.free ≡ self.first_free ∷ after.free =
+      ap (λ it. it.free) self.is ∙ free_is self.slots self.first_free fits list ∙ taken in
+    let same_length = length-set self.slots self.first_free new in
+    record {
+      is_next = sym (ap (λ all. next_index (record known.args.self.old { free = all })) free_before);
+      free =
+        ap (λ it. it.free) known.end-self
+        ∙ ap (λ slots. (store_in slots free.index).free) written
+        ∙ free_is (set self.slots self.first_free new) free.index (omega only (same_length, fits)) after
+        ∙ sym (ap free_after_create free_before);
+      used =
+        ap (λ it. it.used) known.end-self
+        ∙ ap length written ∙ same_length
+        ∙ sym (ap (λ it. it.used) self.is)
+        ∙ sym (ap (λ all. used_after_create all known.args.self.old.used) free_before);
+      was_free =
+        ap (λ it. it.entities self.first_free) self.is
+        ∙ ap (λ it. index_in it self.first_free) found
+        ∙ ap (λ is. record { version = free.version; is_live = is })
+            (eqb_apart free.index self.first_free (first_is_free self.slots self.first_free free list some_free found));
+      is_live =
+        ap (λ it. it.entities) known.end-self
+        ∙ ap entities_in written
+        ∙ entities_after_set self.slots self.first_free new (reused_in_bounds self.slots self.first_free list some_free)
+        ∙ sym (ap (λ it. updated it self.first_free (index_in (Some new) self.first_free)) (ap (λ it. it.entities) self.is))
+        ∙ ap (λ is. updated known.args.self.old.entities self.first_free (record { version = free.version; is_live = is }))
+            (eqb_itself self.first_free);
+      in_range =
+        (known.invariant_of-self.versioned self.first_free free found,
+          omega only (at_bound self.slots self.first_free found, known.invariant_of-self.fits));
+    }
+
+pub entity-impl-EntityStore-create-returns-clause-was_dead {𝓁} : needs.entity-impl-EntityStore-create-returns-clause-was_dead-goal {𝓁}
+entity-impl-EntityStore-create-returns-clause-was_dead known =
+    (created _ _ _ (entity-impl-EntityStore-create-returns-clause-creates known)).0
+
+pub entity-impl-EntityStore-create-returns-clause-is_alive {𝓁} : needs.entity-impl-EntityStore-create-returns-clause-is_alive-goal {𝓁}
+entity-impl-EntityStore-create-returns-clause-is_alive known =
+    (created _ _ _ (entity-impl-EntityStore-create-returns-clause-creates known)).1
+
+pub entity-impl-EntityStore-create-returns-clause-others {𝓁} : needs.entity-impl-EntityStore-create-returns-clause-others-goal {𝓁}
+entity-impl-EntityStore-create-returns-clause-others known =
+    (created _ _ _ (entity-impl-EntityStore-create-returns-clause-creates known)).2
+
+-- ---- `destroy`
+
+pub entity-impl-EntityStore-destroy-in_bounds-value {𝓁} : needs.entity-impl-EntityStore-destroy-in_bounds-value-goal {𝓁}
+entity-impl-EntityStore-destroy-in_bounds-value known =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let alive = sym known.is_alive.ensures.value ∙ known.if-not-is_alive.is in
+    let found = slot_of_live self.slots entity (ap (λ it. is_alive it.entities entity) (sym self.is) ∙ alive) in
+    subst (λ slots. entity.index < length slots) (sym known.deref_mut.ensures.before)
+      (at_bound self.slots entity.index found)
+
+pub entity-impl-EntityStore-destroy-invariant_of-self {𝓁} : needs.entity-impl-EntityStore-destroy-invariant_of-self-goal {𝓁}
+entity-impl-EntityStore-destroy-invariant_of-self known =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let alive = sym known.is_alive.ensures.value ∙ known.if-not-is_alive.is in
+    let found = slot_of_live self.slots entity (ap (λ it. is_alive it.entities entity) (sym self.is) ∙ alive) in
+    let next : Entity = record { version = known.next_version.result; index = self.first_free } in
+    let written : known.borrow-deref_mut.new ≡ set self.slots entity.index next =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ all. set all entity.index next) known.deref_mut.ensures.before in
+    record {
+      fits = grind (written, length-set, known.invariant_of-self.fits);
+      versioned = λ index slot is.
+        elim (at_set self.slots entity.index index next (ap (λ all. get_elem? all index) (sym written) ∙ is)) [
+          | inl here ↦ subst (λ it. 0 < it.version) (sym here.1) (grind only (known.next_version.ensures.value))
+          | inr other ↦ known.invariant_of-self.versioned index slot other.1
+        ];
+      free_list = subst (λ all. FreeList all entity.index) (sym written)
+        (freed self.slots self.first_free entity.index next.version entity known.invariant_of-self.free_list
+          known.invariant_of-self.fits found refl).0;
+    }
+
+freed_index : (first_free index version : ℕ)
+    → first_free ≢ index
+    → index_in (Some (record { version = version; index = first_free })) index ≡ record { version = version; is_live = false }
+freed_index first_free index version apart i = record { version = version; is_live = eqb_apart first_free index apart i }
+
+pub entity-impl-EntityStore-destroy-returns-clause-destroys {𝓁} : needs.entity-impl-EntityStore-destroy-returns-clause-destroys-goal {𝓁}
+entity-impl-EntityStore-destroy-returns-clause-destroys known =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let alive = sym known.is_alive.ensures.value ∙ known.if-not-is_alive.is in
+    let found = slot_of_live self.slots entity (ap (λ it. is_alive it.entities entity) (sym self.is) ∙ alive) in
+    let next : Entity = record { version = known.next_version.result; index = self.first_free } in
+    let written : known.borrow-deref_mut.new ≡ set self.slots entity.index next =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+      ∙ ap (λ all. set all entity.index next) known.deref_mut.ensures.before in
+    let list = known.invariant_of-self.free_list in
+    let apart = first_free_is_not_live self.slots self.first_free entity.index entity list known.invariant_of-self.fits
+          found refl in
+    let fits = known.invariant_of-self.fits in
+    let same_length = length-set self.slots entity.index next in
+    let (after, added) = freed self.slots self.first_free entity.index next.version entity list fits found refl in
+    let entities =
+      ap (λ it. it.entities) known.end-self
+      ∙ ap entities_in written
+      ∙ entities_after_set self.slots entity.index next (at_bound self.slots entity.index found)
+      ∙ ap (updated (entities_in self.slots) entity.index) (freed_index self.first_free entity.index next.version apart)
+      ∙ (λ i. updated (sym self.is i).entities entity.index
+            (record { version = known.next_version.ensures.value i; is_live = false })) in
+    let free =
+      ap (λ it. it.free) known.end-self
+      ∙ ap (λ slots. (store_in slots entity.index).free) written
+      ∙ free_is (set self.slots entity.index next) entity.index (omega only (same_length, fits)) after
+      ∙ added
+      ∙ ap (λ all. entity.index ∷ all)
+          (sym (ap (λ it. it.free) self.is ∙ free_is self.slots self.first_free fits list)) in
+    let used =
+      ap (λ it. it.used) known.end-self ∙ ap length written ∙ same_length ∙ sym (ap (λ it. it.used) self.is) in
+    let is_without : known.args.self.new ≡ without_live known.args.self.old entity =
+      λ i. record { entities = entities i; free = free i; used = used i } in
+    is_without ∙ ap (λ is. cond is (without_live known.args.self.old entity) known.args.self.old) (sym alive)
+
+pub entity-impl-EntityStore-destroy-returns-clause-is_dead {𝓁} : needs.entity-impl-EntityStore-destroy-returns-clause-is_dead-goal {𝓁}
+entity-impl-EntityStore-destroy-returns-clause-is_dead known =
+    let entity = known.args.entity in
+    let alive = sym known.is_alive.ensures.value ∙ known.if-not-is_alive.is in
+    let after : known.args.self.new ≡ without_live known.args.self.old entity =
+      entity-impl-EntityStore-destroy-returns-clause-destroys known
+      ∙ ap (λ is. cond is (without_live known.args.self.old entity) known.args.self.old) alive in
+    ap (λ it. is_alive it.entities entity) after ∙ (destroyed known.args.self.old.entities entity (next_version entity.version) alive).0
+
+pub entity-impl-EntityStore-destroy-returns-clause-others {𝓁} : needs.entity-impl-EntityStore-destroy-returns-clause-others-goal {𝓁}
+entity-impl-EntityStore-destroy-returns-clause-others known =
+    let entity = known.args.entity in
+    let alive = sym known.is_alive.ensures.value ∙ known.if-not-is_alive.is in
+    let after : known.args.self.new ≡ without_live known.args.self.old entity =
+      entity-impl-EntityStore-destroy-returns-clause-destroys known
+      ∙ ap (λ is. cond is (without_live known.args.self.old entity) known.args.self.old) alive in
+    subst (λ it. OthersKept entity known.args.self.old.entities it.entities) (sym after)
+      (destroyed known.args.self.old.entities entity (next_version entity.version) alive).1
+
+-- ---- `at`
+
+pub entity-impl-EntityStore-at-returns {𝓁} : needs.entity-impl-EntityStore-at-returns-goal {𝓁}
+entity-impl-EntityStore-at-returns known =
+    let self = known.fields_of-self in
+    sym (ap (λ it. entity_at it.entities known.args.index) self.is ∙ elim known.not-then-slot-len.branch [
+        | inl way ↦
+            let past = past_the_end self.slots known.args.index
+                  (omega only (way.if-slot-len.is, known.slot.is, known.len.ensures.value)) in
+            ap (λ it. entity_at (λ _. index_in it known.args.index) known.args.index) past
+        | inr way ↦
+            let slot = way.element-value.value in
+            let found : get_elem? way.deref.result.now known.slot.result ≡ get_elem? self.slots known.args.index =
+              λ i. get_elem? (way.deref.ensures.value i) (known.slot.is i) in
+            ap (λ it. entity_at (λ _. index_in it known.args.index) known.args.index) (sym found ∙ way.element-value.is)
+            ∙ ap (λ is. cond is (Some (record { version = slot.version; index = known.args.index })) None)
+                (eqb_apart slot.index known.args.index way.if-index-index.is)
+      ])
+
+
+-- ---- `first_free` and `slots`
+
+-- The field is the head of the model's free list.
+first_free_is : (slots : List Entity) (first_free : ℕ) → length slots ≤ NO_INDEX → FreeList slots first_free
+    → first_free ≡ first_or NO_INDEX (store_in slots first_free).free
+first_free_is slots first_free fits list =
+    head_is list.free list.linked ∙ sym (ap (first_or NO_INDEX) (free_is slots first_free fits list))
+  where
+    head_is : (free : List ℕ) → Links slots first_free free → first_free ≡ first_or NO_INDEX free
+    head_is [] is_none = is_none
+    head_is (_ ∷ _) (is_first, _, _, _) = is_first
+
+pub entity-impl-EntityStore-first_free-returns {𝓁} : needs.entity-impl-EntityStore-first_free-returns-goal {𝓁}
+entity-impl-EntityStore-first_free-returns known =
+    let self = known.fields_of-self in
+    first_free_is self.slots self.first_free known.invariant_of-self.fits known.invariant_of-self.free_list
+      ∙ ap (λ store. first_or NO_INDEX store.free) (sym self.is)
+
+pub entity-impl-EntityStore-slots-returns-clause-image {𝓁} : needs.entity-impl-EntityStore-slots-returns-clause-image-goal {𝓁}
+entity-impl-EntityStore-slots-returns-clause-image known =
+    let self = known.fields_of-self in
+    let head = first_free_is self.slots self.first_free known.invariant_of-self.fits known.invariant_of-self.free_list in
+    ap (λ it. store_in it (first_or NO_INDEX known.args.self.now.free)) known.deref.ensures.value
+      ∙ ap (λ it. store_in self.slots it) (sym (head ∙ ap (λ store. first_or NO_INDEX store.free) (sym self.is)))
+      ∙ sym self.is

@@ -1,0 +1,179 @@
+use std::marker::Model;
+
+use storage::{Changing, Entity, EntityStore, SparseSet};
+
+ghost { from native.List use get_elem? };
+
+/// One component's values, lent so that the borrower can read and write them, and mark them dirty, but can't
+/// change which entities have them.
+#[derive(Drop)]
+pub struct Write<'a, T> {
+    entities: &'a EntityStore,
+    values: &'a mut [T],
+    changes: Changing<'a>,
+    ghost paired: { length values.old ≡ length changes.members },
+}
+
+impl<'a, T> Model for Write<'a, T> {
+    ghost Value = { specs.Lent T };
+    ghost Write = {
+        λ entities values changes. record {
+          alive = entities.now.entities;
+          members = changes.members;
+          values = values;
+          changes = changes.changes;
+        }
+    };
+}
+
+impl<'a, T> Write<'a, T> {
+    pub(crate) fn new(entities: &'a EntityStore, values: &'a mut [T], changes: Changing<'a>) -> Write<'a, T>
+        requires { length values.old ≡ length changes.members }
+        ensures {
+            result ≡ record {
+              alive = entities.now.entities;
+              members = changes.members;
+              values = values;
+              changes = changes.changes;
+            }
+        }
+    {
+        Write { entities, values, changes }
+    }
+
+    pub fn get(&self, entity: Entity) -> Option<&T>
+        ensures { specs.now_of result ≡ specs.lent_value self.now entity }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        let position = self.changes.position(entity.index())?;
+        Some(&self.values[position])
+    }
+
+    /// Where the entity index's value is, if it is a member.
+    pub fn position_of(&self, index: u32) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members index }
+        ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
+    {
+        self.changes.position(index)
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.members }
+    {
+        self.values.len()
+    }
+
+    /// The entity index of the member at this position.
+    pub fn index_at(&self, position: usize) -> u32
+        requires { position < length self.now.members }
+        ensures { get_elem? self.now.members position ≡ Some result }
+    {
+        self.changes.members()[position]
+    }
+
+    /// Reads the value at this position without marking it dirty.
+    pub fn value_at(&self, position: usize) -> &T
+        requires { position < length self.now.members }
+        ensures { get_elem? self.now.values.old position ≡ Some result.now }
+    {
+        &self.values[position]
+    }
+
+    /// Marks the value at this position as dirty.
+    pub fn write_at(&mut self, position: usize) -> &mut T
+        requires { position < length self.old.members }
+        ensures { specs.LentWritesAt self.old position result self.new }
+    {
+        self.changes.mark_dirty(position);
+        &mut self.values[position]
+    }
+
+    /// Marks the value as dirty.
+    pub fn write(&mut self, entity: Entity) -> Option<&mut T>
+        ensures { specs.LentWrites self.old entity result self.new }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        let position = self.changes.position(entity.index())?;
+        self.changes.mark_dirty(position);
+        Some(&mut self.values[position])
+    }
+}
+
+/// One component's values, shown for reading by position: a loop walks one component's positions and finds each
+/// member's position in the others, with no lookup by entity.
+#[derive(Drop)]
+pub struct Read<'a, T> {
+    entities: &'a EntityStore,
+    values: &'a [T],
+    members: &'a SparseSet,
+    ghost paired: { length values.now ≡ length members.now.members },
+    ghost live: {
+        (member : ℕ) → specs.IsIn member members.now.members → (entities.now.entities member).is_live ≡ true
+    },
+}
+
+impl<'a, T> Model for Read<'a, T> {
+    ghost Value = { specs.Shown T };
+    ghost Read = {
+        λ entities values members. record { alive = entities.now.entities; members = members.now.members; values = values.now }
+    };
+}
+
+impl<'a, T> Read<'a, T> {
+    pub(crate) fn new(entities: &'a EntityStore, values: &'a [T], members: &'a SparseSet) -> Read<'a, T>
+        requires paired { length values.now ≡ length members.now.members }
+        requires live {
+            (member : ℕ) → specs.IsIn member members.now.members → (entities.now.entities member).is_live ≡ true
+        }
+        ensures {
+            result ≡ record { alive = entities.now.entities; members = members.now.members; values = values.now }
+        }
+    {
+        Read { entities, values, members }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.members }
+    {
+        self.members.len()
+    }
+
+    /// The entity index of the member at this position.
+    pub fn index_at(&self, position: usize) -> u32
+        requires { position < length self.now.members }
+        ensures { get_elem? self.now.members position ≡ Some result }
+    {
+        self.members.members()[position]
+    }
+
+    pub fn value_at(&self, position: usize) -> &T
+        requires { position < length self.now.members }
+        ensures { get_elem? self.now.values position ≡ Some result.now }
+    {
+        &self.values[position]
+    }
+
+    /// Where the entity index's value is, if it is a member.
+    pub fn position_of(&self, index: u32) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members index }
+        ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
+    {
+        self.members.position(index)
+    }
+
+    /// The live entity that is the member at this position.
+    pub fn entity_at(&self, position: usize) -> Entity
+        requires { position < length self.now.members }
+        ensures member { get_elem? self.now.members position ≡ Some result.index }
+        ensures alive { specs.is_alive self.now.alive result ≡ true }
+    {
+        match self.entities.at(self.members.members()[position]) {
+            Some(entity) => entity,
+            None => unreachable!(),
+        }
+    }
+}

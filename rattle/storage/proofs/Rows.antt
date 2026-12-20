@@ -1,0 +1,272 @@
+-- The answers to the goals of `rows`.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Some, [], inl, inr, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.storage.specs.Lemmas.Lists use
+    at_place_of, length-swapped, length-without_place, place_of_at, place_of_in, pushed_distinct, removed_distinct,
+    swap_remove_is, swapped_distinct, swapped_is
+from Rattle.storage.crate.proofs.Values use
+    value_of_placed, values_after_push, values_after_removal, values_after_set, values_after_swap
+use Rattle.storage.crate.needs as needs
+from Rattle.storage.specs.Columns use
+    ArePaired, Values, column_of, value_in, with_dirty_at, with_entity_at, with_value, without_value
+from Rattle.storage.specs.Lists use NoneTwice, place_of, swapped, updated, without_place
+from Rattle.storage.specs.Sets use Set, with_dirty, with_member, with_swapped, without_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+from native.List use get_elem?, length-append, length-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ Some place → place < length members
+placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
+
+-- ---- What each way of changing the rows leaves
+
+mod _ {T : Type 0} (entities : Set) (values : List T) (paired : ArePaired entities values) where
+  -- Some new rows, which a contract sees as the column `are`.
+  record Rows (are : Values T) (new_entities : Set) (new_values : List T) : Type 0 where
+    still_paired : ArePaired new_entities new_values
+    is : column_of new_entities new_values ≡ are
+
+  replaced : (entity : Entity) (value : T) (place : ℕ) → place_of entities.members entity.index ≡ Some place
+      → Rows (with_value (column_of entities values) entity value) (with_dirty entities place) (set values place value)
+  replaced entity value place placed = record {
+    still_paired = record { lengths = length-set values place value ∙ paired.lengths; distinct = paired.distinct };
+    is = λ i. record {
+      entities = with_entity_at entities entity (sym placed i);
+      value = values_after_set entities.members values entity.index place value paired.lengths paired.distinct placed i;
+    };
+  }
+
+  added : (entity : Entity) (value : T) → place_of entities.members entity.index ≡ None
+      → Rows (with_value (column_of entities values) entity value) (with_member entities entity) (values ++ [ value ])
+  added entity value is_new = record {
+    still_paired = record {
+      lengths = grind (length-append, paired.lengths);
+      distinct = pushed_distinct entities.members entity.index is_new paired.distinct;
+    };
+    is = λ i. record {
+      entities = with_entity_at entities entity (sym is_new i);
+      value = values_after_push entities.members values entity.index value paired.lengths paired.distinct is_new i;
+    };
+  }
+
+  removed : (entity : Entity) (destroyed : Bool) (place : ℕ) → place_of entities.members entity.index ≡ Some place
+      → Rows (without_value (column_of entities values) entity destroyed) (without_member entities entity destroyed)
+          (without_place values place)
+  removed entity destroyed place placed =
+      let inside = placed_inside entities.members entity.index place placed in
+      let removal : Removal = record { entity = entity; entity_destroyed = destroyed } in
+      let members : (without_member entities entity destroyed).members ≡ without_place entities.members place =
+        ap (λ at. (without_place_in entities at entity.index removal).members) placed in
+      record {
+        still_paired = record {
+          lengths = length-without_place values place (omega only (inside, paired.lengths)) ∙ ap (λ n. n - 1) paired.lengths
+              ∙ sym (ap length members ∙ length-without_place entities.members place inside);
+          distinct = subst NoneTwice (sym members) (removed_distinct entities.members entity.index place placed paired.distinct);
+        };
+        is = λ i. record {
+          entities = without_member entities entity destroyed;
+          value = (ap (λ all. value_in all (without_place values place)) members
+            ∙ values_after_removal entities.members values entity.index place paired.lengths paired.distinct placed) i;
+        };
+      }
+
+-- ---- `get` and `write`
+
+pub rows-get-in_bounds-values {𝓁} : needs.rows-get-in_bounds-values-goal {𝓁}
+rows-get-in_bounds-values _ known =
+    let inside = placed_inside known.args.entities.now.members known.args.index known.in-Some.field-0
+          (sym known.position.ensures.value ∙ known.in-Some.is) in
+    omega only (inside, known.requires.lengths)
+
+pub rows-write-mark_dirty-requires {𝓁} : needs.rows-write-mark_dirty-requires-goal {𝓁}
+rows-write-mark_dirty-requires _ known =
+    placed_inside known.args.entities.old.members known.args.index known.in-Some.field-0
+      (sym known.position-position.ensures.value ∙ known.in-Some.is)
+
+pub rows-write-in_bounds-value {𝓁} : needs.rows-write-in_bounds-value-goal {𝓁}
+rows-write-in_bounds-value _ known =
+    let inside = placed_inside known.args.entities.old.members known.args.index known.in-Some.field-0
+          (sym known.position-position.ensures.value ∙ known.in-Some.is) in
+    omega only (inside, known.requires.lengths, ap length known.deref_mut.ensures.before)
+
+pub rows-write-returns-clause-writes {𝓁} : needs.rows-write-returns-clause-writes-goal {𝓁}
+rows-write-returns-clause-writes _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let place = known.in-Some.field-0 in
+    let index = known.args.index in
+    let placed = sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let before = known.deref_mut.ensures.before in
+    let new = known.borrow-deref_mut-2.new in
+    let written : known.args.values.new ≡ set values place new =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ all. set all place new) before in
+    (value_of_placed entities.members values index place placed
+        ∙ ap (λ all. get_elem? all place) (sym before) ∙ known.element-value.is,
+      (λ i. column_of (known.mark_dirty.ensures.value i) (written i))
+      ∙ (λ i. record {
+          entities = with_dirty_at entities (sym placed i);
+          value = values_after_set entities.members values index place new known.requires.lengths known.requires.distinct
+                placed i;
+        }))
+
+-- ---- `insert`
+
+pub rows-insert-mark_dirty-requires {𝓁} : needs.rows-insert-mark_dirty-requires-goal {𝓁}
+rows-insert-mark_dirty-requires _ known =
+    placed_inside known.args.entities.old.members known.index.result known.in-Some.field-0
+      (sym known.position.ensures.value ∙ known.in-Some.is)
+
+pub rows-insert-in_bounds-value {𝓁} : needs.rows-insert-in_bounds-value-goal {𝓁}
+rows-insert-in_bounds-value _ known =
+    let inside = placed_inside known.args.entities.old.members known.index.result known.in-Some.field-0
+          (sym known.position.ensures.value ∙ known.in-Some.is) in
+    omega only (inside, known.requires.lengths, ap length known.deref_mut.ensures.before)
+
+pub rows-insert-insert-allowed {𝓁} : needs.rows-insert-insert-allowed-goal {𝓁}
+rows-insert-insert-allowed _ known cause = elim cause [
+      | inl is_in ↦
+          let members = known.args.entities.old.members in
+          let (place, at) = place_of_in members known.args.entity.index is_in in
+          absurd (grind only (
+              sym known.in-None.is ∙ known.position.ensures.value ∙ ap (place_of members) known.index.ensures.value
+              ∙ place_of_at members known.args.entity.index place known.requires.distinct at))
+      | inr reserved ↦ reserved
+    ]
+
+pub rows-insert-returns-clause-paired {𝓁} : needs.rows-insert-returns-clause-paired-goal {𝓁}
+rows-insert-returns-clause-paired _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let entity = known.args.entity in
+    let value = known.args.value in
+    let position = ap (place_of entities.members) (sym known.index.ensures.value) ∙ sym known.position.ensures.value in
+    let rows : Rows entities values known.requires (with_value (column_of entities values) entity value)
+          known.args.entities.new known.args.values.new =
+      elim known.match-position.branch [
+        | inl way ↦
+            let place = way.in-Some.field-0 in
+            let written : known.args.values.new ≡ set values place value =
+              sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ (λ i. set (way.deref_mut.ensures.before i) place (way.replace.ensures.unnamed-2 i)) in
+            coe 1 0 (i. Rows entities values known.requires (with_value (column_of entities values) entity value)
+                (way.mark_dirty.ensures.value i) (written i))
+              (replaced entities values known.requires entity value place (position ∙ way.in-Some.is))
+        | inr way ↦
+            coe 1 0 (i. Rows entities values known.requires (with_value (column_of entities values) entity value)
+                (way.insert.ensures.value i) (way.push.ensures.value i))
+              (added entities values known.requires entity value (position ∙ way.in-None.is))
+      ] in
+    rows.still_paired
+
+pub rows-insert-returns-clause-column {𝓁} : needs.rows-insert-returns-clause-column-goal {𝓁}
+rows-insert-returns-clause-column _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let entity = known.args.entity in
+    let value = known.args.value in
+    let position = ap (place_of entities.members) (sym known.index.ensures.value) ∙ sym known.position.ensures.value in
+    let rows : Rows entities values known.requires (with_value (column_of entities values) entity value)
+          known.args.entities.new known.args.values.new =
+      elim known.match-position.branch [
+        | inl way ↦
+            let place = way.in-Some.field-0 in
+            let written : known.args.values.new ≡ set values place value =
+              sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ (λ i. set (way.deref_mut.ensures.before i) place (way.replace.ensures.unnamed-2 i)) in
+            coe 1 0 (i. Rows entities values known.requires (with_value (column_of entities values) entity value)
+                (way.mark_dirty.ensures.value i) (written i))
+              (replaced entities values known.requires entity value place (position ∙ way.in-Some.is))
+        | inr way ↦
+            coe 1 0 (i. Rows entities values known.requires (with_value (column_of entities values) entity value)
+                (way.insert.ensures.value i) (way.push.ensures.value i))
+              (added entities values known.requires entity value (position ∙ way.in-None.is))
+      ] in
+    rows.is
+
+-- ---- `remove`
+
+pub rows-remove-swap_remove-allowed {𝓁} : needs.rows-remove-swap_remove-allowed-goal {𝓁}
+rows-remove-swap_remove-allowed _ known past =
+    let inside = placed_inside known.args.entities.old.members known.args.entity.index known.in-Some.field-0
+          (sym known.swap_remove-position.ensures.position ∙ known.in-Some.is) in
+    absurd (omega only (past, inside, known.requires.lengths))
+
+pub rows-remove-returns-clause-paired {𝓁} : needs.rows-remove-returns-clause-paired-goal {𝓁}
+rows-remove-returns-clause-paired _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let entity = known.args.entity in
+    let destroyed = known.args.entity_destroyed in
+    let place = known.in-Some.field-0 in
+    let placed = sym known.swap_remove-position.ensures.position ∙ known.in-Some.is in
+    let inside = placed_inside entities.members entity.index place placed in
+    let taken : known.args.values.new ≡ without_place values place =
+      known.swap_remove.ensures.rest
+      ∙ swap_remove_is values place known.swap_remove.result (omega only (inside, known.requires.lengths)) in
+    let rows : Rows entities values known.requires (without_value (column_of entities values) entity destroyed)
+          known.args.entities.new known.args.values.new =
+      coe 1 0 (i. Rows entities values known.requires (without_value (column_of entities values) entity destroyed)
+          (known.swap_remove-position.ensures.set i) (taken i))
+        (removed entities values known.requires entity destroyed place placed) in
+    rows.still_paired
+
+pub rows-remove-returns-clause-column {𝓁} : needs.rows-remove-returns-clause-column-goal {𝓁}
+rows-remove-returns-clause-column _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let entity = known.args.entity in
+    let destroyed = known.args.entity_destroyed in
+    let place = known.in-Some.field-0 in
+    let placed = sym known.swap_remove-position.ensures.position ∙ known.in-Some.is in
+    let inside = placed_inside entities.members entity.index place placed in
+    let taken : known.args.values.new ≡ without_place values place =
+      known.swap_remove.ensures.rest
+      ∙ swap_remove_is values place known.swap_remove.result (omega only (inside, known.requires.lengths)) in
+    let rows : Rows entities values known.requires (without_value (column_of entities values) entity destroyed)
+          known.args.entities.new known.args.values.new =
+      coe 1 0 (i. Rows entities values known.requires (without_value (column_of entities values) entity destroyed)
+          (known.swap_remove-position.ensures.set i) (taken i))
+        (removed entities values known.requires entity destroyed place placed) in
+    rows.is
+
+-- ---- `swap`
+
+pub rows-swap-returns-clause-paired {𝓁} : needs.rows-swap-returns-clause-paired-goal {𝓁}
+rows-swap-returns-clause-paired _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let left = known.args.left in
+    let right = known.args.right in
+    let (in_left, in_right) = known.requires.inside in
+    let valid = known.requires.paired in
+    let (x, y, at_left, at_right, is_swapped) = known.swap-2.ensures.value in
+    let are_swapped : known.args.values.new ≡ swapped values left right =
+      sym known.deref_mut.ensures.after ∙ is_swapped
+      ∙ sym (swapped_is known.deref_mut.result.old left right x y at_left at_right)
+      ∙ ap (λ all. swapped all left right) known.deref_mut.ensures.before in
+    let members = ap (λ it. it.members) known.swap.ensures.value in
+    record {
+      lengths = ap length are_swapped ∙ length-swapped values left right ∙ valid.lengths
+          ∙ sym (ap length members ∙ length-swapped entities.members left right);
+      distinct = subst NoneTwice (sym members) (swapped_distinct entities.members left right in_left in_right valid.distinct);
+    }
+
+pub rows-swap-returns-clause-same_values {𝓁} : needs.rows-swap-returns-clause-same_values-goal {𝓁}
+rows-swap-returns-clause-same_values _ known =
+    let entities = known.args.entities.old in
+    let values = known.args.values.old in
+    let left = known.args.left in
+    let right = known.args.right in
+    let (in_left, in_right) = known.requires.inside in
+    let valid = known.requires.paired in
+    let (x, y, at_left, at_right, is_swapped) = known.swap-2.ensures.value in
+    let are_swapped : known.args.values.new ≡ swapped values left right =
+      sym known.deref_mut.ensures.after ∙ is_swapped
+      ∙ sym (swapped_is known.deref_mut.result.old left right x y at_left at_right)
+      ∙ ap (λ all. swapped all left right) known.deref_mut.ensures.before in
+    let members = ap (λ it. it.members) known.swap.ensures.value in
+    (λ i. value_in (members i) (are_swapped i))
+    ∙ values_after_swap entities.members values left right valid.lengths valid.distinct in_left in_right

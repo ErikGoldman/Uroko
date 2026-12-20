@@ -1,0 +1,52 @@
+-- What a codec's bits say, and what it means to read them.
+
+pub mod Lemmas
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, drop, length, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌^◌
+pub from Rattle.bit_buffer.specs use Buffer, append
+from Rattle.bit_buffer.specs use low_bits, number, slice
+from Rattle.codec.types use error-PayloadTooLarge as PayloadTooLarge
+from RattleOwnership.References use RefValue
+
+abbrev pub now_of : {A : Type 0} → Option (RefValue A) → Option A
+now_of None = None
+now_of (Some it) = Some it.now
+
+abbrev pub mapped : {A B : Type 0} → (A → B) → Option A → Option B
+mapped _ None = None
+mapped f (Some it) = Some (f it)
+
+abbrev pub IfSome : {A : Type 0} → (A → Type 0) → Option A → Type 0
+IfSome _ None = record {}
+IfSome Holds (Some it) = Holds it
+
+-- The buffer's unread bits start with these.
+abbrev pub IsNext : List Bool → Buffer → Type 0
+IsNext bits buffer = (rest : List Bool) × (drop buffer.cursor buffer.bits ≡ bits ++ rest)
+
+-- The buffer once its next bits, which are as many as these, have been read.
+abbrev pub past : List Bool → Buffer → Buffer
+past bits buffer = record { bits = buffer.bits; cursor = buffer.cursor + length bits }
+
+abbrev pub framed : (payload : List Bool) → List Bool
+framed payload = low_bits 32 (length payload) ++ payload
+
+-- The reader is past the length and then as many bits as that says.
+abbrev pub IsPastFrame : (old new : Buffer) → Type 0
+IsPastFrame old new =
+    new.cursor ≡ old.cursor + 32 + number (slice old.cursor (old.cursor + 32) old.bits)
+
+abbrev pub Written : {Done : Type 0} (payload : List Bool) (old new : Buffer) → Result Done PayloadTooLarge → Type 0
+Written payload old new (Ok _) = (length payload < 2 ^ 32) × (new ≡ append old (framed payload))
+Written payload old new (Err _) = (2 ^ 32 ≤ length payload) × (new.bits ≡ old.bits)
+
+mod _ {Codec Value Quantized : Type 0} (quantized : Codec → Value → Quantized) where
+  -- The bits of a value, given a baseline.
+  abbrev pub payload : (encoded : Codec → Option Quantized → Quantized → List Bool)
+      → Codec → Option Value → Value → List Bool
+  payload encoded codec baseline value = encoded codec (mapped (quantized codec) baseline) (quantized codec value)
+
+  -- Two sides may have different values as a baseline, if they quantize to the same one.
+  abbrev pub SameBaseline : Codec → (written read : Option Value) → Type 0
+  SameBaseline codec written read = mapped (quantized codec) written ≡ mapped (quantized codec) read

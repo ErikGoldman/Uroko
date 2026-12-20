@@ -1,0 +1,10 @@
+-- What the crate's contracts say of a column whose type is hidden.
+pub mod Raw
+pub mod Erased
+pub from Rattle.core.specs.Lemmas.Objects.TypeCodes use concrete_in
+pub use Rattle.core.specs.Sequences.Slice as slice
+pub from Rattle.erased.specs.Raw use
+    Contents, Reading, Takes, TakesSome, contents_in, items_of, kind_definition, raw_definition,
+    reader_definition, reading_in, seen_by, seen_through
+pub from Rattle.erased.specs.Erased use IsOfKind, items_if_some
+pub from RattleLanguage.Types use Concrete

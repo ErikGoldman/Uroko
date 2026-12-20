@@ -1,0 +1,269 @@
+use std::any::Any;
+
+use storage::Entity;
+
+use crate::{Key, NameTaken, Registry, SingletonKey};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+    y: i32,
+}
+
+/// Its value owns memory, which destroying an entity has to free.
+#[derive(Debug, PartialEq, Drop)]
+struct Label {
+    text: String,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[partial]
+fn tag(registry: &mut Registry, name: &str) -> Entity
+    ensures { specs.IsTag registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register_tag(name) {
+        Ok(tag) => tag,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn recycles_entities_with_new_versions() {
+    let mut registry = Registry::new();
+    let first = registry.create();
+    let second = registry.create();
+    assert!(registry.is_alive(first) && registry.is_alive(second) && first != second);
+    assert_eq!(first.version(), 1);
+
+    assert!(registry.destroy(first));
+    assert!(!registry.is_alive(first));
+    assert!(!registry.destroy(first));
+
+    let recycled = registry.create();
+    assert!(registry.is_alive(recycled));
+    assert_eq!(recycled.index(), first.index());
+    assert_eq!(recycled.version(), first.version() + 1);
+    assert!(!registry.is_alive(first));
+}
+
+#[test]
+#[partial]
+fn adds_reads_writes_replaces_and_removes_values() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let entity = registry.create();
+    assert!(!registry.contains(position.id(), entity));
+    assert_eq!(registry.get(&position, entity), None);
+
+    assert_eq!(registry.add(&position, entity, Position { x: 1, y: 2 }), Ok(None));
+    assert!(registry.contains(position.id(), entity));
+    assert_eq!(registry.get(&position, entity), Some(&Position { x: 1, y: 2 }));
+    assert!(registry.clear_dirty(position.id(), entity));
+    assert!(!registry.is_dirty(position.id(), entity));
+
+    match registry.write(&position, entity) {
+        Some(written) => written.x = 10,
+        None => panic!(),
+    }
+    assert!(registry.is_dirty(position.id(), entity));
+    assert_eq!(registry.get(&position, entity), Some(&Position { x: 10, y: 2 }));
+    assert!(registry.clear_dirty(position.id(), entity));
+
+    assert_eq!(registry.add(&position, entity, Position { x: 7, y: 8 }), Ok(Some(Position { x: 10, y: 2 })));
+    assert_eq!(registry.remove(&position, entity), Some(Position { x: 7, y: 8 }));
+    assert!(!registry.contains(position.id(), entity));
+    assert!(registry.is_dirty(position.id(), entity));
+    assert!(registry.clear_dirty(position.id(), entity));
+    assert!(!registry.clear_dirty(position.id(), entity));
+    assert_eq!(registry.remove(&position, entity), None);
+}
+
+#[test]
+#[partial]
+fn keeps_each_entitys_values_apart() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let first = registry.create();
+    let second = registry.create();
+    assert_eq!(registry.add(&position, first, Position { x: 1, y: 1 }), Ok(None));
+    assert_eq!(registry.add(&position, second, Position { x: 2, y: 2 }), Ok(None));
+    assert_eq!(registry.remove(&position, first), Some(Position { x: 1, y: 1 }));
+    assert_eq!(registry.get(&position, second), Some(&Position { x: 2, y: 2 }));
+    assert_eq!(registry.entities_with(position.id()).members(), &[second.index()]);
+}
+
+#[test]
+#[partial]
+fn handles_names_as_cpp_does() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    assert_eq!(registry.find("Position"), Some(position.id()));
+    assert_eq!(registry.find(""), None);
+    assert_eq!(registry.find("Velocity"), None);
+
+    assert!(registry.register::<Position>("Position").err() == Some(NameTaken { component: position.id() }));
+    assert!(registry.register::<Label>("Position").err() == Some(NameTaken { component: position.id() }));
+    assert_eq!(registry.register_tag("Position"), Err(NameTaken { component: position.id() }));
+
+    let visible = tag(&mut registry, "Visible");
+    assert_eq!(registry.register_tag("Visible"), Ok(visible));
+    assert!(registry.register::<Label>("Visible").err() == Some(NameTaken { component: visible }));
+
+    let unnamed = registered::<Position>(&mut registry, "");
+    let also_unnamed = registered::<Position>(&mut registry, "");
+    assert!(unnamed.id() != also_unnamed.id());
+    assert!(registry.owns(&unnamed) && registry.owns(&also_unnamed));
+}
+
+#[test]
+#[partial]
+fn adds_and_removes_tags() {
+    let mut registry = Registry::new();
+    let visible = tag(&mut registry, "Visible");
+    let entity = registry.create();
+    assert!(registry.is_tag(visible));
+
+    assert!(registry.add_tag(visible, entity));
+    assert!(registry.contains(visible, entity));
+    assert!(registry.is_dirty(visible, entity));
+    assert!(registry.clear_dirty(visible, entity));
+    assert!(registry.add_tag(visible, entity));
+    assert!(registry.is_dirty(visible, entity));
+
+    assert!(registry.remove_by_id(visible, entity));
+    assert!(!registry.contains(visible, entity));
+    assert!(registry.is_dirty(visible, entity));
+    assert!(!registry.remove_by_id(visible, entity));
+}
+
+#[test]
+#[partial]
+fn destroying_an_entity_removes_its_values() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let label = registered::<Label>(&mut registry, "Label");
+    let entity = registry.create();
+    let other = registry.create();
+    assert_eq!(registry.add(&position, entity, Position { x: 3, y: 4 }), Ok(None));
+    assert_eq!(registry.add(&label, entity, Label { text: String::from("gone") }), Ok(None));
+    assert_eq!(registry.add(&label, other, Label { text: String::from("kept") }), Ok(None));
+
+    assert!(registry.destroy(entity));
+    assert!(!registry.contains(position.id(), entity) && !registry.contains(label.id(), entity));
+    assert_eq!(registry.get(&label, other), Some(&Label { text: String::from("kept") }));
+    assert_eq!(registry.entities_with(label.id()).removals().len(), 1);
+    assert_eq!(registry.remove(&position, entity), None);
+}
+
+#[test]
+#[partial]
+fn destroying_a_components_entity_unregisters_it() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let entity = registry.create();
+    assert_eq!(registry.add(&position, entity, Position { x: 5, y: 6 }), Ok(None));
+
+    assert!(registry.destroy_component(position.id()));
+    assert!(!registry.owns(&position));
+    assert!(!registry.is_component(position.id()));
+    assert_eq!(registry.find("Position"), None);
+    assert!(registry.is_alive(entity));
+
+    let again = registered::<Position>(&mut registry, "Position");
+    assert!(again.id() != position.id());
+    assert_eq!(registry.get(&again, entity), None);
+}
+
+#[test]
+#[partial]
+fn ignores_dead_entities() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let never = Entity::default();
+    assert!(!registry.is_alive(never));
+    assert_eq!(registry.add(&position, never, Position { x: 1, y: 1 }), Err(Position { x: 1, y: 1 }));
+    assert!(!registry.contains(position.id(), never));
+    assert!(!registry.clear_dirty(position.id(), never));
+    assert_eq!(registry.remove(&position, never), None);
+    assert!(!registry.is_component(never) && !registry.destroy(never));
+
+    let entity = registry.create();
+    assert!(registry.destroy(entity));
+    assert_eq!(registry.add(&position, entity, Position { x: 1, y: 1 }), Err(Position { x: 1, y: 1 }));
+    assert!(registry.write(&position, entity).is_none());
+    assert!(!registry.contains(position.id(), entity));
+    assert!(!registry.clear_dirty(position.id(), entity));
+    assert_eq!(registry.remove(&position, entity), None);
+    assert!(!registry.destroy(entity));
+}
+
+#[partial]
+fn singleton<T: Any + Drop>(registry: &mut Registry, name: &str, value: T) -> SingletonKey<T>
+    ensures { specs.IsSingletonOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register_singleton(name, value) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn keeps_singletons_on_their_holder() {
+    let mut registry = Registry::new();
+    let time = singleton(&mut registry, "Time", 5u32);
+    let holder = registry.holder();
+    assert_eq!(*registry.singleton(&time), 5);
+    assert!(registry.is_dirty(time.id(), holder));
+    assert!(!registry.entities_with(time.id()).is_added_at(0));
+
+    *registry.write_singleton(&time) = 6;
+    assert_eq!(*registry.singleton(&time), 6);
+
+    match registry.register_singleton("Time", 7u32) {
+        Ok(_) => panic!(),
+        Err((taken, back)) => assert!(taken.component == time.id() && back == 7),
+    }
+    assert!(!registry.destroy(holder));
+    assert!(registry.is_alive(holder));
+    assert!(registry.owns_singleton(&time));
+    assert_eq!(*registry.singleton(&time), 6);
+
+    assert!(registry.destroy_component(time.id()));
+    assert!(!registry.owns_singleton(&time));
+}
+
+#[test]
+#[partial]
+fn a_registry_built_alike_owns_the_same_keys() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let count = singleton(&mut registry, "Count", 3u32);
+
+    let mut baseline = Registry::new();
+    assert!(!baseline.owns(&position));
+    let Ok(alike) = baseline.register_like("Position", &position) else { panic!() };
+    let Ok(count_alike) = baseline.register_singleton_like("Count", &count, 5u32) else { panic!() };
+    assert!(alike.id() == position.id());
+    assert!(count_alike.id() == count.id());
+    assert!(baseline.owns(&position));
+    assert!(baseline.owns_singleton(&count));
+    assert_eq!(*baseline.singleton(&count_alike), 5);
+    assert!(baseline.register_like("Position", &position).is_err());
+}

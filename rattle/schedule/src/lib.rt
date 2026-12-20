@@ -1,0 +1,171 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Which jobs may run at once, and how one job's entities are split between threads.
+
+mod threading;
+#[cfg(test)]
+mod tests;
+
+pub use threading::Threading;
+
+ghost { from native.List use get_or };
+
+/// What scheduling needs to know of a job. Components are named by their entities' indices.
+#[derive(Drop)]
+pub struct JobAccess {
+    pub reads: Vec<u32>,
+    pub writes: Vec<u32>,
+    /// Whether the job adds or removes components, so that nothing may run beside it.
+    pub structural: bool,
+}
+
+/// Groups jobs, named by their positions in `jobs`, into stages that run one after the other.
+/// The order of `jobs` is the order that conflicting jobs run in.
+pub fn schedule(jobs: &[JobAccess]) -> Vec<Vec<usize>>
+    ensures once { specs.EachOnce (length jobs.now) result }
+    ensures ordered { specs.Ordered jobs.now result }
+    ensures earliest { specs.Earliest jobs.now result }
+    ensures no_idle_stage { specs.NoIdleStage result }
+    ensures structural_alone { specs.StructuralAlone jobs.now result }
+{
+    let size = table_size(jobs);
+    let mut latest = Latest { writes: vec![0; size], reads: vec![0; size], structural: 0 };
+    let mut stages = Vec::new();
+    for job in 0..jobs.len() {
+        let stage = earliest_stage(jobs, &stages, &latest, job);
+        place(&mut stages, stage, job);
+        record(&mut latest, &jobs[job], stage);
+    }
+    stages
+}
+
+/// For each component, one past the latest stage that has a job that writes it, and the same for reading it;
+/// and one past the latest stage that has a structural job. 0 is for none.
+#[derive(Drop)]
+struct Latest {
+    writes: Vec<usize>,
+    reads: Vec<usize>,
+    structural: usize,
+}
+
+/// One more than the largest component of any job.
+fn table_size(jobs: &[JobAccess]) -> usize
+    ensures { specs.Fits jobs.now result }
+{
+    let mut size = 0;
+    let mut job = 0;
+    while job < jobs.len() {
+        size = fit(&jobs[job].reads, size);
+        size = fit(&jobs[job].writes, size);
+        job += 1;
+    }
+    size
+}
+
+fn fit(components: &[u32], size: usize) -> usize
+    ensures grows { size ≤ result }
+    ensures fits { (component : ℕ) → specs.member component components.now ≡ true → component < result }
+{
+    let mut size = size;
+    let mut which = 0;
+    while which < components.len() {
+        let next = components[which] as usize + 1;
+        if size < next {
+            size = next;
+        }
+        which += 1;
+    }
+    size
+}
+
+/// The stage after the last one that has a job in conflict with this one.
+fn earliest_stage(jobs: &[JobAccess], stages: &Vec<Vec<usize>>, latest: &Latest, job: usize) -> usize
+    requires job { job < length jobs.now }
+    requires tracks { specs.Tracks jobs.now stages.now latest.now.writes latest.now.reads latest.now.structural }
+    requires fits { specs.Fits jobs.now (length latest.now.writes) × specs.Fits jobs.now (length latest.now.reads) }
+    requires no_idle_stage { specs.NoIdleStage stages.now }
+    ensures within { result ≤ length stages.now }
+    ensures clear { (later : ℕ) → result ≤ later → specs.meets jobs.now (specs.stage_at stages.now later) job ≡ false }
+    ensures blocked { 0 < result → specs.meets jobs.now (specs.stage_at stages.now (result - 1)) job ≡ true }
+{
+    let access = &jobs[job];
+    if access.structural {
+        return stages.len();
+    }
+    let after_reads = latest_of(&latest.writes, &access.reads, latest.structural);
+    let after_writes = latest_of(&latest.writes, &access.writes, after_reads);
+    latest_of(&latest.reads, &access.writes, after_writes)
+}
+
+/// The largest of `start` and the components' entries.
+fn latest_of(table: &[usize], components: &[u32], start: usize) -> usize
+    requires { (component : ℕ) → specs.member component components.now ≡ true → component < length table.now }
+    ensures at_least { start ≤ result }
+    ensures covers {
+        (component : ℕ) → specs.member component components.now ≡ true → get_or table.now component 0 ≤ result
+    }
+    ensures from {
+        (result ≡ start)
+          ⊎ ((component : ℕ) × (specs.member component components.now ≡ true) × (result ≡ get_or table.now component 0))
+    }
+{
+    let mut latest = start;
+    let mut which = 0;
+    while which < components.len() {
+        let entry = table[components[which] as usize];
+        if latest < entry {
+            latest = entry;
+        }
+        which += 1;
+    }
+    latest
+}
+
+/// Records that the job is in this stage.
+fn record(latest: &mut Latest, access: &JobAccess, stage: usize)
+    requires fits {
+        (component : ℕ) → (specs.member component access.now.reads ≡ true ⊎ specs.member component access.now.writes ≡ true)
+          → (component < length latest.old.writes) × (component < length latest.old.reads)
+    }
+    requires room { stage + 1 < 2 ^ usize_bits }
+    ensures writes { specs.Raised latest.old.writes latest.new.writes access.now.writes (stage + 1) }
+    ensures reads { specs.Raised latest.old.reads latest.new.reads access.now.reads (stage + 1) }
+    ensures structural {
+        latest.new.structural ≡ cond access.now.structural (specs.raised latest.old.structural (stage + 1)) latest.old.structural
+    }
+{
+    raise(&mut latest.writes, &access.writes, stage + 1);
+    raise(&mut latest.reads, &access.reads, stage + 1);
+    if access.structural && latest.structural < stage + 1 {
+        latest.structural = stage + 1;
+    }
+}
+
+/// Raises each component's entry to at least `end`.
+fn raise(table: &mut Vec<usize>, components: &[u32], end: usize)
+    requires { (component : ℕ) → specs.member component components.now ≡ true → component < length table.old }
+    ensures { specs.Raised table.old table.new components.now end }
+{
+    let mut which = 0;
+    while which < components.len() {
+        let at = components[which] as usize;
+        if table[at] < end {
+            table[at] = end;
+        }
+        which += 1;
+    }
+}
+
+fn place(stages: &mut Vec<Vec<usize>>, stage: usize, job: usize)
+    requires { stage ≤ length stages.old }
+    ensures { stages.new ≡ specs.place stages.old stage job }
+{
+    if stage == stages.len() {
+        let mut fresh = Vec::new();
+        fresh.push(job);
+        stages.push(fresh);
+        return;
+    }
+    stages[stage].push(job);
+}

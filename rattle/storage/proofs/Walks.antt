@@ -1,0 +1,115 @@
+-- A walk along the free list, part way: the slots it has passed, and what is marked.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌, ◌⊎◌, ◌↔◌
+from Rattle.storage.specs.Handles use FreeList, Links
+from Rattle.storage.specs.Lists use IsIn, NoneTwice
+from Rattle.storage.specs.Lemmas.Lists use past_the_end
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from native.List use get_elem?, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod Walks where
+
+-- From `head`, each slot's index is the next one's, up to `current`.
+abbrev pub Path : List Entity → (head : ℕ) → List ℕ → (current : ℕ) → Type 0
+Path _ head [] current = head ≡ current
+Path slots head (first ∷ rest) current =
+    (head ≡ first) × (slot : Entity) × (get_elem? slots first ≡ Some slot) × Path slots slot.index rest current
+
+pub record Walking (slots : List Entity) (head : ℕ) (visited : List Bool) (current : ℕ) (path : List ℕ) : Type 0 where
+  pub path_from : Path slots head path current
+  pub distinct : NoneTwice path
+  pub marks : (index : ℕ) → (get_elem? visited index ≡ Some true) ↔ IsIn index path
+  pub sized : length visited ≡ length slots
+  pub free : (index : ℕ) (slot : Entity) → IsIn index path → get_elem? slots index ≡ Some slot → slot.index ≢ index
+
+pub closed : (slots : List Entity) (head : ℕ) (path : List ℕ) (current : ℕ)
+    → Path slots head path current → current ≡ NO_INDEX → Links slots head path
+closed _ _ [] _ is last = is ∙ last
+closed slots _ (first ∷ rest) current (is_first, slot, found, later) last =
+    (is_first, slot, found, closed slots slot.index rest current later last)
+
+pub extended : (slots : List Entity) (head : ℕ) (path : List ℕ) (current : ℕ) (slot : Entity)
+    → Path slots head path current → get_elem? slots current ≡ Some slot
+    → Path slots head (path ++ [ current ]) slot.index
+extended _ _ [] _ slot is found = (is, slot, found, refl)
+extended slots _ (first ∷ rest) current slot (is_first, next, at, later) found =
+    (is_first, next, at, extended slots next.index rest current slot later found)
+
+-- A free list from the same head goes the same way, and on from where the walk is.
+pub rest_of : (slots : List Entity) (head : ℕ) (path : List ℕ) (current : ℕ) (free : List ℕ)
+    → length slots ≤ NO_INDEX → Path slots head path current → Links slots head free
+    → (rest : List ℕ) × (free ≡ path ++ rest) × Links slots current rest
+rest_of _ _ [] _ free _ is links = (free, refl, subst (λ it. Links _ it free) is links)
+rest_of slots head (first ∷ rest) current [] fits (is_first, slot, found, _) last =
+    absurd (grind only (past_the_end slots NO_INDEX fits, found, is_first, last))
+rest_of slots head (first ∷ rest) current (next ∷ free) fits (is_first, slot, found, later) (is_next, slot', found', links) =
+    let same : slot' ≡ slot = grind only (found, found', is_first, is_next) in
+    let (left, is, at) = rest_of slots slot.index rest current free fits later
+          (subst (λ it. Links slots it.index free) same links) in
+    (left, grind only (is, is_first, is_next), at)
+
+pub in_joined : (front rest : List ℕ) (n : ℕ) → IsIn n (front ++ n ∷ rest)
+in_joined [] _ _ = inl refl
+in_joined (_ ∷ more) rest n = inr (in_joined more rest n)
+
+-- A list without repeats has nothing after its front that its front has.
+pub not_again : (front rest : List ℕ) (n : ℕ) → NoneTwice (front ++ n ∷ rest) → IsIn n front → ⊥
+not_again [] _ _ _ is_in = is_in
+not_again (first ∷ more) rest n (not_later, distinct) is_in = elim is_in [
+  | inl same ↦ not_later (subst (λ it. IsIn it (more ++ n ∷ rest)) same (in_joined more rest n))
+  | inr later ↦ not_again more rest n distinct later
+]
+
+-- How many are still unmarked, which each step lowers.
+abbrev pub unmarked : List Bool → ℕ
+unmarked [] = 0
+unmarked (false ∷ rest) = suc (unmarked rest)
+unmarked (true ∷ rest) = unmarked rest
+
+pub fewer : (visited : List Bool) (at : ℕ) → get_elem? visited at ≡ Some false → unmarked (set visited at true) < unmarked visited
+fewer [] _ found = absurd (grind only found)
+fewer (false ∷ rest) zero _ = omega
+fewer (true ∷ rest) zero found = absurd (grind only found)
+fewer (false ∷ rest) (suc at) found = omega only (fewer rest at found)
+fewer (true ∷ rest) (suc at) found = fewer rest at found
+
+pub in_front : (list : List ℕ) (last n : ℕ) → IsIn n list → IsIn n (list ++ [ last ])
+in_front [] _ _ never = absurd never
+in_front (_ ∷ _) _ _ (inl is) = inl is
+in_front (_ ∷ rest) last n (inr later) = inr (in_front rest last n later)
+
+pub in_pushed : (list : List ℕ) (last n : ℕ) → IsIn n (list ++ [ last ]) → IsIn n list ⊎ (n ≡ last)
+in_pushed [] _ _ is_in = elim is_in [ | inl is ↦ inr is | inr never ↦ absurd never ]
+in_pushed (_ ∷ _) _ _ (inl is) = inl (inl is)
+in_pushed (_ ∷ rest) last n (inr later) = elim (in_pushed rest last n later) [
+  | inl before ↦ inl (inr before)
+  | inr is ↦ inr is
+]
+
+pub opened : (slots : List Entity) (head : ℕ) (path : List ℕ) → Links slots head path → Path slots head path NO_INDEX
+opened _ _ [] last = last
+opened slots _ (first ∷ rest) (is_first, slot, found, later) = (is_first, slot, found, opened slots slot.index rest later)
+
+-- Two free lists from one head are one.
+pub one_list : (slots : List Entity) (head : ℕ) (one other : List ℕ) → length slots ≤ NO_INDEX
+    → Links slots head one → Links slots head other → other ≡ one
+one_list slots head one other fits one_links other_links =
+    let (rest, is, at_end) = rest_of slots head one NO_INDEX other fits (opened slots head one one_links) other_links in
+    is ∙ ap (λ it. one ++ it) (nothing_after rest at_end) ∙ appended_nothing one
+  where
+    nothing_after : (rest : List ℕ) → Links slots NO_INDEX rest → rest ≡ []
+    nothing_after [] _ = refl
+    nothing_after (_ ∷ _) (is_first, _, found, _) =
+        absurd (grind only (past_the_end slots NO_INDEX fits, found, is_first))
+    appended_nothing : (list : List ℕ) → list ++ [] ≡ list
+    appended_nothing [] = refl
+    appended_nothing (first ∷ rest) = ap (λ it. first ∷ it) (appended_nothing rest)
+
+pub none_marked : (n index : ℕ) → get_elem? (replicate n false) index ≡ Some true → ⊥
+unfolding replicate
+none_marked zero _ is = grind only is
+none_marked (suc n) zero is = grind only is
+none_marked (suc n) (suc index) is = none_marked n index is

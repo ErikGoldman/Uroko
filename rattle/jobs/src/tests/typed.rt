@@ -1,0 +1,50 @@
+use registry::{Registry, Write};
+
+use crate::Job;
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Velocity {
+    dx: i32,
+}
+
+#[test]
+#[partial]
+fn a_job_declares_its_keys_and_writes_through_them() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("position") else { panic!() };
+    let Ok(velocity) = registry.register::<Velocity>("velocity") else { panic!() };
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1 }).is_ok());
+    assert!(registry.add(&velocity, entity, Velocity { dx: 2 }).is_ok());
+
+    let moving = Job::new((position.clone(), velocity.clone()));
+    let access = moving.access().job_access();
+    assert_eq!(access.writes, vec![position.id().index(), velocity.id().index()]);
+    assert!(access.reads.is_empty());
+    let moved = moving.run(&mut registry, |mut positions: Write<Position>, velocities: Write<Velocity>| {
+        let next = match (positions.get(entity), velocities.get(entity)) {
+            (Some(at), Some(speed)) => Position { x: at.x.wrapping_add(speed.dx) },
+            _ => panic!(),
+        };
+        if let Some(slot) = positions.write(entity) {
+            *slot = next;
+        }
+    });
+    assert!(moved.is_ok());
+    assert_eq!(registry.get(&position, entity), Some(&Position { x: 3 }));
+
+    let resting = Job::new(velocity.clone());
+    assert_eq!(resting.access().job_access().writes, vec![velocity.id().index()]);
+    resting.run(&mut registry, |mut velocities: Write<Velocity>| {
+        if let Some(slot) = velocities.write(entity) {
+            *slot = Velocity { dx: 0 };
+        }
+    });
+    assert_eq!(registry.get(&velocity, entity), Some(&Velocity { dx: 0 }));
+    assert!(Job::new((velocity.clone(), velocity.clone())).run(&mut registry, |_: Write<Velocity>, _: Write<Velocity>| {}).is_err());
+}

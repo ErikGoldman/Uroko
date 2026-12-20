@@ -1,0 +1,80 @@
+-- Reading a body a field at a time: each step reads its field and leaves the rest next.
+
+mod Fields where
+
+from RattleGenerated.Prelude use Bool, List, None, Ok, Option, Result, Some, [], false, length, refl, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
+from Rattle.bit_buffer.specs use Buffer, Read, low_bits, number
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from Rattle.codec.specs.Lemmas.Reading use first_then_second, read_next, read_number
+from Rattle.persist.specs use HasPayload, IsNext, list_bits, past, removal_bits, row_bits, storage_bits
+from Rattle.persist.types use body-Storage as Storage
+from Rattle.codec.specs.Lemmas.Reading use past_both
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub number_then : (count value : ℕ) (rest : List Bool) (old new : Buffer) (result : Result ℕ BitBufferError)
+    → IsNext (low_bits count value ++ rest) old → value < 2 ^ count → 0 < count
+    → Read count old new result (λ value bits. value ≡ number bits)
+    → (result ≡ Ok value) × (new ≡ past (low_bits count value) old) × IsNext rest new
+number_then count value rest old new result next fits some reads =
+    let (first, second) = first_then_second (low_bits count value) rest old next in
+    let (is_ok, moved) = read_number count value old new result first fits some reads in
+    (is_ok, moved, subst (IsNext rest) (sym moved) second)
+
+pub bool_then : (value : Bool) (rest : List Bool) (old new : Buffer) (result : Result Bool BitBufferError)
+    → IsNext ([ value ] ++ rest) old → Read 1 old new result (λ value bits. [ value ] ≡ bits)
+    → (result ≡ Ok value) × (new ≡ past [ value ] old) × IsNext rest new
+bool_then value rest old new result next reads =
+    let (first, second) = first_then_second [ value ] rest old next in
+    let (read, is_ok, gives, moved) = read_next (λ it bits. [ it ] ≡ bits) [ value ] 1 old new result first refl omega reads in
+    let same : read ≡ value = grind only gives in
+    (is_ok ∙ ap Ok same, moved, subst (IsNext rest) (sym moved) second)
+
+pub record Payload (payload : Option Buffer) : Type 0 where
+  pub buffer : Buffer
+  pub is_some : payload ≡ Some buffer
+  pub few : length buffer.bits < 2 ^ 32
+  pub at_start : buffer.cursor ≡ 0
+
+pub payload_of : (payload : Option Buffer) → HasPayload false payload → Payload payload
+payload_of None nothing = absurd nothing
+payload_of (Some buffer) (few, at_start) = record { buffer = buffer; is_some = refl; few = few; at_start = at_start; }
+
+pub no_bits : (bits : List Bool) → length bits ≡ 0 → bits ≡ []
+no_bits [] _ = refl
+no_bits (_ ∷ _) is = absurd (grind only is)
+
+pub from_start : (buffer : Buffer) → buffer.cursor ≡ 0 → record { bits = buffer.bits; cursor = 0 } ≡ buffer
+from_start buffer at_start = ap (λ cursor. record { bits = buffer.bits; cursor = cursor }) (sym at_start)
+
+-- A storage's name and kinds, read: what is left are its two lists, and reading any bits from there
+-- ends where reading them after the name and kinds would.
+pub storage_start : (names : ℕ) (storage : Storage) (old named tagged kinded : Buffer)
+    (name : Result ℕ BitBufferError) (tag singleton : Result Bool BitBufferError)
+    → IsNext (storage_bits names storage) old → storage.name < 2 ^ 32
+    → Read 32 old named name (λ value bits. value ≡ number bits)
+    → Read 1 named tagged tag (λ value bits. [ value ] ≡ bits)
+    → Read 1 tagged kinded singleton (λ value bits. [ value ] ≡ bits)
+    → (name ≡ Ok storage.name) × (tag ≡ Ok storage.tag) × (singleton ≡ Ok storage.singleton)
+      × IsNext (list_bits row_bits storage.tag storage.rows ++ list_bits removal_bits tt storage.removals) kinded
+      × ((bits : List Bool) → past bits kinded ≡ past (low_bits 32 storage.name ++ ([ storage.tag ] ++ ([ storage.singleton ] ++ bits))) old)
+storage_start names storage old named tagged kinded name tag singleton next fits reads_name reads_tag reads_singleton =
+    let lists = list_bits row_bits storage.tag storage.rows ++ list_bits removal_bits tt storage.removals in
+    let (name_ok, named_is, after_name) = number_then 32 storage.name ([ storage.tag ] ++ ([ storage.singleton ] ++ lists))
+          old named name next fits omega reads_name in
+    let (tag_ok, tagged_is, after_tag) = bool_then storage.tag ([ storage.singleton ] ++ lists) named tagged tag after_name reads_tag in
+    let (singleton_ok, kinded_is, after_singleton) = bool_then storage.singleton lists tagged kinded singleton after_tag reads_singleton in
+    (name_ok, tag_ok, singleton_ok, after_singleton,
+      λ bits. ap (past bits) kinded_is
+        ∙ past_both [ storage.singleton ] bits tagged
+        ∙ ap (past ([ storage.singleton ] ++ bits)) tagged_is
+        ∙ past_both [ storage.tag ] ([ storage.singleton ] ++ bits) named
+        ∙ ap (past ([ storage.tag ] ++ ([ storage.singleton ] ++ bits))) named_is
+        ∙ past_both (low_bits 32 storage.name) ([ storage.tag ] ++ ([ storage.singleton ] ++ bits)) old)
+
+pub step : {A E : Type 0} (first rest : List Bool) (old new : Buffer) (result : Result A E) (value : A)
+    → IsNext (first ++ rest) old → (IsNext first old → (result ≡ Ok value) × (new ≡ past first old))
+    → (result ≡ Ok value) × (new ≡ past first old) × IsNext rest new
+step first rest old new result value next reads =
+    let (here, after) = first_then_second first rest old next in
+    let (is_ok, moved) = reads here in
+    (is_ok, moved, subst (IsNext rest) (sym moved) after)

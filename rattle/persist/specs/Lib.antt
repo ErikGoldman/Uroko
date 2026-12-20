@@ -1,0 +1,134 @@
+-- The bytes of a frame.
+
+from Rattle.persist.types use body-Body as Body, body-Removal as Removal, body-Row as Row, body-Storage as Storage
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤, Bool, List, None, Option, Some, [], false, true, length, take, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
+from Rattle.bit_buffer.specs use ZeroFrom, bits_of, bytes_for
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+pub from Rattle.bit_buffer.specs use Buffer, append, low_bits
+pub from Rattle.codec.specs use IsNext, past
+from native.List use get_elem?, get_or
+from Rattle.core.specs.Numbers.Bits use little_endian
+
+abbrev pub MAGIC : ℕ
+MAGIC = 1347633989
+
+abbrev pub VERSION : ℕ
+VERSION = 1
+
+-- What comes before the size.
+abbrev pub starts : (kind : ℕ) → List ℕ
+starts kind = little_endian 4 MAGIC ++ little_endian 4 VERSION ++ little_endian 4 kind
+
+abbrev pub header : (kind size : ℕ) → List ℕ
+header kind size = starts kind ++ little_endian 8 size
+
+-- The bytes that hold the bits, padded with zeros, as `BitBuffer::bytes` gives them.
+abbrev pub Packs : (bits : List Bool) (packed : List ℕ) → Type 0
+Packs bits packed = (length packed ≡ bytes_for (length bits)) × (take (length bits) (bits_of packed) ≡ bits) × ZeroFrom (length bits) packed
+
+pub record WritesFrame (kind : ℕ) (bits : List Bool) (old new : List ℕ) : Type 0 where
+  pub packed : List ℕ
+  pub packs : Packs bits packed
+  pub appends : new ≡ old ++ header kind (length bits) ++ packed
+
+-- ---- Names
+
+abbrev pub name_bits : List ℕ → List Bool
+name_bits name = low_bits 32 (length name) ++ bits_of name
+
+abbrev pub each_name : List (List ℕ) → List Bool
+each_name [] = []
+each_name (name ∷ rest) = name_bits name ++ each_name rest
+
+abbrev pub names_bits : List (List ℕ) → List Bool
+names_bits names = low_bits 32 (length names) ++ each_name names
+
+abbrev pub Fit : List (List ℕ) → Type 0
+Fit names = (length names < 2 ^ 32) × ((place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name → length name < 2 ^ 32)
+
+abbrev pub IsIn : List ℕ → List (List ℕ) → Type 0
+IsIn name names = (place : ℕ) × (get_elem? names place ≡ Some name)
+
+-- What can be a name in the table.
+abbrev pub IsName : List ℕ → Type 0
+IsName name = (0 < length name) × (length name < 2 ^ 32) × ((k : ℕ) → get_or name k 0 < 2 ^ 8) × IsUtf8 name
+
+pub record AreNames (names : List (List ℕ)) : Type 0 where
+  pub few : length names < 2 ^ 32
+  pub each : (place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name → IsName name
+  pub distinct : (one other : ℕ) (name : List ℕ) → get_elem? names one ≡ Some name → get_elem? names other ≡ Some name → one ≡ other
+
+-- ---- Lists of things that have bits
+
+mod _ {A C : Type 0} where
+  abbrev pub each_item : (bits : C → A → List Bool) → C → List A → List Bool
+  each_item bits context [] = []
+  each_item bits context (item ∷ rest) = bits context item ++ each_item bits context rest
+
+  abbrev pub list_bits : (bits : C → A → List Bool) → C → List A → List Bool
+  list_bits bits context items = low_bits 32 (length items) ++ each_item bits context items
+
+  pub record AreValid (Valid : C → A → Type 0) (context : C) (items : List A) : Type 0 where
+    pub few : length items < 2 ^ 32
+    pub each : (place : ℕ) (item : A) → get_elem? items place ≡ Some item → Valid context item
+
+-- ---- The body
+
+abbrev pub payload_bits : Option Buffer → List Bool
+payload_bits None = []
+payload_bits (Some payload) = low_bits 32 (length payload.bits) ++ payload.bits
+
+-- A tag's rows have no values, and every other component's rows have one each, as reading leaves it.
+abbrev pub HasPayload : Bool → Option Buffer → Type 0
+HasPayload true payload = payload ≡ None
+HasPayload false None = ⊥
+HasPayload false (Some payload) = (length payload.bits < 2 ^ 32) × (payload.cursor ≡ 0)
+
+
+abbrev pub row_bits : Bool → Row → List Bool
+row_bits _ row = low_bits 32 row.index ++ ([ row.dirty ] ++ payload_bits row.payload)
+
+abbrev pub RowValid : Bool → Row → Type 0
+RowValid is_tag row = (row.index < 2 ^ 32) × HasPayload is_tag row.payload
+
+abbrev pub removal_bits : ⊤ → Removal → List Bool
+removal_bits _ removal = low_bits 64 removal.entity ++ low_bits 8 removal.flags
+
+abbrev pub RemovalValid : ⊤ → Removal → Type 0
+RemovalValid _ removal = (removal.entity < 2 ^ 64) × (removal.flags < 2 ^ 8)
+
+abbrev pub storage_bits : ℕ → Storage → List Bool
+storage_bits _ storage = low_bits 32 storage.name ++ ([ storage.tag ] ++ ([ storage.singleton ]
+    ++ (list_bits row_bits storage.tag storage.rows ++ list_bits removal_bits tt storage.removals)))
+
+abbrev pub StorageValid : ℕ → Storage → Type 0
+StorageValid names storage = (storage.name < names) × (storage.name < 2 ^ 32)
+    × AreValid RowValid storage.tag storage.rows × AreValid RemovalValid tt storage.removals
+
+abbrev pub slot_bits : ⊤ → ℕ → List Bool
+slot_bits _ slot = low_bits 64 slot
+
+abbrev pub SlotValid : ⊤ → ℕ → Type 0
+SlotValid _ slot = slot < 2 ^ 64
+
+abbrev pub body_bits : Body → List Bool
+body_bits body = low_bits 64 body.state_token ++ (low_bits 64 body.baseline_token ++ ([ body.has_entities ]
+    ++ (low_bits 32 body.free_head ++ (list_bits slot_bits tt body.entities
+    ++ (names_bits body.names ++ list_bits storage_bits (length body.names) body.storages)))))
+
+pub record BodyFits (body : Body) : Type 0 where
+  pub state_token : body.state_token < 2 ^ 64
+  pub baseline_token : body.baseline_token < 2 ^ 64
+  pub free_head : body.free_head < 2 ^ 32
+  pub entities : AreValid SlotValid tt body.entities
+  pub storages : AreValid StorageValid (length body.names) body.storages
+
+-- A write that either appends these bits, when what it needs holds, or writes nothing, when it doesn't.
+abbrev pub Writes : {E : Type 0} → List Bool → (Holds : Type 0) → (old new : Buffer) → Result ⊤ E → Type 0
+Writes bits Holds old new (Ok _) = (new ≡ append old bits) × Holds
+Writes bits Holds old new (Err _) = (new ≡ old) × ¬ Holds
+
+-- What a check's answer means.
+abbrev pub Decides : Type 0 → Bool → Type 0
+Decides Holds true = Holds
+Decides Holds false = ¬ Holds

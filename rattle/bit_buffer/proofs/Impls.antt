@@ -1,0 +1,33 @@
+-- `==` says whether two buffers have the same bits, so it is an equivalence.
+
+from RattleGenerated.Prelude use Bool, List, [], false, refl, true, ◌∷◌, ◌≡◌
+use Rattle.bit_buffer.crate.impls as impls
+from Rattle.bit_buffer.specs use Buffer
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.bit_buffer.specs.SameBits use itself, same_bits, the_same
+from std.Path use ap, subst, sym
+
+symmetric : (xs ys : List Bool) → same_bits xs ys ≡ same_bits ys xs
+symmetric [] [] = refl
+symmetric [] (true ∷ _) = refl
+symmetric [] (false ∷ _) = refl
+symmetric (true ∷ _) [] = refl
+symmetric (false ∷ _) [] = refl
+symmetric (true ∷ xs) (true ∷ ys) = symmetric xs ys
+symmetric (true ∷ _) (false ∷ _) = refl
+symmetric (false ∷ _) (true ∷ _) = refl
+symmetric (false ∷ xs) (false ∷ ys) = symmetric xs ys
+
+transitive : (x y z : Buffer) → same_bits x.bits y.bits ≡ true → same_bits y.bits z.bits ≡ true
+    → same_bits x.bits z.bits ≡ true
+transitive x y z first second = subst (λ it. same_bits it z.bits ≡ true) (sym (the_same x.bits y.bits first)) second
+
+pub impl-PartialEq-for-BitBuffer-laws : cmp.IsPartialEquivalence impls.impl-PartialEq-for-BitBuffer-eq
+impl-PartialEq-for-BitBuffer-laws = record { symm = λ x y. symmetric x.bits y.bits; trans = transitive }
+
+pub impl-Eq-for-BitBuffer-laws : cmp.IsEquivalence impls.impl-PartialEq-for-BitBuffer-eq
+impl-Eq-for-BitBuffer-laws = record {
+  refl = λ x. itself x.bits;
+  symm = λ x y. symmetric x.bits y.bits;
+  congr = λ x y z same. ap (λ it. same_bits it z.bits) (the_same x.bits y.bits same);
+}

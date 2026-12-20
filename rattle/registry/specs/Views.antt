@@ -1,0 +1,17 @@
+-- Which entities a view visits.
+
+from RattleGenerated.Prelude use List, Some, [], true, ℕ, ◌≡◌, ◌∷◌
+from Rattle.registry.specs.Worlds use IsComponent, World, contains
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?
+
+abbrev pub AreComponents : World → List Entity → Type 0
+AreComponents world ids = (place : ℕ) (id : Entity) → get_elem? ids place ≡ Some id → IsComponent world id
+
+-- The entity is alive and has each of the components.
+abbrev pub Matches : World → List Entity → Entity → Type 0
+Matches world ids entity = (place : ℕ) (id : Entity) → get_elem? ids place ≡ Some id → contains world id entity ≡ true
+
+abbrev pub indices_of : List Entity → List ℕ
+indices_of [] = []
+indices_of (first ∷ rest) = first.index ∷ indices_of rest

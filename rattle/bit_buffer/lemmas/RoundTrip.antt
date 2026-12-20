@@ -1,0 +1,116 @@
+-- What is written at any position reads back from there, whatever is before and after it. These follow from the
+-- contracts alone: each takes the contract of a read, of a buffer as the contract of a write leaves it.
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, [], cond, drop, false, leb, length, ltb, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.bit_buffer.specs.Lemmas.Bits use bits_of-little_endian, get_or-low_bits, test_bit-number
+from Rattle.bit_buffer.specs.Lemmas.Views use past_end, same_bytes
+from Rattle.bit_buffer.specs use
+    Buffer, Read, bits_of, f32_of_bits, f32_to_bits, f64_of_bits, f64_to_bits, little_endian, low_bits, number, signed,
+    slice, unsigned
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from native.Bits use eq_of_test_bit-eq, test_bit-mod-two-pow
+from Rattle.core.specs.Numbers.Int use Fits
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use Float, Format, binary32, binary64
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits, to_bits-lt
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from RattleIntegers.Integer use difference, modulo, negsuc, pos, ℤ, ◌≤ℤ◌
+from native.List use get_or, length-append
+from native.Nat use mod-eq_of_lt, pow-succ'
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A buffer about to read `written`.
+abbrev pub holding : (before written after : List Bool) → Buffer
+holding before written after = record { bits = before ++ (written ++ after); cursor = length before }
+
+abbrev pub Succeeds : {A : Type 0} → Result A BitBufferError → (A → Type 0) → Type 0
+Succeeds (Ok value) Holds = Holds value
+Succeeds (Err _) _ = ⊥
+
+past : (front back : List Bool) → drop (length front) (front ++ back) ≡ back
+past [] back = refl
+past (_ ∷ front) back = past front back
+
+first : (front back : List Bool) → take (length front) (front ++ back) ≡ front
+first [] back = refl
+first (bit ∷ front) back = ap (λ it. bit ∷ it) (first front back)
+
+pub reads_back : {A : Type 0} (Gives : A → List Bool → Type 0) (result : Result A BitBufferError) (end : Buffer)
+    (before written after : List Bool)
+    → Read (length written) (holding before written after) end result Gives
+    → Succeeds result (λ value. Gives value written)
+reads_back Gives (Ok value) end before written after (_, _, gives) = subst (Gives value) picked gives
+  where
+    picked : slice (length before) (length before + length written) (before ++ (written ++ after)) ≡ written
+    picked =
+        ap (take (length before + length written - length before)) (past before (written ++ after))
+        ∙ ap (λ count. take count (written ++ after)) {y = length written} (omega)
+        ∙ first written after
+reads_back Gives (Err _) end before written after (short, _, _) =
+    absurd (omega only (short, length-append before (written ++ after), length-append written after))
+
+pub number-low_bits : (count value : ℕ) → number (low_bits count value) ≡ value % 2 ^ count
+number-low_bits count value = eq_of_test_bit-eq _ _ λ i.
+    test_bit-number (low_bits count value) i ∙ get_or-low_bits count value i ∙ sym (test_bit-mod-two-pow count value i)
+
+-- A `u8`'s, `u16`'s, `u32`'s or `u64`'s bytes hold the number itself.
+pub scalar : (bytes value : ℕ) → value < 2 ^ (8 * bytes) → number (bits_of (little_endian bytes value)) ≡ value
+scalar bytes value fits =
+    ap number (bits_of-little_endian bytes value) ∙ number-low_bits (8 * bytes) value ∙ mod-eq_of_lt fits
+
+-- Two's complement keeps a number in range, so a signed scalar reads back too.
+pub signed_scalar : (bits : ℕ) (value : ℤ) → 0 < bits → Fits bits value → signed bits (unsigned bits value) ≡ value
+signed_scalar bits value some fits = wrapped_twice (2 ^ (bits - 1)) (2 ^ bits) value double (some_bits (bits - 1)) fits
+  where
+    double : 2 ^ bits ≡ 2 ^ (bits - 1) + 2 ^ (bits - 1)
+    double = ap (λ it. 2 ^ it) {y = suc (bits - 1)} (omega only some) ∙ pow-succ' 2 (bits - 1) ∙ omega
+    some_bits : (bits : ℕ) → 0 < 2 ^ bits
+    some_bits bits = grind_qf
+    wrapped_twice : (half limit : ℕ) (value : ℤ) → limit ≡ half + half → 0 < half
+        → (negsuc (half - 1) ≤ℤ value) × (value ≤ℤ pos (half - 1))
+        → cond (ltb (modulo value limit) half) (pos (modulo value limit)) (difference (modulo value limit) limit) ≡ value
+    wrapped_twice half limit (pos n) double some (_, below) =
+        let small : n < half = omega only (below.by_parts, some) in
+        let same : n % limit ≡ n = mod-eq_of_lt (omega only (small, double)) in
+        let plain : ltb n half ≡ true = grind_qf only small in
+        ap (λ it. cond (ltb it half) (pos it) (difference it limit)) same
+        ∙ ap (λ it. cond it (pos n) (difference n limit)) plain
+    wrapped_twice half limit (negsuc n) double some (above, _) =
+        let small : n < half = omega only (above.by_parts, some) in
+        let same : limit - suc (n % limit) ≡ limit - suc n =
+          ap (λ it. limit - suc it) (mod-eq_of_lt (omega only (small, double))) in
+        let wraps : ltb (limit - suc n) half ≡ false = grind_qf only (small, double) in
+        let short : leb limit (limit - suc n) ≡ false = grind_qf only (small, double) in
+        ap (λ it. cond (ltb it half) (pos it) (difference it limit)) same
+        ∙ ap (λ it. cond it (pos (limit - suc n)) (difference (limit - suc n) limit)) wraps
+        ∙ ap (λ it. cond it (pos (limit - suc n - limit)) (negsuc (limit - suc (limit - suc n)))) short
+        ∙ ap negsuc (omega only (small, double))
+
+-- A float's bits are those of one value only. That is so for a NaN too, whose sign and payload the logic keeps.
+-- A contract's `f32` or `f64` comes with the fact that it `fits`, as `known.ranges`.
+pub float : (bytes : ℕ) (format : Format) (value : Float)
+    → to_bits format value < 2 ^ (8 * bytes) → T (fits format value)
+    → of_bits format (number (bits_of (little_endian bytes (to_bits format value)))) ≡ value
+float bytes format value small held =
+    ap (of_bits format) (scalar bytes (to_bits format value) small) ∙ of_bits-to_bits format value held
+
+pub f32 : (value : Float) → T (fits binary32 value)
+    → f32_of_bits (number (bits_of (little_endian 4 (f32_to_bits value)))) ≡ value
+f32 value held = float 4 binary32 value (to_bits-lt binary32 value held) held
+
+pub f64 : (value : Float) → T (fits binary64 value)
+    → f64_of_bits (number (bits_of (little_endian 8 (f64_to_bits value)))) ≡ value
+f64 value held = float 8 binary64 value (to_bits-lt binary64 value held) held
+
+-- What `read_bytes` fills in is what `write_bytes` was given.
+pub bytes_back : (read wrote : List ℕ) → length read ≡ length wrote
+    → ((k : ℕ) → get_or read k 0 < 2 ^ 8) → ((k : ℕ) → get_or wrote k 0 < 2 ^ 8)
+    → bits_of read ≡ bits_of wrote → read ≡ wrote
+bytes_back read wrote sizes small small' same =
+    same_bytes read wrote (8 * length read) (grind) (grind only sizes)
+      (past_end read) (λ i beyond. past_end wrote i (omega only (beyond, sizes))) small small'
+      (ap (take (8 * length read)) same)

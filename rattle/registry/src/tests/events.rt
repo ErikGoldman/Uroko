@@ -1,0 +1,148 @@
+//! Mirrors the C++ lifecycle hook tests, with events that the caller takes instead of hooks that run at once.
+
+use std::any::Any;
+
+use storage::Entity;
+
+use crate::{ComponentEvent, EventKind, Key, Registry};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+    y: i32,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[partial]
+fn tag(registry: &mut Registry, name: &str) -> Entity
+    ensures { specs.IsTag registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register_tag(name) {
+        Ok(tag) => tag,
+        Err(_) => panic!(),
+    }
+}
+
+fn added(component: Entity, entity: Entity) -> ComponentEvent {
+    ComponentEvent { kind: EventKind::Added, component, entity }
+}
+
+fn removed(component: Entity, entity: Entity) -> ComponentEvent {
+    ComponentEvent { kind: EventKind::Removed, component, entity }
+}
+
+#[test]
+#[partial]
+fn records_adds_and_removes_only() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let entity = registry.create();
+    assert!(registry.watch(position.id()));
+    assert!(!registry.watch(position.id()));
+    assert!(registry.is_watched(position.id()));
+
+    assert_eq!(registry.add(&position, entity, Position { x: 1, y: 2 }), Ok(None));
+    assert_eq!(registry.take_events(), vec![added(position.id(), entity)]);
+
+    assert!(registry.add(&position, entity, Position { x: 7, y: 8 }).is_ok());
+    if let Some(value) = registry.write(&position, entity) {
+        value.x = 9;
+    }
+    assert!(registry.take_events().is_empty());
+
+    assert!(registry.remove(&position, entity).is_some());
+    assert!(registry.remove(&position, entity).is_none());
+    assert_eq!(registry.take_events(), vec![removed(position.id(), entity)]);
+
+    assert!(registry.unwatch(position.id()));
+    assert!(!registry.unwatch(position.id()));
+    assert_eq!(registry.add(&position, entity, Position { x: 1, y: 2 }), Ok(None));
+    assert!(registry.take_events().is_empty());
+}
+
+#[test]
+#[partial]
+fn keeps_the_order_that_events_happened_in() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let first = registry.create();
+    let second = registry.create();
+    assert!(registry.watch(position.id()));
+
+    assert!(registry.add(&position, first, Position { x: 1, y: 1 }).is_ok());
+    assert!(registry.add(&position, second, Position { x: 2, y: 2 }).is_ok());
+    assert!(registry.remove(&position, first).is_some());
+    assert_eq!(
+        registry.take_events(),
+        vec![added(position.id(), first), added(position.id(), second), removed(position.id(), first)]
+    );
+}
+
+#[test]
+#[partial]
+fn records_tags_as_it_does_values() {
+    let mut registry = Registry::new();
+    let active = tag(&mut registry, "Active");
+    let entity = registry.create();
+    assert!(registry.watch(active));
+
+    assert!(registry.add_tag(active, entity));
+    assert!(registry.add_tag(active, entity));
+    assert_eq!(registry.take_events(), vec![added(active, entity)]);
+
+    assert!(registry.remove_by_id(active, entity));
+    assert!(!registry.remove_by_id(active, entity));
+    assert_eq!(registry.take_events(), vec![removed(active, entity)]);
+}
+
+#[test]
+#[partial]
+fn records_what_destroying_an_entity_removes() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "Position");
+    let active = tag(&mut registry, "Active");
+    let unwatched = tag(&mut registry, "Unwatched");
+    let entity = registry.create();
+    assert!(registry.watch(position.id()));
+    assert!(registry.watch(active));
+    assert!(registry.add(&position, entity, Position { x: 1, y: 2 }).is_ok());
+    assert!(registry.add_tag(active, entity));
+    assert!(registry.add_tag(unwatched, entity));
+    assert_eq!(registry.take_events().len(), 2);
+
+    assert!(registry.destroy(entity));
+    let events = registry.take_events();
+    assert_eq!(events.len(), 2);
+    assert!(events.contains(&removed(position.id(), entity)));
+    assert!(events.contains(&removed(active, entity)));
+}
+
+#[test]
+#[partial]
+fn forgets_a_destroyed_components_watch() {
+    let mut registry = Registry::new();
+    let runtime = tag(&mut registry, "RuntimeTag");
+    let entity = registry.create();
+    assert!(registry.watch(runtime));
+
+    assert!(registry.destroy_component(runtime));
+    let replacement = tag(&mut registry, "ReplacementTag");
+    assert_eq!(replacement.index(), runtime.index());
+    assert!(!registry.is_watched(replacement));
+
+    assert!(registry.add_tag(replacement, entity));
+    assert!(registry.take_events().is_empty());
+}

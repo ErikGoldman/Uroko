@@ -1,0 +1,49 @@
+-- Words about lists and maps that every contract here uses.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ◌-◌, ◌≡◌, ◌∷◌, ◌⊎◌
+from native.List use get_elem?, set
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+abbrev pub IsIn : ℕ → List ℕ → Type 0
+IsIn _ [] = ⊥
+IsIn n (first ∷ rest) = (n ≡ first) ⊎ IsIn n rest
+
+abbrev pub NoneTwice : List ℕ → Type 0
+NoneTwice [] = record {}
+NoneTwice (first ∷ rest) = ¬ IsIn first rest × NoneTwice rest
+
+abbrev pub one_further : Option ℕ → Option ℕ
+one_further None = None
+one_further (Some place) = Some (suc place)
+
+-- Where `n` is in the list, at first.
+abbrev pub place_of : List ℕ → (n : ℕ) → Option ℕ
+place_of [] _ = None
+place_of (first ∷ rest) n = cond (eqb n first) (Some 0) (one_further (place_of rest n))
+
+abbrev pub updated : {A : Type 0} → (map : ℕ → A) (key : ℕ) (value : A) → ℕ → A
+updated map key value other = cond (eqb other key) value (map other)
+
+-- The list with `f` applied at one place, if it has that place.
+abbrev pub changed_at : {A : Type 0} → List A → (place : ℕ) → (f : A → A) → List A
+changed_at [] _ _ = []
+changed_at (first ∷ rest) zero f = f first ∷ rest
+changed_at (first ∷ rest) (suc place) f = first ∷ changed_at rest place f
+
+abbrev pub set_if_some : {A : Type 0} → List A → (place : ℕ) → Option A → List A
+set_if_some list _ None = list
+set_if_some list place (Some value) = set list place value
+
+abbrev pub swapped : {A : Type 0} → List A → (left right : ℕ) → List A
+swapped list left right =
+    set_if_some (set_if_some list left (get_elem? list right)) right (get_elem? list left)
+
+-- The last element takes the place of the one that goes.
+abbrev pub without_place : {A : Type 0} → List A → (place : ℕ) → List A
+without_place list place =
+    let last = length list - 1 in take last (set_if_some list place (get_elem? list last))

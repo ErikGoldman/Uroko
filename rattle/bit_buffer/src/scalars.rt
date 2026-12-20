@@ -1,0 +1,94 @@
+//! Each scalar is written as its little-endian bytes, whose bits are those of the number from the lowest up.
+
+use crate::{BitBuffer, BitBufferError};
+
+macro_rules! unsigned {
+    ($($write:ident $read:ident $T:ident $bits:literal bits $bytes:literal bytes;)*) => {
+        impl BitBuffer {
+            $(
+                pub fn $write(&mut self, value: $T)
+                    ensures { self.new ≡ specs.append self.old (specs.bits_of (specs.little_endian $bytes value)) }
+                {
+                    self.write_unsigned_bits(value as u64, $bits);
+                }
+
+                pub fn $read(&mut self) -> Result<$T, BitBufferError>
+                    ensures { specs.Read $bits self.old self.new result λ value bits. value ≡ specs.number bits }
+                {
+                    Ok(self.read_unsigned_bits($bits)? as $T)
+                }
+            )*
+        }
+    };
+}
+
+unsigned! {
+    write_u8 read_u8 u8 8 bits 1 bytes;
+    write_u16_le read_u16_le u16 16 bits 2 bytes;
+    write_u32_le read_u32_le u32 32 bits 4 bytes;
+    write_u64_le read_u64_le u64 64 bits 8 bytes;
+}
+
+/// In two's complement.
+macro_rules! signed {
+    ($($write:ident $read:ident $T:ident $bits:literal bits $bytes:literal bytes
+        as $write_unsigned:ident $read_unsigned:ident;)*) => {
+        impl BitBuffer {
+            $(
+                pub fn $write(&mut self, value: $T)
+                    ensures {
+                        self.new ≡ specs.append self.old
+                            (specs.bits_of (specs.little_endian $bytes (specs.unsigned $bits value)))
+                    }
+                {
+                    self.$write_unsigned(value.cast_unsigned());
+                }
+
+                pub fn $read(&mut self) -> Result<$T, BitBufferError>
+                    ensures { specs.Read $bits self.old self.new result λ value bits. value ≡ specs.signed $bits (specs.number bits) }
+                {
+                    Ok(self.$read_unsigned()?.cast_signed())
+                }
+            )*
+        }
+    };
+}
+
+signed! {
+    write_i8 read_i8 i8 8 bits 1 bytes as write_u8 read_u8;
+    write_i16_le read_i16_le i16 16 bits 2 bytes as write_u16_le read_u16_le;
+    write_i32_le read_i32_le i32 32 bits 4 bytes as write_u32_le read_u32_le;
+    write_i64_le read_i64_le i64 64 bits 8 bytes as write_u64_le read_u64_le;
+}
+
+/// Every bit is kept, a NaN's too.
+macro_rules! floats {
+    ($($write:ident $read:ident $T:ident $bits:literal bits $bytes:literal bytes
+        as $write_bits:ident $read_bits:ident $to_bits:path, $of_bits:path;)*) => {
+        impl BitBuffer {
+            $(
+                pub fn $write(&mut self, value: $T)
+                    ensures {
+                        self.new ≡ specs.append self.old
+                            (specs.bits_of (specs.little_endian $bytes ( $to_bits value)))
+                    }
+                {
+                    self.$write_bits(value.to_bits());
+                }
+
+                pub fn $read(&mut self) -> Result<$T, BitBufferError>
+                    ensures { specs.Read $bits self.old self.new result λ value bits. value ≡ $of_bits (specs.number bits) }
+                {
+                    Ok($T::from_bits(self.$read_bits()?))
+                }
+            )*
+        }
+    };
+}
+
+floats! {
+    write_f32_le read_f32_le f32 32 bits 4 bytes
+        as write_u32_le read_u32_le specs::f32_to_bits, specs::f32_of_bits;
+    write_f64_le read_f64_le f64 64 bits 8 bytes
+        as write_u64_le read_u64_le specs::f64_to_bits, specs::f64_of_bits;
+}

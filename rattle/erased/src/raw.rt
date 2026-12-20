@@ -1,0 +1,97 @@
+//! A column behind a pointer that has forgotten its type. Only this module casts pointers or says what it owns; the
+//! `unsafe` blocks elsewhere just call these functions, once they know that the types agree.
+
+use crate::column::Column;
+use std::any::Any;
+use std::marker::{Owns, PhantomData};
+
+/// What a contract needs of `T`: its type, and how a `T` is read. It takes no space.
+#[derive_where(Drop)]
+pub struct Reader<T>(PhantomData<*mut T>);
+
+unsafe impl<T> Owns for Reader<T> {
+    ghost Value = { specs.Reading T };
+    ghost decode = { specs.reading_in T-decode };
+    ghost definition = { specs.reader_definition T-name };
+}
+
+impl<T: Any> Reader<T> {
+    // `#[total]` would also ask that the methods of `Any` are, though this calls none of them.
+    pub fn new() -> Reader<T>
+        total_if { ⊤ }
+        panics_only_if { ⊥ }
+    {
+        Reader(PhantomData)
+    }
+}
+
+impl<T> Clone for Reader<T> {
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    fn clone(&self) -> Reader<T> {
+        Reader(PhantomData)
+    }
+}
+
+/// A component's type as a value, for code that can't name the type. It takes no space either.
+#[derive(Drop)]
+pub struct Kind(());
+
+unsafe impl Owns for Kind {
+    ghost Value = { specs.Concrete };
+    ghost decode = { λ _. specs.concrete_in };
+    ghost definition = { specs.kind_definition };
+}
+
+impl Kind {
+    pub fn of<T>(reader: &Reader<T>) -> Kind
+        ensures { result ≡ reader.now.component }
+    {
+        Kind(())
+    }
+}
+
+/// Dropping it leaks the column, since only code that knows the type can drop the items.
+#[derive(Drop)]
+pub struct RawColumn {
+    column: *mut u8,
+}
+
+unsafe impl Owns for RawColumn {
+    ghost Value = { specs.Contents };
+    ghost decode = { λ _. specs.contents_in };
+    ghost definition = { specs.raw_definition Self-mir };
+}
+
+impl RawColumn {
+    pub fn new<T>(reader: &Reader<T>, column: Box<Column<T>>) -> RawColumn
+        ensures component { result.component ≡ reader.now.component }
+        ensures items { specs.seen_by reader.now this-call.ends result ≡ column }
+    {
+        RawColumn { column: unsafe { Box::into_raw_linear(column) } as *mut u8 }
+    }
+
+    pub unsafe fn into_typed<T>(self, reader: &Reader<T>) -> Box<Column<T>>
+        requires { self.component ≡ reader.now.component }
+        ensures { result ≡ specs.seen_by reader.now this-call.ends self }
+    {
+        let RawColumn { column } = self;
+        unsafe { Box::from_raw(column as *mut Column<T>) }
+    }
+
+    pub unsafe fn get<'a, T>(&'a self, reader: &Reader<T>) -> &'a Column<T>
+        requires { self.now.component ≡ reader.now.component }
+        ensures { result.now ≡ specs.seen_by reader.now this-call.ends self.now }
+    {
+        unsafe { &*(self.column as *const Column<T>) }
+    }
+
+    pub unsafe fn get_mut<'a, T>(&'a mut self, reader: &Reader<T>) -> &'a mut Column<T>
+        requires { self.old.component ≡ reader.now.component }
+        ensures component { self.new.component ≡ self.old.component }
+        ensures lends { result.old ≡ specs.seen_by reader.now this-call.ends self.old }
+        ensures writes_back { result.new ≡ specs.seen_by reader.now this-call.ends self.new }
+    {
+        unsafe { &mut *(self.column as *mut Column<T>) }
+    }
+}

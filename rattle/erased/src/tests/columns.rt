@@ -1,0 +1,68 @@
+use crate::{ErasedColumn, TypeKey};
+use std::rc::Rc;
+
+/// A component is a scalar, or a struct or enum without parameters. `Any` has no proof for others, such as tuples.
+#[derive(Drop)]
+struct Speed {
+    east: i32,
+    north: i32,
+}
+
+#[test]
+#[partial]
+fn is_borrowed_at_its_type() {
+    let key = TypeKey::<Speed>::new();
+    let mut column = ErasedColumn::new(&key);
+    assert!(column.values(&key).is_empty());
+
+    column.values_mut(&key).push(Speed { east: 1, north: 2 });
+    column.values_mut(&key)[0].north = 7;
+    let speeds = column.values(&key);
+    assert!(speeds.len() == 1 && speeds[0].east == 1 && speeds[0].north == 7);
+}
+
+#[test]
+#[partial]
+fn knows_clones_of_its_key() {
+    let health = TypeKey::<u32>::new();
+    let speed = TypeKey::<Speed>::new();
+    let column = ErasedColumn::new(&health);
+    assert!(column.is_of(&health.clone()));
+    assert!(!column.is_of(&speed));
+}
+
+#[test]
+#[partial]
+fn blind_operations_move_the_items() {
+    let key = TypeKey::<u32>::new();
+    let mut column = ErasedColumn::new(&key);
+    column.values_mut(&key).extend([1, 2, 3, 4]);
+    if column.values(&key).len() == 4 {
+        column.swap(0, 3);
+        column.remove(1);
+    }
+    assert!(column.values(&key) == [4, 1, 3]);
+}
+
+#[derive(Drop)]
+struct Shared {
+    _count: Rc<u32>,
+}
+
+#[test]
+#[partial]
+fn drops_its_values() {
+    let count = Rc::new(0);
+    let key = TypeKey::<Shared>::new();
+    let mut column = ErasedColumn::new(&key);
+    let values = column.values_mut(&key);
+    values.push(Shared { _count: count.clone() });
+    values.push(Shared { _count: count.clone() });
+    values.push(Shared { _count: count.clone() });
+    if column.values(&key).len() == 3 {
+        column.remove(1);
+    }
+    assert!(Rc::strong_count(&count) == 3);
+    drop(column);
+    assert!(Rc::strong_count(&count) == 1);
+}

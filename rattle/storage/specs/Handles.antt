@@ -1,0 +1,155 @@
+-- What an entity store knows, and how its slots hold that.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, true, ℕ, ◌&&◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌↔◌, ◌≤◌
+from Prim.Native.Nat use suc, zero
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, updated
+from native.List use get_elem?
+
+pub record Index : Type 0 where
+  -- That of the index's live entity or, if it has none, of its next one.
+  pub version : ℕ
+  pub is_live : Bool
+
+abbrev pub Entities : Type 0
+Entities = (index : ℕ) → Index
+
+abbrev pub no_entities : Entities
+no_entities _ = record { version = 1; is_live = false }
+
+pub record Store : Type 0 where
+  pub entities : Entities
+  -- The indices to use again, the one that was freed last being first.
+  pub free : List ℕ
+  -- The indices below this have had an entity.
+  pub used : ℕ
+
+abbrev pub empty_store : Store
+empty_store = record { entities = no_entities; free = []; used = 0 }
+
+abbrev pub first_or : (otherwise : ℕ) → List ℕ → ℕ
+first_or otherwise [] = otherwise
+first_or _ (first ∷ _) = first
+
+abbrev pub next_index : Store → ℕ
+next_index store = first_or store.used store.free
+
+abbrev pub is_alive : Entities → Entity → Bool
+is_alive entities entity =
+    (entities entity.index).is_live && eqb (entities entity.index).version entity.version
+
+abbrev pub entity_at : Entities → (index : ℕ) → Option Entity
+entity_at entities index =
+    cond (entities index).is_live
+      (Some (record { version = (entities index).version; index = index }))
+      None
+
+-- Every index that an entity may have is taken.
+abbrev pub IsFull : Entities → Type 0
+IsFull entities = (index : ℕ) → index < NO_INDEX → (entities index).is_live ≡ true
+
+-- It wraps past 0, which is no entity's version.
+abbrev pub next_version : ℕ → ℕ
+next_version version = cond (eqb version NO_INDEX) 1 (version + 1)
+
+abbrev pub free_after_create : List ℕ → List ℕ
+free_after_create [] = []
+free_after_create (_ ∷ rest) = rest
+
+abbrev pub used_after_create : (free : List ℕ) (used : ℕ) → ℕ
+used_after_create [] used = used + 1
+used_after_create (_ ∷ _) used = used
+
+-- The entity gets the next index, and the version that this had waiting. So `old` decides both the
+-- entity and `new` (`lemmas/Reuse.antt`).
+pub record Creates (old : Store) (entity : Entity) (new : Store) : Type 0 where
+  pub is_next : entity.index ≡ next_index old
+  pub was_free : old.entities entity.index ≡ record { version = entity.version; is_live = false }
+  pub is_live :
+      new.entities ≡ updated old.entities entity.index (record { version = entity.version; is_live = true })
+  pub free : new.free ≡ free_after_create old.free
+  pub used : new.used ≡ used_after_create old.free old.used
+  pub in_range : (0 < entity.version) × (entity.index < NO_INDEX)
+
+abbrev pub without_live : Store → Entity → Store
+without_live store entity = record {
+  entities = updated store.entities entity.index
+      (record { version = next_version entity.version; is_live = false });
+  free = entity.index ∷ store.free;
+  used = store.used;
+}
+
+abbrev pub without_entity : Store → Entity → Store
+without_entity store entity = cond (is_alive store.entities entity) (without_live store entity) store
+
+abbrev pub OthersKept : Entity → (old new : Entities) → Type 0
+OthersKept entity old new = (other : Entity) → other ≢ entity → is_alive new other ≡ is_alive old other
+
+-- ---- The slots
+
+abbrev pub index_in : Option Entity → (index : ℕ) → Index
+index_in None _ = record { version = 1; is_live = false }
+index_in (Some slot) index = record { version = slot.version; is_live = eqb slot.index index }
+
+abbrev pub entities_in : (slots : List Entity) → Entities
+entities_in slots index = index_in (get_elem? slots index) index
+
+abbrev pub freed_from : (head : ℕ) → Option Entity → (after : ℕ → List ℕ) → List ℕ
+freed_from _ None _ = []
+freed_from head (Some slot) after = head ∷ after slot.index
+
+-- The indices that the slots link from `head` on, or the first `most` of them.
+abbrev pub linked_from : (most : ℕ) → List Entity → (head : ℕ) → List ℕ
+linked_from zero _ _ = []
+linked_from (suc most) slots head = freed_from head (get_elem? slots head) (linked_from most slots)
+
+abbrev pub store_in : (slots : List Entity) (first_free : ℕ) → Store
+store_in slots first_free = record {
+  entities = entities_in slots;
+  -- There can't be more free slots than slots.
+  free = linked_from (length slots) slots first_free;
+  used = length slots;
+}
+
+-- From the slot `head` on, each slot's index is the next one's, and the last one's is `NO_INDEX`.
+abbrev pub Links : List Entity → (head : ℕ) → List ℕ → Type 0
+Links _ head [] = head ≡ NO_INDEX
+Links slots head (first ∷ rest) =
+    (head ≡ first) × (slot : Entity) × (get_elem? slots first ≡ Some slot) × Links slots slot.index rest
+
+pub record FreeList (slots : List Entity) (first_free : ℕ) : Type 0 where
+  pub free : List ℕ
+  pub linked : Links slots first_free free
+  pub acyclic : NoneTwice free
+  pub has_the_free : (index : ℕ) (slot : Entity)
+      → get_elem? slots index ≡ Some slot
+      → (IsIn index free ↔ (slot.index ≢ index))
+
+abbrev pub AllVersioned : List Entity → Type 0
+AllVersioned slots = (index : ℕ) (slot : Entity) → get_elem? slots index ≡ Some slot → 0 < slot.version
+
+-- What `EntityStore::from_slots` accepts: the invariants of a store.
+abbrev pub IsImage : List Entity → ℕ → Type 0
+IsImage slots first_free = (length slots ≤ NO_INDEX) × AllVersioned slots × FreeList slots first_free
+
+-- The free slots, by index, are those that are marked.
+abbrev pub FreeAreMarked : List Entity → List Bool → Type 0
+FreeAreMarked slots visited =
+    (index : ℕ) (slot : Entity) → get_elem? slots index ≡ Some slot → slot.index ≢ index
+    → get_elem? visited index ≡ Some true
+
+-- A free list from `head`, each of whose slots is free and marked, and no other.
+pub record FreeWalk (slots : List Entity) (head : ℕ) (visited : List Bool) (path : List ℕ) : Type 0 where
+  pub linked : Links slots head path
+  pub distinct : NoneTwice path
+  pub marks : (index : ℕ) → (get_elem? visited index ≡ Some true) ↔ IsIn index path
+  pub sized : length visited ≡ length slots
+  pub free : (index : ℕ) (slot : Entity) → IsIn index path → get_elem? slots index ≡ Some slot → slot.index ≢ index
+
+abbrev pub Walks : List Entity → ℕ → List Bool → Type 0
+Walks slots head visited = (path : List ℕ) × FreeWalk slots head visited path
+
+abbrev pub IsUnmarkedFree : List Entity → List Bool → ℕ → Type 0
+IsUnmarkedFree slots visited at =
+    (slot : Entity) × (get_elem? slots at ≡ Some slot) × (get_elem? visited at ≡ Some false) × (slot.index ≢ at)

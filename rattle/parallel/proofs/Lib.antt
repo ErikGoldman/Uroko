@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Halves
+pub mod Turns
+
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌/◌, ◌≤◌
+from Halves use both_parts, may_back, may_front
+from Turns use all_done, next_turn, still_old
+use Rattle.parallel.crate.needs as needs
+from Rattle.parallel.specs use IsDoneTo, MayDoEach
+from native.List use set
+from RattleOwnership.References use MutValue
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub for_each_here-work-requires {𝓁} : needs.for_each_here-work-requires-goal {𝓁}
+for_each_here-work-requires generics known =
+    known.requires known.loop-index.index _
+      (still_old (λ item. generics.F-Fn.post known.args.work.now item tt) known.loop-index.index known.args.items.old known.loop-index.items
+        known.element-items.value known.loop-index.items-keeps_length known.loop-index.invariant known.element-items.is)
+
+pub for_each_here-loop-index-preserved {𝓁} : needs.for_each_here-loop-index-preserved-goal {𝓁}
+for_each_here-loop-index-preserved generics known =
+    let Does = λ (item : MutValue generics.T.Value). generics.F-Fn.post known.args.work.now item tt in
+    let items = set known.loop-index.items known.loop-index.index known.borrow-work.new in
+    subst (λ count. IsDoneTo Does count (record { old = known.args.items.old; new = items }))
+      (sym (mod-eq_of_lt (omega only (known.loop-index-test.is, known.len.range))))
+      (next_turn Does known.loop-index.index known.args.items.old known.loop-index.items known.element-items.value
+        known.borrow-work.new known.loop-index.invariant known.element-items.is known.work.ensures.value)
+
+pub for_each_here-returns {𝓁} : needs.for_each_here-returns-goal {𝓁}
+for_each_here-returns generics known =
+    let Does = λ (item : MutValue generics.T.Value). generics.F-Fn.post known.args.work.now item tt in
+    all_done Does known.loop-index.index known.args.items known.ranges.items-last_length
+      (omega only (known.loop-index-test.is, known.len.ensures.value))
+      (subst (λ it. IsDoneTo Does known.loop-index.index (record { old = known.args.items.old; new = it }))
+        (sym known.end-items) known.loop-index.invariant)
+
+pub for_each-join-requires {𝓁} : needs.for_each-join-requires-goal {𝓁}
+for_each-join-requires generics known =
+    let May = generics.F-Fn.pre known.args.work.now in
+    let items = known.args.items.old in
+    let middle = known.len-2.result / 2 in
+    let parts = known.split_at_mut-first.ensures in
+    (record { lower = subst (MayDoEach May) (sym parts.front) (may_front May items middle known.requires) },
+      record { lower = subst (MayDoEach May) (sym parts.rest) (may_back May items middle known.requires) })
+
+pub for_each-returns {𝓁} : needs.for_each-returns-goal {𝓁}
+for_each-returns generics known =
+    let parts = known.split_at_mut-first.ensures in
+    both_parts (λ item. generics.F-Fn.post known.args.work.now item tt) known.args.items
+      known.split_at_mut-first.result.0 known.split_at_mut-first.result.1 (known.len-2.result / 2)
+      (omega only known.len-2.ensures.value)
+      parts.front parts.rest (known.end-items ∙ parts.writes_back) known.join.ensures.value.0.lower known.join.ensures.value.1.lower

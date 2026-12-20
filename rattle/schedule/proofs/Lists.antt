@@ -1,0 +1,78 @@
+-- Lists of components as code reads them, place by place, and as specs read them, by `member`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌+◌, ◌<◌, ◌||◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.schedule.specs use member, raised
+from native.Bool use eqb-eq-true_iff
+from native.List use get_elem?, get_or, replicate, set, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub member_at : (component : ℕ) (list : List ℕ) → member component list ≡ true
+    → (place : ℕ) × (get_elem? list place ≡ Some component)
+member_at _ [] never = absurd (grind only never)
+member_at component (first ∷ rest) is = decide (eqb component first) refl (member_at component rest)
+  where
+    decide : (here : Bool) → eqb component first ≡ here
+        → (member component rest ≡ true → (place : ℕ) × (get_elem? rest place ≡ Some component))
+        → (place : ℕ) × (get_elem? (first ∷ rest) place ≡ Some component)
+    decide true same _ = (0, ap Some (sym ((eqb-eq-true_iff component first).0 same)))
+    decide false other later = let (place, at) = later (grind only (is, other)) in (suc place, at)
+
+pub at_member : (component : ℕ) (list : List ℕ) (place : ℕ) → get_elem? list place ≡ Some component
+    → member component list ≡ true
+at_member _ [] _ never = absurd (grind only never)
+at_member component (first ∷ rest) zero at = grind only ((eqb-eq-true_iff component first).1 (grind only at))
+at_member component (first ∷ rest) (suc place) at = grind only (at_member component rest place at)
+
+pub member_taken : (component : ℕ) (list : List ℕ) (place : ℕ) (x : ℕ) → get_elem? list place ≡ Some x
+    → member component (take (suc place) list) ≡ (member component (take place list) || eqb component x)
+member_taken _ [] _ _ never = absurd (grind only never)
+member_taken component (first ∷ rest) zero x at = grind (at)
+member_taken component (first ∷ rest) (suc place) x at = grind (member_taken component rest place x at)
+
+pub taken_member : (component : ℕ) (list : List ℕ) (place : ℕ) → member component (take place list) ≡ true
+    → (at : ℕ) × (at < place) × (get_elem? list at ≡ Some component)
+taken_member _ [] _ never = absurd (grind only never)
+taken_member _ (_ ∷ _) zero never = absurd (grind only never)
+taken_member component (first ∷ rest) (suc place) is = decide (eqb component first) refl (taken_member component rest place)
+  where
+    decide : (here : Bool) → eqb component first ≡ here
+        → (member component (take place rest) ≡ true → (at : ℕ) × (at < place) × (get_elem? rest at ≡ Some component))
+        → (at : ℕ) × (at < suc place) × (get_elem? (first ∷ rest) at ≡ Some component)
+    decide true same _ = (0, omega, ap Some (sym ((eqb-eq-true_iff component first).0 same)))
+    decide false other later =
+        let (at, below, found) = later (grind only (is, other)) in (suc at, omega only below, found)
+
+pub take_all : (list : List ℕ) (place : ℕ) → length list ≤ place → take place list ≡ list
+take_all [] _ _ = grind
+take_all (_ ∷ _) zero past = absurd (omega only past)
+take_all (first ∷ rest) (suc place) past = ap (λ it. first ∷ it) (take_all rest place (omega only past))
+
+pub raised_again : (mark end : ℕ) → raised (raised mark end) end ≡ raised mark end
+raised_again mark end = grind
+
+pub get_or_at : (list : List ℕ) (place x : ℕ) → get_elem? list place ≡ Some x → get_or list place 0 ≡ x
+get_or_at [] _ _ never = absurd (grind only never)
+get_or_at (_ ∷ _) zero _ at = grind only at
+get_or_at (_ ∷ rest) (suc place) x at = get_or_at rest place x at
+
+pub get_or_set_same : (list : List ℕ) (place x : ℕ) → place < length list → get_or (set list place x) place 0 ≡ x
+get_or_set_same [] _ _ below = absurd (omega only below)
+get_or_set_same (_ ∷ _) zero _ _ = refl
+get_or_set_same (_ ∷ rest) (suc place) x below = get_or_set_same rest place x (omega only below)
+
+pub get_or_set_other : (list : List ℕ) (place x other : ℕ) → other ≢ place
+    → get_or (set list place x) other 0 ≡ get_or list other 0
+get_or_set_other [] _ _ _ _ = refl
+get_or_set_other (_ ∷ _) zero _ zero apart = absurd (apart refl)
+get_or_set_other (_ ∷ _) zero _ (suc _) _ = refl
+get_or_set_other (_ ∷ _) (suc _) _ zero _ = refl
+get_or_set_other (_ ∷ rest) (suc place) x (suc other) apart = get_or_set_other rest place x other (λ same. apart (ap suc same))
+
+pub zeros : (count place : ℕ) → ◌≡◌ {A = ℕ} (get_or (replicate count 0) place 0) 0
+unfolding replicate
+zeros zero _ = refl
+zeros (suc _) zero = refl
+zeros (suc count) (suc place) = zeros count place

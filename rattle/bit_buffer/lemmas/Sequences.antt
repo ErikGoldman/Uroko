@@ -1,0 +1,237 @@
+-- Any sequence of values that is written to a buffer reads back, in order, from where it starts. These follow
+-- from the contracts of the `write_*` and `read_*` methods alone.
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, [], length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ⊤
+from Rattle.bit_buffer.specs.Lemmas.Bits use bits_of-little_endian, length-bits_of, length-low_bits
+from Rattle.bit_buffer.specs.Lemmas.RoundTrip use
+    Succeeds, bytes_back, f32 as f32_back, f64 as f64_back, holding, number-low_bits, reads_back, scalar,
+    signed_scalar as signed_back
+from Rattle.bit_buffer.specs use
+    Buffer, Read, append, bits_of, f32_of_bits, f32_to_bits, f64_of_bits, f64_to_bits, little_endian, low_bits,
+    number, signed, unsigned
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from Rattle.core.specs.Numbers.Int use Fits
+from RattleIeee.Float use Float, binary32, binary64
+from RattleIntegers.Integer use ℤ
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from native.List use get_or, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What one call of a `write_*` method is given. A number's width is in bytes, but in bits for `bits` and
+-- `signed_bits`, which keep only that many.
+pub data Item : Type 0 where
+  bool : Bool → Item
+  bits : (count value : ℕ) → Item
+  signed_bits : (count : ℕ) (value : ℤ) → Item
+  unsigned_scalar : (bytes value : ℕ) → Item
+  signed_scalar : (bytes : ℕ) (value : ℤ) → Item
+  f32 : Float → Item
+  f64 : Float → Item
+  bytes : List ℕ → Item
+
+abbrev pub Value : Item → Type 0
+Value (bool _) = Bool
+Value (bits _ _) = ℕ
+Value (signed_bits _ _) = ℤ
+Value (unsigned_scalar _ _) = ℕ
+Value (signed_scalar _ _) = ℤ
+Value (f32 _) = Float
+Value (f64 _) = Float
+Value (bytes _) = List ℕ
+
+-- What the item's Rattle type already promises.
+abbrev pub IsTyped : Item → Type 0
+IsTyped (bool _) = ⊤
+IsTyped (bits _ _) = ⊤
+IsTyped (signed_bits _ _) = ⊤
+IsTyped (unsigned_scalar count value) = value < 2 ^ (8 * count)
+IsTyped (signed_scalar count value) = (0 < count) × Fits (8 * count) value
+IsTyped (f32 value) = T (fits binary32 value)
+IsTyped (f64 value) = T (fits binary64 value)
+IsTyped (bytes value) = (k : ℕ) → get_or value k 0 < 2 ^ 8
+
+-- What a write appends.
+abbrev pub written : Item → List Bool
+written (bool value) = [ value ]
+written (bits count value) = low_bits count value
+written (signed_bits count value) = low_bits count (unsigned 64 value)
+written (unsigned_scalar count value) = bits_of (little_endian count value)
+written (signed_scalar count value) = bits_of (little_endian count (unsigned (8 * count) value))
+written (f32 value) = bits_of (little_endian 4 (f32_to_bits value))
+written (f64 value) = bits_of (little_endian 8 (f64_to_bits value))
+written (bytes value) = bits_of value
+
+-- How many bits the matching read asks for.
+abbrev pub size : Item → ℕ
+size (bool _) = 1
+size (bits count _) = count
+size (signed_bits count _) = count
+size (unsigned_scalar count _) = 8 * count
+size (signed_scalar count _) = 8 * count
+size (f32 _) = 32
+size (f64 _) = 64
+size (bytes value) = 8 * length value
+
+-- What that read's contract says of the value that it returns or, for `read_bytes`, fills in.
+abbrev pub Gives : (item : Item) → Value item → List Bool → Type 0
+Gives (bool _) value found = [ value ] ≡ found
+Gives (bits _ _) value found = value ≡ number found
+Gives (signed_bits _ _) value found = value ≡ signed 64 (number found)
+Gives (unsigned_scalar _ _) value found = value ≡ number found
+Gives (signed_scalar count _) value found = value ≡ signed (8 * count) (number found)
+Gives (f32 _) value found = value ≡ f32_of_bits (number found)
+Gives (f64 _) value found = value ≡ f64_of_bits (number found)
+Gives (bytes original) value found =
+    (length value ≡ length original) × ((k : ℕ) → get_or value k 0 < 2 ^ 8) × (bits_of value ≡ found)
+
+-- What was written or, where only some bits were, the number that those make.
+abbrev pub original : (item : Item) → Value item
+original (bool value) = value
+original (bits count value) = value % 2 ^ count
+original (signed_bits count value) = signed 64 (unsigned 64 value % 2 ^ count)
+original (unsigned_scalar _ value) = value
+original (signed_scalar _ value) = value
+original (f32 value) = value
+original (f64 value) = value
+original (bytes value) = value
+
+length-scalar : (count value : ℕ) → length (bits_of (little_endian count value)) ≡ 8 * count
+length-scalar count value = ap length (bits_of-little_endian count value) ∙ length-low_bits (8 * count) value
+
+pub length-written : (item : Item) → length (written item) ≡ size item
+length-written (bool _) = refl
+length-written (bits count value) = length-low_bits count value
+length-written (signed_bits count value) = length-low_bits count (unsigned 64 value)
+length-written (unsigned_scalar count value) = length-scalar count value
+length-written (signed_scalar count value) = length-scalar count (unsigned (8 * count) value)
+length-written (f32 value) = length-scalar 4 (f32_to_bits value)
+length-written (f64 value) = length-scalar 8 (f64_to_bits value)
+length-written (bytes value) = length-bits_of value
+
+pub gives_original : (item : Item) (value : Value item) → IsTyped item → Gives item value (written item)
+    → value ≡ original item
+gives_original (bool was) value _ is = ap (λ bits. get_or bits 0 value) is
+gives_original (bits count was) _ _ is = is ∙ number-low_bits count was
+gives_original (signed_bits count was) _ _ is = is ∙ ap (signed 64) (number-low_bits count (unsigned 64 was))
+gives_original (unsigned_scalar count was) _ small is = is ∙ scalar count was small
+gives_original (signed_scalar count was) _ (some, fit) is =
+    is ∙ ap (signed (8 * count)) (scalar count (unsigned (8 * count) was) (grind))
+    ∙ signed_back (8 * count) was (omega only some) fit
+gives_original (f32 was) _ held is = is ∙ f32_back was held
+gives_original (f64 was) _ held is = is ∙ f64_back was held
+gives_original (bytes was) value small (sizes, small', is) = bytes_back value was sizes small' small is
+
+-- ---- Sequences
+
+abbrev pub all_written : List Item → List Bool
+all_written [] = []
+all_written (item ∷ items) = written item ++ all_written items
+
+abbrev pub AreTyped : List Item → Type 0
+AreTyped [] = ⊤
+AreTyped (item ∷ items) = IsTyped item × AreTyped items
+
+-- One write after another takes the buffer from `start` to `end`.
+abbrev pub Writes : List Item → (start end : Buffer) → Type 0
+Writes [] start end = end ≡ start
+Writes (item ∷ items) start end = (next : Buffer) × (next ≡ append start (written item)) × Writes items next end
+
+-- What each read returned.
+abbrev pub Results : List Item → Type 0
+Results [] = ⊤
+Results (item ∷ items) = Result (Value item) BitBufferError × Results items
+
+-- The matching reads, in the same order, take it from `start` to `end`.
+abbrev pub Reads : (items : List Item) → Results items → (start end : Buffer) → Type 0
+Reads [] _ start end = end ≡ start
+Reads (item ∷ items) (result, results) start end =
+    (next : Buffer) × Read (size item) start next result (Gives item) × Reads items results next end
+
+abbrev pub AreOriginal : (items : List Item) → Results items → Type 0
+AreOriginal [] _ = ⊤
+AreOriginal (item ∷ items) (result, results) = (result ≡ Ok (original item)) × AreOriginal items results
+
+pub bits_after : (items : List Item) (start end : Buffer) → Writes items start end
+    → end ≡ append start (all_written items)
+bits_after [] start end is = is ∙ λ i. record { bits = sym (append-nil start.bits) i; cursor = start.cursor }
+bits_after (item ∷ items) start end (next, is, later) =
+    bits_after items next end later
+    ∙ ap (λ it. append it (all_written items)) is
+    ∙ λ i. record { bits = append_assoc start.bits (written item) (all_written items) i; cursor = start.cursor }
+
+-- The item that is about to be read is, and the cursor passes it.
+read_one : (item : Item) (result : Result (Value item) BitBufferError) (next : Buffer) (before after : List Bool)
+    → IsTyped item
+    → Read (size item) (holding before (written item) after) next result (Gives item)
+    → (result ≡ Ok (original item))
+      × (next ≡ record { bits = before ++ (written item ++ after); cursor = length before + size item })
+read_one item result next before after typed read =
+    go result read (reads_back (Gives item) result next before (written item) after
+      (subst (λ count. Read count (holding before (written item) after) next result (Gives item))
+        (sym (length-written item)) read))
+  where
+    go : (result : Result (Value item) BitBufferError)
+        → Read (size item) (holding before (written item) after) next result (Gives item)
+        → Succeeds result (λ value. Gives item value (written item))
+        → (result ≡ Ok (original item))
+          × (next ≡ record { bits = before ++ (written item ++ after); cursor = length before + size item })
+    go (Ok value) (_, is, _) gives = (ap Ok (gives_original item value typed gives), is)
+    go (Err _) _ never = absurd never
+
+-- Reading the items back from where they start gives each of them, whatever is before and after them.
+pub reads_all_back : (items : List Item) (results : Results items) (start end : Buffer) (before after : List Bool)
+    → AreTyped items
+    → start ≡ holding before (all_written items) after
+    → Reads items results start end
+    → AreOriginal items results
+      × (end ≡ record { bits = start.bits; cursor = length before + length (all_written items) })
+reads_all_back [] _ start end before _ _ is none =
+    let at_start : start.cursor ≡ length before + 0 = omega only (ap (λ it. it.cursor) is) in
+    (tt, none ∙ λ i. record { bits = start.bits; cursor = at_start i })
+reads_all_back (item ∷ items) (result, results) start end before after (typed, all_typed) is (next, read, later) =
+    let rest = all_written items in
+    let here : start ≡ holding before (written item) (rest ++ after) =
+      is ∙ λ i. record {
+        bits = before ++ append_assoc (written item) rest after i;
+        cursor = length before;
+      } in
+    let (good, moved) = read_one item result next before (rest ++ after) typed
+          (subst (λ it. Read (size item) it next result (Gives item)) here read) in
+    let count = length-append before (written item) ∙ ap (λ n. length before + n) (length-written item) in
+    let there : next ≡ holding (before ++ written item) rest after =
+      moved ∙ λ i. record {
+        bits = sym (append_assoc before (written item) (rest ++ after)) i;
+        cursor = sym count i;
+      } in
+    let total : length (before ++ written item) + length rest ≡ length before + length (written item ++ rest) =
+      omega only (length-append before (written item), length-append (written item) rest) in
+    let (all_good, ends) = reads_all_back items results next end (before ++ written item) after all_typed there later in
+    ((good, all_good), ends ∙ λ i. record {
+      bits = (ap (λ it. it.bits) moved ∙ sym (ap (λ it. it.bits) here)) i;
+      cursor = total i;
+    })
+
+-- What is written to a buffer reads back from where its bits ended, even once more bits follow.
+pub what_is_written_is_read : (items : List Item) (results : Results items) (start full reader end : Buffer)
+    (after : List Bool)
+    → AreTyped items
+    → Writes items start full
+    → reader ≡ record { bits = full.bits ++ after; cursor = length start.bits }
+    → Reads items results reader end
+    → AreOriginal items results
+      × (end ≡ record { bits = reader.bits; cursor = length full.bits })
+what_is_written_is_read items results start full reader end after typed writes is reads =
+    let all = ap (λ it. it.bits) (bits_after items start full writes) in
+    let here : reader ≡ holding start.bits (all_written items) after =
+      is ∙ λ i. record {
+        bits = (ap (◌++ after) all ∙ append_assoc start.bits (all_written items) after) i;
+        cursor = length start.bits;
+      } in
+    let (good, ends) = reads_all_back items results reader end start.bits after typed here reads in
+    (good, ends ∙ λ i. record {
+      bits = reader.bits;
+      cursor = sym (ap length all ∙ length-append start.bits (all_written items)) i;
+    })

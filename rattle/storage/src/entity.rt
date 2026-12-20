@@ -1,0 +1,225 @@
+use core::marker::Model;
+
+use crate::NO_INDEX;
+
+ghost { from native.List use get_elem? };
+
+/// A handle that stops being alive when its entity is destroyed, even if the index is used again.
+///
+/// The default handle is never alive. Versions wrap, so a stale handle can be alive again, but only
+/// once its index has been destroyed 2^32 - 1 times, its own included (`lemmas/Versions.antt`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Entity {
+    version: u32,
+    index: u32,
+}
+
+impl Entity {
+    pub fn from_bits(bits: u64) -> Entity
+        ensures version { result.version ≡ bits / 2 ^ 32 }
+        ensures index { result.index ≡ bits % 2 ^ 32 }
+    {
+        Entity { version: (bits / (1 << 32)) as u32, index: (bits % (1 << 32)) as u32 }
+    }
+
+    pub fn to_bits(self) -> u64
+        ensures { result ≡ self.version * 2 ^ 32 + self.index }
+    {
+        self.version as u64 * (1 << 32) + self.index as u64
+    }
+
+    pub fn index(self) -> u32
+        ensures { result ≡ self.index }
+    {
+        self.index
+    }
+
+    /// Only a handle that was never created has version 0.
+    pub fn version(self) -> u32
+        ensures { result ≡ self.version }
+    {
+        self.version
+    }
+}
+
+/// A live entity's slot holds its own handle. A free slot holds the version that its next entity gets,
+/// and the index of the next free slot.
+#[derive(Drop)]
+pub struct EntityStore {
+    slots: Vec<Entity>,
+    first_free: u32,
+    ghost fits: { length slots ≤ types.NO_INDEX },
+    ghost versioned: { specs.AllVersioned slots },
+    ghost free_list: { specs.FreeList slots first_free },
+}
+
+impl Model for EntityStore {
+    ghost Value = { specs.Store };
+    ghost EntityStore = { λ slots first_free. specs.store_in slots first_free };
+}
+
+impl EntityStore {
+    pub fn new() -> EntityStore
+        ensures { result ≡ specs.empty_store }
+    {
+        EntityStore { slots: Vec::new(), first_free: NO_INDEX }
+    }
+
+    /// The store that `slots` and `first_free` were taken from, or None if no store has those.
+    pub fn from_slots(slots: Vec<Entity>, first_free: u32) -> Option<EntityStore>
+        ensures refuses { result ≡ None → ¬ specs.IsImage slots first_free }
+        ensures builds { (store : _) → result ≡ Some store → store ≡ specs.store_in slots first_free }
+    {
+        if slots.len() > NO_INDEX as usize {
+            return None;
+        }
+        if !all_versioned(&slots) {
+            return None;
+        }
+        let visited = walk_free(&slots, first_free)?;
+        if !all_free_visited(&slots, &visited) {
+            return None;
+        }
+        EntityStore { slots, first_free }.into()
+    }
+
+    /// Reuses the index that was freed last. Panics once 2^32 - 1 entities are alive.
+    pub fn create(&mut self) -> Entity
+        ensures creates { specs.Creates self.old result self.new }
+        ensures was_dead { specs.is_alive self.old.entities result ≡ false }
+        ensures is_alive { specs.is_alive self.new.entities result ≡ true }
+        ensures others { specs.OthersKept result self.old.entities self.new.entities }
+        panics_only_if { specs.IsFull self.old.entities }
+    {
+        let index = self.first_free;
+        if index == NO_INDEX {
+            assert!(self.slots.len() < NO_INDEX as usize, "ashiato entity index space exhausted");
+            let entity = Entity { version: 1, index: self.slots.len() as u32 };
+            self.slots.push(entity);
+            return entity;
+        }
+        let free = self.slots[index as usize];
+        let entity = Entity { version: free.version, index };
+        self.slots[index as usize] = entity;
+        self.first_free = free.index;
+        entity
+    }
+
+    /// Returns whether the entity was alive.
+    pub fn destroy(&mut self, entity: Entity) -> bool
+        ensures was_alive { result ≡ specs.is_alive self.old.entities entity }
+        ensures destroys { self.new ≡ specs.without_entity self.old entity }
+        ensures is_dead { specs.is_alive self.new.entities entity ≡ false }
+        ensures others { specs.OthersKept entity self.old.entities self.new.entities }
+    {
+        if !self.is_alive(entity) {
+            return false;
+        }
+        self.slots[entity.index as usize] =
+            Entity { version: next_version(entity.version), index: self.first_free };
+        self.first_free = entity.index;
+        true
+    }
+
+    pub fn is_alive(&self, entity: Entity) -> bool
+        ensures { result ≡ specs.is_alive self.now.entities entity }
+        ensures versioned { result ≡ true → 0 < entity.version }
+        ensures in_range { result ≡ true → entity.index < types.NO_INDEX }
+    {
+        match self.at(entity.index) {
+            Some(alive) => alive == entity,
+            None => false,
+        }
+    }
+
+    /// Each index's slot, as `EntityStore`'s doc says what a slot holds.
+    pub fn slots(&self) -> &[Entity]
+        ensures entities { specs.entities_in result.now ≡ self.now.entities }
+        ensures used { length result.now ≡ self.now.used }
+        ensures fits { length result.now ≤ types.NO_INDEX }
+        ensures image { specs.store_in result.now (specs.first_or types.NO_INDEX self.now.free) ≡ self.now }
+    {
+        let _ = self.first_free;
+        &self.slots
+    }
+
+    /// The index that `create` uses next, or `NO_INDEX` if it pushes a slot.
+    pub fn first_free(&self) -> u32
+        ensures { result ≡ specs.first_or types.NO_INDEX self.now.free }
+    {
+        self.first_free
+    }
+
+    /// The live entity that has this index.
+    pub fn at(&self, index: u32) -> Option<Entity>
+        ensures { result ≡ specs.entity_at self.now.entities index }
+        ensures versioned { (entity : _) → result ≡ Some entity → 0 < entity.version }
+        ensures in_range { (entity : _) → result ≡ Some entity → index < types.NO_INDEX }
+    {
+        let slot = index as usize;
+        if slot < self.slots.len() && self.slots[slot].index == index {
+            return Some(self.slots[slot]);
+        }
+        None
+    }
+}
+
+fn next_version(version: u32) -> u32
+    ensures { result ≡ specs.next_version version }
+{
+    version.wrapping_add(1).max(1)
+}
+
+fn all_versioned(slots: &[Entity]) -> bool
+    ensures { result ≡ true ↔ specs.AllVersioned slots.now }
+{
+    let mut which = 0;
+    while which < slots.len() {
+        if slots[which].version == 0 {
+            return false;
+        }
+        which += 1;
+    }
+    true
+}
+
+/// Marks the slots of the free list from `first_free` on. None if the list leaves the slots, comes back to a
+/// slot, or takes in a live one.
+fn walk_free(slots: &[Entity], first_free: u32) -> Option<Vec<bool>>
+    requires { length slots.now ≤ types.NO_INDEX }
+    ensures refuses { result ≡ None → ¬ specs.FreeList slots.now first_free }
+    ensures walks { (visited : _) → result ≡ Some visited → specs.Walks slots.now first_free visited }
+{
+    let mut visited = vec![false; slots.len()];
+    let mut current = first_free;
+    while current != NO_INDEX {
+        let at = current as usize;
+        if !is_unmarked_free(slots, &visited, at) {
+            return None;
+        }
+        visited[at] = true;
+        current = slots[at].index;
+    }
+    Some(visited)
+}
+
+fn is_unmarked_free(slots: &[Entity], visited: &[bool], at: usize) -> bool
+    requires { length visited.now ≡ length slots.now }
+    ensures { result ≡ true ↔ specs.IsUnmarkedFree slots.now visited.now at }
+{
+    at < slots.len() && !visited[at] && slots[at].index as usize != at
+}
+
+fn all_free_visited(slots: &[Entity], visited: &[bool]) -> bool
+    requires { length visited.now ≡ length slots.now }
+    ensures { result ≡ true ↔ specs.FreeAreMarked slots.now visited.now }
+{
+    let mut which = 0;
+    while which < slots.len() {
+        if slots[which].index as usize != which && !visited[which] {
+            return false;
+        }
+        which += 1;
+    }
+    true
+}

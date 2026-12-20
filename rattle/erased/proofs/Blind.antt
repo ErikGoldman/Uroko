@@ -1,0 +1,197 @@
+-- The type-blind operations: each takes its typed function's contract at the source that sees a model as it is.
+from RattleGenerated.Prelude use ThisTarget
+mod Blind {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use nth_number, scalar_owned
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Unlimited {𝓁} use implementing_plain
+from Rattle.core.specs.Lemmas.Tokens {𝓁} use bounded_callee, calls_bounded
+from Rattle.core.specs.Lemmas.Written use asking_only, from_asked, observed_mono
+from Rattle.core.specs.Sequences.Slice use Swaps
+use Rattle.erased.crate.contracts {𝓁} as private
+use Rattle.erased.contracts {𝓁} as contracts
+use Rattle.erased.crate.goals {𝓁} as goals
+use Rattle.erased.crate.src
+from Rattle.erased.specs.Raw use TakesSome, items_in
+from Rattle.erased.crate.proofs.Raw.Laws {𝓁} use Raw
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌
+from RattleAssertions.Quantifiers use given
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDescriptions.Callable {𝓁} use Regions
+from RattleDescriptions.Clauses {𝓁} use Arguments
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Value use Value, next_value, ptr
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Builtin {𝓁} use HasBuiltins, Mut
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use own
+from RattleOwnership.Model use Model, left_of, nil, right_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.References use mut_name, mut_now
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Source {𝓁} use SourceType
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use Token
+from RattleOwnership.Values use IsPlace, first_value, other_values, pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Statements.Effects {𝓁} use addressing
+from RattleSep.Statements.Steps {𝓁} use returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    add_emp, along, assoc, assoc', first, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Mutable {𝓁} use mut_close, mut_in, mut_open, mut_out, mut_shape
+from RattleTypes.Lifetime use meet_left, meet_right
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use List, [], map, ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+-- The component's own type, read as the logic has it.
+abbrev as_models : SourceType → SourceType
+as_models T = record { name = T.name; Value = Model; decode = λ _ m. m }
+
+seen_as_they_are : (items : List Model) → map (λ m. m) items ≡ items
+seen_as_they_are [] = refl
+seen_as_they_are (m ∷ rest) = ap (λ left. m ∷ left) (seen_as_they_are rest)
+
+as_they_are : (Holds : (old new : List Model) → Type 0) (old new : List Model)
+    → Holds (map (λ m. m) old) (map (λ m. m) new)
+    → Holds old new
+as_they_are Holds old new =
+    subst (λ (z : List Model × List Model). Holds z.0 z.1)
+      λ i. (seen_as_they_are old i, seen_as_they_are new i)
+
+-- The same arguments, but the first is at an address that was made again.
+abbrev passing_on : {Ghosts : Type 𝓁} → Arguments (Regions × Ghosts) → Value → Arguments (Regions × Ghosts) × Unit {𝓁}
+passing_on a first = (record a { values = next_value first (other_values a.values) }, tt)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  -- A `&mut` is also one at its own address, which is a place.
+  place_of_mut : ⦃B : HasBuiltins⦄ (κ : Lifetime) (τ : Token) (T : Name) (m : Model) (v : Value)
+      → τ.lifetime ⊑ κ
+      → own (Mut κ T) m v ∗ alive τ
+        ⇛ given (IsPlace (concrete_of T) (pointer_of v)) (own (Mut κ T) m (ptr (pointer_of v))) ∗ alive τ
+  place_of_mut κ τ T m v lasts = by do
+    begin [ "mut", "alive" ]
+    is_mut ← learn [ "mut" ] (mut_shape κ T m v)
+    have [ "mut" ] [ "mut" ] (along (λ n. own (Mut κ T) n v) is_mut)
+    update [ "mut", "alive" ] [ "opened", "place" ] (mut_open emp τ T (mut_name m) (mut_now m) v lasts)
+    is_place ← learn [ "place" ] (for_each λ w. first _ ⨾ points_place _ _ _ w)
+    update [ "opened", "place" ] [ "mut", "alive" ] (mut_close emp κ τ T (mut_name m) (mut_now m) v)
+    finish [ "mut", "alive" ] (
+        mono
+          (along (λ n. own (Mut κ T) n v) (sym is_mut)
+            ⨾ mut_out κ T m v
+            ⨾ mut_in κ T m (ptr (pointer_of v))
+            ⨾ give is_place)
+          itself)
+
+  -- The same, where it is the first argument of a call.
+  place_of_first : ⦃B : HasBuiltins⦄ (κ : Lifetime) (τ : Token) (T : Name) (m : Model) (v : Value) {others requires : _}
+      → τ.lifetime ⊑ κ
+      → ((own (Mut κ T) m v ∗ others) ∗ requires) ∗ alive τ
+        ⇛ given (IsPlace (concrete_of T) (pointer_of v))
+            ((own (Mut κ T) m (ptr (pointer_of v)) ∗ others) ∗ requires)
+          ∗ alive τ
+  place_of_first κ τ T m v lasts = by do
+    begin [ "pre", "alive" ]
+    have [ "pre" ] [ "mut", "others", "requires" ] (assoc _ _ _)
+    update [ "mut", "alive" ] [ "mut", "alive" ] (place_of_mut κ τ T m v lasts)
+    is_place ← obtain "mut" itself
+    have [ "mut", "others", "requires" ] [ "pre" ] (assoc' _ _ _)
+    finish [ "pre", "alive" ] (mono (give is_place) itself)
+
+  pub blind-swap-by_hand : goals.blind-swap
+  blind-swap-by_hand G B g uses met _ =
+      let all = goals.blind-swap-uses in
+      let has = use_among G B.callees all uses in
+      let swap_seen = private.blind-swap_seen-contract in
+      implementing_plain src.blind-swap [ concrete_of g.T.name ] contracts.blind-swap-contract none B g
+        (known_by G B.callees all uses) refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let κ = a.ghost.0 0
+          let m = left_of a.models
+          let v = first_value a.values
+          update [ "pre", "alive" ] [ "pre", "alive" ]
+              (place_of_first κ τ Raw m v (⊑_trans lasts (meet_left κ _)))
+          is_place ← obtain "pre" itself
+          addressing refl is_place
+          _ ←
+              invoking τ t
+                (bounded_callee G B swap_seen (record { T = as_models g.T })
+                  (has (calls_function swap_seen) refl) (tt, met))
+                (passing_on a (ptr (pointer_of v)))
+                [ "pre" ] "done" refl lasts
+                (passed_on B t _ suits) (calls_bounded B 1) (
+                  mono itself (
+                    from_asked λ _ asked. asking_only B.wanted (record {
+                      component = asked.0.component;
+                      inside = asked.0.inside;
+                    })))
+          done ← obtain "done" itself
+          returning refl
+          leaving [ "done" ] refl (
+              choosing _ nil (
+                second _
+                ⨾ add_emp
+                ⨾ mono (scalar_owned G Ty.unit Value.unit) (
+                  observed_mono λ π ends. record {
+                    component = ends.component;
+                    swaps = as_they_are
+                        (λ old new. Swaps (record { old = old; new = new }) (nth_number a.models 2)
+                            (nth_number a.models 3))
+                        (items_in (right_of (mut_now m))) (items_in (right_of (π (mut_name m)))) ends.swaps;
+                  })))
+
+  pub blind-take-by_hand : goals.blind-take
+  blind-take-by_hand G B g uses met _ =
+      let all = goals.blind-take-uses in
+      let has = use_among G B.callees all uses in
+      let take_seen = private.blind-take_seen-contract in
+      implementing_plain src.blind-take [ concrete_of g.T.name ] contracts.blind-take-contract none B g
+        (known_by G B.callees all uses) refl refl
+        λ no_limit (a, _) τ t lasts suits. do
+          let instance unlimited = no_limit
+          let instance calm = entered B t suits
+          let instance builtins = G.runtime.builtins
+          let κ = a.ghost.0 0
+          let m = left_of a.models
+          let v = first_value a.values
+          update [ "pre", "alive" ] [ "pre", "alive" ]
+              (place_of_first κ τ Raw m v (⊑_trans lasts (meet_left κ _)))
+          is_place ← obtain "pre" itself
+          addressing refl is_place
+          _ ←
+              invoking τ t
+                (bounded_callee G B take_seen (record { T = as_models g.T })
+                  (has (calls_function take_seen) refl) (tt, met))
+                (passing_on a (ptr (pointer_of v)))
+                [ "pre" ] "done" refl lasts
+                (passed_on B t _ suits) (calls_bounded B 1) (
+                  mono itself (
+                    from_asked λ _ asked. asking_only B.wanted (record {
+                      component = asked.0.component;
+                      inside = asked.0.inside;
+                    })))
+          done ← obtain "done" itself
+          returning refl
+          leaving [ "done" ] refl (
+              choosing _ done (
+                mono itself (
+                  observed_mono λ π ends. record {
+                    component = ends.component;
+                    takes = as_they_are
+                        (λ old new. TakesSome (record { old = old; new = new }) (nth_number a.models 2))
+                        (items_in (right_of (mut_now m))) (items_in (right_of (π (mut_name m)))) (_, ends.takes);
+                  })))

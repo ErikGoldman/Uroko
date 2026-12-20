@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, ℕ, ◌*◌, ◌/◌, ◌<◌, ◌∷◌, ◌^◌, ◌≡◌
+from Rattle.bit_buffer.specs use low_bits
+pub from Rattle.codec.specs use SameBaseline, now_of
+from native.Nat use div-eq_of_eq-mul_left
+from std.Path use refl
+
+-- One bit says whether the count is the baseline's, if there is one.
+abbrev pub encoded : (baseline : Option ℕ) (count : ℕ) → List Bool
+encoded None count = low_bits 32 count
+encoded (Some previous) count = eqb count previous ∷ cond (eqb count previous) [] (low_bits 32 count)
+
+pub rounds_once : (size count : ℕ) → (0 < size) × (count * size < 2 ^ 32) → count * size / size ≡ count
+rounds_once size count (some, _) = div-eq_of_eq-mul_left some refl

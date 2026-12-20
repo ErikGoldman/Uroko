@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "erased",
+    srcs = glob(["src/**/*.rt"]),
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "erased_test",
+    size = "small",
+    crate = ":erased",
+)

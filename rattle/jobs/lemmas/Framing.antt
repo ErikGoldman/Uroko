@@ -1,0 +1,37 @@
+-- A job run through `Job::run` changes only components that its access writes: the `framed` half of `Stays`,
+-- for the writes that its keys declare.
+
+from RattleGenerated.Prelude use Some, Bool, List, eqb, false, inl, inr, refl, true, ℕ, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, [], ◌⊎◌
+from Rattle.registry.specs use updated, Changes, ChangesTwo, Component, Entity, World
+from Rattle.schedule.specs use member
+from Rattle.storage.specs.Lemmas.Lists use eqb_itself, updated_other
+from RattleOwnership.References use MutValue
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- An index that a list of writes doesn't have isn't any of its entries.
+not_first : (index first : ℕ) (rest : List ℕ) → member index (first ∷ rest) ≢ true → index ≢ first
+not_first index first rest not same =
+    not (subst (λ it. member index (it ∷ rest) ≡ true) same (ap (λ b. b || member index rest) (eqb_itself index)))
+
+pub framed_one : (world : MutValue World) (id : Entity) {Holds : (old new : Component) → Type 0}
+    → Changes world id Holds
+    → (index : ℕ) → member index [ id.index ] ≢ true → world.new.components index ≡ world.old.components index
+framed_one world id changes index not =
+    ap (λ it. it.components index) changes.world_is
+    ∙ updated_other world.old.components id.index (Some changes.new) index (not_first index id.index [] not)
+
+pub framed_two : (world : MutValue World) (first second : Entity) {HoldsFirst HoldsSecond : (old new : Component) → Type 0}
+    → ChangesTwo world first second HoldsFirst HoldsSecond
+    → (index : ℕ) → member index [ first.index, second.index ] ≢ true
+    → world.new.components index ≡ world.old.components index
+framed_two world first second changes index not =
+    let not_second : member index [ second.index ] ≢ true = λ is. not (or_true (eqb index first.index) is) in
+    ap (λ it. it.components index) changes.world_is
+    ∙ updated_other (updated world.old.components first.index (Some changes.first_new)) second.index
+        (Some changes.second_new) index (not_first index second.index [] not_second)
+    ∙ updated_other world.old.components first.index (Some changes.first_new) index
+        (not_first index first.index [ second.index ] not)
+  where
+    or_true : (a : Bool) → member index [ second.index ] ≡ true → (a || member index [ second.index ]) ≡ true
+    or_true true _ = refl
+    or_true false is = is

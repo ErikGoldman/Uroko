@@ -1,0 +1,104 @@
+-- How placing one more job changes the stages.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, length, ltb, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.schedule.specs use appearances, conflict_at, count, idle, In, meets, member, place, stage_at
+from Rattle.schedule.types use JobAccess
+from native.List use get_elem?, get_or, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+member-append : (job new : ℕ) (stage : List ℕ)
+    → member job (stage ++ (new ∷ [])) ≡ (member job stage || eqb job new)
+member-append job new [] = grind
+member-append job new (first ∷ rest) = grind (member-append job new rest)
+
+count-append : (job new : ℕ) (stage : List ℕ)
+    → count job (stage ++ (new ∷ [])) ≡ count job stage + cond (eqb job new) 1 0
+count-append job new [] = grind
+count-append job new (first ∷ rest) = grind (count-append job new rest)
+
+pub appearances-place : (stages : List (List ℕ)) (stage new job : ℕ)
+    → appearances job (place stages stage new) ≡ appearances job stages + cond (eqb job new) 1 0
+appearances-place [] _ new job = grind
+appearances-place (first ∷ rest) zero new job = grind (count-append job new first)
+appearances-place (first ∷ rest) (suc stage) new job = grind (appearances-place rest stage new job)
+
+pub length-place : (stages : List (List ℕ)) (stage new : ℕ) → stage ≤ length stages
+    → length (place stages stage new) ≡ cond (eqb stage (length stages)) (suc stage) (length stages)
+length-place [] stage new within = grind
+length-place (first ∷ rest) zero new within = grind
+length-place (first ∷ rest) (suc stage) new within = grind (length-place rest stage new (omega only within))
+
+pub member-place : (stages : List (List ℕ)) (stage new : ℕ) → stage ≤ length stages → (at job : ℕ)
+    → member job (stage_at (place stages stage new) at)
+      ≡ (member job (stage_at stages at) || (eqb at stage && eqb job new))
+member-place [] stage new within zero job = grind
+member-place [] stage new within (suc at) job = grind
+member-place (first ∷ rest) zero new within zero job = grind (member-append job new first)
+member-place (first ∷ rest) zero new within (suc at) job = grind
+member-place (first ∷ rest) (suc stage) new within zero job = grind
+member-place (first ∷ rest) (suc stage) new within (suc at) job =
+    grind (member-place rest stage new (omega only within) at job)
+
+counted : (job : ℕ) (stage : List ℕ) → member job stage ≡ true → 0 < count job stage
+counted job [] is = absurd (grind only is)
+counted job (first ∷ rest) is = grind (counted job rest)
+
+pub appears : (stages : List (List ℕ)) (stage job : ℕ) → In stages stage job → 0 < appearances job stages
+appears [] stage job is = absurd (grind only is)
+appears (first ∷ rest) zero job is = omega (counted job first is)
+appears (first ∷ rest) (suc stage) job is = omega (appears rest stage job is)
+
+pub within_stages : (stages : List (List ℕ)) (stage job : ℕ) → In stages stage job → stage < length stages
+within_stages [] stage job is = absurd (grind only is)
+within_stages (first ∷ rest) zero job is = omega
+within_stages (first ∷ rest) (suc stage) job is = omega (within_stages rest stage job is)
+
+pub clear_of : (jobs : List JobAccess) (stage : List ℕ) (job other : ℕ)
+    → meets jobs stage job ≡ false → member other stage ≡ true → conflict_at jobs other job ≡ false
+clear_of jobs [] job other clear is = absurd (grind only is)
+clear_of jobs (first ∷ rest) job other clear is = grind (clear_of jobs rest job other)
+
+abbrev pub Met : List JobAccess → List ℕ → ℕ → Type 0
+Met jobs stage job = (other : ℕ) × (member other stage ≡ true) × (conflict_at jobs other job ≡ true)
+
+met_from : (jobs : List JobAccess) (first : ℕ) (rest : List ℕ) (job : ℕ) (here : Bool)
+    → conflict_at jobs first job ≡ here → (meets jobs rest job ≡ true → Met jobs rest job)
+    → meets jobs (first ∷ rest) job ≡ true → Met jobs (first ∷ rest) job
+met_from jobs first rest job true conflicts _ _ = (first, grind, conflicts)
+met_from jobs first rest job false clear later is =
+    let (other, there, conflicts) = later (grind only (is, clear)) in
+    (other, grind only there, conflicts)
+
+pub met : (jobs : List JobAccess) (stage : List ℕ) (job : ℕ) → meets jobs stage job ≡ true → Met jobs stage job
+met jobs [] job is = absurd (grind only is)
+met jobs (first ∷ rest) job is = met_from jobs first rest job (conflict_at jobs first job) refl (met jobs rest job) is
+
+pub structural_conflicts : (jobs : List JobAccess) (a b : ℕ) → (get_or jobs a idle).structural ≡ true
+    → (conflict_at jobs a b ≡ true) × (conflict_at jobs b a ≡ true)
+structural_conflicts jobs a b structural = (grind, grind)
+
+pub found : {A : Type 0} (list : List A) (at : ℕ) (x otherwise : A)
+    → get_elem? list at ≡ Some x → get_or list at otherwise ≡ x
+found [] at x otherwise is = absurd (grind only is)
+found (first ∷ rest) zero x otherwise is = grind only is
+found (first ∷ rest) (suc at) x otherwise is = found rest at x otherwise is
+
+-- What `place` does to the two kinds of stage, as its body does it.
+pub place_after : (stages : List (List ℕ)) (new : ℕ)
+    → stages ++ ((new ∷ []) ∷ []) ≡ place stages (length stages) new
+place_after [] new = refl
+place_after (first ∷ rest) new = ap (λ it. first ∷ it) (place_after rest new)
+
+pub place_within : (stages : List (List ℕ)) (stage new : ℕ) (old : List ℕ) → get_elem? stages stage ≡ Some old
+    → set stages stage (old ++ (new ∷ [])) ≡ place stages stage new
+place_within [] stage new old is = absurd (grind only is)
+place_within (first ∷ rest) zero new old is = grind
+place_within (first ∷ rest) (suc stage) new old is = ap (λ it. first ∷ it) (place_within rest stage new old is)
+
+-- A stage as code reads it: the slice of a vector in the slice of a vector.
+pub stage_read : {stages slice : List (List ℕ)} {at : ℕ} {element stage : List ℕ}
+    → slice ≡ stages → get_elem? slice at ≡ Some element → stage ≡ element → stage_at stages at ≡ stage
+stage_read {stages} {at = at} {element = element} whole is same =
+    found stages at element [] (subst (λ it. get_elem? it at ≡ Some element) whole is) ∙ sym same

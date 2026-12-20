@@ -1,0 +1,330 @@
+-- The answers to the goals of the tables that `schedule` keeps.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tables ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Bool, List, Some, cond, ◌-◌, eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+use Rattle.schedule.crate.needs as needs
+from Rattle.schedule.crate.proofs.Lists use
+    at_member, get_or_at, get_or_set_other, get_or_set_same, member_at, member_taken, raised_again, take_all, taken_member
+from Rattle.schedule.crate.proofs.Marks use Past, Source, blocked_at, clear_past, meets_of, past_end
+from Rattle.schedule.crate.proofs.Stages use found, structural_conflicts
+from Rattle.schedule.types use JobAccess
+from native.Bool use eqb-eq-true_iff
+from native.Decide use ℕ_discrete
+use std.Logic.Dec
+from Rattle.schedule.specs use Fits, Raised, idle, meets, member, raised, stage_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?, get_or, length-set, set, take
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- `fit`
+
+pub fit-loop-which-preserved {𝓁} : needs.fit-loop-which-preserved-goal {𝓁}
+fit-loop-which-preserved known =
+    let (grows, fits) = known.loop-which.invariant in
+    let bigger : known.loop-which.size ≤ known.if-size-next.size × (known.element-components.value < known.if-size-next.size) =
+      elim known.if-size-next.branch [
+        | inl way ↦ (omega only (way.if-size-next.is, way.size-is), omega only (way.size-is, known.next.is))
+        | inr way ↦ (omega only way.size-is, omega only (way.if-size-next.is, way.size-is, known.next.is))
+      ] in
+    (omega only (grows, bigger.0), λ place component below at. elim (less_or_same place known.loop-which.which (omega only (below, known.which.is))) [
+      | inl before ↦ omega only (fits place component before at, bigger.0)
+      | inr same ↦
+          let is : component ≡ known.element-components.value = grind only (at, same, known.element-components.is) in
+          omega only (is, bigger.1)
+    ])
+  where
+    less_or_same : (a b : ℕ) → a < suc b → (a < b) ⊎ (a ≡ b)
+    less_or_same a b below = omega
+
+pub fit-returns-clause-fits {𝓁} : needs.fit-returns-clause-fits-goal {𝓁}
+fit-returns-clause-fits known component is =
+    let (place, at) = member_at component known.args.components.now is in
+    let inside = at_bound known.args.components.now place at in
+    known.loop-which.invariant.1 place component (omega only (inside, known.loop-which-test.is, known.len.ensures.value)) at
+
+less_or_same : (a b : ℕ) → a < suc b → (a < b) ⊎ (a ≡ b)
+less_or_same a b below = omega
+
+-- ---- `latest_of`
+
+pub latest_of-in_bounds-table {𝓁} : needs.latest_of-in_bounds-table-goal {𝓁}
+latest_of-in_bounds-table known =
+    known.requires known.element-components.value
+      (at_member _ known.args.components.now known.loop-which.which known.element-components.is)
+
+pub latest_of-loop-which-preserved {𝓁} : needs.latest_of-loop-which-preserved-goal {𝓁}
+latest_of-loop-which-preserved known =
+    let (at_least, covers, from) = known.loop-which.invariant in
+    let table = known.args.table.now in
+    let component = known.element-components.value in
+    let entry_is : get_or table component 0 ≡ known.element-table.value =
+      get_or_at table component known.element-table.value known.element-table.is in
+    let latest = known.loop-which.latest in
+    let next = known.if-latest-entry.latest in
+    let bigger : (latest ≤ next) × (known.element-table.value ≤ next) = elim known.if-latest-entry.branch [
+      | inl way ↦ (omega only (way.if-latest-entry.is, way.latest-is), omega only way.latest-is)
+      | inr way ↦ (omega only way.latest-is, omega only (way.if-latest-entry.is, way.latest-is))
+    ] in
+    (omega only (at_least, bigger.0),
+      λ place other below at. elim (less_or_same place known.loop-which.which (omega only (below, known.which.is))) [
+        | inl before ↦ omega only (covers place other before at, bigger.0)
+        | inr same ↦
+            let is : other ≡ component = grind only (at, same, known.element-components.is) in
+            omega only (ap (λ it. get_or table it 0) is ∙ entry_is, bigger.1)
+      ],
+      elim known.if-latest-entry.branch [
+        | inl way ↦ inr (known.loop-which.which, component, omega only known.which.is, known.element-components.is,
+            way.latest-is ∙ sym entry_is)
+        | inr way ↦ elim from [
+            | inl start ↦ inl (way.latest-is ∙ start)
+            | inr (place, other, below, at, is) ↦ inr (place, other, omega only (below, known.which.is), at, way.latest-is ∙ is)
+          ]
+      ])
+
+pub latest_of-returns-clause-covers {𝓁} : needs.latest_of-returns-clause-covers-goal {𝓁}
+latest_of-returns-clause-covers known component is =
+    let (place, at) = member_at component known.args.components.now is in
+    let inside = at_bound known.args.components.now place at in
+    known.loop-which.invariant.1 place component (omega only (inside, known.loop-which-test.is, known.len.ensures.value)) at
+
+pub latest_of-returns-clause-from {𝓁} : needs.latest_of-returns-clause-from-goal {𝓁}
+latest_of-returns-clause-from known = elim known.loop-which.invariant.2 [
+  | inl start ↦ inl start
+  | inr (place, component, _, at, is) ↦ inr (component, at_member component known.args.components.now place at, is)
+]
+
+-- ---- `raise`
+
+pub raise-in_bounds-value {𝓁} : needs.raise-in_bounds-value-goal {𝓁}
+raise-in_bounds-value known =
+    let raised_so_far = known.loop-which.invariant in
+    let inside = known.requires known.element-components.value
+          (at_member _ known.args.components.now known.loop-which.which known.element-components.is) in
+    omega only (inside, known.at.is, ap length known.deref.ensures.value, raised_so_far.lengths)
+
+pub raise-in_bounds-value-2 {𝓁} : needs.raise-in_bounds-value-2-goal {𝓁}
+raise-in_bounds-value-2 known =
+    let raised_so_far = known.loop-which.invariant in
+    let inside = known.requires known.element-components.value
+          (at_member _ known.args.components.now known.loop-which.which known.element-components.is) in
+    omega only (inside, known.at.is, ap length known.deref_mut.ensures.before, raised_so_far.lengths)
+
+pub raise-loop-which-preserved {𝓁} : needs.raise-loop-which-preserved-goal {𝓁}
+raise-loop-which-preserved known =
+    let old = known.args.table.old in
+    let table = known.loop-which.table in
+    let so_far = known.loop-which.invariant in
+    let component = known.element-components.value in
+    let end = known.args.end in
+    let at = known.at.result in
+    let inside : at < length table =
+      omega only (known.requires component (at_member _ known.args.components.now known.loop-which.which known.element-components.is),
+        known.at.is, so_far.lengths) in
+    let entry : get_or table at 0 ≡ known.element-value.value =
+      get_or_at table at known.element-value.value (subst (λ it. get_elem? it at ≡ Some known.element-value.value)
+        known.deref.ensures.value known.element-value.is) in
+    -- What the new table holds at `at`, and elsewhere.
+    let here : get_or known.if-deref-end.table at 0 ≡ raised (get_or table at 0) end = elim known.if-deref-end.branch [
+      | inl way ↦
+          let written : known.if-deref-end.table ≡ set table at end =
+            way.table-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+            ∙ ap (λ it. set it at end) way.deref_mut.ensures.before in
+          ap (λ it. get_or it at 0) written ∙ get_or_set_same table at end inside ∙ grind only (entry, way.if-deref-end.is)
+      | inr way ↦ ap (λ it. get_or it at 0) way.table-is ∙ grind only (entry, way.if-deref-end.is)
+    ] in
+    let elsewhere : (other : ℕ) → other ≢ at → get_or known.if-deref-end.table other 0 ≡ get_or table other 0 =
+      λ other apart. elim known.if-deref-end.branch [
+        | inl way ↦
+            let written : known.if-deref-end.table ≡ set table at end =
+              way.table-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ it. set it at end) way.deref_mut.ensures.before in
+            ap (λ it. get_or it other 0) written ∙ get_or_set_other table at end other apart
+        | inr way ↦ ap (λ it. get_or it other 0) way.table-is
+      ] in
+    let lengths : length known.if-deref-end.table ≡ length old = elim known.if-deref-end.branch [
+      | inl way ↦ ap length (way.table-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+            ∙ ap (λ it. set it at end) way.deref_mut.ensures.before) ∙ length-set table at end ∙ so_far.lengths
+      | inr way ↦ ap length way.table-is ∙ so_far.lengths
+    ] in
+    let taken : (other : ℕ) → member other (take (suc known.loop-which.which) known.args.components.now)
+          ≡ (member other (take known.loop-which.which known.args.components.now) || eqb other component) =
+      λ other. member_taken other known.args.components.now known.loop-which.which component known.element-components.is in
+    let next : known.which.result ≡ suc known.loop-which.which = omega only known.which.is in
+    subst (λ w. Raised old known.if-deref-end.table (take w known.args.components.now) end) (sym next) (record {
+      lengths = lengths;
+      each = λ other. elim (ℕ_discrete other at) [
+        | yes same ↦
+            let at_is : at ≡ component = known.at.is in
+            let before = so_far.each other in
+            ap (λ it. get_or known.if-deref-end.table it 0) same ∙ here
+            ∙ grind only (before, taken other, same, at_is, raised_again (get_or old other 0) end, eqb_self component)
+        | no apart ↦
+            elsewhere other apart ∙ so_far.each other
+            ∙ grind only (taken other, apart, known.at.is, (eqb-eq-true_iff other component).0)
+      ];
+    })
+  where
+    eqb_self : (n : ℕ) → eqb n n ≡ true
+    eqb_self n = (eqb-eq-true_iff n n).1 refl
+
+pub raise-returns {𝓁} : needs.raise-returns-goal {𝓁}
+raise-returns known =
+    let all = take_all known.args.components.now known.loop-which.which
+          (omega only (known.loop-which-test.is, known.len.ensures.value)) in
+    subst (λ it. Raised known.args.table.old known.args.table.new it known.args.end) all
+      (subst (λ it. Raised known.args.table.old it (take known.loop-which.which known.args.components.now) known.args.end)
+        (sym known.end-table) known.loop-which.invariant)
+
+-- ---- `table_size`
+
+pub table_size-loop-job-preserved {𝓁} : needs.table_size-loop-job-preserved-goal {𝓁}
+table_size-loop-job-preserved known job component below uses =
+    let jobs = known.args.jobs.now in
+    let reads = known.fit-size.ensures in
+    let writes = known.fit-size-2.ensures in
+    elim (less_or_same job known.loop-job.job (omega only (below, known.job.is))) [
+      | inl before ↦ omega only (known.loop-job.invariant job component before uses, reads.grows, writes.grows)
+      | inr same ↦
+          let access : get_or jobs job idle ≡ known.element-jobs.value =
+            found jobs job known.element-jobs.value idle (subst (λ it. get_elem? jobs it ≡ Some known.element-jobs.value) (sym same) known.element-jobs.is) in
+          elim uses [
+            | inl read ↦ omega only (reads.fits component (subst (λ it. member component it ≡ true) (sym known.deref.ensures.value)
+                  (subst (λ it. member component it.reads ≡ true) access read)), writes.grows)
+            | inr written ↦ writes.fits component (subst (λ it. member component it ≡ true) (sym known.deref-2.ensures.value)
+                  (subst (λ it. member component it.writes ≡ true) access written))
+          ]
+    ]
+
+-- ---- `earliest_stage`
+
+entry_of : {slice table : List ℕ} → slice ≡ table → (component : ℕ) → get_or slice component 0 ≡ get_or table component 0
+entry_of {slice} {table} same component = ap (λ it. get_or it component 0) same
+
+fits_reading : (jobs : List JobAccess) (size : ℕ) → Fits jobs size → (job : ℕ) → job < length jobs
+    → (access : JobAccess) → get_or jobs job idle ≡ access
+    → (component : ℕ) → member component access.reads ≡ true → component < size
+fits_reading jobs size fits job below access is component reading =
+    fits job component below (inl (subst (λ it. member component it.reads ≡ true) (sym is) reading))
+
+fits_writing : (jobs : List JobAccess) (size : ℕ) → Fits jobs size → (job : ℕ) → job < length jobs
+    → (access : JobAccess) → get_or jobs job idle ≡ access
+    → (component : ℕ) → member component access.writes ≡ true → component < size
+fits_writing jobs size fits job below access is component writing =
+    fits job component below (inr (subst (λ it. member component it.writes ≡ true) (sym is) writing))
+
+-- A component of a list as code holds it is one of the list as the spec holds it.
+within_list : {code spec : List ℕ} → code ≡ spec → (component : ℕ) → member component code ≡ true → member component spec ≡ true
+within_list {code} {spec} same component is = subst (λ it. member component it ≡ true) same is
+
+within_code : {code spec : List ℕ} → code ≡ spec → (component : ℕ) → member component spec ≡ true → member component code ≡ true
+within_code {code} {spec} same component is = subst (λ it. member component it ≡ true) (sym same) is
+
+pub earliest_stage-returns-then-structural-clause-clear {𝓁} : needs.earliest_stage-returns-then-structural-clause-clear-goal {𝓁}
+earliest_stage-returns-then-structural-clause-clear known later past =
+    let empty = past_end known.args.stages.now later (omega only (past, known.len.ensures.value)) in
+    subst (λ it. meets known.args.jobs.now it known.args.job ≡ false) (sym empty) refl
+
+pub earliest_stage-returns-then-structural-clause-blocked {𝓁} : needs.earliest_stage-returns-then-structural-clause-blocked-goal {𝓁}
+earliest_stage-returns-then-structural-clause-blocked known positive =
+    let jobs = known.args.jobs.now in
+    let job = known.args.job in
+    let access_is = found jobs job known.element-jobs.value idle known.element-jobs.is in
+    let alone : (get_or jobs job idle).structural ≡ true =
+      subst (λ it. it.structural ≡ true) (sym access_is) known.if-structural.is in
+    let (other, is) = known.requires.no_idle_stage (known.len.result - 1)
+          (omega only (positive, known.len.ensures.value)) in
+    meets_of jobs (stage_at known.args.stages.now (known.len.result - 1)) job other is
+      (structural_conflicts jobs job other alone).1
+
+pub earliest_stage-latest_of-after_reads-requires {𝓁} : needs.earliest_stage-latest_of-after_reads-requires-goal {𝓁}
+earliest_stage-latest_of-after_reads-requires known component is =
+    let access_is = found known.args.jobs.now known.args.job known.element-jobs.value idle known.element-jobs.is in
+    omega only (ap length known.deref.ensures.value,
+      fits_reading _ _ known.requires.fits.0 known.args.job known.requires.job _ access_is component
+        (within_list known.deref-2.ensures.value component is))
+
+pub earliest_stage-latest_of-after_writes-requires {𝓁} : needs.earliest_stage-latest_of-after_writes-requires-goal {𝓁}
+earliest_stage-latest_of-after_writes-requires known component is =
+    let access_is = found known.args.jobs.now known.args.job known.element-jobs.value idle known.element-jobs.is in
+    omega only (ap length known.deref-3.ensures.value,
+      fits_writing _ _ known.requires.fits.0 known.args.job known.requires.job _ access_is component
+        (within_list known.deref-4.ensures.value component is))
+
+pub earliest_stage-latest_of-requires {𝓁} : needs.earliest_stage-latest_of-requires-goal {𝓁}
+earliest_stage-latest_of-requires known component is =
+    let access_is = found known.args.jobs.now known.args.job known.element-jobs.value idle known.element-jobs.is in
+    omega only (ap length known.deref-5.ensures.value,
+      fits_writing _ _ known.requires.fits.1 known.args.job known.requires.job _ access_is component
+        (within_list known.deref-6.ensures.value component is))
+
+pub earliest_stage-returns-clause-clear {𝓁} : needs.earliest_stage-returns-clause-clear-goal {𝓁}
+earliest_stage-returns-clause-clear known =
+    let jobs = known.args.jobs.now in
+    let job = known.args.job in
+    let latest = known.args.latest.now in
+    let access_is = found jobs job known.element-jobs.value idle known.element-jobs.is in
+    let reading : (component : ℕ) → member component (get_or jobs job idle).reads ≡ true
+          → member component known.element-jobs.value.reads ≡ true =
+      λ component is. subst (λ it. member component it.reads ≡ true) access_is is in
+    let writing : (component : ℕ) → member component (get_or jobs job idle).writes ≡ true
+          → member component known.element-jobs.value.writes ≡ true =
+      λ component is. subst (λ it. member component it.writes ≡ true) access_is is in
+    let reads = known.latest_of-after_reads.ensures in
+    let writes = known.latest_of-after_writes.ensures in
+    let last = known.latest_of.ensures in
+    let flat : (get_or jobs job idle).structural ≡ false =
+      subst (λ it. it.structural ≡ false) (sym access_is) known.if-structural.is in
+    let past : Past jobs known.args.stages.now latest.writes latest.reads latest.structural known.requires.tracks job
+          known.latest_of.result = record {
+      barrier = omega only (reads.at_least, writes.at_least, last.at_least);
+      written_read = λ component is.
+        omega only (reads.covers component (within_code known.deref-2.ensures.value component (reading component is)),
+          ap (λ it. get_or it component 0) known.deref.ensures.value, writes.at_least, last.at_least);
+      written_written = λ component is.
+        omega only (writes.covers component (within_code known.deref-4.ensures.value component (writing component is)),
+          ap (λ it. get_or it component 0) known.deref-3.ensures.value, last.at_least);
+      read_written = λ component is.
+        omega only (last.covers component (within_code known.deref-6.ensures.value component (writing component is)),
+          ap (λ it. get_or it component 0) known.deref-5.ensures.value);
+    } in
+    clear_past jobs known.args.stages.now latest.writes latest.reads latest.structural known.requires.tracks job flat
+      known.latest_of.result past
+
+pub earliest_stage-returns-clause-blocked {𝓁} : needs.earliest_stage-returns-clause-blocked-goal {𝓁}
+earliest_stage-returns-clause-blocked known =
+    let jobs = known.args.jobs.now in
+    let job = known.args.job in
+    let latest = known.args.latest.now in
+    let access_is = found jobs job known.element-jobs.value idle known.element-jobs.is in
+    let reading : (component : ℕ) → member component known.element-jobs.value.reads ≡ true
+          → member component (get_or jobs job idle).reads ≡ true =
+      λ component is. subst (λ it. member component it.reads ≡ true) (sym access_is) is in
+    let writing : (component : ℕ) → member component known.element-jobs.value.writes ≡ true
+          → member component (get_or jobs job idle).writes ≡ true =
+      λ component is. subst (λ it. member component it.writes ≡ true) (sym access_is) is in
+    let reads = known.latest_of-after_reads.ensures in
+    let writes = known.latest_of-after_writes.ensures in
+    let last = known.latest_of.ensures in
+    let source : Source jobs known.args.stages.now latest.writes latest.reads latest.structural known.requires.tracks job
+          known.latest_of.result = elim last.from [
+      | inr (component, is, mark) ↦ inr (inr (inr (component,
+          writing component (within_list known.deref-6.ensures.value component is),
+          mark ∙ entry_of known.deref-5.ensures.value component)))
+      | inl same ↦ elim writes.from [
+          | inr (component, is, mark) ↦ inr (inr (inl (component,
+              writing component (within_list known.deref-4.ensures.value component is),
+              same ∙ mark ∙ entry_of known.deref-3.ensures.value component)))
+          | inl same' ↦ elim reads.from [
+              | inr (component, is, mark) ↦ inr (inl (component,
+                  reading component (within_list known.deref-2.ensures.value component is),
+                  same ∙ same' ∙ mark ∙ entry_of known.deref.ensures.value component))
+              | inl start ↦ inl (same ∙ same' ∙ start)
+            ]
+        ]
+    ] in
+    blocked_at jobs known.args.stages.now latest.writes latest.reads latest.structural known.requires.tracks job
+      known.latest_of.result source

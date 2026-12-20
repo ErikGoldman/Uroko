@@ -1,0 +1,135 @@
+use storage::Entity;
+
+use super::{Registry, component_mut};
+use crate::{Key, Read, Write};
+
+ghost { from native.List use get_elem? };
+
+impl Registry {
+    /// The entities that have every one of the components, each once. It walks the smallest one's members and keeps
+    /// those that the others have.
+    pub fn matching(&self, ids: &[Entity]) -> Vec<Entity>
+        requires some { 0 < length ids.now }
+        requires components { specs.AreComponents self.now ids.now }
+        ensures found {
+            (place : ℕ) (entity : specs.Entity) → get_elem? result place ≡ Some entity → specs.Matches self.now ids.now entity
+        }
+        ensures all {
+            (entity : specs.Entity) → specs.Matches self.now ids.now entity
+            → (place : ℕ) × (get_elem? result place ≡ Some entity)
+        }
+        ensures once { specs.NoneTwice (specs.indices_of result) }
+    {
+        let members = self.entities_with(ids[self.smallest(ids)]).members();
+        let mut found = Vec::new();
+        let mut which = 0;
+        while which < members.len() {
+            if let Some(entity) = self.entities.at(members[which]) {
+                if self.has_all(ids, entity) {
+                    found.push(entity);
+                }
+            }
+            which += 1;
+        }
+        found
+    }
+
+    fn smallest(&self, ids: &[Entity]) -> usize
+        requires some { 0 < length ids.now }
+        requires components { specs.AreComponents self.now ids.now }
+        ensures { result < length ids.now }
+    {
+        let mut best = 0;
+        let mut which = 1;
+        while which < ids.len() {
+            if self.entities_with(ids[which]).len() < self.entities_with(ids[best]).len() {
+                best = which;
+            }
+            which += 1;
+        }
+        best
+    }
+
+    fn has_all(&self, ids: &[Entity], entity: Entity) -> bool
+        requires { specs.AreComponents self.now ids.now }
+        ensures { result ≡ true ↔ specs.Matches self.now ids.now entity }
+    {
+        let mut which = 0;
+        while which < ids.len() {
+            if !self.contains(ids[which], entity) {
+                return false;
+            }
+            which += 1;
+        }
+        true
+    }
+}
+
+impl Registry {
+    /// Shows the component's values for reading by position.
+    pub fn read<'a, T>(&'a self, key: &Key<T>) -> Read<'a, T>
+        requires { specs.IsKeyOf self.now key.now }
+        ensures alive { result.alive ≡ self.now.entities.entities }
+        ensures shows { specs.Lends self.now key.now.id (specs.ShownFrom key.now.reading this-call.ends result) }
+    {
+        let Some(component) = self.component_at(key.id) else { unreachable!() };
+        let (values, members) = component.values(&key.type_key);
+        Read::new(&self.entities, values, members)
+    }
+
+    /// Lends the component's values for writing. Nothing else in the registry changes while they are lent.
+    pub fn lend<'a, T>(&'a mut self, key: &Key<T>) -> Write<'a, T>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures alive { result.alive ≡ self.old.entities.entities }
+        ensures lends { specs.Lends self.old key.now.id (specs.LentFrom key.now.reading this-call.ends result) }
+        ensures writes_back {
+            specs.Changes self key.now.id (specs.WrittenBack key.now.reading this-call.ends result)
+        }
+    {
+        let component = component_mut(&mut self.components, key.id);
+        let (values, changes) = component.lend(&key.type_key);
+        Write::new(&self.entities, values, changes)
+    }
+
+    /// Lends two components' values for writing at once. Refuses one component twice.
+    pub fn lend_pair<'a, A, B>(
+        &'a mut self,
+        first: &Key<A>,
+        second: &Key<B>,
+    ) -> Result<(Write<'a, A>, Write<'a, B>), SameComponent>
+        requires first { specs.IsKeyOf self.old first.now }
+        requires second { specs.IsKeyOf self.old second.now }
+        ensures refused {
+            elim result [
+              | Err _ ↦ (first.now.id ≡ second.now.id) × (self.new ≡ self.old)
+              | Ok pair ↦
+                  (first.now.id ≢ second.now.id)
+                  × (pair.0.alive ≡ self.old.entities.entities) × (pair.1.alive ≡ self.old.entities.entities)
+                  × specs.Lends self.old first.now.id (specs.LentFrom first.now.reading this-call.ends pair.0)
+                  × specs.Lends self.old second.now.id (specs.LentFrom second.now.reading this-call.ends pair.1)
+                  × specs.ChangesTwo self first.now.id second.now.id
+                      (specs.WrittenBack first.now.reading this-call.ends pair.0)
+                      (specs.WrittenBack second.now.reading this-call.ends pair.1)
+            ]
+        }
+    {
+        if first.id == second.id {
+            return Err(SameComponent { component: first.id });
+        }
+        let Some((one, other)) = self.components.write_pair(first.id.index(), second.id.index()) else {
+            unreachable!()
+        };
+        let (first_values, first_changes) = one.lend(&first.type_key);
+        let (second_values, second_changes) = other.lend(&second.type_key);
+        Ok((
+            Write::new(&self.entities, first_values, first_changes),
+            Write::new(&self.entities, second_values, second_changes),
+        ))
+    }
+}
+
+/// `lend_pair` was given one component twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SameComponent {
+    pub component: Entity,
+}

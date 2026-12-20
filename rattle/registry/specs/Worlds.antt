@@ -1,0 +1,368 @@
+-- What a registry knows, and what each of its methods does to that.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.erased.specs.Raw use Contents, Reading
+from Rattle.registry.specs.Components use Component, IsSame, has, kind_of, typed, without_row
+from Rattle.storage.specs.Columns use Values, no_values
+from Rattle.storage.specs.Handles use Creates, Store, empty_store, is_alive, without_live
+from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
+from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, with_changes_at
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Removal as Removal
+from Rattle.registry.types use
+    Added, Removed, registry-events-ComponentEvent as ComponentEvent, registry-events-EventKind as EventKind,
+    registry-restore-Row as Row
+from native.List use get_elem?, set
+from RattleLanguage.Types use Concrete
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use MutValue
+
+pub record World : Type 0 where
+  pub entities : Store
+  -- By the index of the component's own entity.
+  pub components : (index : ℕ) → Option Component
+  -- The entity that has every singleton's value.
+  pub holder : Entity
+  -- What happened to watched components, oldest first.
+  pub events : List ComponentEvent
+
+abbrev pub is_entity : (left right : Entity) → Bool
+is_entity left right = eqb left.version right.version && eqb left.index right.index
+
+abbrev pub if_is : Entity → Option Component → Option Component
+if_is _ None = None
+if_is id (Some component) = cond (is_entity component.id id) (Some component) None
+
+abbrev pub component_at : World → (id : Entity) → Option Component
+component_at world id = if_is id (world.components id.index)
+
+abbrev pub alive : World → Entity → Bool
+alive world entity = is_alive world.entities.entities entity
+
+pub record KeyValue (T : Type 0) : Type 0 where
+  pub id : Entity
+  pub reading : Reading T
+
+pub record Kind : Type 0 where
+  -- `None` for a tag.
+  pub values : Option Concrete
+  pub singleton : Bool
+
+abbrev pub kind_if_some : Option Component → Option Kind
+kind_if_some None = None
+kind_if_some (Some component) = Some (record { values = kind_of component.values; singleton = component.singleton })
+
+abbrev pub kind_at : World → (id : Entity) → Option Kind
+kind_at world id = kind_if_some (component_at world id)
+
+abbrev pub IsKeyOf : {T : Type 0} → World → KeyValue T → Type 0
+IsKeyOf world key = kind_at world key.id ≡ Some (record { values = Some key.reading.component; singleton = false })
+
+abbrev pub IsSingletonOf : {T : Type 0} → World → KeyValue T → Type 0
+IsSingletonOf world key = kind_at world key.id ≡ Some (record { values = Some key.reading.component; singleton = true })
+
+abbrev pub IsTag : World → Entity → Type 0
+IsTag world id = kind_at world id ≡ Some (record { values = None; singleton = false })
+
+abbrev pub IsComponent : World → Entity → Type 0
+IsComponent world id = kind_at world id ≢ None
+
+-- A tag, or a component with a value per member.
+abbrev pub IsOrdinary : World → Entity → Type 0
+IsOrdinary world id = (values : Option Concrete) × (kind_at world id ≡ Some (record { values = values; singleton = false }))
+
+-- So a key of the old registry is one of the new one, and a tag stays a tag.
+abbrev pub KeysKept : (old new : World) → Type 0
+KeysKept old new = (id : Entity) (kind : Kind) → kind_at old id ≡ Some kind → kind_at new id ≡ Some kind
+
+-- An entity that `destroy` takes: alive, and no component's own.
+abbrev pub IsUser : World → Entity → Type 0
+IsUser world entity = (alive world entity ≡ true) × (kind_at world entity ≡ None)
+
+abbrev pub UsersKept : (old new : World) → Type 0
+UsersKept old new = (entity : Entity) → IsUser old entity → IsUser new entity
+
+-- What every method but the two that destroy keeps.
+abbrev pub Kept : (old new : World) → Type 0
+Kept old new = KeysKept old new × UsersKept old new
+
+abbrev pub HasName : World → Entity → List ℕ → Type 0
+HasName world id name = (component : Component) × (component_at world id ≡ Some component) × (component.name ≡ name)
+
+-- Any number of components may lack a name.
+abbrev pub IsFreeName : World → List ℕ → Type 0
+IsFreeName world name = (index : ℕ) (component : Component)
+    → world.components index ≡ Some component → component.name ≢ [] → component.name ≢ name
+
+-- ---- What is always so
+
+pub record IsRegistry (world : World) : Type 0 where
+  pub registered : (index : ℕ) (component : Component) → world.components index ≡ Some component
+      → (component.id.index ≡ index) × (alive world component.id ≡ true)
+  -- So no component has a value for an entity that was destroyed.
+  pub members_live : (index member : ℕ) (component : Component) → world.components index ≡ Some component
+      → IsIn member component.entities.members → (world.entities.entities member).is_live ≡ true
+  pub holder_alive : alive world world.holder ≡ true
+  pub holder_in_range : world.holder.index < NO_INDEX
+  pub holder_no_component : world.components world.holder.index ≡ None
+  pub singletons_held : (index : ℕ) (component : Component) → world.components index ≡ Some component
+      → component.singleton ≡ true → IsIn world.holder.index component.entities.members
+  pub names_differ : (index index' : ℕ) (component component' : Component)
+      → world.components index ≡ Some component → world.components index' ≡ Some component'
+      → component.name ≢ [] → component.name ≡ component'.name → index ≡ index'
+
+-- ---- What a method changes
+
+abbrev pub with_component : World → Entity → Component → World
+with_component world id component =
+    record world { components = updated world.components id.index (Some component) }
+
+-- Only that component changes, and `Holds` says how.
+pub record Changes (world : MutValue World) (id : Entity) (Holds : (old new : Component) → Type 0) : Type 0 where
+  pub old : Component
+  pub new : Component
+  pub found : component_at world.old id ≡ Some old
+  pub same : IsSame old new
+  pub world_is : world.new ≡ with_component world.old id new
+  pub holds : Holds old new
+
+-- What the component is, for a clause about what was lent from it.
+abbrev pub Lends : World → Entity → (Component → Type 0) → Type 0
+Lends world id holds = (component : Component) → component_at world id ≡ Some component → holds component
+
+-- Only those two components change, and the two `Holds` say how.
+pub record ChangesTwo (world : MutValue World) (first second : Entity) (HoldsFirst HoldsSecond : (old new : Component) → Type 0)
+    : Type 0 where
+  pub first_old : Component
+  pub first_new : Component
+  pub second_old : Component
+  pub second_new : Component
+  pub first_found : component_at world.old first ≡ Some first_old
+  pub second_found : component_at world.old second ≡ Some second_old
+  pub first_same : IsSame first_old first_new
+  pub second_same : IsSame second_old second_new
+  pub world_is : world.new ≡ with_component (with_component world.old first first_new) second second_new
+  pub first_holds : HoldsFirst first_old first_new
+  pub second_holds : HoldsSecond second_old second_new
+
+pub record Registers (world : MutValue World) (component : Component) : Type 0 where
+  pub creates : Creates world.old.entities component.id world.new.entities
+  pub was_free : world.old.components component.id.index ≡ None
+  pub components : world.new.components ≡ updated world.old.components component.id.index (Some component)
+
+-- ---- One component's values and members
+
+mod _ {T : Type 0} (key : KeyValue T) (ends : Ends) where
+  abbrev pub values_if_some : Option Component → Values T
+  values_if_some None = no_values
+  values_if_some (Some component) = typed key.reading ends component
+
+  abbrev pub value_of : World → Entity → Option T
+  value_of world entity =
+      cond (alive world entity) ((values_if_some (component_at world key.id)).value entity.index) None
+
+  -- `value_of` whatever the version of the entity at the index, and whether it is alive.
+  abbrev pub value_at_index : World → (index : ℕ) → Option T
+  value_at_index world index = (values_if_some (component_at world key.id)).value index
+
+abbrev pub members_if_some : Option Component → Option Set
+members_if_some None = None
+members_if_some (Some component) = Some component.entities
+
+abbrev pub members_at : World → (id : Entity) → Option Set
+members_at world id = members_if_some (component_at world id)
+
+-- The position is one of the component's members'.
+abbrev pub IsMemberPlace : World → Entity → (position : ℕ) → Type 0
+IsMemberPlace world id position =
+    (set : Set) → members_at world id ≡ Some set → position < length set.members
+
+abbrev pub IsMemberAt : World → Entity → (position index : ℕ) → Type 0
+IsMemberAt world id position index =
+    (set : Set) → members_at world id ≡ Some set → get_elem? set.members position ≡ Some index
+
+abbrev pub id_if_some : Option Component → Option Entity
+id_if_some None = None
+id_if_some (Some component) = Some component.id
+
+-- The component whose entity has this index, as a snapshot walks them.
+abbrev pub id_at : World → (index : ℕ) → Option Entity
+id_at world index = id_if_some (world.components index)
+
+abbrev pub name_if_some : Option Component → Option (List ℕ)
+name_if_some None = None
+name_if_some (Some component) = Some component.name
+
+abbrev pub name_at : World → (id : Entity) → Option (List ℕ)
+name_at world id = name_if_some (component_at world id)
+
+abbrev pub singleton_if_some : Option Component → Option Bool
+singleton_if_some None = None
+singleton_if_some (Some component) = Some component.singleton
+
+abbrev pub singleton_at : World → (id : Entity) → Option Bool
+singleton_at world id = singleton_if_some (component_at world id)
+
+-- Whether the entity is alive and this holds of its index in the component's set.
+abbrev pub in_set : (holds : Set → ℕ → Bool) → World → (id entity : Entity) → Bool
+in_set holds world id entity =
+    alive world entity && elim (members_at world id) [ None ↦ false | Some set ↦ holds set entity.index ]
+
+abbrev pub contains : World → (id entity : Entity) → Bool
+contains = in_set λ set index. is_some (place_of set.members index)
+
+abbrev pub is_dirty_in : World → (id entity : Entity) → Bool
+is_dirty_in = in_set is_dirty
+
+abbrev pub has_record_in : World → (id entity : Entity) → Bool
+has_record_in = in_set has_record
+
+-- ---- Events
+
+abbrev pub watched_if_some : Option Component → Bool
+watched_if_some None = false
+watched_if_some (Some component) = component.watched
+
+abbrev pub watched_at : World → (id : Entity) → Bool
+watched_at world id = watched_if_some (component_at world id)
+
+abbrev pub with_events : World → List ComponentEvent → World
+with_events world fired = record world { events = world.events ++ fired }
+
+-- `Changes`, and the events `fired` are recorded.
+abbrev pub Fires : MutValue World → Entity → List ComponentEvent → ((old new : Component) → Type 0) → Type 0
+Fires world id fired Holds = Changes (record { old = with_events world.old fired; new = world.new }) id Holds
+
+abbrev pub fired_if : Bool → EventKind → (id entity : Entity) → List ComponentEvent
+fired_if happens kind id entity = cond happens (record { kind = kind; component = id; entity = entity } ∷ []) []
+
+-- What adding the component to the entity records: nothing if it had it already, as in C++.
+abbrev pub added_events : World → (id entity : Entity) → List ComponentEvent
+added_events world id entity = fired_if (watched_at world id && not (contains world id entity)) Added id entity
+
+-- What removing the component from the entity records: nothing if it didn't have it.
+abbrev pub removed_events : World → (id entity : Entity) → List ComponentEvent
+removed_events world id entity = fired_if (watched_at world id && contains world id entity) Removed id entity
+
+-- What `destroy` records, from the components in the order that the code keeps them.
+abbrev pub removals_from : List Component → Entity → List ComponentEvent
+removals_from [] _ = []
+removals_from (component ∷ rest) entity =
+    fired_if (component.watched && has component entity.index) Removed component.id entity ++ removals_from rest entity
+
+-- The only component that watching changes is that one, and only whether it is watched.
+pub record Watches (world : MutValue World) (id : Entity) (watched : Bool) : Type 0 where
+  pub old : Component
+  pub found : component_at world.old id ≡ Some old
+  pub world_is : world.new ≡ with_component world.old id (record old { watched = watched })
+
+-- ---- `destroy`
+
+abbrev pub row_gone : Entity → Option Component → Option Component
+row_gone _ None = None
+row_gone entity (Some component) = Some (without_row component entity true)
+
+abbrev pub without_everything : World → Entity → World
+without_everything world entity = record {
+  entities = without_live world.entities entity;
+  components = updated (λ index. row_gone entity (world.components index)) entity.index None;
+  holder = world.holder;
+  events = world.events;
+}
+
+-- Any entity that is alive but the holder of singletons.
+abbrev pub destroys : World → Entity → Bool
+destroys world entity = alive world entity && not (is_entity entity world.holder)
+
+-- If the entity is a component's own, that is unregistered.
+abbrev pub destroyed : World → Entity → World
+destroyed world entity = cond (destroys world entity) (without_everything world entity) world
+
+-- An event for each watched component that the entity had, in no order that is promised, as in C++. The entity's
+-- own component, if it is one, is unregistered without any.
+pub record RemovedFrom (world : World) (entity : Entity) (fired : List ComponentEvent) : Type 0 where
+  pub each : (place : ℕ) (event : ComponentEvent) → get_elem? fired place ≡ Some event
+      → (event ≡ record { kind = Removed; component = event.component; entity = entity })
+        × (watched_at world event.component ≡ true) × (contains world event.component entity ≡ true)
+        × (event.component.index ≢ entity.index)
+  pub every : (id : Entity) → watched_at world id ≡ true → contains world id entity ≡ true → id.index ≢ entity.index
+      → (place : ℕ) × (get_elem? fired place ≡ Some (record { kind = Removed; component = id; entity = entity }))
+  pub once : (place place' : ℕ) (event event' : ComponentEvent) → get_elem? fired place ≡ Some event
+      → get_elem? fired place' ≡ Some event' → event.component ≡ event'.component → place ≡ place'
+
+pub record Destroys (world : MutValue World) (entity : Entity) : Type 0 where
+  pub fired : List ComponentEvent
+  pub world_is : world.new ≡ with_events (destroyed world.old entity) fired
+  pub removed : destroys world.old entity ≡ true → RemovedFrom world.old entity fired
+  pub quiet : destroys world.old entity ≡ false → fired ≡ []
+
+-- ---- What else the contracts use
+
+-- What a new registry has, but for the entity that holds singletons.
+abbrev pub no_components : (index : ℕ) → Option Component
+no_components _ = None
+
+abbrev pub no_values_of : Option Concrete → Option Contents
+no_values_of None = None
+no_values_of (Some kind) = Some (record { component = kind; items = [] })
+
+abbrev pub new_component : Entity → (name : List ℕ) → Option Concrete → Component
+new_component id name kind = record {
+  id = id; name = name; entities = empty_set; values = no_values_of kind; singleton = false; watched = false
+}
+
+-- Each component of the new list is what `Holds` says of the one that was there.
+pub record AreChanged (Holds : (old new : Component) → Type 0) (old new : List Component) : Type 0 where
+  pub lengths : length new ≡ length old
+  pub each : (place : ℕ) (was is : Component)
+      → get_elem? old place ≡ Some was → get_elem? new place ≡ Some is → Holds was is
+
+abbrev pub IsWithout : Entity → (old new : Component) → Type 0
+IsWithout entity old new = (new ≡ without_row old entity true) × ¬ IsIn entity.index new.entities.members
+
+-- ---- Restoring a snapshot
+
+-- What `restore_entities` leaves of a component: a singleton as it was, any other one registered as before but
+-- empty.
+abbrev pub IsCleared : (old new : Component) → Type 0
+IsCleared old new =
+    (old.singleton ≡ true → new ≡ old) × (old.singleton ≡ false → IsSame old new × (new.entities ≡ empty_set))
+
+abbrev pub ClearedAt : Option Component → Option Component → Type 0
+ClearedAt None new = new ≡ None
+ClearedAt (Some old) new = (component : Component) × (new ≡ Some component) × IsCleared old component
+
+abbrev pub AllCleared : (old new : ℕ → Option Component) → Type 0
+AllCleared old new = (index : ℕ) → ClearedAt (old index) (new index)
+
+abbrev pub AllLive : Store → List ℕ → Type 0
+AllLive store members = (member : ℕ) → IsIn member members → (store.entities member).is_live ≡ true
+
+-- What must still be alive in a snapshot's store.
+abbrev pub Survive : Store → Entity → List Component → Type 0
+Survive store holder components =
+    (is_alive store.entities holder ≡ true)
+    × ((place : ℕ) (component : Component) → get_elem? components place ≡ Some component
+        → (is_alive store.entities component.id ≡ true) × (component.singleton ≡ true → AllLive store component.entities.members))
+
+-- The set that a snapshot's rows and removals give: its members are the rows' indices in their order, none of
+-- them added, and its removals are the given ones, whose indices differ.
+pub record Restored (rows : List Row) (removals : List Removal) (set : Set) : Type 0 where
+  pub lengths : length set.members ≡ length rows
+  pub members : (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row → get_elem? set.members place ≡ Some row.index
+  pub changes : (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row
+      → get_elem? set.changes place ≡ Some (record { dirty = row.dirty; added = false })
+  pub recorded : (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
+      → set.removals removal.entity.index ≡ Some removal
+  pub only : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal
+      → (place : ℕ) × (get_elem? removals place ≡ Some removal)
+
+-- A member's value and changes, as a snapshot gives them: the member stays where it was, and `replaced` is the
+-- value that it had.
+abbrev pub RestoresMember : {T : Type 0} → (Option Contents → List T) → (old new : Component) → (index : ℕ) → T
+    → (dirty : Bool) → (replaced : T) → Type 0
+RestoresMember items old new index value dirty replaced =
+    (place : ℕ) × (place_of old.entities.members index ≡ Some place)
+    × (get_elem? (items old.values) place ≡ Some replaced)
+    × (new.entities ≡ with_changes_at old.entities place (λ _. record { dirty = dirty; added = false }))
+    × (items new.values ≡ set (items old.values) place value)

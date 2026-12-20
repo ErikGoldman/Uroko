@@ -1,0 +1,149 @@
+-- What a sparse set knows, and what each of its methods does to that.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌, ◌↔◌
+from Rattle.storage.specs.Lists use
+    IsIn, changed_at, is_some, place_of, swapped, updated, without_place
+from Rattle.storage.types use
+    NO_INDEX, entity-Entity as Entity, sparse_set-Changes as Changes, sparse_set-Removal as Removal
+from native.List use get_elem?
+from std.List use map
+from RattleOwnership.References use MutValue
+
+pub record Set : Type 0 where
+  -- The entity indices, by position.
+  pub members : List ℕ
+  -- Those of each member, by position.
+  pub changes : List Changes
+  -- The latest removal of each entity index that has one.
+  pub removals : (index : ℕ) → Option Removal
+
+abbrev pub empty_set : Set
+empty_set = record { members = []; changes = []; removals = λ _. None }
+
+abbrev pub is_of : Entity → Option Removal → Bool
+is_of _ None = false
+is_of entity (Some removal) =
+    eqb removal.entity.version entity.version && eqb removal.entity.index entity.index
+
+abbrev pub with_removal : Set → (index : ℕ) → Option Removal → Set
+with_removal set index removal = record set { removals = updated set.removals index removal }
+
+abbrev pub with_member : Set → Entity → Set
+with_member set entity = record {
+  members = set.members ++ [ entity.index ];
+  changes = set.changes ++ [ record { dirty = true; added = true } ];
+  -- One of an earlier entity with this index stays.
+  removals = cond (is_of entity (set.removals entity.index)) (updated set.removals entity.index None) set.removals;
+}
+
+abbrev pub with_restored : Set → (index : ℕ) → (dirty : Bool) → Set
+with_restored set index dirty = record set {
+  members = set.members ++ [ index ];
+  changes = set.changes ++ [ record { dirty = dirty; added = false } ];
+}
+
+abbrev pub without_place_in : Set → Option ℕ → (index : ℕ) → Removal → Set
+without_place_in set None _ _ = set
+without_place_in set (Some place) index removal = record {
+  members = without_place set.members place;
+  changes = without_place set.changes place;
+  removals = updated set.removals index (Some removal);
+}
+
+abbrev pub without_member : Set → Entity → (entity_destroyed : Bool) → Set
+without_member set entity entity_destroyed =
+    without_place_in set (place_of set.members entity.index) entity.index
+      (record { entity = entity; entity_destroyed = entity_destroyed })
+
+abbrev pub with_swapped : Set → (left right : ℕ) → Set
+with_swapped set left right = record set {
+  members = swapped set.members left right;
+  changes = swapped set.changes left right;
+}
+
+abbrev pub with_changes_at : Set → (place : ℕ) → (Changes → Changes) → Set
+with_changes_at set place f = record set { changes = changed_at set.changes place f }
+
+abbrev pub with_dirty : Set → (place : ℕ) → Set
+with_dirty set place = with_changes_at set place (λ it. record { dirty = true; added = it.added })
+
+abbrev pub unchanged : Changes
+unchanged = record { dirty = false; added = false }
+
+-- Only a member's own changes are cleared, though its index may also have a removal.
+abbrev pub without_dirty : Set → (index : ℕ) → Set
+without_dirty set index = elim (place_of set.members index) [
+  | None ↦ with_removal set index None
+  | Some place ↦ with_changes_at set place (λ _. unchanged)
+]
+
+abbrev pub without_added : Set → (index : ℕ) → Set
+without_added set index = elim (place_of set.members index) [
+  | None ↦ set
+  | Some place ↦ with_changes_at set place (λ it. record { dirty = it.dirty; added = false })
+]
+
+abbrev pub without_changes : Set → Set
+without_changes set = record {
+  members = set.members;
+  changes = map (λ _. unchanged) set.changes;
+  removals = λ _. None;
+}
+
+abbrev pub is_dirty_at : Set → (place : ℕ) → Bool
+is_dirty_at set place = elim (get_elem? set.changes place) [ None ↦ false | Some it ↦ it.dirty ]
+
+abbrev pub is_added_at : Set → (place : ℕ) → Bool
+is_added_at set place = elim (get_elem? set.changes place) [ None ↦ false | Some it ↦ it.added ]
+
+abbrev pub is_dirty : Set → (index : ℕ) → Bool
+is_dirty set index = elim (place_of set.members index) [
+  | None ↦ is_some (set.removals index)
+  | Some place ↦ is_dirty_at set place
+]
+
+abbrev pub has_record : Set → (index : ℕ) → Bool
+has_record set index = elim (place_of set.members index) [
+  | None ↦ is_some (set.removals index)
+  | Some _ ↦ true
+]
+
+-- ---- How the fields hold that
+
+abbrev pub IndexMap : Type 0
+IndexMap = (index : ℕ) → Option ℕ
+
+abbrev pub no_positions : IndexMap
+no_positions _ = None
+
+abbrev pub position_in : Option ℕ → Option ℕ
+position_in None = None
+position_in (Some position) = cond (eqb position NO_INDEX) None (Some position)
+
+abbrev pub positions_in : (positions : List ℕ) → IndexMap
+positions_in positions index = position_in (get_elem? positions index)
+
+abbrev pub AreInverse : List ℕ → IndexMap → Type 0
+AreInverse list positions =
+    (n place : ℕ) → (positions n ≡ Some place) ↔ (get_elem? list place ≡ Some n)
+
+abbrev pub AreIndices : List ℕ → Type 0
+AreIndices list = (n : ℕ) → IsIn n list → n < NO_INDEX
+
+abbrev pub indices_of : List Removal → List ℕ
+indices_of [] = []
+indices_of (first ∷ rest) = first.entity.index ∷ indices_of rest
+
+abbrev pub latest_in : List Removal → (index : ℕ) → Option Removal
+latest_in [] _ = None
+latest_in (first ∷ rest) index = cond (eqb index first.entity.index) (Some first) (latest_in rest index)
+
+-- A set lent by `SparseSet::changing`: its members, and its changes as they are and as they end.
+pub record Changing : Type 0 where
+  pub members : List ℕ
+  pub changes : MutValue (List Changes)
+
+-- As much of the set as `with_dirty` reads.
+abbrev pub as_set : Changing → Set
+as_set lent = record { members = lent.members; changes = lent.changes.old; removals = λ _. None }

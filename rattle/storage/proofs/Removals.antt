@@ -1,0 +1,191 @@
+-- The latest removal of each index, as the list of removals changes.
+
+mod Removals where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, eqb, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.storage.specs.Lemmas.Lists use
+    at_without, eqb_apart, eqb_itself, is_in_at, is_updated, last_of, place_of_in, without_at_other, without_at_place,
+    without_place_is
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, updated, without_place
+from Rattle.storage.specs.Sets use indices_of, latest_in
+from Rattle.storage.types use sparse_set-Removal as Removal
+from native.List use get_elem?, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub length-indices : (list : List Removal) → length (indices_of list) ≡ length list
+length-indices [] = refl
+length-indices (_ ∷ rest) = ap suc (length-indices rest)
+
+pub index_at : (list : List Removal) (p : ℕ) (it : Removal)
+    → get_elem? list p ≡ Some it → get_elem? (indices_of list) p ≡ Some it.entity.index
+index_at [] _ _ found = absurd (grind only found)
+index_at (_ ∷ _) zero _ found = grind only found
+index_at (_ ∷ rest) (suc p) it found = index_at rest p it found
+
+pub removal_at : (list : List Removal) (p n : ℕ)
+    → get_elem? (indices_of list) p ≡ Some n → (it : Removal) × (get_elem? list p ≡ Some it) × (it.entity.index ≡ n)
+removal_at [] _ _ found = absurd (grind only found)
+removal_at (first ∷ _) zero _ found = (first, refl, grind only found)
+removal_at (_ ∷ rest) (suc p) n found = removal_at rest p n found
+
+pub indices_after_push : (list : List Removal) (it : Removal)
+    → indices_of (list ++ [ it ]) ≡ indices_of list ++ [ it.entity.index ]
+indices_after_push [] _ = refl
+indices_after_push (first ∷ rest) it = ap (λ all. first.entity.index ∷ all) (indices_after_push rest it)
+
+pub indices_after_set : (list : List Removal) (p : ℕ) (it : Removal)
+    → indices_of (set list p it) ≡ set (indices_of list) p it.entity.index
+indices_after_set [] _ _ = refl
+indices_after_set (_ ∷ _) zero _ = refl
+indices_after_set (first ∷ rest) (suc p) it = ap (λ all. first.entity.index ∷ all) (indices_after_set rest p it)
+
+indices_after_take : (n : ℕ) (list : List Removal) → indices_of (take n list) ≡ take n (indices_of list)
+indices_after_take zero _ = refl
+indices_after_take (suc _) [] = refl
+indices_after_take (suc n) (first ∷ rest) = ap (λ all. first.entity.index ∷ all) (indices_after_take n rest)
+
+pub indices_without_place : (list : List Removal) (place : ℕ)
+    → place < length list → indices_of (without_place list place) ≡ without_place (indices_of list) place
+indices_without_place list place inside =
+    let (last, at_last) = last_of list place inside in
+    let same_end : length (indices_of list) - 1 ≡ length list - 1 = ap (λ n. n - 1) (length-indices list) in
+    let last_index : get_elem? (indices_of list) (length (indices_of list) - 1) ≡ Some last.entity.index =
+      ap (get_elem? (indices_of list)) same_end ∙ index_at list (length list - 1) last at_last in
+    ap indices_of (without_place_is list place last at_last)
+    ∙ indices_after_take (length list - 1) (set list place last)
+    ∙ ap (take (length list - 1)) (indices_after_set list place last)
+    ∙ sym (ap (λ n. take n (set (indices_of list) place last.entity.index)) same_end)
+    ∙ sym (without_place_is (indices_of list) place last.entity.index last_index)
+
+mod _ {A : Type 0} (n key : ℕ) (a b : A) where
+  pub same_key : n ≡ key → cond (eqb n key) a b ≡ a
+  same_key same = ap (λ it. cond (eqb it key) a b) same ∙ ap (λ is. cond is a b) (eqb_itself key)
+
+  pub other_key : n ≢ key → cond (eqb n key) a b ≡ b
+  other_key apart = ap (λ is. cond is a b) (eqb_apart n key apart)
+
+pub latest_at : (list : List Removal) (p : ℕ) (it : Removal)
+    → NoneTwice (indices_of list) → get_elem? list p ≡ Some it → latest_in list it.entity.index ≡ Some it
+latest_at [] _ _ _ found = absurd (grind only found)
+latest_at (first ∷ rest) zero it _ found =
+    same_key it.entity.index first.entity.index (Some first) (latest_in rest it.entity.index) (grind only found) ∙ found
+latest_at (first ∷ rest) (suc p) it (once, others_once) found =
+    other_key it.entity.index first.entity.index (Some first) (latest_in rest it.entity.index)
+      (λ same. once (subst (λ n. IsIn n (indices_of rest)) same (is_in_at (indices_of rest) p (index_at rest p it found))))
+    ∙ latest_at rest p it others_once found
+
+pub no_latest : (list : List Removal) (n : ℕ) → ¬ IsIn n (indices_of list) → latest_in list n ≡ None
+no_latest [] _ _ = refl
+no_latest (first ∷ rest) n never =
+    other_key n first.entity.index (Some first) (latest_in rest n) (λ same. never (inl same))
+    ∙ no_latest rest n (λ later. never (inr later))
+
+pub latest_after_push : (list : List Removal) (it : Removal)
+    → ¬ IsIn it.entity.index (indices_of list)
+    → latest_in (list ++ [ it ]) ≡ updated (latest_in list) it.entity.index (Some it)
+latest_after_push list it is_new = is_updated (latest_in list) (latest_in (list ++ [ it ])) it.entity.index (Some it)
+      (at_key list is_new) (elsewhere list)
+  where
+    at_key : (all : List Removal) → ¬ IsIn it.entity.index (indices_of all)
+        → latest_in (all ++ [ it ]) it.entity.index ≡ Some it
+    at_key [] _ = same_key it.entity.index it.entity.index (Some it) None refl
+    at_key (first ∷ rest) never =
+        other_key it.entity.index first.entity.index (Some first) (latest_in (rest ++ [ it ]) it.entity.index)
+          (λ same. never (inl same))
+        ∙ at_key rest (λ later. never (inr later))
+
+    elsewhere : (all : List Removal) (n : ℕ) → n ≢ it.entity.index → latest_in (all ++ [ it ]) n ≡ latest_in all n
+    elsewhere [] n apart = other_key n it.entity.index (Some it) None apart
+    elsewhere (first ∷ rest) n apart =
+        ap (λ later. cond (eqb n first.entity.index) (Some first) later) (elsewhere rest n apart)
+
+pub latest_after_set : (list : List Removal) (p : ℕ) (old it : Removal)
+    → NoneTwice (indices_of list) → get_elem? list p ≡ Some old → old.entity.index ≡ it.entity.index
+    → latest_in (set list p it) ≡ updated (latest_in list) it.entity.index (Some it)
+latest_after_set list p old it distinct found same_index =
+    is_updated (latest_in list) (latest_in (set list p it)) it.entity.index (Some it)
+      (at_key list p distinct found) (elsewhere list p found)
+  where
+    at_key : (all : List Removal) (q : ℕ) → NoneTwice (indices_of all) → get_elem? all q ≡ Some old
+        → latest_in (set all q it) it.entity.index ≡ Some it
+    at_key [] _ _ is = absurd (grind only is)
+    at_key (_ ∷ rest) zero _ _ = same_key it.entity.index it.entity.index (Some it) (latest_in rest it.entity.index) refl
+    at_key (first ∷ rest) (suc q) (once, others_once) is =
+        other_key it.entity.index first.entity.index (Some first) (latest_in (set rest q it) it.entity.index)
+          (λ same. once (subst (λ n. IsIn n (indices_of rest)) (same_index ∙ same)
+                (is_in_at (indices_of rest) q (index_at rest q old is))))
+        ∙ at_key rest q others_once is
+
+    elsewhere : (all : List Removal) (q : ℕ) → get_elem? all q ≡ Some old
+        → (n : ℕ) → n ≢ it.entity.index → latest_in (set all q it) n ≡ latest_in all n
+    elsewhere [] _ is _ _ = absurd (grind only is)
+    elsewhere (first ∷ rest) zero is n apart =
+        other_key n it.entity.index (Some it) (latest_in rest n) apart
+        ∙ sym (other_key n first.entity.index (Some first) (latest_in rest n)
+              (λ same. apart (same ∙ grind only (is, same_index))))
+    elsewhere (first ∷ rest) (suc q) is n apart =
+        ap (λ later. cond (eqb n first.entity.index) (Some first) later) (elsewhere rest q is n apart)
+
+pub latest_after_removal : (list : List Removal) (p : ℕ) (gone : Removal)
+    → NoneTwice (indices_of list)
+    → NoneTwice (indices_of (without_place list p))
+    → ¬ IsIn gone.entity.index (indices_of (without_place list p))
+    → get_elem? list p ≡ Some gone
+    → latest_in (without_place list p) ≡ updated (latest_in list) gone.entity.index None
+latest_after_removal list p gone distinct still_distinct never found =
+    is_updated (latest_in list) (latest_in (without_place list p)) gone.entity.index None
+      (no_latest (without_place list p) gone.entity.index never) (λ n apart. go n apart (latest_in list n) refl)
+  where
+    place_of_latest : (all : List Removal) (n : ℕ) (it : Removal) → latest_in all n ≡ Some it
+        → (q : ℕ) × (get_elem? all q ≡ Some it) × (it.entity.index ≡ n)
+    place_of_latest [] _ _ is = absurd (grind only is)
+    place_of_latest (first ∷ rest) n it is = elim (same_or_not n first.entity.index) [
+      | inl same ↦
+          let is_first : Some first ≡ Some it =
+            sym (same_key n first.entity.index (Some first) (latest_in rest n) same) ∙ is in
+          (0, is_first, grind only (is_first, same))
+      | inr apart ↦
+          let (q, at, index) = place_of_latest rest n it
+                (sym (other_key n first.entity.index (Some first) (latest_in rest n) apart) ∙ is) in
+          (suc q, at, index)
+    ]
+
+    inside : p < length list
+    inside = at_bound list p found
+
+    go : (n : ℕ) → n ≢ gone.entity.index → (was : Option Removal) → latest_in list n ≡ was
+        → latest_in (without_place list p) n ≡ latest_in list n
+    go n apart (Some it) is =
+        let (q, at, index) = place_of_latest list n it is in
+        let elsewhere : q ≢ p = λ same. apart (sym index ∙ grind only (at, same, found)) in
+        let (last, at_last) = last_of list p inside in
+        let (new_place, new_at) = moved it q at elsewhere last at_last in
+        sym (ap (latest_in (without_place list p)) index)
+        ∙ latest_at (without_place list p) new_place it still_distinct new_at ∙ sym is
+      where
+        moved : (that : Removal) (r : ℕ) → get_elem? list r ≡ Some that → r ≢ p
+            → (last : Removal) → get_elem? list (length list - 1) ≡ Some last
+            → (new : ℕ) × (get_elem? (without_place list p) new ≡ Some that)
+        moved that r at elsewhere last at_last = elim (same_or_not r (length list - 1)) [
+          | inl is_last ↦
+              let same : last ≡ that = grind only (at, is_last, at_last) in
+              (p, without_at_place list p last (omega only (elsewhere, is_last, inside)) at_last ∙ ap Some same)
+          | inr before ↦
+              (r, without_at_other list p r inside (omega only (before, at_bound list r at)) elsewhere at)
+        ]
+    go n _ None is =
+        no_latest (without_place list p) n (λ is_in.
+          let (q, at_index) = place_of_in (indices_of (without_place list p)) n is_in in
+          let (it, at, index) = removal_at (without_place list p) q n at_index in
+          let (last, at_last) = last_of list p inside in
+          elim (at_without list p last q inside at_last at).1 [
+            | inl (_, same) ↦
+                absurd (grind only (is, sym index,
+                    latest_at list (length list - 1) last distinct at_last, same))
+            | inr (_, before) ↦ absurd (grind only (is, index, latest_at list q it distinct before))
+          ])
+        ∙ sym is

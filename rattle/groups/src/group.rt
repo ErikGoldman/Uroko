@@ -1,0 +1,140 @@
+use core::marker::Model;
+
+use crate::OwnedSet;
+
+/// How many entities are in all of some sets. They are at the front of each, in one order.
+///
+/// Whoever has the sets passes the same ones to each call. After an index is added to one of them, it
+/// calls `enter`. Before an index is removed from one of them, it calls `leave`.
+#[derive(Clone, Copy, Debug)]
+pub struct Group {
+    size: usize,
+}
+
+impl Model for Group {
+    ghost Value = { ℕ };
+    ghost Group = { λ size. size };
+}
+
+impl Group {
+    pub fn build<S: OwnedSet>(sets: &mut [S]) -> Group
+        requires {
+            0 < length sets.old × specs.AreDistinct (specs.all_members S-OwnedSet.members sets.old)
+        }
+        ensures { specs.IsGroup (specs.all_members S-OwnedSet.members sets.new) result }
+        ensures only_swaps { specs.OnlySwaps S-OwnedSet.members S-OwnedSet.swapped sets.old sets.new }
+    {
+        let driver = smallest(sets);
+        let candidates = sets[driver].len();
+        let mut size = 0;
+        let mut position = 0;
+        while position < candidates {
+            let index = sets[driver].member(position);
+            if are_all_with(sets, index) {
+                move_to(sets, index, size);
+                size += 1;
+            }
+            position += 1;
+        }
+        Group { size }
+    }
+
+    pub fn size(self) -> usize
+        ensures { result ≡ self }
+    {
+        self.size
+    }
+
+    pub fn contains<S: OwnedSet>(self, sets: &[S], index: u32) -> bool
+        requires {
+            0 < length sets.now × specs.IsGroup (specs.all_members S-OwnedSet.members sets.now) self
+        }
+        ensures { result ≡ true ↔ specs.IsInAll (specs.all_members S-OwnedSet.members sets.now) index }
+    {
+        is_in_front(&sets[0], index, self.size)
+    }
+
+    /// Takes the index in if it is in every set.
+    pub fn enter<S: OwnedSet>(&mut self, sets: &mut [S], index: u32)
+        requires {
+            0 < length sets.old × specs.IsGroupButFor index (specs.all_members S-OwnedSet.members sets.old) self.old
+        }
+        ensures { specs.IsGroup (specs.all_members S-OwnedSet.members sets.new) self.new }
+        ensures only_swaps { specs.OnlySwaps S-OwnedSet.members S-OwnedSet.swapped sets.old sets.new }
+    {
+        if is_in_front(&sets[0], index, self.size) || !are_all_with(sets, index) {
+            return;
+        }
+        move_to(sets, index, self.size);
+        self.size += 1;
+    }
+
+    /// Takes the index out, though it is still in every set. It may be one that isn't in the group.
+    pub fn leave<S: OwnedSet>(&mut self, sets: &mut [S], index: u32)
+        requires {
+            0 < length sets.old × specs.IsGroup (specs.all_members S-OwnedSet.members sets.old) self.old
+        }
+        ensures { specs.IsGroupWithout index (specs.all_members S-OwnedSet.members sets.new) self.new }
+        ensures only_swaps { specs.OnlySwaps S-OwnedSet.members S-OwnedSet.swapped sets.old sets.new }
+    {
+        if !is_in_front(&sets[0], index, self.size) {
+            return;
+        }
+        self.size -= 1;
+        move_to(sets, index, self.size);
+    }
+}
+
+fn smallest<S: OwnedSet>(sets: &[S]) -> usize
+    requires { 0 < length sets.now }
+    ensures { result < length sets.now }
+{
+    let mut smallest = 0;
+    let mut other = 1;
+    while other < sets.len() {
+        if sets[other].len() < sets[smallest].len() {
+            smallest = other;
+        }
+        other += 1;
+    }
+    smallest
+}
+
+fn is_in_front<S: OwnedSet>(set: &S, index: u32, size: usize) -> bool
+    ensures { result ≡ true ↔ specs.IsPlacedBelow (S-OwnedSet.members set.now) index size }
+    ensures fits { length (S-OwnedSet.members set.now) < 2 ^ usize_bits }
+{
+    match set.position(index) {
+        Some(position) => position < size,
+        None => false,
+    }
+}
+
+fn are_all_with<S: OwnedSet>(sets: &[S], index: u32) -> bool
+    ensures { result ≡ true ↔ specs.IsInAll (specs.all_members S-OwnedSet.members sets.now) index }
+{
+    let mut which = 0;
+    while which < sets.len() {
+        if let None = sets[which].position(index) {
+            return false;
+        }
+        which += 1;
+    }
+    true
+}
+
+/// Swaps the index with what each set has at the position.
+fn move_to<S: OwnedSet>(sets: &mut [S], index: u32, position: usize)
+    requires { specs.AreLongerThan position (specs.all_members S-OwnedSet.members sets.old) }
+    ensures {
+        sets.new ≡ specs.map (specs.moved_to S-OwnedSet.members S-OwnedSet.swapped index position) sets.old
+    }
+{
+    let mut which = 0;
+    while which < sets.len() {
+        if let Some(from) = sets[which].position(index) {
+            sets[which].swap(from, position);
+        }
+        which += 1;
+    }
+}

@@ -1,0 +1,395 @@
+//! The cases of the C++ `basic_operations_benchmark` that the port has, with the same names and sizes.
+//!
+//!     basic_operations_benchmark [EXACT_NAME]
+//!
+//! Like Google Benchmark, each case doubles its iterations, up to tenfold at a time, until a run takes at least
+//! the minimum time, and reports that run's time per iteration and per item.
+
+#![targets("x86_64-linux")]
+
+use core::hint::black_box;
+use jobs::Job;
+use registry::{Key, Read, Registry, Write};
+use schedule::{JobAccess, schedule};
+use std::time::Instant;
+use storage::Entity;
+
+const MIN_TIME_NS: u64 = 200_000_000;
+
+#[derive(Clone, Copy, Drop)]
+struct C0 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C1 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C2 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C3 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C4 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C5 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C6 {
+    value: i64,
+}
+#[derive(Clone, Copy, Drop)]
+struct C7 {
+    value: i64,
+}
+
+#[derive(Drop)]
+struct Keys {
+    c0: Key<C0>,
+    c1: Key<C1>,
+    c2: Key<C2>,
+    c3: Key<C3>,
+    c4: Key<C4>,
+    c5: Key<C5>,
+    c6: Key<C6>,
+    c7: Key<C7>,
+}
+
+#[unconfined]
+fn registered<T: std::any::Any + Drop>(registry: &mut Registry, name: &str) -> Key<T> {
+    match registry.register::<T>(name) {
+        Ok(key) => key,
+        Err(_) => panic!("taken"),
+    }
+}
+
+#[unconfined]
+fn register_all(registry: &mut Registry) -> Keys {
+    Keys {
+        c0: registered(registry, "C0"),
+        c1: registered(registry, "C1"),
+        c2: registered(registry, "C2"),
+        c3: registered(registry, "C3"),
+        c4: registered(registry, "C4"),
+        c5: registered(registry, "C5"),
+        c6: registered(registry, "C6"),
+        c7: registered(registry, "C7"),
+    }
+}
+
+#[unconfined]
+fn create_entities(registry: &mut Registry, count: usize) -> Vec<Entity> {
+    let mut entities = Vec::with_capacity(count);
+    for _ in 0..count {
+        entities.push(registry.create());
+    }
+    entities
+}
+
+/// Like `add_first_n_components`: entity i gets C0 = i, C1 = i + 1, and so on, for the first `count`.
+#[unconfined]
+fn add_first(registry: &mut Registry, keys: &Keys, entities: &[Entity], count: usize) {
+    let mut i = 0;
+    while i < entities.len() {
+        let value = i as i64;
+        let entity = entities[i];
+        let _ = registry.add(&keys.c0, entity, C0 { value });
+        if count > 1 {
+            let _ = registry.add(&keys.c1, entity, C1 { value: value + 1 });
+        }
+        if count > 2 {
+            let _ = registry.add(&keys.c2, entity, C2 { value: value + 2 });
+            let _ = registry.add(&keys.c3, entity, C3 { value: value + 3 });
+            let _ = registry.add(&keys.c4, entity, C4 { value: value + 4 });
+            let _ = registry.add(&keys.c5, entity, C5 { value: value + 5 });
+            let _ = registry.add(&keys.c6, entity, C6 { value: value + 6 });
+            let _ = registry.add(&keys.c7, entity, C7 { value: value + 7 });
+        }
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn value_of<T: Copy>(found: Option<&T>) -> T {
+    match found {
+        Some(it) => *it,
+        None => panic!("missing"),
+    }
+}
+
+/// Runs `body` as Google Benchmark would, and prints its time per iteration and per item.
+#[unconfined]
+fn measure<F: FnMut() + Drop>(name: &str, items_per_iteration: u64, mut body: F) {
+    let mut iterations: u64 = 1;
+    loop {
+        let start = Instant::now();
+        let mut left = iterations;
+        while left > 0 {
+            body();
+            left -= 1;
+        }
+        let elapsed = start.elapsed().as_nanos() as u64;
+        if elapsed >= MIN_TIME_NS || iterations >= 1_000_000_000 {
+            let per_iteration = elapsed as f64 / iterations as f64;
+            let per_item = per_iteration / items_per_iteration as f64;
+            println!("{name:<48} {per_iteration:>14.1} ns/iter {per_item:>10.3} ns/item {iterations:>10} iterations");
+            return;
+        }
+        let multiplier = if elapsed == 0 { 10.0 } else { (MIN_TIME_NS as f64 * 1.4 / elapsed as f64).min(10.0) };
+        let next = (iterations as f64 * multiplier) as u64;
+        iterations = if next > iterations { next } else { iterations + 1 };
+    }
+}
+
+#[unconfined]
+fn add_remove_entities(n: usize) {
+    let mut registry = Registry::new();
+    let mut entities: Vec<Entity> = Vec::with_capacity(n);
+    measure(&format!("BM_AddRemoveEntities/{n}"), 2 * n as u64, || {
+        entities.clear();
+        for _ in 0..n {
+            entities.push(registry.create());
+        }
+        for entity in entities.iter() {
+            black_box(registry.destroy(*entity));
+        }
+    });
+}
+
+#[unconfined]
+fn add_remove_components(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    measure(&format!("BM_AddRemoveComponents/{n}"), 2 * n as u64, || {
+        let mut i = 0;
+        while i < entities.len() {
+            let _ = black_box(registry.add(&keys.c0, entities[i], C0 { value: i as i64 }));
+            i += 1;
+        }
+        for entity in entities.iter() {
+            let _ = black_box(registry.remove(&keys.c0, *entity));
+        }
+    });
+}
+
+#[unconfined]
+fn iterate_single_component(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    measure(&format!("BM_IterateSingleComponent/{n}"), n as u64, || {
+        let mut total: i64 = 0;
+        for entity in entities.iter() {
+            total = total.wrapping_add(value_of(registry.get(&keys.c0, *entity)).value);
+        }
+        black_box(total);
+    });
+}
+
+#[unconfined]
+fn iterate_components(n: usize, count: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, count);
+    let name = if count == 2 { "BM_IterateTwoComponents" } else { "BM_IterateEightComponents" };
+    measure(&format!("{name}/{n}"), n as u64, || {
+        let mut total: i64 = 0;
+        for entity in entities.iter() {
+            let entity = *entity;
+            total = total.wrapping_add(value_of(registry.get(&keys.c0, entity)).value);
+            total = total.wrapping_add(value_of(registry.get(&keys.c1, entity)).value);
+            if count >= 8 {
+                total = total.wrapping_add(value_of(registry.get(&keys.c2, entity)).value);
+                total = total.wrapping_add(value_of(registry.get(&keys.c3, entity)).value);
+                total = total.wrapping_add(value_of(registry.get(&keys.c4, entity)).value);
+                total = total.wrapping_add(value_of(registry.get(&keys.c5, entity)).value);
+                total = total.wrapping_add(value_of(registry.get(&keys.c6, entity)).value);
+                total = total.wrapping_add(value_of(registry.get(&keys.c7, entity)).value);
+            }
+        }
+        black_box(total);
+    });
+}
+
+#[unconfined]
+fn iterate_write_same_component(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    measure(&format!("BM_IterateWriteSameComponent/{n}"), n as u64, || {
+        for entity in entities.iter() {
+            match registry.write(&keys.c0, *entity) {
+                Some(component) => {
+                    component.value = component.value.wrapping_add(1);
+                    black_box(component.value);
+                }
+                None => panic!("missing"),
+            }
+        }
+    });
+}
+
+fn sum_of(values: &Read<C0>) -> i64 {
+    let mut total: i64 = 0;
+    for position in 0..values.len() {
+        total = total.wrapping_add(values.value_at(position).value);
+    }
+    total
+}
+
+/// Walks the smaller component and finds each of its members in the other.
+fn sum_both(smaller: &Read<C0>, other: &Read<C1>) -> i64 {
+    let mut total: i64 = 0;
+    for position in 0..smaller.len() {
+        if let Some(found) = other.position_of(smaller.index_at(position)) {
+            total = total.wrapping_add(smaller.value_at(position).value).wrapping_add(other.value_at(found).value);
+        }
+    }
+    total
+}
+
+fn sum_both_swapped(smaller: &Read<C1>, other: &Read<C0>) -> i64 {
+    let mut total: i64 = 0;
+    for position in 0..smaller.len() {
+        if let Some(found) = other.position_of(smaller.index_at(position)) {
+            total = total.wrapping_add(smaller.value_at(position).value).wrapping_add(other.value_at(found).value);
+        }
+    }
+    total
+}
+
+/// `registry.view<const C0, ...>().each(...)`: finds the entities that have every component, then reads each.
+#[unconfined]
+fn iterate_ungrouped_view(n: usize, count: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, count);
+    let name = if count == 1 { "BM_IterateSingleComponentUngroupedView" } else { "BM_IterateTwoComponentsUngroupedView" };
+    measure(&format!("{name}/{n}"), n as u64, || {
+        let first = registry.read(&keys.c0);
+        let total = if count == 1 {
+            sum_of(&first)
+        } else {
+            let second = registry.read(&keys.c1);
+            if first.len() <= second.len() { sum_both(&first, &second) } else { sum_both_swapped(&second, &first) }
+        };
+        black_box(total);
+    });
+}
+
+#[unconfined]
+fn iterate_sparse_two_component_view(n: usize, stride: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    let mut i = 0;
+    while i < n {
+        let _ = registry.add(&keys.c0, entities[i], C0 { value: i as i64 });
+        if i % stride == 0 {
+            let _ = registry.add(&keys.c1, entities[i], C1 { value: i as i64 + 1 });
+        }
+        i += 1;
+    }
+    measure(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}"), ((n + stride - 1) / stride) as u64, || {
+        let first = registry.read(&keys.c0);
+        let second = registry.read(&keys.c1);
+        let total = if first.len() <= second.len() { sum_both(&first, &second) } else { sum_both_swapped(&second, &first) };
+        black_box(total);
+    });
+}
+
+/// `registry.view<const C0>().access<C1>().each(...)`: C1 += C0 through lent handles.
+#[unconfined]
+fn access_view_read_write(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 2);
+    measure(&format!("BM_AccessViewReadWrite/{n}"), n as u64, || {
+        let Ok((first, mut second)) = registry.lend_pair(&keys.c0, &keys.c1) else { panic!("same") };
+        for position in 0..first.len() {
+            if let Some(other) = second.position_of(first.index_at(position)) {
+                let add = first.value_at(position).value;
+                let it = second.write_at(other);
+                it.value = it.value.wrapping_add(add);
+            }
+        }
+    });
+}
+
+#[unconfined]
+fn job_schedule(jobs: usize, writes: bool) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let id = keys.c0.id().index();
+    let name = if writes { "BM_JobScheduleConflictingWrites" } else { "BM_JobScheduleReadOnly" };
+    measure(&format!("{name}/{jobs}"), jobs as u64, || {
+        let mut accesses: Vec<JobAccess> = Vec::with_capacity(jobs);
+        for _ in 0..jobs {
+            let (reads, written) = if writes { (vec![], vec![id]) } else { (vec![id], vec![]) };
+            accesses.push(JobAccess { reads, writes: written, structural: false });
+        }
+        black_box(schedule(&accesses));
+    });
+}
+
+/// Four jobs that each add one to every C0, run one after another.
+#[unconfined]
+fn run_jobs_single_thread(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    let jobs = [Job::new(keys.c0.clone()), Job::new(keys.c0.clone()), Job::new(keys.c0.clone()), Job::new(keys.c0.clone())];
+    measure(&format!("BM_RunJobsSingleThread/{n}"), 4 * n as u64, || {
+        for job in jobs.iter() {
+            job.run(&mut registry, |mut values: Write<C0>| {
+                for entity in entities.iter() {
+                    match values.write(*entity) {
+                        Some(it) => it.value = it.value.wrapping_add(1),
+                        None => panic!("missing"),
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[unconfined]
+fn main() {
+    let filter: Option<String> = std::env::args().nth(1);
+    let wants = |name: &str| match &filter {
+        Some(wanted) => wanted.as_str() == name,
+        None => true,
+    };
+    for n in [1024usize, 16384, 65536] {
+        if wants(&format!("BM_AddRemoveEntities/{n}")) { add_remove_entities(n); }
+        if wants(&format!("BM_AddRemoveComponents/{n}")) { add_remove_components(n); }
+        if wants(&format!("BM_IterateSingleComponent/{n}")) { iterate_single_component(n); }
+        if wants(&format!("BM_IterateTwoComponents/{n}")) { iterate_components(n, 2); }
+        if wants(&format!("BM_IterateEightComponents/{n}")) { iterate_components(n, 8); }
+        if wants(&format!("BM_IterateWriteSameComponent/{n}")) { iterate_write_same_component(n); }
+        if wants(&format!("BM_IterateSingleComponentUngroupedView/{n}")) { iterate_ungrouped_view(n, 1); }
+        if wants(&format!("BM_IterateTwoComponentsUngroupedView/{n}")) { iterate_ungrouped_view(n, 2); }
+        if wants(&format!("BM_AccessViewReadWrite/{n}")) { access_view_read_write(n); }
+        if wants(&format!("BM_RunJobsSingleThread/{n}")) { run_jobs_single_thread(n); }
+    }
+    for (n, stride) in [(16384usize, 2usize), (16384, 10), (16384, 100), (65536, 10)] {
+        if wants(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}")) { iterate_sparse_two_component_view(n, stride); }
+    }
+    for jobs in [16usize, 64, 256] {
+        if wants(&format!("BM_JobScheduleReadOnly/{jobs}")) { job_schedule(jobs, false); }
+        if wants(&format!("BM_JobScheduleConflictingWrites/{jobs}")) { job_schedule(jobs, true); }
+    }
+}

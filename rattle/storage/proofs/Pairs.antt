@@ -1,0 +1,31 @@
+-- Two places of a list, written at once through `split_at_mut`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], refl, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌
+from native.List use drop, set, take
+from std.Path use ap
+
+mod Pairs where
+
+mod _ {A : Type 0} where
+  split_tail : (list : List A) (m : ℕ) (y : A) → take m list ++ set (drop m list) 0 y ≡ set list m y
+  split_tail _ zero _ = refl
+  split_tail [] (suc _) _ = refl
+  split_tail (first ∷ rest) (suc m) y = ap (λ it. first ∷ it) (split_tail rest m y)
+
+  -- Writing the front at `i` and the back at its start is writing both places of the whole.
+  pub split_written : (list : List A) (m i : ℕ) (x y : A) → i < m
+      → set (take m list) i x ++ set (drop m list) 0 y ≡ set (set list i x) m y
+  split_written _ zero _ _ _ below = absurd (omega only below)
+  split_written [] (suc _) _ _ _ _ = refl
+  split_written (_ ∷ rest) (suc m) zero x y _ = ap (λ it. x ∷ it) (split_tail rest m y)
+  split_written (first ∷ rest) (suc m) (suc i) x y below =
+      ap (λ it. first ∷ it) (split_written rest m i x y (omega only below))
+
+  pub set_swapped : (list : List A) (i j : ℕ) (x y : A) → i ≢ j → set (set list i x) j y ≡ set (set list j y) i x
+  set_swapped [] _ _ _ _ _ = refl
+  set_swapped (_ ∷ _) zero zero _ _ apart = absurd (apart refl)
+  set_swapped (_ ∷ _) zero (suc _) _ _ _ = refl
+  set_swapped (_ ∷ _) (suc _) zero _ _ _ = refl
+  set_swapped (first ∷ rest) (suc i) (suc j) x y apart =
+      ap (λ it. first ∷ it) (set_swapped rest i j x y λ same. apart (ap suc same))

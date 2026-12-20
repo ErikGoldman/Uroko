@@ -1,0 +1,652 @@
+use std::any::Any;
+use std::marker::Model;
+
+use erased::{ErasedColumn, TypeKey};
+use storage::{Column, Entity, EntityStore, SparseSet};
+
+use crate::{Key, SingletonKey};
+
+ghost { from Rattle.storage.types use NO_INDEX };
+use crate::component::Component;
+
+mod events;
+mod restore;
+mod views;
+
+pub use events::{ComponentEvent, EventKind};
+pub use restore::{RestoreError, Row, RowError};
+pub use views::SameComponent;
+
+/// The component that has the name already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameTaken {
+    pub component: Entity,
+}
+
+/// A component is an entity too, and destroying that unregisters it.
+///
+/// Methods that take a `Key`, a tag or a component's id ask for a proof that this registry has it.
+/// What registers it gives one, and `owns`, `is_tag` and `is_component` find out at run time.
+pub struct Registry {
+    entities: EntityStore,
+    /// Each is at its own entity. Nothing reads what this says is dirty.
+    components: Column<Component>,
+    holder: Entity,
+    /// What happened to watched components, oldest first.
+    events: Vec<ComponentEvent>,
+    ghost valid: {
+        specs.IsRegistry (record { entities = entities; components = components.value; holder = holder; events = events })
+    },
+}
+
+impl Model for Registry {
+    ghost Value = { specs.World };
+    ghost Registry = {
+        λ entities components holder events. record {
+            entities = entities; components = components.value; holder = holder; events = events
+        }
+    };
+}
+
+impl Drop for Registry {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ };
+}
+
+// ---- Entities
+
+impl Registry {
+    /// Its first entity holds the singletons.
+    pub fn new() -> Registry
+        ensures holder { specs.Creates specs.empty_store result.holder result.entities }
+        ensures components { result.components ≡ specs.no_components }
+        ensures events { result.events ≡ [] }
+    {
+        let mut entities = EntityStore::new();
+        let holder = entities.create();
+        Registry { entities, components: Column::new(), holder, events: Vec::new() }
+    }
+
+    /// Reuses the index that was freed last. Panics once 2^32 - 1 entities are alive.
+    pub fn create(&mut self) -> Entity
+        ensures creates { specs.Creates self.old.entities result self.new.entities }
+        ensures components { self.new.components ≡ self.old.components }
+        ensures user { specs.IsUser self.new result }
+        ensures keys { specs.Kept self.old self.new }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        self.entities.create()
+    }
+
+    /// The entity that has the singletons' values.
+    pub fn holder(&self) -> Entity
+        ensures { result ≡ self.now.holder }
+        ensures not_component { specs.kind_at self.now result ≡ None }
+    {
+        self.holder
+    }
+
+    pub fn is_alive(&self, entity: Entity) -> bool
+        ensures { result ≡ specs.alive self.now entity }
+    {
+        self.entities.is_alive(entity)
+    }
+
+    /// Removes all that the entity has, and returns whether it was alive. Refuses the holder of singletons.
+    #[partial]
+    pub fn destroy(&mut self, entity: Entity) -> bool
+        requires not_component { specs.kind_at self.old entity ≡ None }
+        ensures was_alive { result ≡ specs.destroys self.old entity }
+        ensures destroys { specs.Destroys self entity }
+        ensures keys { specs.KeysKept self.old self.new }
+        ensures users { (other : specs.Entity) → other ≢ entity → specs.IsUser self.old other → specs.IsUser self.new other }
+        panics_only_if { ⊤ }
+    {
+        self.destroy_entity(entity)
+    }
+
+    /// Unregisters the component and destroys its entity. Its keys are no longer this registry's.
+    #[partial]
+    pub fn destroy_component(&mut self, id: Entity) -> bool
+        requires is_component { specs.IsComponent self.old id }
+        ensures was_alive { result ≡ specs.destroys self.old id }
+        ensures destroys { specs.Destroys self id }
+        ensures keys {
+            (other : specs.Entity) → other ≢ id → specs.kind_at self.new other ≡ specs.kind_at self.old other
+        }
+        ensures users { specs.UsersKept self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        self.destroy_entity(id)
+    }
+
+    #[partial]
+    fn destroy_entity(&mut self, entity: Entity) -> bool
+        ensures was_alive { result ≡ specs.destroys self.old entity }
+        ensures destroys { specs.Destroys self entity }
+        ensures keys {
+            (id : specs.Entity) → id ≢ entity → specs.kind_at self.new id ≡ specs.kind_at self.old id
+        }
+        ensures users { (other : specs.Entity) → other ≢ entity → specs.IsUser self.old other → specs.IsUser self.new other }
+        panics_only_if { ⊤ }
+    {
+        if !self.destroys(entity) {
+            return false;
+        }
+        drop(self.components.remove(entity));
+        remove_from_all(self.components.values_mut(), entity, &mut self.events);
+        self.entities.destroy(entity)
+    }
+
+    fn destroys(&self, entity: Entity) -> bool
+        ensures { result ≡ specs.destroys self.now entity }
+        ensures in_range { result ≡ true → entity.index < NO_INDEX }
+    {
+        self.entities.is_alive(entity) && entity != self.holder
+    }
+}
+
+/// Records the removal from each watched component, in their order here.
+#[partial]
+fn remove_from_all(components: &mut [Component], entity: Entity, events: &mut Vec<ComponentEvent>)
+    ensures removes { specs.AreChanged (specs.IsWithout entity) components.old components.new }
+    ensures records { events.new ≡ events.old ++ specs.removals_from components.old entity }
+    panics_only_if { ⊤ }
+{
+    let mut which = 0;
+    while which < components.len() {
+        if components[which].is_watched() && components[which].has(entity.index()) {
+            events.push(ComponentEvent { kind: EventKind::Removed, component: components[which].id(), entity });
+        }
+        components[which].remove_untyped(entity, true);
+        which += 1;
+    }
+}
+
+// ---- Components
+
+impl Registry {
+    /// An empty name is no name.
+    pub fn register<T: Any + Drop>(&mut self, name: &str) -> Result<Key<T>, NameTaken>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok key ↦
+                specs.IsKeyOf self.new key
+                × specs.Registers self (specs.new_component key.id name.now (Some key.reading.component))
+            | Err taken ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        if let Some(component) = self.find(name) {
+            return Err(NameTaken { component });
+        }
+        let type_key = TypeKey::new();
+        let id = self.add_component(name, Some(ErasedColumn::new(&type_key)));
+        Ok(Key { id, type_key })
+    }
+
+    /// Registers a component without values, or finds the one that has the name.
+    pub fn register_tag(&mut self, name: &str) -> Result<Entity, NameTaken>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok id ↦
+                specs.Registers self (specs.new_component id name.now None)
+                ⊎ ((self.new ≡ self.old) × specs.HasName self.old id name.now × specs.IsTag self.old id)
+            | Err taken ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        if let Some(component) = self.find(name) {
+            return if self.is_tag(component) { Ok(component) } else { Err(NameTaken { component }) };
+        }
+        Ok(self.add_component(name, None))
+    }
+
+    /// Its value is dirty and not added, as in C++.
+    pub fn register_singleton<T: Any + Drop>(&mut self, name: &str, value: T) -> Result<SingletonKey<T>, (NameTaken, T)>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok key ↦
+                specs.IsSingletonOf self.new key
+                × (specs.value_of key this-call.ends self.new self.new.holder ≡ Some value)
+            | Err (taken, back) ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now × (back ≡ value) ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        if let Some(component) = self.find(name) {
+            return Err((NameTaken { component }, value));
+        }
+        let type_key = TypeKey::new();
+        let id = self.entities.create();
+        let mut component = Component::singleton(id, name, &type_key, self.holder, value);
+        component.clear_added(self.holder.index());
+        match self.components.insert(id, component) {
+            None => Ok(SingletonKey(Key { id, type_key })),
+            Some(_) => unreachable!(),
+        }
+    }
+
+    /// `register`, but the new component's values have the type that the key's do, as `owns` sees it. So a second
+    /// registry that registers its components in the same order this way gets the same ids, and owns the same
+    /// keys.
+    pub fn register_like<T: Any + Drop>(&mut self, name: &str, key: &Key<T>) -> Result<Key<T>, NameTaken>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok like ↦
+                (like.reading ≡ key.now.reading) × specs.IsKeyOf self.new like
+                × specs.Registers self (specs.new_component like.id name.now (Some like.reading.component))
+            | Err taken ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        if let Some(component) = self.find(name) {
+            return Err(NameTaken { component });
+        }
+        let type_key = key.type_key.clone();
+        let id = self.add_component(name, Some(ErasedColumn::new(&type_key)));
+        Ok(Key { id, type_key })
+    }
+
+    /// `register_singleton`, but with the type that the key's values have, as `register_like` does it.
+    pub fn register_singleton_like<T: Any + Drop>(&mut self, name: &str, key: &SingletonKey<T>, value: T)
+        -> Result<SingletonKey<T>, (NameTaken, T)>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok like ↦
+                (like.reading ≡ key.now.reading) × specs.IsSingletonOf self.new like
+                × (specs.value_of like this-call.ends self.new self.new.holder ≡ Some value)
+            | Err (taken, back) ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now × (back ≡ value) ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        if let Some(component) = self.find(name) {
+            return Err((NameTaken { component }, value));
+        }
+        let type_key = key.0.type_key.clone();
+        let id = self.entities.create();
+        let mut component = Component::singleton(id, name, &type_key, self.holder, value);
+        component.clear_added(self.holder.index());
+        match self.components.insert(id, component) {
+            None => Ok(SingletonKey(Key { id, type_key })),
+            Some(_) => unreachable!(),
+        }
+    }
+
+    fn add_component(&mut self, name: &str, values: Option<ErasedColumn>) -> Entity
+        requires empty { specs.hidden_items values ≡ [] }
+        requires free { specs.IsFreeName self.old name.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers { specs.Registers self (specs.new_component result name.now (specs.kind_of values)) }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        let id = self.entities.create();
+        match self.components.insert(id, Component::new(id, name, values)) {
+            None => id,
+            Some(_) => unreachable!(),
+        }
+    }
+
+    /// The component that has this name. Nothing has the empty one.
+    pub fn find(&self, name: &str) -> Option<Entity>
+        ensures {
+            elim result [ Some id ↦ specs.HasName self.now id name.now | None ↦ specs.IsFreeName self.now name.now ]
+        }
+    {
+        if name.is_empty() {
+            return None;
+        }
+        let components = self.components.values();
+        let mut which = 0;
+        while which < components.len() {
+            if components[which].name() == name {
+                return Some(components[which].id());
+            }
+            which += 1;
+        }
+        None
+    }
+
+    /// Whether the key is of one of this registry's components.
+    pub fn owns<T>(&self, key: &Key<T>) -> bool
+        ensures { result ≡ true → specs.IsKeyOf self.now key.now }
+    {
+        match self.component_at(key.id) {
+            Some(component) => component.is_of(&key.type_key) && !component.is_singleton(),
+            None => false,
+        }
+    }
+
+    pub fn owns_singleton<T>(&self, key: &SingletonKey<T>) -> bool
+        ensures { result ≡ true → specs.IsSingletonOf self.now key.now }
+    {
+        match self.component_at(key.0.id) {
+            Some(component) => component.is_of(&key.0.type_key) && component.is_singleton(),
+            None => false,
+        }
+    }
+
+    pub fn is_component(&self, id: Entity) -> bool
+        ensures { result ≡ true ↔ specs.IsComponent self.now id }
+    {
+        self.component_at(id).is_some()
+    }
+
+    pub fn is_tag(&self, id: Entity) -> bool
+        ensures { result ≡ true ↔ specs.IsTag self.now id }
+    {
+        match self.component_at(id) {
+            Some(component) => component.is_tag(),
+            None => false,
+        }
+    }
+
+    pub fn name_of(&self, id: Entity) -> &str
+        requires { specs.IsComponent self.now id }
+        ensures { Some result.now ≡ specs.name_at self.now id }
+    {
+        match self.component_at(id) {
+            Some(component) => component.name(),
+            None => unreachable!(),
+        }
+    }
+
+    pub fn is_singleton(&self, id: Entity) -> bool
+        requires { specs.IsComponent self.now id }
+        ensures { Some result ≡ specs.singleton_at self.now id }
+    {
+        match self.component_at(id) {
+            Some(component) => component.is_singleton(),
+            None => unreachable!(),
+        }
+    }
+
+    /// The component that has this index, if any; indices are below `entity_slots().len()`.
+    pub fn component_at_index(&self, index: u32) -> Option<Entity>
+        ensures { result ≡ specs.id_at self.now index }
+        ensures component { (id : _) → result ≡ Some id → specs.IsComponent self.now id × (id.index ≡ index) }
+    {
+        let _ = &self.entities;
+        Some(self.components.get(index)?.id())
+    }
+
+    /// The live entity whose index is the component's member at this position.
+    pub fn member_entity(&self, id: Entity, position: usize) -> Entity
+        requires component { specs.IsComponent self.now id }
+        requires inside { specs.IsMemberPlace self.now id position }
+        ensures alive { specs.alive self.now result ≡ true }
+        ensures member { specs.IsMemberAt self.now id position result.index }
+    {
+        let index = self.entities_with(id).members()[position];
+        match self.entities.at(index) {
+            Some(entity) => entity,
+            None => unreachable!(),
+        }
+    }
+
+    /// Each entity index's slot: a live entity's own handle, or what `EntityStore` keeps in a free one.
+    pub fn entity_slots(&self) -> &[Entity]
+        ensures entities { specs.entities_in result.now ≡ self.now.entities.entities }
+        ensures used { length result.now ≡ self.now.entities.used }
+        ensures fits { length result.now ≤ NO_INDEX }
+        ensures image { specs.store_in result.now (specs.first_or NO_INDEX self.now.entities.free) ≡ self.now.entities }
+    {
+        self.entities.slots()
+    }
+
+    /// The index that `create` uses next, or `NO_INDEX` if it adds a slot.
+    pub fn first_free(&self) -> u32
+        ensures { result ≡ specs.first_or NO_INDEX self.now.entities.free }
+    {
+        self.entities.first_free()
+    }
+
+    fn component_at(&self, id: Entity) -> Option<&Component>
+        ensures { specs.now_of result ≡ specs.component_at self.now id }
+    {
+        let component = self.components.get(id.index())?;
+        if component.id() == id { Some(component) } else { None }
+    }
+}
+
+/// For a method that has proved that the component is registered.
+pub(crate) fn component_mut(components: &mut Column<Component>, id: Entity) -> &mut Component
+    requires { specs.if_is id (components.old.value id.index) ≢ None }
+    ensures lends { specs.if_is id (components.old.value id.index) ≡ Some result.old }
+    ensures writes_back {
+        components.new.value ≡ specs.updated components.old.value id.index (Some result.new)
+    }
+{
+    match components.write(id.index()) {
+        Some(component) => component,
+        None => unreachable!(),
+    }
+}
+
+// ---- What code that knows a component's type can do
+
+impl Registry {
+    pub fn get<'a, T>(&'a self, key: &Key<T>, entity: Entity) -> Option<&'a T>
+        requires { specs.IsKeyOf self.now key.now }
+        ensures { specs.now_of result ≡ specs.value_of key.now this-call.ends self.now entity }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        match self.component_at(key.id) {
+            Some(component) => component.get(&key.type_key, entity.index()),
+            None => unreachable!(),
+        }
+    }
+
+    /// The value at the entity index, whatever the version there, as a delta snapshot reads its baseline.
+    pub fn get_at_index<'a, T>(&'a self, key: &Key<T>, index: u32) -> Option<&'a T>
+        requires { specs.IsKeyOf self.now key.now }
+        ensures { specs.now_of result ≡ specs.value_at_index key.now this-call.ends self.now index }
+    {
+        match self.component_at(key.id) {
+            Some(component) => component.get(&key.type_key, index),
+            None => unreachable!(),
+        }
+    }
+
+    /// Marks the value as dirty.
+    pub fn write<'a, T>(&'a mut self, key: &Key<T>, entity: Entity) -> Option<&'a mut T>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures when_dead { specs.alive self.old entity ≡ false → (self.new ≡ self.old) × (result ≡ None) }
+        ensures when_alive {
+            specs.alive self.old entity ≡ true →
+              specs.Changes self key.now.id λ old new.
+                specs.Writes (specs.typed key.now.reading this-call.ends old) entity.index result
+                  (specs.typed key.now.reading this-call.ends new)
+        }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        component_mut(&mut self.components, key.id).write(&key.type_key, entity.index())
+    }
+
+    /// Returns the value that this replaces, or gives the new one back if the entity is dead.
+    pub fn add<T>(&mut self, key: &Key<T>, entity: Entity, value: T) -> Result<Option<T>, T>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures adds {
+            elim result [
+              Ok replaced ↦
+                (specs.alive self.old entity ≡ true)
+                × (replaced ≡ specs.value_of key.now this-call.ends self.old entity)
+                × specs.Fires self key.now.id (specs.added_events self.old key.now.id entity) λ old new.
+                    specs.typed key.now.reading this-call.ends new
+                      ≡ specs.with_value (specs.typed key.now.reading this-call.ends old) entity value
+            | Err back ↦ (specs.alive self.old entity ≡ false) × (self.new ≡ self.old) × (back ≡ value) ]
+        }
+    {
+        if !self.entities.is_alive(entity) {
+            return Err(value);
+        }
+        let component = component_mut(&mut self.components, key.id);
+        let fires = component.is_watched() && !component.has(entity.index());
+        let replaced = component.insert(&key.type_key, entity, value);
+        self.fire_if(fires, EventKind::Added, key.id, entity);
+        Ok(replaced)
+    }
+
+    pub fn remove<T>(&mut self, key: &Key<T>, entity: Entity) -> Option<T>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures removed { result ≡ specs.value_of key.now this-call.ends self.old entity }
+        ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
+        ensures when_alive {
+            specs.alive self.old entity ≡ true →
+              specs.Fires self key.now.id (specs.removed_events self.old key.now.id entity) λ old new.
+                specs.typed key.now.reading this-call.ends new
+                  ≡ specs.without_value (specs.typed key.now.reading this-call.ends old) entity false
+        }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        let component = component_mut(&mut self.components, key.id);
+        let fires = component.is_watched() && component.has(entity.index());
+        let removed = component.remove(&key.type_key, entity);
+        self.fire_if(fires, EventKind::Removed, key.id, entity);
+        removed
+    }
+}
+
+// ---- What code that has only a component's id can do
+
+impl Registry {
+    /// Adds the entity to the tag, or marks it as dirty if it is there. Returns whether it is alive.
+    pub fn add_tag(&mut self, tag: Entity, entity: Entity) -> bool
+        requires { specs.IsTag self.old tag }
+        ensures keys { specs.Kept self.old self.new }
+        ensures is_alive { result ≡ specs.alive self.old entity }
+        ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
+        ensures when_alive {
+            specs.alive self.old entity ≡ true →
+              specs.Fires self tag (specs.added_events self.old tag entity) λ old new. new ≡ specs.with_tagged old entity
+        }
+    {
+        if !self.entities.is_alive(entity) {
+            return false;
+        }
+        let component = component_mut(&mut self.components, tag);
+        let fires = component.is_watched() && !component.has(entity.index());
+        component.insert_tag(entity);
+        self.fire_if(fires, EventKind::Added, tag, entity);
+        true
+    }
+
+    /// Removes a tag, or a value that is dropped. Returns whether the entity had it.
+    #[partial]
+    pub fn remove_by_id(&mut self, id: Entity, entity: Entity) -> bool
+        requires { specs.IsOrdinary self.old id }
+        ensures keys { specs.Kept self.old self.new }
+        ensures had_it { result ≡ specs.contains self.old id entity }
+        ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
+        ensures when_alive {
+            specs.alive self.old entity ≡ true →
+              specs.Fires self id (specs.removed_events self.old id entity) λ old new. new ≡ specs.without_row old entity false
+        }
+        panics_only_if { ⊤ }
+    {
+        if !self.entities.is_alive(entity) {
+            return false;
+        }
+        let component = component_mut(&mut self.components, id);
+        let fires = component.is_watched() && component.has(entity.index());
+        let had_it = component.remove_untyped(entity, false);
+        self.fire_if(fires, EventKind::Removed, id, entity);
+        had_it
+    }
+
+    pub fn contains(&self, id: Entity, entity: Entity) -> bool
+        requires { specs.IsComponent self.now id }
+        ensures { result ≡ specs.contains self.now id entity }
+    {
+        self.entities.is_alive(entity) && self.entities_with(id).contains(entity.index())
+    }
+
+    /// The indices of the entities that have the component, what has changed, and what was removed.
+    pub fn entities_with(&self, id: Entity) -> &SparseSet
+        requires { specs.IsComponent self.now id }
+        ensures { Some result.now ≡ specs.members_at self.now id }
+    {
+        match self.component_at(id) {
+            Some(component) => component.entities(),
+            None => unreachable!(),
+        }
+    }
+
+    /// Whether the component was added to the live entity, written or removed since it was last cleared.
+    pub fn is_dirty(&self, id: Entity, entity: Entity) -> bool
+        requires { specs.IsComponent self.now id }
+        ensures { result ≡ specs.is_dirty_in self.now id entity }
+    {
+        self.entities.is_alive(entity) && self.entities_with(id).is_dirty(entity.index())
+    }
+
+    /// Returns whether there was something to clear.
+    pub fn clear_dirty(&mut self, id: Entity, entity: Entity) -> bool
+        requires { specs.IsComponent self.old id }
+        ensures keys { specs.Kept self.old self.new }
+        ensures had_changes { result ≡ specs.has_record_in self.old id entity }
+        ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
+        ensures when_alive {
+            specs.alive self.old entity ≡ true →
+              specs.Changes self id λ old new.
+                new ≡ record old { entities = specs.without_dirty old.entities entity.index }
+        }
+    {
+        if !self.entities.is_alive(entity) {
+            return false;
+        }
+        component_mut(&mut self.components, id).clear_dirty(entity.index())
+    }
+
+    pub fn clear_all_dirty(&mut self, id: Entity)
+        requires { specs.IsComponent self.old id }
+        ensures keys { specs.Kept self.old self.new }
+        ensures clears {
+            specs.Changes self id λ old new. new ≡ record old { entities = specs.without_changes old.entities }
+        }
+    {
+        component_mut(&mut self.components, id).clear_all_dirty();
+    }
+}
+
+// ---- Singletons
+
+impl Registry {
+    pub fn singleton<'a, T>(&'a self, key: &SingletonKey<T>) -> &'a T
+        requires { specs.IsSingletonOf self.now key.now }
+        ensures { Some result.now ≡ specs.value_of key.now this-call.ends self.now self.now.holder }
+    {
+        match self.component_at(key.0.id) {
+            Some(component) => component.get_member(&key.0.type_key, self.holder.index()),
+            None => unreachable!(),
+        }
+    }
+
+    /// Marks the value as dirty.
+    pub fn write_singleton<'a, T>(&'a mut self, key: &SingletonKey<T>) -> &'a mut T
+        requires { specs.IsSingletonOf self.old key.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures writes {
+            specs.Changes self key.now.id λ old new.
+              specs.Writes (specs.typed key.now.reading this-call.ends old) self.old.holder.index (Some result)
+                (specs.typed key.now.reading this-call.ends new)
+        }
+    {
+        let holder = self.holder.index();
+        component_mut(&mut self.components, key.0.id).write_member(&key.0.type_key, holder)
+    }
+}

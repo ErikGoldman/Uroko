@@ -1,0 +1,89 @@
+//! Keeping a list of values in step with the set whose members they are for. A contract sees the two
+//! as a map from entity index to value, which moving members around doesn't change.
+
+use core::mem;
+
+use crate::{Entity, SparseSet};
+
+pub fn get<'a, T>(entities: &SparseSet, values: &'a [T], index: u32) -> Option<&'a T>
+    requires { specs.ArePaired entities.now values.now }
+    ensures { specs.now_of result ≡ specs.value_in entities.now.members values.now index }
+{
+    match entities.position(index) {
+        Some(position) => Some(&values[position]),
+        None => None,
+    }
+}
+
+/// Marks the value as dirty.
+pub fn write<'a, T>(entities: &mut SparseSet, values: &'a mut Vec<T>, index: u32) -> Option<&'a mut T>
+    requires { specs.ArePaired entities.old values.old }
+    ensures paired { specs.ArePaired entities.new values.new }
+    ensures writes {
+        specs.Writes (specs.column_of entities.old values.old) index result (specs.column_of entities.new values.new)
+    }
+{
+    let Some(position) = entities.position(index) else {
+        return None;
+    };
+    entities.mark_dirty(position);
+    Some(&mut values[position])
+}
+
+/// Returns the value that this replaces. Either way the entity's value is now dirty, and it is added
+/// if there was none.
+pub fn insert<T>(entities: &mut SparseSet, values: &mut Vec<T>, entity: Entity, value: T) -> Option<T>
+    requires { specs.ArePaired entities.old values.old }
+    ensures paired { specs.ArePaired entities.new values.new }
+    ensures replaced { result ≡ specs.value_in entities.old.members values.old entity.index }
+    ensures column {
+        specs.column_of entities.new values.new ≡ specs.with_value (specs.column_of entities.old values.old) entity value
+    }
+    panics_only_if { entity.index ≡ types.NO_INDEX }
+{
+    match entities.position(entity.index()) {
+        Some(position) => {
+            entities.mark_dirty(position);
+            Some(mem::replace(&mut values[position], value))
+        }
+        None => {
+            entities.insert(entity);
+            values.push(value);
+            None
+        }
+    }
+}
+
+pub fn remove<T>(
+    entities: &mut SparseSet,
+    values: &mut Vec<T>,
+    entity: Entity,
+    entity_destroyed: bool,
+) -> Option<T>
+    requires { specs.ArePaired entities.old values.old }
+    ensures paired { specs.ArePaired entities.new values.new }
+    ensures removed { result ≡ specs.value_in entities.old.members values.old entity.index }
+    ensures column {
+        specs.column_of entities.new values.new
+            ≡ specs.without_value (specs.column_of entities.old values.old) entity entity_destroyed
+    }
+{
+    let Some(position) = entities.swap_remove(entity, entity_destroyed) else {
+        return None;
+    };
+    Some(values.swap_remove(position))
+}
+
+pub fn swap<T>(entities: &mut SparseSet, values: &mut Vec<T>, left: usize, right: usize)
+    requires paired { specs.ArePaired entities.old values.old }
+    requires inside { left < length entities.old.members × right < length entities.old.members }
+    ensures paired { specs.ArePaired entities.new values.new }
+    ensures entities { entities.new ≡ specs.with_swapped entities.old left right }
+    ensures values { values.new ≡ specs.swapped values.old left right }
+    ensures same_values {
+        specs.value_in entities.new.members values.new ≡ specs.value_in entities.old.members values.old
+    }
+{
+    entities.swap(left, right);
+    values.swap(left, right);
+}

@@ -1,0 +1,78 @@
+//! A value's bits with their count before them, so that a reader can tell if a codec read the wrong number.
+
+use bit_buffer::BitBuffer;
+
+use crate::{Codec, DecodeError, PayloadTooLarge};
+
+const LENGTH_BITS: usize = 32;
+
+/// Appends the value, or nothing if it has too many bits.
+pub fn write_value<C: Codec>(
+    codec: &C,
+    baseline: Option<&C::Value>,
+    value: &C::Value,
+    out: &mut BitBuffer,
+) -> Result<(), PayloadTooLarge>
+    ensures fits { C-Codec.Fits codec.now (C-Codec.quantized codec.now value.now) }
+    ensures written {
+        specs.Written (specs.payload C-Codec.quantized C-Codec.encoded codec.now (specs.now_of baseline) value.now)
+          out.old out.new result
+    }
+{
+    let length_at = out.bit_size();
+    out.write_unsigned_bits(0, LENGTH_BITS);
+    let start = out.bit_size();
+    let previous = quantize_baseline(codec, baseline);
+    codec.serialize(previous.as_ref(), &codec.quantize(value), out);
+    let length = out.bit_size() - start;
+    if length > u32::MAX as usize {
+        out.truncate_bits(length_at);
+        return Err(PayloadTooLarge);
+    }
+    out.overwrite_unsigned_bits(length_at, length as u64, LENGTH_BITS);
+    Ok(())
+}
+
+/// Reads a value that `write_value` wrote. Whatever the bits are, it never succeeds partway through a value's.
+///
+/// The baseline may be what either side has, the value
+/// itself or the restored one.
+pub fn read_value<C: Codec>(
+    codec: &C,
+    baseline: Option<&C::Value>,
+    input: &mut BitBuffer,
+) -> Result<C::Value, DecodeError>
+    ensures keeps_bits { input.new.bits ≡ input.old.bits }
+    ensures whole { (value : C-Value) → result ≡ Ok value → specs.IsPastFrame input.old input.new }
+    ensures reads_back {
+        (written : Option C-Value) (value : C-Value)
+        → C-Codec.Fits codec.now (C-Codec.quantized codec.now value)
+        → specs.SameBaseline C-Codec.quantized codec.now written (specs.now_of baseline)
+        → specs.IsNext (specs.framed (specs.payload C-Codec.quantized C-Codec.encoded codec.now written value)) input.old
+        → length (specs.payload C-Codec.quantized C-Codec.encoded codec.now written value) < 2 ^ 32
+        → (result ≡ Ok (C-Codec.restored codec.now (C-Codec.quantized codec.now value)))
+          × (input.new ≡ specs.past (specs.framed (specs.payload C-Codec.quantized C-Codec.encoded codec.now written value)) input.old)
+    }
+{
+    let length = input.read_unsigned_bits(LENGTH_BITS)? as usize;
+    let available = input.remaining_bits();
+    if length > available {
+        return Err(DecodeError::Truncated);
+    }
+    let previous = quantize_baseline(codec, baseline);
+    let quantized = codec.deserialize(previous.as_ref(), input)?;
+    if input.remaining_bits() != available - length {
+        return Err(DecodeError::WrongLength);
+    }
+    Ok(codec.dequantize(&quantized))
+}
+
+fn quantize_baseline<C: Codec>(codec: &C, baseline: Option<&C::Value>) -> Option<C::Quantized>
+    ensures { result ≡ specs.mapped (C-Codec.quantized codec.now) (specs.now_of baseline) }
+    ensures fits { specs.IfSome (C-Codec.Fits codec.now) result }
+{
+    match baseline {
+        Some(value) => Some(codec.quantize(value)),
+        None => None,
+    }
+}

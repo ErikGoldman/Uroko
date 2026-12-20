@@ -1,0 +1,17 @@
+//! A column that hides its values' type, can be borrowed at that type without a copy, and keeps its contents visible to
+//! contracts all the while.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod blind;
+mod column;
+mod erased;
+mod key;
+mod ops;
+mod raw;
+#[cfg(test)]
+mod tests;
+
+pub use erased::ErasedColumn;
+pub use key::TypeKey;

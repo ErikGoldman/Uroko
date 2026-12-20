@@ -1,0 +1,45 @@
+//! Splits work between threads, with a contract that doesn't mention them. So whatever is proved of the work
+//! holds for any number of threads.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests;
+
+use std::thread;
+
+/// Does the work on each item, once, on up to `threads` threads.
+pub fn for_each<T, F>(items: &mut [T], threads: usize, work: &F)
+where
+    T: Send,
+    F: Fn(&mut T) + Sync,
+    requires { specs.MayDoEach (F-Fn.pre work.now) items.old }
+    ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) items }
+{
+    if threads <= 1 || items.len() <= 1 {
+        for_each_here(items, work);
+        return;
+    }
+    let others = threads / 2;
+    let here = threads - others;
+    let (first, second) = items.split_at_mut(items.len() / 2);
+    thread::join(
+        move || requires { specs.MayDoEach (F-Fn.pre work.now) first.old }
+            ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) first }
+        { for_each(first, others, work) },
+        move || requires { specs.MayDoEach (F-Fn.pre work.now) second.old }
+            ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) second }
+        { for_each(second, here, work) },
+    );
+}
+
+fn for_each_here<T, F>(items: &mut [T], work: &F)
+where
+    F: Fn(&mut T),
+    requires { specs.MayDoEach (F-Fn.pre work.now) items.old }
+    ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) items }
+{
+    for index in 0..items.len() {
+        work(&mut items[index]);
+    }
+}

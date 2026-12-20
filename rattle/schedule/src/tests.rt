@@ -1,0 +1,117 @@
+use std::ops::Range;
+
+use crate::{JobAccess, Threading, schedule};
+
+const A: u32 = 100;
+const B: u32 = 101;
+
+#[partial]
+fn job(reads: &[u32], writes: &[u32]) -> JobAccess {
+    JobAccess { reads: reads.to_vec(), writes: writes.to_vec(), structural: false }
+}
+
+#[partial]
+fn structural() -> JobAccess {
+    JobAccess { reads: Vec::new(), writes: Vec::new(), structural: true }
+}
+
+#[partial]
+fn check_stages(jobs: &[JobAccess], expected: &[&[usize]])
+    panics_only_if { ⊤ }
+{
+    let stages = schedule(jobs);
+    assert!(stages.len() == expected.len());
+    for index in 0..expected.len() {
+        assert!(stages.get(index).is_some_and(|stage| stage.as_slice() == expected[index]));
+    }
+}
+
+#[test]
+#[partial]
+fn no_jobs_have_no_stages()
+    panics_only_if { ⊤ }
+{
+    check_stages(&[], &[]);
+}
+
+#[test]
+#[partial]
+fn readers_share_a_stage()
+    panics_only_if { ⊤ }
+{
+    check_stages(&[job(&[A], &[]), job(&[A], &[]), job(&[], &[B])], &[&[0, 1, 2]]);
+}
+
+#[test]
+#[partial]
+fn conflicting_jobs_keep_their_order()
+    panics_only_if { ⊤ }
+{
+    check_stages(&[job(&[], &[A]), job(&[A], &[])], &[&[0], &[1]]);
+    check_stages(&[job(&[A], &[]), job(&[], &[A])], &[&[0], &[1]]);
+    check_stages(&[job(&[], &[A]), job(&[], &[A])], &[&[0], &[1]]);
+}
+
+#[test]
+#[partial]
+fn an_independent_job_joins_an_earlier_stage()
+    panics_only_if { ⊤ }
+{
+    check_stages(&[job(&[], &[A]), job(&[A], &[]), job(&[], &[B])], &[&[0, 2], &[1]]);
+}
+
+#[test]
+#[partial]
+fn a_writer_waits_for_the_latest_reader()
+    panics_only_if { ⊤ }
+{
+    let jobs = [job(&[], &[B]), job(&[A, B], &[]), job(&[A], &[]), job(&[], &[A])];
+    check_stages(&jobs, &[&[0, 2], &[1], &[3]]);
+}
+
+#[test]
+#[partial]
+fn structural_jobs_run_alone()
+    panics_only_if { ⊤ }
+{
+    let jobs = [job(&[], &[A]), structural(), job(&[], &[B]), structural(), structural()];
+    check_stages(&jobs, &[&[0], &[1], &[2], &[3], &[4]]);
+    check_stages(&[structural(), job(&[A], &[])], &[&[0], &[1]]);
+}
+
+#[partial]
+fn check_split(threading: Threading, entity_count: usize, expected: &[Range<usize>])
+    panics_only_if { ⊤ }
+{
+    assert!(threading.split(entity_count).as_slice() == expected);
+}
+
+#[test]
+#[partial]
+fn splits_entities_evenly()
+    panics_only_if { ⊤ }
+{
+    check_split(Threading::new(4, 2), 10, &[0..3, 3..6, 6..8, 8..10]);
+    check_split(Threading::new(4, 8), 10, &[0..5, 5..10]);
+    check_split(Threading::new(4, 100), 10, &[0..10]);
+    check_split(Threading::SINGLE, 10, &[0..10]);
+    check_split(Threading::new(4, 1), 0, &[0..0]);
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn no_threads_panics()
+    panics_only_if { ⊤ }
+{
+    Threading::new(0, 1);
+}
+
+#[test]
+#[should_panic]
+#[partial]
+fn no_entities_per_thread_panics()
+    panics_only_if { ⊤ }
+{
+    Threading::new(1, 0);
+}

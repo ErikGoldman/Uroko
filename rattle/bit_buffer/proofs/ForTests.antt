@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, [], refl, ◌∷◌
+use Rattle.bit_buffer.crate.needs as needs
+from Rattle.bit_buffer.specs.Lemmas.Sequences use
+    Item, Writes, bits, bits_after, bool, f32, signed_scalar, what_is_written_is_read
+from std.List use append-nil
+from std.Path use ap, sym, ◌∙◌
+
+pub tests-writes_then_reads-returns {𝓁} : needs.tests-writes_then_reads-returns-goal {𝓁}
+tests-writes_then_reads-returns known =
+    let args = known.args in
+    let items : List Item =
+      bool args.is_alive ∷ bits 7 args.health ∷ signed_scalar 2 args.offset ∷ f32 args.angle ∷ [] in
+    let start = args.buffer.old in
+    let full = known.borrow-write_f32_le.new in
+    let writes : Writes items start full =
+      (known.borrow-write_bool.new, known.write_bool.ensures.value,
+        (known.borrow-write_unsigned_bits.new, known.write_unsigned_bits.ensures.appends,
+          (known.borrow-write_i16_le.new, known.write_i16_le.ensures.value,
+            (full, known.write_f32_le.ensures.value, refl)))) in
+    let cursor = ap (λ it. it.cursor) (bits_after items start full writes) ∙ known.requires in
+    let ((alive, (health, (offset, (angle, _)))), _) =
+          what_is_written_is_read items
+            (known.read_bool-read_is_alive.result, (known.read_unsigned_bits-read_health.result,
+              (known.read_i16_le-read_offset.result, (known.read_f32_le-read_angle.result, tt))))
+            start full full args.buffer.new []
+            (tt, (tt, ((omega, known.ranges.offset), (known.ranges.angle.0, tt))))
+            writes
+            (λ i. record { bits = sym (append-nil full.bits) i; cursor = cursor i })
+            (known.borrow-read_bool.new, known.read_bool-read_is_alive.ensures.value,
+              (known.borrow-read_unsigned_bits.new, known.read_unsigned_bits-read_health.ensures.reads,
+                (known.borrow-read_i16_le.new, known.read_i16_le-read_offset.ensures.value,
+                  (args.buffer.new, known.read_f32_le-read_angle.ensures.value, refl)))) in
+    λ i. (alive i, health i, offset i, angle i)

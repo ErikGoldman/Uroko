@@ -1,0 +1,311 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! A growable sequence of bits, with a cursor for reading it back.
+//!
+//! Bits fill each byte from the least significant end, and scalars are little-endian.
+//! `specs/Lib.antt` says what each contract here means.
+
+mod error;
+mod packed;
+mod scalars;
+#[cfg(test)]
+mod tests;
+
+use core::marker::Model;
+use std::alloc::out_of_memory;
+
+pub use error::BitBufferError;
+
+const MAX_BITS_PER_CALL: usize = 64;
+
+#[derive(Drop)]
+pub struct BitBuffer {
+    bytes: Vec<u8>,
+    bit_size: usize,
+    read_bit: usize,
+    ghost exact_length: { length bytes ≡ specs.bytes_for bit_size },
+    ghost zero_padding: { specs.ZeroFrom bit_size bytes },
+    ghost cursor_within: { read_bit ≤ bit_size },
+}
+
+impl Model for BitBuffer {
+    ghost Value = { specs.Buffer };
+    ghost BitBuffer = { λ bytes bit_size read_bit. record { bits = take bit_size (specs.bits_of bytes); cursor = read_bit } };
+}
+
+impl Default for BitBuffer {
+    ghost is_default = { λ it. it ≡ specs.empty };
+
+    fn default() -> BitBuffer {
+        BitBuffer::new()
+    }
+}
+
+impl Clone for BitBuffer {
+    ghost is_clone = { λ it clone. clone ≡ it };
+
+    fn clone(&self) -> BitBuffer {
+        BitBuffer { bytes: self.bytes.clone(), bit_size: self.bit_size, read_bit: self.read_bit }
+    }
+}
+
+/// Where the read cursor is doesn't matter.
+impl PartialEq for BitBuffer {
+    fn eq(&self, other: &BitBuffer) -> bool {
+        self.bit_size == other.bit_size && self.bytes == other.bytes
+    }
+}
+
+impl Eq for BitBuffer {}
+
+impl BitBuffer {
+    pub fn new() -> BitBuffer
+        ensures { result ≡ specs.empty }
+    {
+        BitBuffer { bytes: Vec::new(), bit_size: 0, read_bit: 0 }
+    }
+
+    /// Takes the first `bit_size` bits.
+    pub fn from_bytes(mut bytes: Vec<u8>, bit_size: usize) -> Result<BitBuffer, BitBufferError>
+        ensures { specs.Loaded bytes bit_size result }
+    {
+        if packed::bytes_for(bit_size) > bytes.len() {
+            return Err(BitBufferError::BitSizeExceedsPayload);
+        }
+        packed::cut(&mut bytes, bit_size);
+        Ok(BitBuffer { bytes, bit_size, read_bit: 0 })
+    }
+
+    pub fn clear(&mut self)
+        ensures { self.new ≡ specs.empty }
+    {
+        self.bytes.truncate(0);
+        self.bit_size = 0;
+        self.read_bit = 0;
+    }
+
+    pub fn reserve_bytes(&mut self, additional: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.bytes.reserve(additional);
+    }
+
+    /// Panics if the buffer is shorter than `bit_size`.
+    pub fn truncate_bits(&mut self, bit_size: usize)
+        total_if { bit_size ≤ length self.old.bits }
+        panics_only_if { length self.old.bits < bit_size }
+        ensures within { bit_size ≤ length self.old.bits }
+        ensures keeps { self.new ≡ record { bits = take bit_size self.old.bits; cursor = min self.old.cursor bit_size } }
+    {
+        assert!(bit_size <= self.bit_size);
+        packed::cut(&mut self.bytes, bit_size);
+        self.bit_size = bit_size;
+        self.read_bit = self.read_bit.min(bit_size);
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.bits) 0 }
+    {
+        self.bit_size == 0
+    }
+
+    pub fn bit_size(&self) -> usize
+        ensures { result ≡ length self.now.bits }
+    {
+        self.bit_size
+    }
+
+    pub fn byte_size(&self) -> usize
+        ensures { result ≡ specs.bytes_for (length self.now.bits) }
+    {
+        self.bytes.len()
+    }
+
+    /// The bits, with zeros after them up to a whole byte.
+    pub fn bytes(&self) -> &[u8]
+        ensures size { length result.now ≡ specs.bytes_for (length self.now.bits) }
+        ensures bits { take (length self.now.bits) (specs.bits_of result.now) ≡ self.now.bits }
+        ensures padding { specs.ZeroFrom (length self.now.bits) result.now }
+    {
+        &self.bytes
+    }
+
+    pub fn read_offset_bits(&self) -> usize
+        ensures { result ≡ self.now.cursor }
+    {
+        self.read_bit
+    }
+
+    pub fn remaining_bits(&self) -> usize
+        ensures left { result ≡ length self.now.bits - self.now.cursor }
+        ensures within { self.now.cursor ≤ length self.now.bits }
+    {
+        self.bit_size - self.read_bit
+    }
+
+    pub fn reset_read(&mut self)
+        ensures { self.new ≡ record { bits = self.old.bits; cursor = 0 } }
+    {
+        self.read_bit = 0;
+    }
+
+    pub fn write_bool(&mut self, value: bool)
+        ensures { self.new ≡ specs.append self.old [ value ] }
+    {
+        self.write_unsigned_bits(if value { 1 } else { 0 }, 1);
+    }
+
+    /// Writes the low `num_bits` of `value` in two's complement. Panics if `num_bits` is more than 64.
+    pub fn write_bits(&mut self, value: i64, num_bits: usize)
+        total_if { num_bits ≤ 64 }
+        panics_only_if { 64 < num_bits }
+        ensures width { num_bits ≤ 64 }
+        ensures appends { self.new ≡ specs.append self.old (specs.low_bits num_bits (specs.unsigned 64 value)) }
+    {
+        self.write_unsigned_bits(value.cast_unsigned(), num_bits);
+    }
+
+    /// Panics if `num_bits` is more than 64.
+    pub fn write_unsigned_bits(&mut self, value: u64, num_bits: usize)
+        total_if { num_bits ≤ 64 }
+        panics_only_if { 64 < num_bits }
+        ensures width { num_bits ≤ 64 }
+        ensures appends { self.new ≡ specs.append self.old (specs.low_bits num_bits value) }
+    {
+        assert!(num_bits <= MAX_BITS_PER_CALL);
+        let start = self.bit_size;
+        let Some(end) = start.checked_add(num_bits) else { out_of_memory() };
+        self.bytes.resize_with_copies(packed::bytes_for(end), 0);
+        packed::store(&mut self.bytes, start, end, value);
+        self.bit_size = end;
+    }
+
+    /// Panics if `num_bits` is more than 64, or if the range isn't already written.
+    pub fn overwrite_unsigned_bits(&mut self, bit_offset: usize, value: u64, num_bits: usize)
+        total_if { num_bits ≤ 64 × bit_offset + num_bits ≤ length self.old.bits }
+        panics_only_if { (64 < num_bits) ⊎ (length self.old.bits < bit_offset + num_bits) }
+        ensures width { num_bits ≤ 64 }
+        ensures within { bit_offset + num_bits ≤ length self.old.bits }
+        ensures replaces { self.new ≡ specs.overwrite self.old bit_offset (specs.low_bits num_bits value) }
+    {
+        assert!(num_bits <= MAX_BITS_PER_CALL);
+        assert!(bit_offset <= self.bit_size && num_bits <= self.bit_size - bit_offset);
+        packed::store(&mut self.bytes, bit_offset, bit_offset + num_bits, value);
+    }
+
+    pub fn write_bytes(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.append self.old (specs.bits_of bytes.now) }
+    {
+        if self.bit_size % 8 == 0 {
+            self.bytes.extend_from_bytes(bytes);
+            let Some(end) = self.bytes.len().checked_mul(8) else { out_of_memory() };
+            self.bit_size = end;
+            return;
+        }
+        for &byte in bytes {
+            self.write_unsigned_bits(byte as u64, 8);
+        }
+    }
+
+    /// Appends all of `source`, wherever its read cursor is.
+    pub fn write_buffer_bits(&mut self, source: &BitBuffer)
+        ensures { self.new ≡ specs.append self.old source.now.bits }
+    {
+        self.append_slice(source, 0, source.bit_size);
+    }
+
+    /// Moves the next `num_bits` to the end of `out`, or nothing if there are too few.
+    pub fn read_buffer_bits(&mut self, out: &mut BitBuffer, num_bits: usize) -> Result<(), BitBufferError>
+        ensures { specs.Read num_bits self.old self.new result λ _ bits. out.new ≡ specs.append out.old bits }
+        ensures failure { (error : _) → result ≡ Err error → out.new ≡ out.old }
+    {
+        let end = self.read_end(num_bits)?;
+        out.append_slice(self, self.read_bit, end);
+        self.read_bit = end;
+        Ok(())
+    }
+
+    pub fn skip_bits(&mut self, num_bits: usize) -> Result<(), BitBufferError>
+        ensures { specs.Read num_bits self.old self.new result λ _ _. ⊤ }
+    {
+        self.read_bit = self.read_end(num_bits)?;
+        Ok(())
+    }
+
+    pub fn read_bool(&mut self) -> Result<bool, BitBufferError>
+        ensures { specs.Read 1 self.old self.new result λ value bits. [ value ] ≡ bits }
+    {
+        Ok(self.read_unsigned_bits(1)? != 0)
+    }
+
+    /// Doesn't extend the sign, so a negative value comes back negative only from all 64 bits.
+    /// Panics if `num_bits` is more than 64.
+    pub fn read_bits(&mut self, num_bits: usize) -> Result<i64, BitBufferError>
+        total_if { num_bits ≤ 64 }
+        panics_only_if { 64 < num_bits }
+        ensures width { num_bits ≤ 64 }
+        ensures reads { specs.Read num_bits self.old self.new result λ value bits. value ≡ specs.signed 64 (specs.number bits) }
+    {
+        Ok(self.read_unsigned_bits(num_bits)?.cast_signed())
+    }
+
+    /// Panics if `num_bits` is more than 64.
+    pub fn read_unsigned_bits(&mut self, num_bits: usize) -> Result<u64, BitBufferError>
+        total_if { num_bits ≤ 64 }
+        panics_only_if { 64 < num_bits }
+        ensures width { num_bits ≤ 64 }
+        ensures reads { specs.Read num_bits self.old self.new result λ value bits. value ≡ specs.number bits }
+    {
+        assert!(num_bits <= MAX_BITS_PER_CALL);
+        let end = self.read_end(num_bits)?;
+        let value = packed::load(&self.bytes, self.read_bit, end);
+        self.read_bit = end;
+        Ok(value)
+    }
+
+    /// Fills `out`, or leaves it and the cursor alone if there are too few bits.
+    pub fn read_bytes(&mut self, out: &mut [u8]) -> Result<(), BitBufferError>
+        ensures { specs.Read (8 * length out.old) self.old self.new result λ _ bits. specs.bits_of out.new ≡ bits }
+        ensures size { length out.new ≡ length out.old }
+        ensures failure { (error : _) → result ≡ Err error → out.new ≡ out.old }
+    {
+        let count = out.len();
+        if count > self.remaining_bits() / 8 {
+            return Err(BitBufferError::ReadPastEnd);
+        }
+        let start = self.read_bit;
+        if start % 8 == 0 {
+            let first = start / 8;
+            out.copy_from_slice(&self.bytes[first..first + count]);
+        } else {
+            for index in 0..count {
+                let at = start + index * 8;
+                out[index] = packed::load(&self.bytes, at, at + 8) as u8;
+            }
+        }
+        self.read_bit = start + count * 8;
+        Ok(())
+    }
+
+    fn read_end(&self, num_bits: usize) -> Result<usize, BitBufferError>
+        ensures { specs.ReadEnd self.now num_bits result }
+    {
+        if num_bits > self.remaining_bits() {
+            return Err(BitBufferError::ReadPastEnd);
+        }
+        Ok(self.read_bit + num_bits)
+    }
+
+    fn append_slice(&mut self, source: &BitBuffer, start: usize, end: usize)
+        requires { start ≤ end × end ≤ length source.now.bits }
+        ensures { self.new ≡ specs.append self.old (specs.slice start end source.now.bits) }
+    {
+        let mut at = start;
+        while at < end {
+            let next = at + (end - at).min(MAX_BITS_PER_CALL);
+            self.write_unsigned_bits(packed::load(&source.bytes, at, next), next - at);
+            at = next;
+        }
+    }
+}

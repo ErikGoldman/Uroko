@@ -1,0 +1,13 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! A job's access, built from the keys that its view is built from, and what running jobs that don't conflict
+//! in either order gives.
+
+mod access;
+mod typed;
+#[cfg(test)]
+mod tests;
+
+pub use access::Access;
+pub use typed::{Job, Keys};

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Pairs
+pub mod Serializers
+pub mod Installs
+pub mod Capture
+pub mod Restore
+pub mod Delta
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

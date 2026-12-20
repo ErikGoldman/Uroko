@@ -1,0 +1,107 @@
+//! The table of component names that a snapshot's components refer to by place.
+
+use bit_buffer::BitBuffer;
+
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum NameError {
+    Truncated,
+    Empty,
+    Repeated,
+    NotUtf8,
+}
+
+/// A name, or the table, is longer than 32 bits can count.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub struct TooLong;
+
+pub fn write_names(names: &[String], out: &mut BitBuffer) -> Result<(), TooLong>
+    ensures { specs.Writes (specs.names_bits names.now) (specs.Fit names.now) out.old out.new result }
+{
+    if !all_fit(names) {
+        return Err(TooLong);
+    }
+    out.write_unsigned_bits(names.len() as u64, 32);
+    for index in 0..names.len() {
+        out.write_unsigned_bits(names[index].len() as u64, 32);
+        out.write_bytes(names[index].as_bytes());
+    }
+    Ok(())
+}
+
+fn all_fit(names: &[String]) -> bool
+    ensures { (result ≡ true) ↔ specs.Fit names.now }
+{
+    if names.len() > u32::MAX as usize {
+        return false;
+    }
+    for index in 0..names.len() {
+        if names[index].len() > u32::MAX as usize {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reads a table that `write_names` wrote. Its names are distinct and none is empty, or it is an error.
+pub fn read_names(input: &mut BitBuffer) -> Result<Vec<String>, NameError>
+    ensures reads_back {
+        (names : List (List ℕ)) → specs.AreNames names → specs.IsNext (specs.names_bits names) input.old
+        → (result ≡ Ok names) × (input.new ≡ specs.past (specs.names_bits names) input.old)
+    }
+    ensures checked { (names : _) → result ≡ Ok names → specs.AreNames names }
+{
+    let count = match input.read_unsigned_bits(32) {
+        Ok(count) => count,
+        Err(_) => return Err(NameError::Truncated),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for _ in 0..count {
+        let name = read_name(input)?;
+        if contains(&names, &name) {
+            return Err(NameError::Repeated);
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
+fn read_name(input: &mut BitBuffer) -> Result<String, NameError>
+    ensures reads_back {
+        (name : List ℕ) → specs.IsName name → specs.IsNext (specs.name_bits name) input.old
+        → (result ≡ Ok name) × (input.new ≡ specs.past (specs.name_bits name) input.old)
+    }
+    ensures checked { (name : _) → result ≡ Ok name → specs.IsName name }
+{
+    let size = match input.read_unsigned_bits(32) {
+        Ok(size) => size as usize,
+        Err(_) => return Err(NameError::Truncated),
+    };
+    if size == 0 {
+        return Err(NameError::Empty);
+    }
+    // Checked first, so that a bad size can't make us allocate.
+    if input.remaining_bits() / 8 < size {
+        return Err(NameError::Truncated);
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend_with_copies(0, size);
+    match input.read_bytes(&mut bytes) {
+        Ok(()) => {}
+        Err(_) => unreachable!(),
+    }
+    match String::from_utf8(bytes) {
+        Ok(name) => Ok(name),
+        Err(_) => Err(NameError::NotUtf8),
+    }
+}
+
+fn contains(names: &[String], name: &String) -> bool
+    ensures { (result ≡ true) ↔ specs.IsIn name.now names.now }
+{
+    for index in 0..names.len() {
+        if names[index].as_bytes() == name.as_bytes() {
+            return true;
+        }
+    }
+    false
+}

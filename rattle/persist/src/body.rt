@@ -1,0 +1,241 @@
+//! A snapshot's body, field for field as the C++ library lays it out.
+
+use bit_buffer::{BitBuffer, BitBufferError};
+
+use crate::names::{NameError, read_names, write_names};
+use crate::wire::{Wire, WireError, are_valid, read_list, write_list};
+
+impl From<BitBufferError> for WireError {
+    fn from(_: BitBufferError) -> WireError {
+        WireError::Truncated
+    }
+}
+
+/// An entity's slot, as `Entity::to_bits` gives it.
+impl Wire for u64 {
+    type Context = ();
+
+    ghost bits = { specs.slot_bits };
+    ghost Valid = { specs.SlotValid };
+
+    fn is_valid(&self, _: &()) -> bool {
+        true
+    }
+
+    fn write(&self, _: &(), out: &mut BitBuffer) {
+        out.write_unsigned_bits(*self, 64);
+    }
+
+    fn read(_: &(), input: &mut BitBuffer) -> Result<u64, WireError> {
+        Ok(input.read_unsigned_bits(64)?)
+    }
+}
+
+/// One entity of a component: its index, whether its value changed, and the value's bits unless the
+/// component is a tag.
+#[derive(PartialEq, Drop)]
+pub struct Row {
+    pub index: u32,
+    pub dirty: bool,
+    pub payload: Option<BitBuffer>,
+}
+
+impl Wire for Row {
+    /// Whether the component is a tag.
+    type Context = bool;
+
+    ghost bits = { specs.row_bits };
+    ghost Valid = { specs.RowValid };
+
+    fn is_valid(&self, is_tag: &bool) -> bool {
+        match &self.payload {
+            None => *is_tag,
+            Some(payload) => {
+                !*is_tag && payload.bit_size() <= u32::MAX as usize && payload.remaining_bits() == payload.bit_size()
+            }
+        }
+    }
+
+    fn write(&self, _: &bool, out: &mut BitBuffer) {
+        out.write_unsigned_bits(self.index as u64, 32);
+        out.write_bool(self.dirty);
+        if let Some(payload) = &self.payload {
+            out.write_unsigned_bits(payload.bit_size() as u64, 32);
+            out.write_buffer_bits(payload);
+        }
+    }
+
+    fn read(is_tag: &bool, input: &mut BitBuffer) -> Result<Row, WireError> {
+        let index = input.read_unsigned_bits(32)? as u32;
+        let dirty = input.read_bool()?;
+        if *is_tag {
+            return Ok(Row { index, dirty, payload: None });
+        }
+        let size = input.read_unsigned_bits(32)? as usize;
+        let mut payload = BitBuffer::new();
+        // A read of no bits proves nothing about where the reader is, so there is none.
+        if size != 0 {
+            input.read_buffer_bits(&mut payload, size)?;
+        }
+        Ok(Row { index, dirty, payload: Some(payload) })
+    }
+}
+
+/// What C++ calls a tombstone: an entity that left the component, and its flags.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub struct Removal {
+    pub entity: u64,
+    pub flags: u8,
+}
+
+impl Wire for Removal {
+    type Context = ();
+
+    ghost bits = { specs.removal_bits };
+    ghost Valid = { specs.RemovalValid };
+
+    fn is_valid(&self, _: &()) -> bool {
+        true
+    }
+
+    fn write(&self, _: &(), out: &mut BitBuffer) {
+        out.write_unsigned_bits(self.entity, 64);
+        out.write_unsigned_bits(self.flags as u64, 8);
+    }
+
+    fn read(_: &(), input: &mut BitBuffer) -> Result<Removal, WireError> {
+        let entity = input.read_unsigned_bits(64)?;
+        let flags = input.read_unsigned_bits(8)? as u8;
+        Ok(Removal { entity, flags })
+    }
+}
+
+/// One component: its name's place in the name table, its kind, its rows and its removals.
+#[derive(PartialEq, Drop)]
+pub struct Storage {
+    pub name: u32,
+    pub tag: bool,
+    pub singleton: bool,
+    pub rows: Vec<Row>,
+    pub removals: Vec<Removal>,
+}
+
+impl Wire for Storage {
+    /// How many names the table has.
+    type Context = usize;
+
+    ghost bits = { specs.storage_bits };
+    ghost Valid = { specs.StorageValid };
+
+    fn is_valid(&self, names: &usize) -> bool {
+        (self.name as usize) < *names && are_valid(&self.tag, &self.rows) && are_valid(&(), &self.removals)
+    }
+
+    fn write(&self, _: &usize, out: &mut BitBuffer) {
+        out.write_unsigned_bits(self.name as u64, 32);
+        out.write_bool(self.tag);
+        out.write_bool(self.singleton);
+        write_list(&self.tag, &self.rows, out);
+        write_list(&(), &self.removals, out);
+    }
+
+    fn read(names: &usize, input: &mut BitBuffer) -> Result<Storage, WireError> {
+        let name = input.read_unsigned_bits(32)? as u32;
+        if name as usize >= *names {
+            return Err(WireError::Invalid);
+        }
+        let tag = input.read_bool()?;
+        let singleton = input.read_bool()?;
+        let rows = read_list(&tag, input)?;
+        let removals = read_list(&(), input)?;
+        Ok(Storage { name, tag, singleton, rows, removals })
+    }
+}
+
+#[derive(PartialEq, Drop)]
+pub struct Body {
+    pub state_token: u64,
+    pub baseline_token: u64,
+    pub has_entities: bool,
+    pub free_head: u32,
+    pub entities: Vec<u64>,
+    pub names: Vec<String>,
+    pub storages: Vec<Storage>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum BodyError {
+    Wire(WireError),
+    Names(NameError),
+}
+
+/// Why a body can't be written: what is in it wouldn't read back as it.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum WriteError {
+    NameTooLong,
+    Invalid,
+}
+
+pub fn write_body(body: &Body, out: &mut BitBuffer) -> Result<(), WriteError>
+    ensures { specs.Writes (specs.body_bits body.now) (specs.BodyFits body.now × specs.Fit body.now.names) out.old out.new result }
+{
+    if !are_valid(&(), &body.entities) || !are_valid(&body.names.len(), &body.storages) {
+        return Err(WriteError::Invalid);
+    }
+    // The names go first, though they come later in the bits, so that a failure writes nothing.
+    let mut names = BitBuffer::new();
+    if let Err(_) = write_names(&body.names, &mut names) {
+        return Err(WriteError::NameTooLong);
+    }
+    out.write_unsigned_bits(body.state_token, 64);
+    out.write_unsigned_bits(body.baseline_token, 64);
+    out.write_bool(body.has_entities);
+    out.write_unsigned_bits(body.free_head as u64, 32);
+    write_list(&(), &body.entities, out);
+    out.write_buffer_bits(&names);
+    write_list(&body.names.len(), &body.storages, out);
+    Ok(())
+}
+
+pub fn read_body(input: &mut BitBuffer) -> Result<Body, BodyError>
+    ensures reads_back {
+        (body : _) → specs.BodyFits body → specs.AreNames body.names → specs.IsNext (specs.body_bits body) input.old
+        → (result ≡ Ok body) × (input.new ≡ specs.past (specs.body_bits body) input.old)
+    }
+    ensures checked { (body : _) → result ≡ Ok body → specs.BodyFits body × specs.AreNames body.names }
+{
+    let state_token = read_number(input, 64)?;
+    let baseline_token = read_number(input, 64)?;
+    let has_entities = match input.read_bool() {
+        Ok(it) => it,
+        Err(_) => return Err(BodyError::Wire(WireError::Truncated)),
+    };
+    let free_head = read_number(input, 32)? as u32;
+    let entities = match read_list(&(), input) {
+        Ok(it) => it,
+        Err(error) => return Err(BodyError::Wire(error)),
+    };
+    let names = match read_names(input) {
+        Ok(it) => it,
+        Err(error) => return Err(BodyError::Names(error)),
+    };
+    let storages = match read_list(&names.len(), input) {
+        Ok(it) => it,
+        Err(error) => return Err(BodyError::Wire(error)),
+    };
+    Ok(Body { state_token, baseline_token, has_entities, free_head, entities, names, storages })
+}
+
+fn read_number(input: &mut BitBuffer, bits: usize) -> Result<u64, BodyError>
+    requires { 0 < bits × bits ≤ 64 }
+    ensures reads_back {
+        (value : ℕ) → value < 2 ^ bits → specs.IsNext (specs.low_bits bits value) input.old
+        → (result ≡ Ok value) × (input.new ≡ specs.past (specs.low_bits bits value) input.old)
+    }
+    ensures fits { (value : ℕ) → result ≡ Ok value → value < 2 ^ bits }
+{
+    match input.read_unsigned_bits(bits) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(BodyError::Wire(WireError::Truncated)),
+    }
+}

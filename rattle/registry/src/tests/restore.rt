@@ -1,0 +1,91 @@
+use std::any::Any;
+
+use storage::Removal;
+
+use crate::{Key, Registry, RestoreError, Row, RowError};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn restores_entities_rows_and_removals() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let first = registry.create();
+    let second = registry.create();
+    let gone = registry.create();
+    assert!(registry.add(&position, first, Position { x: 1 }).is_ok());
+    let slots = registry.entity_slots().to_vec();
+    let first_free = registry.first_free();
+    assert!(registry.destroy(second));
+    assert!(registry.destroy(gone));
+
+    assert!(registry.restore_entities(slots, first_free).is_ok());
+    assert!(registry.is_alive(second));
+    assert!(registry.get(&position, first).is_none());
+
+    let rows = [Row { index: second.index(), dirty: true }, Row { index: first.index(), dirty: false }];
+    let removals = [Removal { entity: gone, entity_destroyed: false }];
+    assert!(registry.restore_rows(&position, &rows, vec![Position { x: 2 }, Position { x: 1 }], &removals).is_ok());
+    assert_eq!(registry.get(&position, second), Some(&Position { x: 2 }));
+    assert_eq!(registry.get(&position, first), Some(&Position { x: 1 }));
+    assert_eq!(registry.entities_with(position.id()).members(), &[second.index(), first.index()]);
+    assert!(registry.is_dirty(position.id(), second));
+    assert!(!registry.is_dirty(position.id(), first));
+    assert_eq!(registry.entities_with(position.id()).removals(), &removals);
+}
+
+#[test]
+#[partial]
+fn refuses_bad_snapshots() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let entity = registry.create();
+    let slots = registry.entity_slots().to_vec();
+    assert_eq!(registry.restore_entities(slots, entity.index()), Err(RestoreError::NotAStore));
+    assert!(registry.is_alive(entity));
+
+    let twice = [Row { index: entity.index(), dirty: false }, Row { index: entity.index(), dirty: false }];
+    match registry.restore_rows(&position, &twice, vec![Position { x: 0 }, Position { x: 0 }], &[]) {
+        Err((error, back)) => {
+            assert_eq!(error, RowError::Repeated);
+            assert_eq!(back.len(), 2);
+        }
+        Ok(()) => panic!(),
+    }
+    let dead = [Row { index: entity.index() + 1, dirty: false }];
+    match registry.restore_rows(&position, &dead, vec![Position { x: 0 }], &[]) {
+        Err((error, _)) => assert_eq!(error, RowError::NotAlive),
+        Ok(()) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn restores_a_singleton() {
+    let mut registry = Registry::new();
+    let time = match registry.register_singleton("time", Position { x: 1 }) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    };
+    assert_eq!(registry.restore_singleton(&time, Position { x: 7 }, false), Position { x: 1 });
+    assert_eq!(registry.singleton(&time), &Position { x: 7 });
+    assert!(!registry.is_dirty(time.id(), registry.holder()));
+    assert_eq!(registry.restore_singleton(&time, Position { x: 8 }, true), Position { x: 7 });
+    assert!(registry.is_dirty(time.id(), registry.holder()));
+}

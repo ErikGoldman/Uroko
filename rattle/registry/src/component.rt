@@ -1,0 +1,354 @@
+use std::marker::Model;
+
+use erased::{ErasedColumn, TypeKey};
+use storage::{Changing, Entity, SparseSet, rows};
+
+ghost { from Rattle.storage.types use NO_INDEX };
+
+/// One component: which entities have it and, unless it is a tag, the value of each.
+pub(crate) struct Component {
+    id: Entity,
+    name: String,
+    entities: SparseSet,
+    /// By position in `entities`. A tag has none.
+    values: Option<ErasedColumn>,
+    singleton: bool,
+    /// Whether the registry records when an entity gets it or loses it.
+    watched: bool,
+    ghost paired: { specs.IsPaired entities values },
+}
+
+impl Model for Component {
+    ghost Value = { specs.Component };
+    ghost Component = {
+        λ id name entities values singleton watched. record {
+            id = id; name = name; entities = entities; values = values; singleton = singleton; watched = watched
+        }
+    };
+}
+
+impl Drop for Component {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ };
+}
+
+impl Component {
+    pub(crate) fn new(id: Entity, name: &str, values: Option<ErasedColumn>) -> Component
+        requires { specs.hidden_items values ≡ [] }
+        ensures {
+            result ≡ record {
+              id = id; name = name.now; entities = specs.empty_set; values = values; singleton = false; watched = false
+            }
+        }
+    {
+        Component { id, name: String::from(name), entities: SparseSet::new(), values, singleton: false, watched: false }
+    }
+
+    /// A singleton, which `holder` has.
+    pub(crate) fn singleton<T: Drop + 'static>(id: Entity, name: &str, key: &TypeKey<T>, holder: Entity, value: T) -> Component
+        requires { holder.index < NO_INDEX }
+        total_if { ⊤ }
+        panics_only_if { ⊥ }
+        ensures is { result.id ≡ id × result.name ≡ name.now × result.singleton ≡ true × result.watched ≡ false }
+        ensures kind { specs.kind_of result.values ≡ Some key.now.component }
+        ensures members { result.entities.members ≡ [ holder.index ] }
+        ensures holds {
+            specs.typed key.now this-call.ends result ≡ specs.with_value specs.no_values holder value
+        }
+    {
+        let mut values = ErasedColumn::new(key);
+        let mut entities = SparseSet::new();
+        rows::insert(&mut entities, values.values_mut(key), holder, value);
+        Component { id, name: String::from(name), entities, values: Some(values), singleton: true, watched: false }
+    }
+
+    pub(crate) fn id(&self) -> Entity
+        ensures { result ≡ self.now.id }
+    {
+        self.id
+    }
+
+    pub(crate) fn name(&self) -> &str
+        ensures { result.now ≡ self.now.name }
+    {
+        &self.name
+    }
+
+    pub(crate) fn is_watched(&self) -> bool
+        ensures { result ≡ self.now.watched }
+    {
+        self.watched
+    }
+
+    pub(crate) fn set_watched(&mut self, watched: bool)
+        ensures { self.new ≡ record self.old { watched = watched } }
+    {
+        self.watched = watched;
+    }
+
+    /// Whether the entity with this index has the component.
+    pub(crate) fn has(&self, index: u32) -> bool
+        ensures { result ≡ specs.has self.now index }
+    {
+        self.entities.contains(index)
+    }
+
+    pub(crate) fn is_singleton(&self) -> bool
+        ensures { result ≡ self.now.singleton }
+    {
+        self.singleton
+    }
+
+    pub(crate) fn is_tag(&self) -> bool
+        ensures { result ≡ true ↔ (self.now.values ≡ None) × (self.now.singleton ≡ false) }
+    {
+        self.values.is_none() && !self.singleton
+    }
+
+    pub(crate) fn entities(&self) -> &SparseSet
+        ensures { result.now ≡ self.now.entities }
+        ensures distinct { specs.NoneTwice result.now.members }
+    {
+        &self.entities
+    }
+
+    /// Whether the key, or one that it is a clone of, made the values.
+    pub(crate) fn is_of<T>(&self, key: &TypeKey<T>) -> bool
+        ensures { result ≡ true → specs.kind_of self.now.values ≡ Some key.now.component }
+    {
+        match &self.values {
+            Some(values) => values.is_of(key),
+            None => false,
+        }
+    }
+}
+
+// ---- What code that knows the values' type can do
+
+impl Component {
+    pub(crate) fn get<'a, T>(&'a self, key: &TypeKey<T>, index: u32) -> Option<&'a T>
+        requires { specs.kind_of self.now.values ≡ Some key.now.component }
+        ensures { specs.now_of result ≡ (specs.typed key.now this-call.ends self.now).value index }
+    {
+        match &self.values {
+            Some(values) => rows::get(&self.entities, values.values(key), index),
+            None => unreachable!(),
+        }
+    }
+
+    // This reads the fields itself, rather than calling `get`, because only a method that reads them is
+    // told the invariant, which is what says that a member has a value.
+    pub(crate) fn get_member<'a, T>(&'a self, key: &TypeKey<T>, index: u32) -> &'a T
+        requires kind { specs.kind_of self.now.values ≡ Some key.now.component }
+        requires member { specs.IsIn index self.now.entities.members }
+        ensures { Some result.now ≡ (specs.typed key.now this-call.ends self.now).value index }
+    {
+        let Some(values) = &self.values else { unreachable!() };
+        match rows::get(&self.entities, values.values(key), index) {
+            Some(value) => value,
+            None => unreachable!(),
+        }
+    }
+
+    /// The values by position, beside the members they belong to.
+    pub(crate) fn values<'a, T>(&'a self, key: &TypeKey<T>) -> (&'a [T], &'a SparseSet)
+        requires { specs.kind_of self.now.values ≡ Some key.now.component }
+        ensures values { result.0.now ≡ specs.typed_items key.now this-call.ends self.now.values }
+        ensures members { result.1.now ≡ self.now.entities }
+        ensures paired { length result.0.now ≡ length result.1.now.members }
+    {
+        let Some(values) = &self.values else { unreachable!() };
+        (values.values(key), &self.entities)
+    }
+
+    /// Lends the values and their changes, but not which entities have them.
+    pub(crate) fn lend<'a, T>(&'a mut self, key: &TypeKey<T>) -> (&'a mut [T], Changing<'a>)
+        requires { specs.kind_of self.old.values ≡ Some key.now.component }
+        ensures values { result.0.old ≡ specs.typed_items key.now this-call.ends self.old.values }
+        ensures members { result.1.members ≡ self.old.entities.members }
+        ensures changes { result.1.changes.old ≡ self.old.entities.changes }
+        ensures paired { length result.0.old ≡ length result.1.members }
+        ensures same { specs.IsSame self.old self.new }
+        ensures written { specs.typed_items key.now this-call.ends self.new.values ≡ result.0.new }
+        ensures marked { self.new.entities ≡ record self.old.entities { changes = result.1.changes.new } }
+    {
+        let Some(values) = &mut self.values else { unreachable!() };
+        (values.values_mut(key).as_mut_slice(), self.entities.changing())
+    }
+
+    /// Marks the value as dirty.
+    pub(crate) fn write_member<'a, T>(&'a mut self, key: &TypeKey<T>, index: u32) -> &'a mut T
+        requires kind { specs.kind_of self.old.values ≡ Some key.now.component }
+        requires member { specs.IsIn index self.old.entities.members }
+        ensures same { specs.IsSame self.old self.new }
+        ensures writes {
+            specs.Writes (specs.typed key.now this-call.ends self.old) index (Some result)
+                (specs.typed key.now this-call.ends self.new)
+        }
+    {
+        let Some(values) = &mut self.values else { unreachable!() };
+        match rows::write(&mut self.entities, values.values_mut(key), index) {
+            Some(value) => value,
+            None => unreachable!(),
+        }
+    }
+
+    /// Marks the value as dirty.
+    pub(crate) fn write<'a, T>(&'a mut self, key: &TypeKey<T>, index: u32) -> Option<&'a mut T>
+        requires { specs.kind_of self.old.values ≡ Some key.now.component }
+        ensures same { specs.IsSame self.old self.new }
+        ensures writes {
+            specs.Writes (specs.typed key.now this-call.ends self.old) index result
+                (specs.typed key.now this-call.ends self.new)
+        }
+    {
+        match &mut self.values {
+            Some(values) => rows::write(&mut self.entities, values.values_mut(key), index),
+            None => unreachable!(),
+        }
+    }
+
+    /// Returns the value that this replaces.
+    pub(crate) fn insert<T>(&mut self, key: &TypeKey<T>, entity: Entity, value: T) -> Option<T>
+        requires { specs.kind_of self.old.values ≡ Some key.now.component }
+        ensures same { specs.IsSame self.old self.new }
+        ensures replaced { result ≡ (specs.typed key.now this-call.ends self.old).value entity.index }
+        ensures inserts {
+            specs.typed key.now this-call.ends self.new
+                ≡ specs.with_value (specs.typed key.now this-call.ends self.old) entity value
+        }
+        panics_only_if { entity.index ≡ NO_INDEX }
+    {
+        match &mut self.values {
+            Some(values) => rows::insert(&mut self.entities, values.values_mut(key), entity, value),
+            None => unreachable!(),
+        }
+    }
+
+    pub(crate) fn remove<T>(&mut self, key: &TypeKey<T>, entity: Entity) -> Option<T>
+        requires { specs.kind_of self.old.values ≡ Some key.now.component }
+        ensures same { specs.IsSame self.old self.new }
+        ensures removed { result ≡ (specs.typed key.now this-call.ends self.old).value entity.index }
+        ensures removes {
+            specs.typed key.now this-call.ends self.new
+                ≡ specs.without_value (specs.typed key.now this-call.ends self.old) entity false
+        }
+    {
+        match &mut self.values {
+            Some(values) => rows::remove(&mut self.entities, values.values_mut(key), entity, false),
+            None => unreachable!(),
+        }
+    }
+}
+
+// ---- What code that doesn't know it can do
+
+impl Component {
+    /// Adds an entity to a tag, or marks it as dirty if it is there.
+    pub(crate) fn insert_tag(&mut self, entity: Entity)
+        requires { self.old.values ≡ None }
+        ensures { self.new ≡ specs.with_tagged self.old entity }
+        panics_only_if { entity.index ≡ NO_INDEX }
+    {
+        match self.entities.position(entity.index()) {
+            Some(position) => self.entities.mark_dirty(position),
+            None => self.entities.insert(entity),
+        }
+    }
+
+    /// Returns whether the entity was there. Drops its value if it had one.
+    #[partial]
+    pub(crate) fn remove_untyped(&mut self, entity: Entity, entity_destroyed: bool) -> bool
+        ensures was_in { result ≡ specs.has self.old entity.index }
+        ensures { self.new ≡ specs.without_row self.old entity entity_destroyed }
+        ensures is_gone { ¬ specs.IsIn entity.index self.new.entities.members }
+        panics_only_if { ⊤ }
+    {
+        let Some(position) = self.entities.swap_remove(entity, entity_destroyed) else {
+            return false;
+        };
+        if let Some(values) = &mut self.values {
+            values.remove(position);
+        }
+        true
+    }
+
+    /// Drops every value and member, and every record of a removal.
+    #[partial]
+    pub(crate) fn clear(&mut self)
+        ensures same { specs.IsSame self.old self.new }
+        ensures emptied { self.new.entities ≡ specs.empty_set }
+        panics_only_if { ⊤ }
+    {
+        if let Some(values) = &mut self.values {
+            let mut left = self.entities.len();
+            while left > 0 {
+                left -= 1;
+                values.remove(left);
+            }
+        }
+        self.entities = SparseSet::new();
+    }
+
+    /// Replaces every member and value with a snapshot's.
+    pub(crate) fn restore<T: Drop>(&mut self, key: &TypeKey<T>, set: SparseSet, values: Vec<T>)
+        requires {
+            (specs.kind_of self.old.values ≡ Some key.now.component) × (length values ≡ length set.members)
+              × specs.NoneTwice set.members
+        }
+        ensures same { specs.IsSame self.old self.new }
+        ensures entities { self.new.entities ≡ set }
+        ensures values { specs.typed_items key.now this-call.ends self.new.values ≡ values }
+    {
+        match &mut self.values {
+            Some(column) => drop(core::mem::replace(column.values_mut(key), values)),
+            None => unreachable!(),
+        }
+        self.entities = set;
+    }
+
+    /// Replaces a member's value and changes with a snapshot's. Returns the value that this replaces.
+    pub(crate) fn restore_member<T>(&mut self, key: &TypeKey<T>, index: u32, value: T, dirty: bool) -> T
+        requires kind { specs.kind_of self.old.values ≡ Some key.now.component }
+        requires member { specs.IsIn index self.old.entities.members }
+        ensures same { specs.IsSame self.old self.new }
+        ensures restores {
+            specs.RestoresMember (specs.typed_items key.now this-call.ends) self.old self.new index value dirty result
+        }
+    {
+        let Some(position) = self.entities.position(index) else { unreachable!() };
+        self.entities.restore_changes(position, dirty);
+        let Some(values) = &mut self.values else { unreachable!() };
+        core::mem::replace(&mut values.values_mut(key)[position], value)
+    }
+
+    /// Replaces every member of a tag with a snapshot's.
+    pub(crate) fn restore_tag(&mut self, set: SparseSet)
+        requires { (self.old.values ≡ None) × specs.NoneTwice set.members }
+        ensures same { specs.IsSame self.old self.new }
+        ensures entities { self.new.entities ≡ set }
+        ensures values { self.new.values ≡ self.old.values }
+    {
+        self.entities = set;
+    }
+
+    pub(crate) fn clear_dirty(&mut self, index: u32) -> bool
+        ensures { self.new ≡ record self.old { entities = specs.without_dirty self.old.entities index } }
+        ensures had_changes { result ≡ specs.has_record self.old.entities index }
+    {
+        self.entities.clear_dirty(index)
+    }
+
+    pub(crate) fn clear_added(&mut self, index: u32)
+        ensures { self.new ≡ record self.old { entities = specs.without_added self.old.entities index } }
+    {
+        self.entities.clear_added(index);
+    }
+
+    pub(crate) fn clear_all_dirty(&mut self)
+        ensures { self.new ≡ record self.old { entities = specs.without_changes self.old.entities } }
+    {
+        self.entities.clear_all_dirty();
+    }
+}

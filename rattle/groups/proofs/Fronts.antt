@@ -1,0 +1,381 @@
+-- How a group's front changes as an index enters or leaves. A set is the list of its members' indices.
+
+mod Fronts where
+
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, ◌↔◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
+from Rattle.groups.crate.proofs.Moves use
+    all_members_of_moved, each_map, each_of_map, map_at, members_of_moved, moved_list, no_swaps, swaps_then_move
+from Rattle.groups.specs use
+    AreDistinct, AreLongerThan, IsAt, IsGroup, IsGroupOf, IsGroupWithout, IsInAll, IsPlacedBelow, OnlySwaps, StartsWith,
+    all_members, map, moved_from, moved_to
+from Rattle.storage.specs.Lemmas.Lists use
+    at_before_swap, at_place_of, at_pushed, at_swapped, at_without, goes_from_left, goes_from_right, goes_inside,
+    goes_to, goes_nowhere, is_in_at, last_of, length-swapped, length-without_place, one_place, place_of_at, place_of_in,
+    place_of_inverts, swapped_distinct, without_at_other, without_at_place
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, swapped, swapped as swapped_list, without_place
+from native.List use get_elem?, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub with_due : {Due Due' : ℕ → Type 0} (sets : List (List ℕ)) (size : ℕ)
+    → ((index : ℕ) → Due' index → IsInAll sets index → Due index)
+    → IsGroupOf Due sets size → IsGroupOf Due' sets size
+with_due sets size is_due group = record {
+  front = group.front;
+  sized = group.sized;
+  leads = group.leads;
+  has_all = λ index due' in_all. group.has_all index (is_due index due' in_all) in_all;
+  distinct = group.distinct;
+}
+
+among : (set : List ℕ) (left right n : ℕ) → left < length set → right < length set
+    → IsIn n (swapped set left right) → IsIn n set
+among set left right n in_left in_right is_in =
+    let (place, at) = place_of_in (swapped set left right) n is_in in
+    is_in_at set _ (at_before_swap set left right place in_left in_right at)
+
+mod _ {Due : ℕ → Type 0} (sets : List (List ℕ)) (size : ℕ) (group : IsGroupOf Due sets size) where
+  pub front_in_all : (index : ℕ) → IsIn index group.front → IsInAll sets index
+  front_in_all index is_in k set at_set =
+      let (place, at) = place_of_in group.front index is_in in
+      is_in_at set place (group.leads k set at_set place index at)
+
+  -- One set shows whether an index is in the front.
+  pub placed_is : (k : ℕ) (set : List ℕ) (index : ℕ) → IsAt sets k set
+      → IsPlacedBelow set index size ↔ IsIn index group.front
+  placed_is k set index at_set = (to, from)
+    where
+      to : IsPlacedBelow set index size → IsIn index group.front
+      to (place, placed, below) =
+          let (other, at_other) = has_some group.front place (omega only (below, group.sized)) in
+          let same : other ≡ index =
+            grind only (group.leads k set at_set place other at_other, at_place_of set index place placed) in
+          is_in_at group.front place (at_other ∙ ap Some same)
+
+      from : IsIn index group.front → IsPlacedBelow set index size
+      from is_in =
+          let (place, at) = place_of_in group.front index is_in in
+          (place, place_of_at set index place (group.distinct k set at_set) (group.leads k set at_set place index at),
+            omega only (at_bound group.front place at, group.sized))
+
+  pub contains_is : (k : ℕ) (set : List ℕ) (index : ℕ) → IsAt sets k set → Due index
+      → IsPlacedBelow set index size ↔ IsInAll sets index
+  contains_is k set index at_set due =
+      let placed = placed_is k set index at_set in
+      (λ below. front_in_all index (placed.0 below), λ in_all. placed.1 (group.has_all index due in_all))
+
+  mod _ (index : ℕ) (outside : ¬ IsIn index group.front) (in_all : IsInAll sets index) where
+    -- Where the index is in one of the sets.
+    record Found (set : List ℕ) : Type 0 where
+      from : ℕ
+      placed : place_of set index ≡ Some from
+      at : IsAt set from index
+      beyond : size ≤ from
+      inside : from < length set
+
+    found : (k : ℕ) (set : List ℕ) → IsAt sets k set → Found set
+    found k set at_set =
+        let (from, at) = place_of_in set index (in_all k set at_set) in
+        let placed = place_of_at set index from (group.distinct k set at_set) at in
+        let cases : (from < size) ⊎ (size ≤ from) = omega in
+        record {
+          from = from;
+          placed = placed;
+          at = at;
+          beyond = elim cases [
+            | inl below ↦ absurd (outside ((placed_is k set index at_set).0 (from, placed, below)))
+            | inr beyond ↦ beyond
+          ];
+          inside = at_bound set from at;
+        }
+
+    pub longer_than_group : AreLongerThan size sets
+    longer_than_group k set at_set =
+        let it = found k set at_set in omega only (it.beyond, it.inside)
+
+    entered_set : (k : ℕ) (set : List ℕ) → IsAt sets k set
+        → StartsWith (group.front ++ [ index ]) (moved_list index size set) × NoneTwice (moved_list index size set)
+    entered_set k set at_set =
+        let it = found k set at_set in
+        let in_size = longer_than_group k set at_set in
+        subst (λ new. StartsWith (group.front ++ [ index ]) new × NoneTwice new)
+          (sym (ap (λ from. moved_from (λ list. list) swapped set from size) it.placed))
+          (λ place n at. elim (at_pushed group.front index place n at) [
+              | inl (at_the_end, same) ↦
+                  ap (get_elem? (swapped set it.from size))
+                    (at_the_end ∙ group.sized ∙ sym (goes_from_left it.from size it.from refl))
+                  ∙ at_swapped set it.from size it.from it.inside in_size it.at ∙ ap Some (sym same)
+              | inr before ↦
+                  let below = at_bound group.front place before in
+                  ap (get_elem? (swapped set it.from size))
+                    (sym (goes_nowhere it.from size place (omega only (below, group.sized, it.beyond))
+                        (omega only (below, group.sized))))
+                  ∙ at_swapped set it.from size place it.inside in_size (group.leads k set at_set place n before)
+            ],
+            swapped_distinct set it.from size it.inside in_size (group.distinct k set at_set))
+
+    was_in_all : (n : ℕ) → IsInAll (map (moved_list index size) sets) n → IsInAll sets n
+    was_in_all n now k set at_set =
+        let it = found k set at_set in
+        among set it.from size n it.inside (longer_than_group k set at_set)
+          (subst (IsIn n) (ap (λ from. moved_from (λ list. list) swapped set from size) it.placed)
+            (each_of_map (moved_list index size) sets (IsIn n) now k set at_set))
+
+    pub enters : IsGroupOf (λ n. Due n ⊎ (n ≡ index)) (map (moved_list index size) sets) (size + 1)
+    enters = record {
+      front = group.front ++ [ index ];
+      sized = grind (length-append, group.sized);
+      leads = each_map (moved_list index size) sets (StartsWith (group.front ++ [ index ]))
+            (λ k set at_set. (entered_set k set at_set).0);
+      has_all = λ n due now. elim due [
+        | inl was_due ↦
+            let (place, at) = place_of_in group.front n (group.has_all n was_due (was_in_all n now)) in
+            is_in_at (group.front ++ [ index ]) place
+              (at_front group.front [ index ] place (at_bound group.front place at) ∙ at)
+        | inr same ↦
+            is_in_at (group.front ++ [ index ]) (length group.front) (at_end group.front index ∙ ap Some (sym same))
+      ];
+      distinct = each_map (moved_list index size) sets NoneTwice (λ k set at_set. (entered_set k set at_set).1);
+    }
+
+mod _ (sets : List (List ℕ)) (size : ℕ) (group : IsGroup sets size) (index : ℕ) (is_in : IsIn index group.front) where
+  abbrev from : ℕ
+  from = (place_of_in group.front index is_in).0
+
+  at_from : IsAt group.front from index
+  at_from = (place_of_in group.front index is_in).1
+
+  in_front : from < length group.front
+  in_front = at_bound group.front from at_from
+
+  abbrev last : ℕ
+  last = (last_of group.front from in_front).0
+
+  at_last : IsAt group.front (length group.front - 1) last
+  at_last = (last_of group.front from in_front).1
+
+  before_last : from ≤ size - 1
+  before_last = omega only (in_front, group.sized)
+
+  last_at : IsAt group.front (size - 1) last
+  last_at = ap (λ n. get_elem? group.front (n - 1)) (sym group.sized) ∙ at_last
+
+  pub longer_than_rest : AreLongerThan (size - 1) sets
+  longer_than_rest k set at_set = at_bound set (size - 1) (group.leads k set at_set (size - 1) last last_at)
+
+  is_moved : (k : ℕ) (set : List ℕ) → IsAt sets k set → moved_list index (size - 1) set ≡ swapped set from (size - 1)
+  is_moved k set at_set =
+      ap (λ place. moved_from (λ list. list) swapped set place (size - 1))
+        (place_of_at set index from (group.distinct k set at_set) (group.leads k set at_set from index at_from))
+
+  in_set : (k : ℕ) (set : List ℕ) → IsAt sets k set → from < length set
+  in_set k set at_set = at_bound set from (group.leads k set at_set from index at_from)
+
+  left_set : (k : ℕ) (set : List ℕ) → IsAt sets k set
+      → StartsWith (without_place group.front from) (moved_list index (size - 1) set)
+        × (NoneTwice (moved_list index (size - 1) set)
+          × (¬ IsPlacedBelow (moved_list index (size - 1) set) index (size - 1)))
+  left_set k set at_set =
+      subst (λ new. StartsWith (without_place group.front from) new
+            × (NoneTwice new × (¬ IsPlacedBelow new index (size - 1)))) (sym (is_moved k set at_set))
+        (starts, (distinct, out))
+    where
+      inside : from < length set
+      inside = in_set k set at_set
+
+      in_end : size - 1 < length set
+      in_end = longer_than_rest k set at_set
+
+      distinct : NoneTwice (swapped set from (size - 1))
+      distinct = swapped_distinct set from (size - 1) inside in_end (group.distinct k set at_set)
+
+      starts : StartsWith (without_place group.front from) (swapped set from (size - 1))
+      starts place n at =
+          let (below, which) = at_without group.front from last place in_front at_last at in
+          elim which [
+            | inl (same, is_last) ↦
+                let from_right : goes_to from (size - 1) (size - 1) ≡ from =
+                  goes_from_right from (size - 1) (size - 1) (omega only (below, same, group.sized)) refl in
+                ap (get_elem? (swapped set from (size - 1))) (same ∙ sym from_right)
+                ∙ at_swapped set from (size - 1) (size - 1) inside in_end
+                    (group.leads k set at_set (size - 1) last last_at)
+                ∙ ap Some (sym is_last)
+            | inr (apart, before) ↦
+                ap (get_elem? (swapped set from (size - 1)))
+                  (sym (goes_nowhere from (size - 1) place apart (omega only (below, group.sized))))
+                ∙ at_swapped set from (size - 1) place inside in_end (group.leads k set at_set place n before)
+          ]
+
+      out : ¬ IsPlacedBelow (swapped set from (size - 1)) index (size - 1)
+      out (place, placed, below) =
+          let at_the_end : IsAt (swapped set from (size - 1)) (size - 1) index =
+            ap (get_elem? (swapped set from (size - 1))) (sym (goes_from_left from (size - 1) from refl))
+            ∙ at_swapped set from (size - 1) from inside in_end (group.leads k set at_set from index at_from) in
+          let same : place ≡ size - 1 =
+            grind only (sym placed ∙ place_of_at (swapped set from (size - 1)) index (size - 1) distinct at_the_end) in
+          omega only (same, below)
+
+  pub leaves : IsGroupWithout index (map (moved_list index (size - 1)) sets) (size - 1)
+  leaves = (record {
+      front = without_place group.front from;
+      sized = length-without_place group.front from in_front ∙ ap (λ n. n - 1) group.sized;
+      leads = each_map (moved_list index (size - 1)) sets (StartsWith (without_place group.front from))
+            (λ k set at_set. (left_set k set at_set).0);
+      has_all = λ n apart now. stays n apart (place_of_in group.front n (group.has_all n _ (λ k set at_set.
+            among set from (size - 1) n (in_set k set at_set) (longer_than_rest k set at_set)
+              (subst (IsIn n) (is_moved k set at_set)
+                (each_of_map (moved_list index (size - 1)) sets (IsIn n) now k set at_set)))));
+      distinct = each_map (moved_list index (size - 1)) sets NoneTwice (λ k set at_set. (left_set k set at_set).1.0);
+    },
+    each_map (moved_list index (size - 1)) sets (λ set. ¬ IsPlacedBelow set index (size - 1))
+      (λ k set at_set. (left_set k set at_set).1.1))
+    where
+      stays : (n : ℕ) → n ≢ index → (place : ℕ) × IsAt group.front place n → IsIn n (without_place group.front from)
+      stays n apart (place, at) =
+          let elsewhere : place ≢ from = λ same. apart (grind only (at, same, at_from)) in
+          let inside = at_bound group.front place at in
+          elim (same_or_not place (length group.front - 1)) [
+            | inl is_last ↦
+                is_in_at (without_place group.front from) from
+                  (without_at_place group.front from n (omega only (elsewhere, is_last, in_front))
+                    (ap (get_elem? group.front) (sym is_last) ∙ at))
+            | inr before ↦
+                is_in_at (without_place group.front from) place
+                  (without_at_other group.front from place in_front (omega only (before, inside)) elsewhere at)
+          ]
+
+-- What the first set says of an index, as `Group`'s methods learn it.
+mod _ {Due : ℕ → Type 0} (sets : List (List ℕ)) (size index : ℕ) (group : IsGroupOf Due sets size) (first : List ℕ)
+    (at_first : IsAt sets 0 first) {answer : Bool} (means : answer ≡ true ↔ IsPlacedBelow first index size) where
+  pub in_front_if : answer ≡ true → IsIn index group.front
+  in_front_if is = (placed_is sets size group 0 first index at_first).0 (means.0 is)
+
+  pub outside_if : answer ≡ false → ¬ IsIn index group.front
+  outside_if is_false is_in =
+      absurd (grind only (is_false, means.1 ((placed_is sets size group 0 first index at_first).1 is_in)))
+
+pub stays_out : (sets : List (List ℕ)) (size index : ℕ) (group : IsGroup sets size) → ¬ IsIn index group.front
+    → IsGroupWithout index sets size
+stays_out sets size index group outside =
+    (with_due sets size (λ _ _ _. _) group,
+      λ k set at_set below. outside ((placed_is sets size group k set index at_set).0 below))
+
+abbrev pub IsBefore : (list : List ℕ) (position index : ℕ) → Type 0
+IsBefore list position index = (place : ℕ) × (place < position) × IsAt list place index
+
+-- What holds while a group is built: the indices before `position` in the driver have had their turn.
+pub record IsBuiltTo {S : Type 0} (members : S → List ℕ) (swapped : S → (left right : ℕ) → S)
+    (original sets : List S) (driver candidates size position : ℕ) : Type 0 where
+  pub only_swaps : OnlySwaps members swapped original sets
+  pub set : S
+  pub set_at : IsAt sets driver set
+  pub all_candidates : length (members set) ≡ candidates
+  pub ordered : size ≤ position
+  pub group : IsGroupOf (IsBefore (members set) position) (all_members members sets) size
+
+mod _ {S : Type 0} (members : S → List ℕ) (swapped : S → (left right : ℕ) → S)
+    (swaps_members : (set : S) (left right : ℕ)
+        → members (swapped set left right) ≡ swapped_list (members set) left right) where
+  pub building_starts : (sets : List S) (driver : ℕ) (set : S) → IsAt sets driver set
+      → AreDistinct (all_members members sets)
+      → IsBuiltTo members swapped sets sets driver (length (members set)) 0 0
+  building_starts sets driver set at distinct = record {
+    only_swaps = no_swaps members swapped sets;
+    set = set;
+    set_at = at;
+    all_candidates = refl;
+    ordered = omega;
+    group = record {
+      front = [];
+      sized = refl;
+      leads = λ _ _ _ place index at_none. absurd (grind only (at_none));
+      has_all = λ _ (_, below, _) _. absurd (omega only (below));
+      distinct = distinct;
+    };
+  }
+
+  mod _ (original sets : List S) (driver candidates size position index : ℕ)
+      (built : IsBuiltTo members swapped original sets driver candidates size position)
+      (at_position : IsAt (members built.set) position index) where
+    driver_at : IsAt (all_members members sets) driver (members built.set)
+    driver_at = map_at members sets driver built.set_at
+
+    driver_distinct : NoneTwice (members built.set)
+    driver_distinct = built.group.distinct driver (members built.set) driver_at
+
+    pub is_outside : ¬ IsIn index built.group.front
+    is_outside is_in =
+        let (place, at) = place_of_in built.group.front index is_in in
+        let same : place ≡ position =
+          one_place (members built.set) (place_of (members built.set)) (place_of_inverts (members built.set) driver_distinct)
+            index place position (built.group.leads driver (members built.set) driver_at place index at) at_position in
+        omega only (same, at_bound built.group.front place at, built.group.sized, built.ordered)
+
+    pub skips : ¬ IsInAll (all_members members sets) index
+        → IsBuiltTo members swapped original sets driver candidates size (position + 1)
+    skips not_all = record {
+      only_swaps = built.only_swaps;
+      set = built.set;
+      set_at = built.set_at;
+      all_candidates = built.all_candidates;
+      ordered = omega only (built.ordered);
+      group = with_due (all_members members sets) size
+            (λ n (place, below, at) in_all. elim (same_or_not place position) [
+              | inl same ↦
+                  absurd (not_all (subst (IsInAll (all_members members sets)) (grind only (at, same, at_position)) in_all))
+              | inr apart ↦ (place, omega only (below, apart), at)
+            ])
+            built.group;
+    }
+
+    pub takes_in : IsInAll (all_members members sets) index
+        → IsBuiltTo members swapped original (map (moved_to members swapped index size) sets) driver candidates
+          (size + 1) (position + 1)
+    takes_in in_all = record {
+      only_swaps = swaps_then_move members swapped original sets index size built.only_swaps longer;
+      set = moved_to members swapped index size built.set;
+      set_at = map_at (moved_to members swapped index size) sets driver built.set_at;
+      all_candidates = ap length moves ∙ length-swapped old position size ∙ built.all_candidates;
+      ordered = omega only (built.ordered);
+      group = subst (λ all. IsGroupOf (IsBefore (members (moved_to members swapped index size built.set)) (position + 1))
+              all (size + 1))
+            (sym (all_members_of_moved members swapped swaps_members index size sets))
+            (with_due (map (moved_list index size) (all_members members sets)) (size + 1)
+              (λ n (place, below, at) _. was_due n place below (ap (λ all. get_elem? all place) (sym moves) ∙ at))
+              (enters (all_members members sets) size built.group index is_outside in_all));
+    }
+      where
+        old : List ℕ
+        old = members built.set
+
+        longer : AreLongerThan size (all_members members sets)
+        longer = longer_than_group (all_members members sets) size built.group index is_outside in_all
+
+        moves : members (moved_to members swapped index size built.set) ≡ swapped_list old position size
+        moves = members_of_moved members swapped swaps_members index size built.set
+            ∙ ap (λ from. moved_from (λ list. list) swapped_list old from size)
+                (place_of_at old index position driver_distinct at_position)
+
+        was_due : (n place : ℕ) → place < position + 1 → IsAt (swapped_list old position size) place n
+            → IsBefore old position n ⊎ (n ≡ index)
+        was_due n place below at =
+            let was_at = at_before_swap old position size place (at_bound old position at_position)
+                  (longer driver old driver_at) at in
+            let still_below = goes_inside position size place (position + 1) (omega)
+                  (omega only (built.ordered)) below in
+            elim (same_or_not (goes_to position size place) position) [
+              | inl same ↦ inr (grind only (was_at, same, at_position))
+              | inr apart ↦ inl (goes_to position size place, omega only (still_below, apart), was_at)
+            ]
+
+  pub building_ends : (original sets : List S) (driver candidates size position : ℕ)
+      → IsBuiltTo members swapped original sets driver candidates size position → candidates ≤ position
+      → IsGroup (all_members members sets) size
+  building_ends original sets driver candidates size position built all_seen =
+      with_due (all_members members sets) size
+        (λ n _ in_all.
+          let (place, at) = place_of_in (members built.set) n
+                (in_all driver (members built.set) (map_at members sets driver built.set_at)) in
+          (place, omega only (at_bound (members built.set) place at, built.all_candidates, all_seen), at))
+        built.group

@@ -1,0 +1,88 @@
+use core::marker::Unconditional;
+use registry::{Key, Registry, SameComponent, Write};
+
+use crate::Access;
+
+/// The keys that a job's view is made of. A job's access is what its keys give, so a job declares exactly the
+/// components that it is lent.
+pub trait Keys {
+    ghost declared: { Self → specs.Declared };
+
+    fn access(&self) -> Access
+        ensures { result ≡ declared self.now };
+}
+
+impl<T> Keys for Key<T> {
+    ghost declared = { λ key. record { reads = []; writes = [ key.id.index ]; structural = false } };
+
+    fn access(&self) -> Access {
+        Access::new().write(self)
+    }
+}
+
+impl<A, B> Keys for (Key<A>, Key<B>) {
+    ghost declared = {
+        λ keys. record { reads = []; writes = [ keys.0.id.index, keys.1.id.index ]; structural = false }
+    };
+
+    fn access(&self) -> Access {
+        Access::new().write(&self.0).write(&self.1)
+    }
+}
+
+/// A job, held as the keys of its view: they are all that its body is lent, and all that it declares.
+#[derive(Drop)]
+pub struct Job<K> {
+    keys: K,
+}
+
+impl<K: Keys> Job<K> {
+    pub fn new(keys: K) -> Job<K>
+        ensures { result.keys ≡ keys }
+    {
+        Job { keys }
+    }
+
+    pub fn access(&self) -> Access
+        ensures { result ≡ K-Keys.declared self.now.keys }
+    {
+        self.keys.access()
+    }
+}
+
+impl<T> Job<Key<T>> {
+    /// Runs a body that is given only the handle that the job's key lends, so that it changes only the component
+    /// that the job declares.
+    pub fn run<'a, F: FnOnce(Write<'a, T>) + Unconditional>(&self, registry: &'a mut Registry, body: F)
+    where
+        T: 'a,
+        requires { specs.IsKeyOf registry.old self.now.keys }
+        ensures { specs.Changes registry self.now.keys.id (λ _ _. ⊤) }
+    {
+        body(registry.lend(&self.keys));
+    }
+}
+
+impl<A, B> Job<(Key<A>, Key<B>)> {
+    /// The same for a job of two keys, which refuses one component twice.
+    pub fn run<'a, F: FnOnce(Write<'a, A>, Write<'a, B>) + Unconditional + Drop>(
+        &self,
+        registry: &'a mut Registry,
+        body: F,
+    ) -> Result<(), SameComponent>
+    where
+        A: 'a,
+        B: 'a,
+        requires first { specs.IsKeyOf registry.old self.now.keys.0 }
+        requires second { specs.IsKeyOf registry.old self.now.keys.1 }
+        ensures refused { (error : _) → result ≡ Err error → registry.new ≡ registry.old }
+        ensures runs {
+            (done : _) → result ≡ Ok done
+              → specs.ChangesTwo registry self.now.keys.0.id self.now.keys.1.id (λ _ _. ⊤) (λ _ _. ⊤)
+        }
+    {
+        let (first, second) = registry.lend_pair(&self.keys.0, &self.keys.1)?;
+        body(first, second);
+        Ok(())
+    }
+}

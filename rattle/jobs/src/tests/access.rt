@@ -1,0 +1,20 @@
+use registry::Registry;
+
+use crate::Access;
+
+#[derive(Clone, Copy, Drop)]
+struct Position {
+    x: i32,
+}
+
+#[test]
+#[partial]
+fn declares_what_its_keys_name() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("position") else { panic!() };
+    let Ok(velocity) = registry.register::<Position>("velocity") else { panic!() };
+    let access = Access::new().read(&velocity).write(&position).job_access();
+    assert_eq!(access.reads, vec![velocity.id().index()]);
+    assert_eq!(access.writes, vec![position.id().index()]);
+    assert!(!access.structural);
+}

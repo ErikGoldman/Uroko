@@ -1,0 +1,70 @@
+use bit_buffer::BitBuffer;
+use codec::{DecodeError, read_value, write_value};
+
+use crate::{Steps, send};
+
+#[test]
+#[partial]
+fn heights_round_down_to_a_step() {
+    let codec = Steps::new(10);
+    assert!(matches!(send(&codec, None, None, &1234), Ok(Ok(1230))));
+}
+
+#[test]
+#[partial]
+fn heights_go_up_and_down_from_a_baseline() {
+    let codec = Steps::new(10);
+    assert!(matches!(send(&codec, Some(&100), Some(&100), &150), Ok(Ok(150))));
+    assert!(matches!(send(&codec, Some(&100), Some(&100), &50), Ok(Ok(50))));
+}
+
+#[test]
+#[partial]
+fn a_receiver_may_have_the_rounded_baseline() {
+    let codec = Steps::new(10);
+    assert!(matches!(send(&codec, Some(&1234), Some(&1230), &1239), Ok(Ok(1230))));
+}
+
+#[test]
+#[partial]
+fn a_step_that_stayed_takes_one_bit() {
+    let mut buffer = BitBuffer::new();
+    assert!(write_value(&Steps::new(10), Some(&1234), &1239, &mut buffer).is_ok());
+    assert!(buffer.bit_size() == 32 + 1);
+}
+
+#[test]
+#[partial]
+fn values_follow_each_other() {
+    let codec = Steps::new(1);
+    let mut buffer = BitBuffer::new();
+    for height in 0..5u32 {
+        assert!(write_value(&codec, None, &height, &mut buffer).is_ok());
+    }
+    for height in 0..5u32 {
+        assert!(read_value(&codec, None, &mut buffer) == Ok(height));
+    }
+    assert!(buffer.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn bad_bits_are_errors() {
+    let codec = Steps::new(10);
+    let mut too_high = BitBuffer::new();
+    too_high.write_unsigned_bits(32, 32);
+    too_high.write_unsigned_bits(u32::MAX as u64, 32);
+    assert!(read_value(&codec, None, &mut too_high) == Err(DecodeError::Invalid));
+
+    let mut unread = BitBuffer::new();
+    unread.write_unsigned_bits(33, 32);
+    unread.write_unsigned_bits(7, 33);
+    assert!(read_value(&codec, None, &mut unread) == Err(DecodeError::WrongLength));
+
+    let mut cut_short = BitBuffer::new();
+    cut_short.write_unsigned_bits(32, 32);
+    cut_short.write_unsigned_bits(7, 31);
+    assert!(read_value(&codec, None, &mut cut_short) == Err(DecodeError::Truncated));
+
+    assert!(read_value(&codec, None, &mut BitBuffer::new()) == Err(DecodeError::Truncated));
+}

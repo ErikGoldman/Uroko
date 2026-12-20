@@ -1,0 +1,119 @@
+-- What a `RawColumn` and a `Reader` own, and what a clause sees of each.
+--
+-- A hidden column's model is a pair: its component's MIR type as a code, and the column's own model.
+from Prim.Native.Nat use ℕ
+from Rattle.alloc.specs.Heap use allocation
+from Rattle.alloc.specs.Vec use swap_remove
+from Rattle.core.specs.Lemmas.Objects.TypeCodes use code_of, concrete_in
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.erased.types use column-Column-name
+from RattleDescriptions.Generics.Any use plain_name
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer, Value, aggregate, ptr, to_values
+from RattleOwnership.Builtin use freadable
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Formula use Definition, Formula, fshared, ftrue, ◌⋆◌
+from RattleOwnership.Formula.Binders use fgiven, fsome, ftruth
+from RattleOwnership.Formula.Forms use fplace
+from RattleOwnership.Model use Model, left_of, pair, right_of, unlisted
+from RattleOwnership.Name use Name, concrete_of
+from RattleOwnership.References use MutValue
+from RattleOwnership.Stored.SameName use SameName
+from RattleOwnership.Values use IsPlace
+from std.List use List, [], map, ◌∷◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- ---- What a clause sees
+
+-- The hidden component's type, and each item as the logic has it, before any type reads it.
+pub record Contents : Type 0 where
+  pub component : Concrete
+  pub items : List Model
+
+-- A struct's model is its variant's number and then its fields, and `items` is the first field.
+abbrev pub items_in : (column : Model) → List Model
+items_in column = unlisted (left_of (right_of column))
+
+abbrev pub contents_in : Model → Contents
+contents_in m = record { component = concrete_in (left_of m); items = items_in (right_of m) }
+
+-- A component's type, and how its values are read.
+pub record Reading (T : Type 0) : Type 0 where
+  pub component : Concrete
+  pub read : Ends → Model → T
+
+mod _ {T : Type 0} where
+  abbrev pub reading_in : (Ends → Model → T) → Ends → Model → Reading T
+  reading_in decode _ m = record { component = concrete_in m; read = decode }
+
+  abbrev pub seen_by : Reading T → Ends → Contents → List T
+  seen_by reading ends it = map (reading.read ends) it.items
+
+  abbrev pub seen_through : Reading T → Ends → MutValue Contents → MutValue (List T)
+  seen_through reading ends it = record {
+    old = seen_by reading ends it.old;
+    new = seen_by reading ends it.new;
+  }
+
+abbrev pub items_of : MutValue Contents → MutValue (List Model)
+items_of it = record { old = it.old.items; new = it.new.items }
+
+-- `swap_remove`, which takes out x.
+abbrev pub Takes : {A : Type 0} → MutValue (List A) → (index : ℕ) → A → Type 0
+Takes list index x = HasAt list.old index x × (list.new ≡ swap_remove list.old index x)
+
+abbrev pub TakesSome : {A : Type 0} → MutValue (List A) → (index : ℕ) → Type 0
+TakesSome {A} list index = (x : A) × Takes list index x
+
+-- ---- What is owned
+
+-- The one type that has this MIR type, for a component that is `Any`.
+abbrev pub column_of {𝓁} : Concrete → Name {𝓁}
+column_of component = column-Column-name (plain_name component)
+
+abbrev pub raw_value : (Self : Concrete) → Pointer → Value
+raw_value Self p = aggregate Self 0 (to_values [ ptr p ])
+
+pub record Hidden (m : Model) : Type 0 where
+  pub component : Concrete
+  pub column : Model
+  pub address : Pointer
+  pub is_model : pair (code_of component) column ≡ m
+
+pub record Held (Self : Concrete) (m : Model) (v : Value) : Type 0 where
+  pub hidden : Hidden m
+  pub is_value : raw_value Self hidden.address ≡ v
+
+-- Its model names T's MIR type, and that type in turn determines T.
+pub record Reads {𝓁} (T : Name {𝓁}) (m : Model) : Type 𝓁 where
+  pub is_type : m ≡ code_of (concrete_of T)
+  pub is_plain : SameName (plain_name (concrete_of T)) T
+
+mod _ {𝓁} ⦃D : Declarations⦄ where
+  abbrev pub raw_definition : (Self : Concrete) → Definition {𝓁}
+  raw_definition Self = record {
+    owned = λ m v. fsome (Held Self m v) λ z.
+        let T = column_of z.hidden.component in
+        fplace T z.hidden.column z.hidden.address ⋆ allocation T z.hidden.address 1;
+    lent = λ κ m p. fsome (Hidden m) λ z.
+        let T = column_of z.component in
+        freadable Self κ p (raw_value Self z.address)
+        ⋆ fgiven (IsPlace (concrete_of T) z.address) (fshared T κ z.column z.address);
+    pinned = none;
+  }
+
+  -- A `Reader` is only evidence about T, so its owner and its borrowers have the same.
+  abbrev pub is_read_by : Name {𝓁} → Model → Formula {𝓁}
+  is_read_by T m = ftruth (Reads T m)
+
+  abbrev pub reader_definition : Name {𝓁} → Definition {𝓁}
+  reader_definition T = record {
+    owned = λ m _. is_read_by T m;
+    lent = λ _ m _. is_read_by T m;
+    pinned = none;
+  }
+
+  -- Any model will do, since a `Kind` proves nothing until a contract relates it to something.
+  abbrev pub kind_definition : Definition {𝓁}
+  kind_definition = record { owned = λ _ _. ftrue; lent = λ _ _ _. ftrue; pinned = none }

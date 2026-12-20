@@ -1,0 +1,120 @@
+-- What `matching` has found part way, and how each member it looks at changes that.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Visits ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌∷◌
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
+from Rattle.registry.specs use Entity, Matches, NoneTwice, World, alive, contains, indices_of, members_at
+from Rattle.registry.specs.Lemmas.Worlds use one_alive
+from Rattle.storage.specs.Sets use Set
+from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.storage.specs.Lemmas.Lists use
+    at_pushed, eqb_itself, is_in_if_placed, no_place, place_of_in, one_place, place_of_inverts, pushed_distinct
+from Rattle.storage.specs.Lists use IsIn, is_some, place_of
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The member has a place among the first `which`.
+abbrev pub InPrefix : (members : List ℕ) (which index : ℕ) → Type 0
+InPrefix members which index = (place : ℕ) × (place < which) × (get_elem? members place ≡ Some index)
+
+-- What `matching` has found once it has looked at the first `which` members.
+pub record Visited (world : World) (ids : List Entity) (members : List ℕ) (which : ℕ) (found : List Entity) : Type 0 where
+  pub found_match : (place : ℕ) (entity : Entity) → get_elem? found place ≡ Some entity
+      → Matches world ids entity × InPrefix members which entity.index
+  pub found_all : (entity : Entity) → Matches world ids entity → InPrefix members which entity.index
+      → (place : ℕ) × (get_elem? found place ≡ Some entity)
+  pub once : NoneTwice (indices_of found)
+
+pub both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ it = absurd (grind only it)
+
+pub matches_alive : (world : World) (ids : List Entity) (entity : Entity) → 0 < length ids
+    → Matches world ids entity → alive world entity ≡ true
+matches_alive world ids entity some matches =
+    let (id, at) = has_some ids 0 some in (both _ _ (matches 0 id at)).0
+
+-- The entity that `EntityStore::at` gives is alive and has that index.
+pub at_is_alive : (entities : Entities) (index : ℕ) (entity : Entity) → entity_at entities index ≡ Some entity
+    → (is_alive entities entity ≡ true) × (entity.index ≡ index)
+at_is_alive entities index entity at = go (entities index).is_live refl
+  where
+    go : (live : Bool) → (entities index).is_live ≡ live → (is_alive entities entity ≡ true) × (entity.index ≡ index)
+    go false is = absurd (grind only (at, is))
+    go true is =
+        let made : record { version = (entities index).version; index = index } ≡ entity = grind only (at, is) in
+        (subst (λ it. is_alive entities it ≡ true) made (grind only (is, eqb_itself (entities index).version)),
+          sym (ap (λ it. it.index) made))
+
+pub at_is_dead : (entities : Entities) (index : ℕ) (entity : Entity) → entity_at entities index ≡ None
+    → entity.index ≡ index → is_alive entities entity ≡ false
+at_is_dead entities index entity at same = go (entities index).is_live refl
+  where
+    go : (live : Bool) → (entities index).is_live ≡ live → is_alive entities entity ≡ false
+    go false is = grind only (is, same)
+    go true is = absurd (grind only (at, is))
+
+wider : (members : List ℕ) (which index : ℕ) → InPrefix members which index → InPrefix members (which + 1) index
+wider _ _ _ (place, below, at) = (place, omega only below, at)
+
+-- A member at `which` that no match has leaves what was found.
+pub skipped : (world : World) (ids : List Entity) (members : List ℕ) (which member : ℕ) (found : List Entity)
+    → Visited world ids members which found → get_elem? members which ≡ Some member
+    → ((entity : Entity) → Matches world ids entity → entity.index ≡ member → ⊥)
+    → Visited world ids members (which + 1) found
+skipped world ids members which member found visited at none = record {
+  found_match = λ place entity is.
+    let (matches, prefix) = visited.found_match place entity is in (matches, wider members which entity.index prefix);
+  found_all = λ entity matches (place, below, at_place).
+    elim (same_or_not place which) [
+      | inl same ↦ absurd (none entity matches (grind only (at_place, at, same)))
+      | inr apart ↦ visited.found_all entity matches (place, omega only (below, apart), at_place)
+    ];
+  once = visited.once;
+}
+
+indices_pushed : (found : List Entity) (entity : Entity) → indices_of (found ++ [ entity ]) ≡ indices_of found ++ [ entity.index ]
+indices_pushed [] _ = refl
+indices_pushed (first ∷ rest) entity = ap (λ it. first.index ∷ it) (indices_pushed rest entity)
+
+index_at : (found : List Entity) (index : ℕ) → IsIn index (indices_of found)
+    → (place : ℕ) × (entity : Entity) × (get_elem? found place ≡ Some entity) × (entity.index ≡ index)
+index_at [] _ is_in = absurd is_in
+index_at (first ∷ _) _ (inl is) = (0, first, refl, sym is)
+index_at (_ ∷ rest) index (inr later) =
+    let (place, entity, at, is) = index_at rest index later in (suc place, entity, at, is)
+
+-- A member at `which` whose entity matches joins what was found; it is the only match with that index.
+pub kept : (world : World) (ids : List Entity) (members : List ℕ) (which : ℕ) (found : List Entity) (entity : Entity)
+    → NoneTwice members → Visited world ids members which found → get_elem? members which ≡ Some entity.index
+    → Matches world ids entity → ((other : Entity) → Matches world ids other → other.index ≡ entity.index → other ≡ entity)
+    → Visited world ids members (which + 1) (found ++ [ entity ])
+kept world ids members which found entity distinct visited at matches only = record {
+  found_match = λ place other is. elim (at_pushed found entity place other is) [
+    | inl (_, same) ↦ (subst (Matches world ids) (sym same) matches, (which, omega, subst (λ it. get_elem? members which ≡ Some it.index) (sym same) at))
+    | inr before ↦ let (m, prefix) = visited.found_match place other before in (m, wider members which other.index prefix)
+  ];
+  found_all = λ other other_matches (place, below, at_place).
+    elim (same_or_not place which) [
+      | inl same ↦
+          (length found, subst (λ it. get_elem? (found ++ [ entity ]) (length found) ≡ Some it)
+            (sym (only other other_matches (grind only (at_place, at, same)))) (at_end found entity))
+      | inr apart ↦
+          let (q, is) = visited.found_all other other_matches (place, omega only (below, apart), at_place) in
+          (q, at_front found [ entity ] q (at_bound found q is) ∙ is)
+    ];
+  once = subst NoneTwice (sym (indices_pushed found entity))
+    (pushed_distinct (indices_of found) entity.index
+      (no_place (indices_of found) entity.index λ is_in.
+        let (q, other, at_q, is) = index_at found entity.index is_in in
+        let (_, (p, below, at_p)) = visited.found_match q other at_q in
+        let same = one_place members (place_of members) (place_of_inverts members distinct) entity.index p which
+              (subst (λ it. get_elem? members p ≡ Some it) is at_p) at in
+        absurd (omega only (below, same)))
+      visited.once);
+}
+

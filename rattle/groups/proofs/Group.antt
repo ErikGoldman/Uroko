@@ -1,0 +1,352 @@
+-- The answers to the goals of `Group`'s methods and of the functions below them.
+from RattleGenerated.Prelude use ThisTarget
+mod Group ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, inl, inr, length, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+use Rattle.groups.crate.needs as needs
+from Rattle.groups.crate.proofs.Fronts use
+    IsBuiltTo, building_ends, building_starts, contains_is, enters, in_front_if, is_outside, leaves, longer_than_group,
+    longer_than_rest, outside_if, skips, stays_out, takes_in, with_due
+from Rattle.groups.crate.proofs.Moves use
+    all_members_of_moved, at_map, map_at, moved_list, no_swaps, same_at_each, swaps_then_move
+from Rattle.groups.specs use
+    IsAt, IsGroup, IsGroupOf, IsGroupWithout, IsInAll, OnlySwaps, all_members, map, moved_from, moved_to
+from Rattle.storage.specs.Lemmas.Lists use at_place_of, has_place, is_in_at
+from Rattle.storage.specs.Lists use IsIn
+from native.List use get_elem?, length-map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- `are_all_with`
+
+pub group-are_all_with-returns-in-None {𝓁} : needs.group-are_all_with-returns-in-None-goal {𝓁}
+group-are_all_with-returns-in-None generics known =
+    let members = generics.S-OwnedSet.members in
+    let set = known.element-sets.value in
+    (λ never. absurd (grind only (never)), λ in_all.
+      absurd (has_place (members set) known.args.index
+        (in_all known.loop-which.which (members set)
+          (map_at members known.args.sets.now known.loop-which.which known.element-sets.is))
+        (sym known.position.ensures.value ∙ known.in-None.is)))
+
+pub group-are_all_with-loop-which-preserved {𝓁} : needs.group-are_all_with-loop-which-preserved-goal {𝓁}
+group-are_all_with-loop-which-preserved generics known place set at_set below =
+    let members = generics.S-OwnedSet.members in
+    elim (same_or_not place known.loop-which.which) [
+      | inl same ↦
+          let is_set : known.element-sets.value ≡ set = grind only (at_set, same, known.element-sets.is) in
+          subst (λ it. IsIn known.args.index (members it)) is_set
+            (is_in_at (members known.element-sets.value) known.in-Some.field-0
+              (at_place_of (members known.element-sets.value) known.args.index known.in-Some.field-0
+                (sym known.position.ensures.value ∙ known.in-Some.is)))
+      | inr apart ↦ known.loop-which.invariant place set at_set (omega only (below, apart, known.which.is))
+    ]
+
+pub group-are_all_with-returns {𝓁} : needs.group-are_all_with-returns-goal {𝓁}
+group-are_all_with-returns generics known =
+    let members = generics.S-OwnedSet.members in
+    (λ _ place list at.
+        let (set, at_set, same) = at_map members known.args.sets.now place list at in
+        subst (IsIn known.args.index) same
+          (known.loop-which.invariant place set at_set
+            (omega only (at_bound known.args.sets.now place at_set, known.loop-which-test.is, known.len.ensures.value))),
+      λ _. refl)
+
+-- ---- `move_to`
+
+pub group-move_to-swap-requires {𝓁} : needs.group-move_to-swap-requires-goal {𝓁}
+group-move_to-swap-requires generics known =
+    let members = generics.S-OwnedSet.members in
+    let set = known.element-sets.value in
+    let which = known.loop-which.which in
+    let (original, at_original) = has_some known.args.sets.old which
+          (omega only (known.loop-which-test.is, known.len.ensures.value, known.loop-which.sets-keeps_length)) in
+    let same : original ≡ set =
+      grind only ((known.loop-which.invariant which original at_original).1 (omega), known.element-sets.is) in
+    (at_bound (members set) known.in-Some.field-0
+        (at_place_of (members set) known.args.index known.in-Some.field-0
+          (sym known.position.ensures.value ∙ known.in-Some.is)),
+      subst (λ it. known.args.position < length (members it)) same
+        (known.requires which (members original) (map_at members known.args.sets.old which at_original)))
+
+pub group-move_to-loop-which-preserved {𝓁} : needs.group-move_to-loop-which-preserved-goal {𝓁}
+group-move_to-loop-which-preserved generics known place original at_original =
+    let members = generics.S-OwnedSet.members in
+    let swapped = generics.S-OwnedSet.swapped in
+    let index = known.args.index in
+    let position = known.args.position in
+    let which = known.loop-which.which in
+    let now = known.loop-which.sets in
+    let set = known.element-sets.value in
+    let (moved, kept) = known.loop-which.invariant place original at_original in
+    -- What the body leaves there, and everywhere else.
+    let after : IsAt known.after-match-position.sets which (moved_to members swapped index position set)
+          × ((other : ℕ) (it : generics.S.Value) → other ≢ which → IsAt now other it
+              → IsAt known.after-match-position.sets other it) =
+      elim known.after-match-position.branch [
+        | inl way ↦
+            let is_moved : way.borrow-swap.new ≡ moved_to members swapped index position set =
+              way.swap.ensures.value
+              ∙ ap (λ from. moved_from members swapped set from position)
+                  (sym way.in-Some.is ∙ known.position.ensures.value) in
+            (ap (λ all. get_elem? all which) way.sets-is
+              ∙ at_set_same now which way.borrow-swap.new (at_bound now which known.element-sets.is) ∙ ap Some is_moved,
+              λ other it apart at.
+                ap (λ all. get_elem? all other) way.sets-is ∙ at_set_other now which other way.borrow-swap.new apart ∙ at)
+        | inr way ↦
+            let stays : set ≡ moved_to members swapped index position set =
+              ap (λ from. moved_from members swapped set from position)
+                (sym way.in-None.is ∙ known.position.ensures.value) in
+            (ap (λ all. get_elem? all which) way.sets-is ∙ known.element-sets.is ∙ ap Some stays,
+              λ other it _ at. ap (λ all. get_elem? all other) way.sets-is ∙ at)
+      ] in
+    (λ below. elim (same_or_not place which) [
+        | inl same ↦
+            let is_set : set ≡ original = grind only (known.element-sets.is, kept (omega only (same)), same) in
+            subst (λ p. IsAt known.after-match-position.sets p (moved_to members swapped index position original)) (sym same)
+              (subst (λ it. IsAt known.after-match-position.sets which (moved_to members swapped index position it)) is_set
+                after.0)
+        | inr apart ↦
+            after.1 place (moved_to members swapped index position original) apart
+              (moved (omega only (below, apart, known.which.is)))
+      ],
+      λ above. after.1 place original (omega only (above, known.which.is)) (kept (omega only (above, known.which.is))))
+
+pub group-move_to-returns {𝓁} : needs.group-move_to-returns-goal {𝓁}
+group-move_to-returns generics known =
+    let move = moved_to generics.S-OwnedSet.members generics.S-OwnedSet.swapped known.args.index known.args.position in
+    let old = known.args.sets.old in
+    let now = known.loop-which.sets in
+    known.end-sets ∙ sym (same_at_each (map move old) now (length-map old move ∙ sym known.loop-which.sets-keeps_length)
+      (λ place moved at_moved.
+        let (original, at_original, same) = at_map move old place moved at_moved in
+        (known.loop-which.invariant place original at_original).0
+          (omega only (at_bound old place at_original, known.loop-which-test.is, known.len.ensures.value,
+            known.loop-which.sets-keeps_length))
+        ∙ ap Some same))
+
+-- ---- `build`
+
+pub group-impl-Group-build-loop-position-init {𝓁} : needs.group-impl-Group-build-loop-position-init-goal {𝓁}
+group-impl-Group-build-loop-position-init generics known =
+    let own = generics.S-OwnedSet in
+    subst (λ candidates. IsBuiltTo own.members own.swapped known.args.sets.old known.args.sets.old
+          known.smallest-driver.result candidates 0 0)
+      (sym known.len-candidates.ensures.value)
+      (building_starts own.members own.swapped own.swaps_members known.args.sets.old known.smallest-driver.result
+        known.element-sets.value known.element-sets.is known.requires.1)
+
+pub group-impl-Group-build-move_to-requires {𝓁} : needs.group-impl-Group-build-move_to-requires-goal {𝓁}
+group-impl-Group-build-move_to-requires generics known =
+    let own = generics.S-OwnedSet in
+    let sets = known.loop-position.sets in
+    let built = known.loop-position.invariant in
+    let same : known.element-sets-2.value ≡ built.set = grind only (known.element-sets-2.is, built.set_at) in
+    let at = ap (λ it. get_elem? (own.members it) known.loop-position.position) (sym same) ∙ known.member-index.ensures.value in
+    longer_than_group (all_members own.members sets) known.loop-position.size built.group known.member-index.result
+      (is_outside own.members own.swapped own.swaps_members known.args.sets.old sets known.smallest-driver.result
+        known.len-candidates.result known.loop-position.size known.loop-position.position known.member-index.result built at)
+      (known.are_all_with.ensures.value.0 known.if-are_all_with.is)
+
+pub group-impl-Group-build-loop-position-preserved {𝓁} : needs.group-impl-Group-build-loop-position-preserved-goal {𝓁}
+group-impl-Group-build-loop-position-preserved generics known =
+    let own = generics.S-OwnedSet in
+    let original = known.args.sets.old in
+    let sets = known.loop-position.sets in
+    let driver = known.smallest-driver.result in
+    let candidates = known.len-candidates.result in
+    let size = known.loop-position.size in
+    let position = known.loop-position.position in
+    let index = known.member-index.result in
+    let built = known.loop-position.invariant in
+    let same : known.element-sets-2.value ≡ built.set = grind only (known.element-sets-2.is, built.set_at) in
+    let at = ap (λ it. get_elem? (own.members it) position) (sym same) ∙ known.member-index.ensures.value in
+    elim known.if-are_all_with.branch [
+      | inl way ↦
+          let sets_are = way.sets-is ∙ way.move_to.ensures.value in
+          let size_is = way.size-is ∙ way.size.is in
+          coe 1 0 (i. IsBuiltTo own.members own.swapped original (sets_are i) driver candidates (size_is i) (known.position.is i))
+            (takes_in own.members own.swapped own.swaps_members original sets driver candidates size position index built at
+              (known.are_all_with.ensures.value.0 way.if-are_all_with.is))
+      | inr way ↦
+          coe 1 0 (i. IsBuiltTo own.members own.swapped original (way.sets-is i) driver candidates (way.size-is i)
+                (known.position.is i))
+            (skips own.members own.swapped own.swaps_members original sets driver candidates size position index built at
+              (λ in_all. absurd (grind only (way.if-are_all_with.is, known.are_all_with.ensures.value.1 in_all))))
+    ]
+
+pub group-impl-Group-build-returns {𝓁} : needs.group-impl-Group-build-returns-goal {𝓁}
+group-impl-Group-build-returns generics known =
+    let own = generics.S-OwnedSet in
+    subst (λ sets. IsGroup (all_members own.members sets) known.loop-position.size) (sym known.end-sets)
+      (building_ends own.members own.swapped own.swaps_members known.args.sets.old known.loop-position.sets
+        known.smallest-driver.result known.len-candidates.result known.loop-position.size known.loop-position.position
+        known.loop-position.invariant known.loop-position-test.is)
+
+-- ---- `contains`
+
+pub group-impl-Group-contains-returns {𝓁} : needs.group-impl-Group-contains-returns-goal {𝓁}
+group-impl-Group-contains-returns generics known =
+    let members = generics.S-OwnedSet.members in
+    let all = all_members members known.args.sets.now in
+    let first = known.element-sets.value in
+    let placed = contains_is all known.fields_of-self.size (subst (IsGroup all) known.fields_of-self.is known.requires.1)
+          0 (members first) known.args.index (map_at members known.args.sets.now 0 known.element-sets.is) _ in
+    let front = known.is_in_front.ensures.value in
+    (λ is. placed.0 (front.0 is), λ in_all. front.1 (placed.1 in_all))
+
+-- ---- `enter`
+
+pub group-impl-Group-enter-returns-then-not-are_all_with {𝓁} : needs.group-impl-Group-enter-returns-then-not-are_all_with-goal {𝓁}
+group-impl-Group-enter-returns-then-not-are_all_with generics known =
+    let members = generics.S-OwnedSet.members in
+    let all = all_members members known.args.sets.old in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroupOf (λ other. other ≢ index) all) known.fields_of-self.is known.requires.1 in
+    let first = members known.element-sets.value in
+    let at_first = map_at members known.args.sets.old 0 known.element-sets.is in
+    coe 1 0 (i. IsGroup (all_members members (known.end-sets i)) ((known.end-self ∙ known.fields_of-self.is) i))
+      (elim known.after-if-is_in_front-2.branch [
+        | inl way ↦
+            let is_in = in_front_if all size index group first at_first known.is_in_front.ensures.value
+                  way.if-is_in_front.is in
+            record {
+              front = group.front;
+              sized = group.sized;
+              leads = group.leads;
+              has_all = λ n _ in_all. elim (same_or_not n index) [
+                | inl same ↦ subst (λ it. IsIn it group.front) (sym same) is_in
+                | inr apart ↦ group.has_all n apart in_all
+              ];
+              distinct = group.distinct;
+            }
+        | inr way ↦
+            with_due all size
+              (λ n _ in_all same. absurd (grind only (way.if-not-are_all_with.is,
+                  way.are_all_with.ensures.value.1 (subst (IsInAll all) same in_all))))
+              group
+      ])
+
+pub group-impl-Group-enter-returns-then-not-are_all_with-clause-only_swaps {𝓁} : needs.group-impl-Group-enter-returns-then-not-are_all_with-clause-only_swaps-goal {𝓁}
+group-impl-Group-enter-returns-then-not-are_all_with-clause-only_swaps generics known =
+    subst (OnlySwaps generics.S-OwnedSet.members generics.S-OwnedSet.swapped known.args.sets.old) (sym known.end-sets)
+      (no_swaps generics.S-OwnedSet.members generics.S-OwnedSet.swapped known.args.sets.old)
+
+pub group-impl-Group-enter-move_to-requires {𝓁} : needs.group-impl-Group-enter-move_to-requires-goal {𝓁}
+group-impl-Group-enter-move_to-requires generics known =
+    let members = generics.S-OwnedSet.members in
+    let all = all_members members known.args.sets.old in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroupOf (λ other. other ≢ index) all) known.fields_of-self.is known.requires.1 in
+    longer_than_group all size group index
+      (outside_if all size index group (members known.element-sets.value)
+        (map_at members known.args.sets.old 0 known.element-sets.is) known.is_in_front.ensures.value known.if-is_in_front.is)
+      (known.are_all_with.ensures.value.0 known.if-not-are_all_with.is)
+
+pub group-impl-Group-enter-overflow_add-size {𝓁} : needs.group-impl-Group-enter-overflow_add-size-goal {𝓁}
+group-impl-Group-enter-overflow_add-size generics known =
+    let members = generics.S-OwnedSet.members in
+    let all = all_members members known.args.sets.old in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroupOf (λ other. other ≢ index) all) known.fields_of-self.is known.requires.1 in
+    let first = members known.element-sets.value in
+    let at_first = map_at members known.args.sets.old 0 known.element-sets.is in
+    let longer = longer_than_group all size group index
+          (outside_if all size index group first at_first known.is_in_front.ensures.value known.if-is_in_front.is)
+          (known.are_all_with.ensures.value.0 known.if-not-are_all_with.is) 0 first at_first in
+    let fits = subst (λ limit. length first < limit) (sym known.target-width) known.is_in_front.ensures.fits in
+    omega only (longer, fits)
+
+pub group-impl-Group-enter-returns {𝓁} : needs.group-impl-Group-enter-returns-goal {𝓁}
+group-impl-Group-enter-returns generics known =
+    let own = generics.S-OwnedSet in
+    let sets = known.args.sets.old in
+    let all = all_members own.members sets in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroupOf (λ other. other ≢ index) all) known.fields_of-self.is known.requires.1 in
+    let outside = outside_if all size index group (own.members known.element-sets.value)
+          (map_at own.members sets 0 known.element-sets.is) known.is_in_front.ensures.value known.if-is_in_front.is in
+    let now = ap (all_members own.members) (known.end-sets ∙ known.move_to.ensures.value)
+          ∙ all_members_of_moved own.members own.swapped own.swaps_members index size sets in
+    coe 1 0 (i. IsGroup (now i) (known.end-self i))
+      (with_due (map (moved_list index size) all) (size + 1)
+        (λ n _ _. elim (same_or_not n index) [ | inl same ↦ inr same | inr apart ↦ inl apart ])
+        (enters all size group index outside (known.are_all_with.ensures.value.0 known.if-not-are_all_with.is)))
+
+pub group-impl-Group-enter-returns-clause-only_swaps {𝓁} : needs.group-impl-Group-enter-returns-clause-only_swaps-goal {𝓁}
+group-impl-Group-enter-returns-clause-only_swaps generics known =
+    let own = generics.S-OwnedSet in
+    let sets = known.args.sets.old in
+    let all = all_members own.members sets in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroupOf (λ other. other ≢ index) all) known.fields_of-self.is known.requires.1 in
+    let outside = outside_if all size index group (own.members known.element-sets.value)
+          (map_at own.members sets 0 known.element-sets.is) known.is_in_front.ensures.value known.if-is_in_front.is in
+    subst (OnlySwaps own.members own.swapped sets) (sym (known.end-sets ∙ known.move_to.ensures.value))
+      (swaps_then_move own.members own.swapped sets sets index size (no_swaps own.members own.swapped sets)
+        (longer_than_group all size group index outside (known.are_all_with.ensures.value.0 known.if-not-are_all_with.is)))
+
+-- ---- `leave`
+
+pub group-impl-Group-leave-returns-then-not-is_in_front {𝓁} : needs.group-impl-Group-leave-returns-then-not-is_in_front-goal {𝓁}
+group-impl-Group-leave-returns-then-not-is_in_front generics known =
+    let members = generics.S-OwnedSet.members in
+    let all = all_members members known.args.sets.old in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroup all) known.fields_of-self.is known.requires.1 in
+    coe 1 0 (i. IsGroupWithout index (all_members members (known.end-sets i)) ((known.end-self ∙ known.fields_of-self.is) i))
+      (stays_out all size index group
+        (outside_if all size index group (members known.element-sets.value)
+          (map_at members known.args.sets.old 0 known.element-sets.is) known.is_in_front.ensures.value
+          known.if-not-is_in_front.is))
+
+pub group-impl-Group-leave-returns-then-not-is_in_front-clause-only_swaps {𝓁} : needs.group-impl-Group-leave-returns-then-not-is_in_front-clause-only_swaps-goal {𝓁}
+group-impl-Group-leave-returns-then-not-is_in_front-clause-only_swaps generics known =
+    subst (OnlySwaps generics.S-OwnedSet.members generics.S-OwnedSet.swapped known.args.sets.old) (sym known.end-sets)
+      (no_swaps generics.S-OwnedSet.members generics.S-OwnedSet.swapped known.args.sets.old)
+
+pub group-impl-Group-leave-move_to-requires {𝓁} : needs.group-impl-Group-leave-move_to-requires-goal {𝓁}
+group-impl-Group-leave-move_to-requires generics known =
+    let own = generics.S-OwnedSet in
+    let sets = known.args.sets.old in
+    let all = all_members own.members sets in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroup all) known.fields_of-self.is known.requires.1 in
+    let is_in = in_front_if all size index group (own.members known.element-sets.value)
+          (map_at own.members sets 0 known.element-sets.is) known.is_in_front.ensures.value known.if-not-is_in_front.is in
+    longer_than_rest all size group index is_in
+
+pub group-impl-Group-leave-returns {𝓁} : needs.group-impl-Group-leave-returns-goal {𝓁}
+group-impl-Group-leave-returns generics known =
+    let own = generics.S-OwnedSet in
+    let sets = known.args.sets.old in
+    let all = all_members own.members sets in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroup all) known.fields_of-self.is known.requires.1 in
+    let is_in = in_front_if all size index group (own.members known.element-sets.value)
+          (map_at own.members sets 0 known.element-sets.is) known.is_in_front.ensures.value known.if-not-is_in_front.is in
+    let now = ap (all_members own.members) (known.end-sets ∙ known.move_to.ensures.value)
+          ∙ all_members_of_moved own.members own.swapped own.swaps_members index (size - 1) sets in
+    coe 1 0 (i. IsGroupWithout index (now i) (known.end-self i)) (leaves all size group index is_in)
+
+pub group-impl-Group-leave-returns-clause-only_swaps {𝓁} : needs.group-impl-Group-leave-returns-clause-only_swaps-goal {𝓁}
+group-impl-Group-leave-returns-clause-only_swaps generics known =
+    let own = generics.S-OwnedSet in
+    let sets = known.args.sets.old in
+    let all = all_members own.members sets in
+    let index = known.args.index in
+    let size = known.fields_of-self.size in
+    let group = subst (IsGroup all) known.fields_of-self.is known.requires.1 in
+    let is_in = in_front_if all size index group (own.members known.element-sets.value)
+          (map_at own.members sets 0 known.element-sets.is) known.is_in_front.ensures.value known.if-not-is_in_front.is in
+    subst (OnlySwaps own.members own.swapped sets) (sym (known.end-sets ∙ known.move_to.ensures.value))
+      (swaps_then_move own.members own.swapped sets sets index (size - 1) (no_swaps own.members own.swapped sets)
+        (longer_than_rest all size group index is_in))

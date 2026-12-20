@@ -1,0 +1,32 @@
+-- Little-endian numbers, and lists that start with one.
+
+mod Bytes where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], drop, length, refl, take, ℕ, ◌++◌, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.Nat use pow-suc
+from std.Path use ap, ◌∙◌
+
+pub length_of : (count n : ℕ) → length (little_endian count n) ≡ count
+length_of zero _ = refl
+length_of (suc count) n = ap suc (length_of count (n / 256))
+
+-- The same as `joined_again` in the standard library's addresses, which is private there.
+pub joined_again : (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+joined_again zero n fits = omega only fits
+joined_again (suc count) n fits =
+    let more = pow-suc 256 count in
+    ap (λ k. n % 256 + 256 * k) (joined_again count (n / 256) (omega only (fits, more))) ∙ omega
+
+pub front_of : {A : Type 0} (front back : List A) (count : ℕ) → length front ≡ count → take count (front ++ back) ≡ front
+front_of [] back zero _ = refl
+front_of [] _ (suc _) is = absurd (omega only is)
+front_of (_ ∷ _) _ zero is = absurd (omega only is)
+front_of (x ∷ rest) back (suc count) is = ap (λ it. x ∷ it) (front_of rest back count (omega only is))
+
+pub back_of : {A : Type 0} (front back : List A) (count : ℕ) → length front ≡ count → drop count (front ++ back) ≡ back
+back_of [] back zero _ = refl
+back_of [] _ (suc _) is = absurd (omega only is)
+back_of (_ ∷ _) _ zero is = absurd (omega only is)
+back_of (_ ∷ rest) back (suc count) is = back_of rest back count (omega only is)

@@ -1,0 +1,348 @@
+-- How each change to the slots changes the free list, and what the store then knows.
+
+mod Slots where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌,
+    ◌≢◌, ◌∷◌, ◌⊎◌, ◌↔◌, ◌≤◌
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set, at_set_other, at_set_same, same_or_not
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_apart, eqb_itself, past_the_end, pigeonhole
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, updated
+from Rattle.storage.specs.Handles use
+    Creates, Entities, FreeList, Index, Links, OthersKept, Store, entities_in, freed_from, index_in, is_alive, linked_from
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from native.Bool use eqb-eq-true_iff
+from native.List use get_elem?, length-append, set
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+linked_in_range : (slots : List Entity) (head : ℕ) (free : List ℕ) (index : ℕ)
+    → Links slots head free → IsIn index free → index < length slots
+linked_in_range _ _ [] _ _ is_in = absurd is_in
+linked_in_range slots _ (first ∷ rest) index (_, slot, found, _) (inl is) =
+    subst (λ i. i < length slots) (sym is) (at_bound slots first found)
+linked_in_range slots _ (_ ∷ rest) index (_, slot, _, later) (inr is_in) =
+    linked_in_range slots slot.index rest index later is_in
+
+linked_after_set : (slots : List Entity) (head : ℕ) (free : List ℕ) (index : ℕ) (new : Entity)
+    → ¬ IsIn index free → Links slots head free → Links (set slots index new) head free
+linked_after_set _ _ [] _ _ _ is_last = is_last
+linked_after_set slots _ (first ∷ rest) index new not_in (is_first, slot, found, later) =
+    (is_first, slot,
+      at_set_other slots index first new (λ same. not_in (inl (sym same))) ∙ found,
+      linked_after_set slots slot.index rest index new (λ is_in. not_in (inr is_in)) later)
+
+linked_after_push : (slots : List Entity) (head : ℕ) (free : List ℕ) (new : Entity)
+    → Links slots head free → Links (slots ++ [ new ]) head free
+linked_after_push _ _ [] _ is_last = is_last
+linked_after_push slots _ (first ∷ rest) new (is_first, slot, found, later) =
+    (is_first, slot, at_front slots [ new ] first (at_bound slots first found) ∙ found,
+      linked_after_push slots slot.index rest new later)
+
+pub none_from : (slots : List Entity) (most head : ℕ) → length slots ≤ head → linked_from most slots head ≡ []
+none_from _ zero _ _ = refl
+none_from slots (suc most) head past =
+    ap (λ it. freed_from head it (linked_from most slots)) (past_the_end slots head past)
+
+-- The model's free list is the one that the invariant has.
+pub free_is : (slots : List Entity) (first_free : ℕ)
+    → length slots ≤ NO_INDEX
+    → (list : FreeList slots first_free)
+    → linked_from (length slots) slots first_free ≡ list.free
+free_is slots first_free fits list =
+    go (length slots) first_free list.free list.linked
+      (pigeonhole (length slots) list.free list.acyclic
+        λ index is_in. linked_in_range slots first_free list.free index list.linked is_in)
+  where
+    go : (most head : ℕ) (free : List ℕ) → Links slots head free → length free ≤ most
+        → linked_from most slots head ≡ free
+    go most head [] is_none _ = none_from slots most head (omega only (is_none, fits))
+    go zero _ (_ ∷ _) _ short = absurd (omega only short)
+    go (suc most) head (first ∷ rest) (is_first, slot, found, later) short =
+        ap (λ it. freed_from head it (linked_from most slots)) (ap (get_elem? slots) is_first ∙ found)
+        ∙ λ i. is_first i ∷ go most slot.index rest later (omega only short) i
+
+-- A free list that starts at a slot starts with that slot.
+pub reused_in_bounds : (slots : List Entity) (first_free : ℕ)
+    → FreeList slots first_free → first_free ≢ NO_INDEX → first_free < length slots
+reused_in_bounds slots first_free list some_free = go list.free list.linked
+  where
+    go : (free : List ℕ) → Links slots first_free free → first_free < length slots
+    go [] is_none = absurd (some_free is_none)
+    go (first ∷ _) (is_first, _, found, _) =
+        subst (λ i. i < length slots) (sym is_first) (at_bound slots first found)
+
+pub live_is_not_free : (slots : List Entity) (first_free index : ℕ) (slot : Entity)
+    → (list : FreeList slots first_free) → get_elem? slots index ≡ Some slot → slot.index ≡ index
+    → ¬ IsIn index list.free
+live_is_not_free slots first_free index slot list found is_live is_in =
+    (list.has_the_free index slot found).0 is_in is_live
+
+pub first_is_free : (slots : List Entity) (first_free : ℕ) (slot : Entity)
+    → FreeList slots first_free → first_free ≢ NO_INDEX → get_elem? slots first_free ≡ Some slot
+    → slot.index ≢ first_free
+first_is_free slots first_free slot list some_free found =
+    (list.has_the_free first_free slot found).0 (go list.free list.linked)
+  where
+    go : (free : List ℕ) → Links slots first_free free → IsIn first_free free
+    go [] is_none = absurd (some_free is_none)
+    go (_ ∷ _) (is_first, _, _, _) = inl is_first
+
+pub reused : (slots : List Entity) (first_free version : ℕ) (slot : Entity)
+    → (list : FreeList slots first_free)
+    → first_free ≢ NO_INDEX
+    → get_elem? slots first_free ≡ Some slot
+    → (after : FreeList (set slots first_free (record { version = version; index = first_free })) slot.index)
+      × (list.free ≡ first_free ∷ after.free)
+reused slots first_free version slot list some_free found =
+    go list.free list.linked list.acyclic list.has_the_free
+  where
+    go : (free : List ℕ)
+        → Links slots first_free free
+        → NoneTwice free
+        → ((index : ℕ) (it : Entity) → get_elem? slots index ≡ Some it → (IsIn index free ↔ (it.index ≢ index)))
+        → (after : FreeList (set slots first_free (record { version = version; index = first_free })) slot.index)
+          × (free ≡ first_free ∷ after.free)
+    go [] is_none _ _ = absurd (some_free is_none)
+    go (first ∷ rest) (is_first, next, at_first, later) (once, others_once) has_the_free =
+        let new : Entity = record { version = version; index = first_free } in
+        let not_in : ¬ IsIn first_free rest = subst (λ i. ¬ IsIn i rest) (sym is_first) once in
+        let same : next ≡ slot = cc only (at_first, found, is_first) in
+        (record {
+          free = rest;
+          linked = linked_after_set slots slot.index rest first_free new not_in
+              (subst (λ it. Links slots it.index rest) same later);
+          acyclic = others_once;
+          has_the_free = λ index it is. elim (at_set slots first_free index new is) [
+            | inl here ↦
+                (λ is_in. absurd (not_in (subst (λ i. IsIn i rest) here.0 is_in)),
+                  λ moved. absurd (moved (grind only here)))
+            | inr (other, before) ↦
+                (λ is_in. (has_the_free index it before).0 (inr is_in),
+                  λ moved. elim ((has_the_free index it before).1 moved) [
+                    | inl is ↦ absurd (other (is ∙ sym is_first))
+                    | inr is_in ↦ is_in
+                  ])
+          ];
+        }, ap (λ it. it ∷ rest) (sym is_first))
+
+pub first_free_is_not_live : (slots : List Entity) (first_free index : ℕ) (slot : Entity)
+    → FreeList slots first_free
+    → length slots ≤ NO_INDEX
+    → get_elem? slots index ≡ Some slot
+    → slot.index ≡ index
+    → first_free ≢ index
+first_free_is_not_live slots first_free index slot list fits found is_live =
+    go list.free list.linked (live_is_not_free slots first_free index slot list found is_live)
+  where
+    go : (free : List ℕ) → Links slots first_free free → ¬ IsIn index free → first_free ≢ index
+    go [] is_none _ same = absurd (omega only (is_none, same, fits, at_bound slots index found))
+    go (_ ∷ _) (is_first, _, _, _) not_in same = not_in (inl (sym same ∙ is_first))
+
+pub freed : (slots : List Entity) (first_free index version : ℕ) (slot : Entity)
+    → (list : FreeList slots first_free)
+    → length slots ≤ NO_INDEX
+    → get_elem? slots index ≡ Some slot
+    → slot.index ≡ index
+    → (after : FreeList (set slots index (record { version = version; index = first_free })) index)
+      × (after.free ≡ index ∷ list.free)
+freed slots first_free index version slot list fits found is_live =
+    let new : Entity = record { version = version; index = first_free } in
+    let not_in = live_is_not_free slots first_free index slot list found is_live in
+    let apart = first_free_is_not_live slots first_free index slot list fits found is_live in
+    (record {
+      free = index ∷ list.free;
+      linked = (refl, new, at_set_same slots index new (at_bound slots index found),
+          linked_after_set slots first_free list.free index new not_in list.linked);
+      acyclic = (not_in, list.acyclic);
+      has_the_free = λ other it is. elim (at_set slots index other new is) [
+        | inl here ↦
+            (λ _ same. apart (grind only (here, same)),
+              λ _. inl here.0)
+        | inr (other_index, before) ↦
+            (λ is_in. elim is_in [
+                | inl is ↦ absurd (other_index is)
+                | inr is_later ↦ (list.has_the_free other it before).0 is_later
+              ],
+              λ moved. inr ((list.has_the_free other it before).1 moved))
+      ];
+    }, refl)
+
+pub grown : (slots : List Entity) (first_free version : ℕ)
+    → FreeList slots first_free
+    → FreeList (slots ++ [ record { version = version; index = length slots } ]) first_free
+grown slots first_free version list =
+    let new : Entity = record { version = version; index = length slots } in
+    record {
+      free = list.free;
+      linked = linked_after_push slots first_free list.free new list.linked;
+      acyclic = list.acyclic;
+      has_the_free = λ index it is. elim (at_pushed slots new index it is) [
+        | inl here ↦
+            (λ is_in. absurd (omega only (here.0, linked_in_range slots first_free list.free index list.linked is_in)),
+              λ moved. absurd (moved (grind only here)))
+        | inr before ↦ list.has_the_free index it before
+      ];
+    }
+
+pub none_free : (slots : List Entity)
+    → length slots ≤ NO_INDEX
+    → (list : FreeList slots NO_INDEX)
+    → (index : ℕ) (slot : Entity)
+    → get_elem? slots index ≡ Some slot
+    → slot.index ≡ index
+none_free slots fits list index slot found = elim (same_or_not slot.index index) [
+      | inl same ↦ same
+      | inr moved ↦ absurd (go list.free list.linked ((list.has_the_free index slot found).1 moved))
+    ]
+  where
+    go : (free : List ℕ) → Links slots NO_INDEX free → ¬ IsIn index free
+    go [] _ is_in = is_in
+    go (first ∷ _) (is_first, _, at_first, _) _ =
+        absurd (omega only (is_first, fits, at_bound slots first at_first))
+
+-- ---- What the store knows
+
+abbrev live : (version : ℕ) → Index
+live version = record { version = version; is_live = true }
+
+abbrev dead : (version : ℕ) → Index
+dead version = record { version = version; is_live = false }
+
+pub entities_after_set : (slots : List Entity) (index : ℕ) (slot : Entity)
+    → index < length slots
+    → entities_in (set slots index slot) ≡ updated (entities_in slots) index (index_in (Some slot) index)
+entities_after_set slots index slot inside = fun_ext λ other. elim (same_or_not other index) [
+  | inl same ↦
+      subst (λ i. entities_in (set slots index slot) i ≡ cond (eqb i index) (index_in (Some slot) index) (entities_in slots i))
+        (sym same)
+        (ap (λ it. index_in it index) (at_set_same slots index slot inside)
+          ∙ ap (λ is. cond is (index_in (Some slot) index) (entities_in slots index)) (sym (eqb_itself index)))
+  | inr apart ↦
+      ap (λ it. index_in it other) (at_set_other slots index other slot apart)
+      ∙ ap (λ is. cond is (index_in (Some slot) index) (entities_in slots other)) (sym (eqb_apart other index apart))
+]
+
+pub entities_after_push : (slots : List Entity) (slot : Entity)
+    → entities_in (slots ++ [ slot ])
+        ≡ updated (entities_in slots) (length slots) (index_in (Some slot) (length slots))
+entities_after_push slots slot = fun_ext λ other. elim (same_or_not other (length slots)) [
+  | inl same ↦
+      subst
+        (λ i. entities_in (slots ++ [ slot ]) i
+            ≡ cond (eqb i (length slots)) (index_in (Some slot) (length slots)) (entities_in slots i))
+        (sym same)
+        (ap (λ it. index_in it (length slots)) (at_end slots slot)
+          ∙ ap (λ is. cond is (index_in (Some slot) (length slots)) (entities_in slots (length slots)))
+              (sym (eqb_itself (length slots))))
+  | inr apart ↦
+      ap (λ it. index_in it other) (not_the_last other apart)
+      ∙ ap (λ is. cond is (index_in (Some slot) (length slots)) (entities_in slots other))
+          (sym (eqb_apart other (length slots) apart))
+]
+  where
+    not_the_last : (other : ℕ) → other ≢ length slots → get_elem? (slots ++ [ slot ]) other ≡ get_elem? slots other
+    not_the_last other apart =
+        let cases : (other < length slots) ⊎ (length slots < other) = omega in
+        elim cases [
+          | inl before ↦ at_front slots [ slot ] other before
+          | inr after ↦
+              past_the_end (slots ++ [ slot ]) other (grind only (after, length-append slots [ slot ]))
+              ∙ sym (past_the_end slots other (omega only after))
+        ]
+
+-- The slot of an index that was never used is past the end.
+pub never_used : (slots : List Entity) → entities_in slots (length slots) ≡ dead 1
+never_used slots = ap (λ it. index_in it (length slots)) (past_the_end slots (length slots) omega)
+
+mod _ (old : Entities) (entity : Entity) (state : Index) where
+  abbrev changed : Entities
+  changed = updated old entity.index state
+
+  pub at_the_index : changed entity.index ≡ state
+  at_the_index = ap (λ is. cond is state (old entity.index)) (eqb_itself entity.index)
+
+  -- A handle with the same index and another version wasn't alive, and isn't now.
+  pub others_kept :
+      ((other : Entity) → other.index ≡ entity.index → other ≢ entity
+        → (is_alive old other ≡ false) × ((state.is_live && eqb state.version other.version) ≡ false))
+      → OthersKept entity old changed
+  others_kept never other apart = elim (same_or_not other.index entity.index) [
+    | inl same ↦
+        let (was, is) = never other same apart in
+        ap (λ i. (changed i).is_live && eqb (changed i).version other.version) same
+        ∙ ap (λ it. it.is_live && eqb it.version other.version) at_the_index
+        ∙ is ∙ sym was
+    | inr elsewhere ↦
+        ap (λ is. (cond is state (old other.index)).is_live
+              && eqb (cond is state (old other.index)).version other.version)
+          (eqb_apart other.index entity.index elsewhere)
+  ]
+
+both_are : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both_are true _ both = (refl, both)
+both_are false _ both = absurd (grind only both)
+
+pub slot_of_live : (slots : List Entity) (entity : Entity)
+    → is_alive (entities_in slots) entity ≡ true
+    → get_elem? slots entity.index ≡ Some entity
+slot_of_live slots entity alive = go (get_elem? slots entity.index) refl
+  where
+    go : (at : Option Entity) → get_elem? slots entity.index ≡ at → get_elem? slots entity.index ≡ Some entity
+    go None is = absurd (grind only (sym (ap (λ it. (index_in it entity.index).is_live
+          && eqb (index_in it entity.index).version entity.version) is) ∙ alive))
+    go (Some slot) is =
+        let (index, version) = both_are _ _ (sym (ap (λ it. (index_in it entity.index).is_live
+              && eqb (index_in it entity.index).version entity.version) is) ∙ alive) in
+        is ∙ λ i. Some (record {
+          version = (eqb-eq-true_iff slot.version entity.version).0 version i;
+          index = (eqb-eq-true_iff slot.index entity.index).0 index i;
+        })
+
+pub created : (old : Store) (entity : Entity) (new : Store)
+    → Creates old entity new
+    → (is_alive old.entities entity ≡ false)
+      × (is_alive new.entities entity ≡ true)
+      × OthersKept entity old.entities new.entities
+created old entity new made =
+    (ap (λ it. it.is_live && eqb it.version entity.version) made.was_free,
+      ap (λ it. is_alive it entity) made.is_live
+      ∙ ap (λ it. it.is_live && eqb it.version entity.version) (at_the_index old.entities entity (live entity.version))
+      ∙ eqb_itself entity.version,
+      subst (OthersKept entity old.entities) (sym made.is_live)
+        (others_kept old.entities entity (live entity.version) λ other same apart.
+          (ap (λ i. (old.entities i).is_live && eqb (old.entities i).version other.version) same
+              ∙ ap (λ it. it.is_live && eqb it.version other.version) made.was_free,
+            eqb_apart entity.version other.version λ versions. apart (λ i. record {
+              version = sym versions i;
+              index = same i;
+            }))))
+
+pub destroyed : (old : Entities) (entity : Entity) (next : ℕ)
+    → is_alive old entity ≡ true
+    → (is_alive (updated old entity.index (dead next)) entity ≡ false)
+      × OthersKept entity old (updated old entity.index (dead next))
+destroyed old entity next was_alive =
+    (ap (λ it. it.is_live && eqb it.version entity.version) (at_the_index old entity (dead next)),
+      others_kept old entity (dead next) λ other same apart.
+        (go (old entity.index) was_alive other same apart
+              (is_alive old other) (ap (λ i. (old i).is_live && eqb (old i).version other.version) (sym same)),
+          refl))
+  where
+    go : (it : Index)
+        → (it.is_live && eqb it.version entity.version) ≡ true
+        → (other : Entity) → other.index ≡ entity.index → other ≢ entity
+        → (is : Bool) → (it.is_live && eqb it.version other.version) ≡ is → is ≡ false
+    go it alive other same apart false _ = refl
+    go it alive other same apart true is =
+        absurd (apart (λ i. record {
+          version = versions i;
+          index = same i;
+        }))
+      where
+        versions : other.version ≡ entity.version
+        versions =
+            sym ((eqb-eq-true_iff it.version other.version).0 (both_are it.is_live _ is).1)
+            ∙ (eqb-eq-true_iff it.version entity.version).0 (both_are it.is_live _ alive).1

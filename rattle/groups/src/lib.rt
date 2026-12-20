@@ -1,0 +1,12 @@
+//! Keeps the entities that several sets share at the front of each, in one order.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod group;
+mod owned_set;
+#[cfg(test)]
+mod tests;
+
+pub use group::Group;
+pub use owned_set::OwnedSet;

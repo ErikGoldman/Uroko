@@ -1,0 +1,125 @@
+-- The answers to the goals of `Column::write_pair` and the `pair_mut` that it calls.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Column ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, inl, inr, length, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_take
+from Rattle.storage.crate.proofs.Pairs use set_swapped, split_written
+from Rattle.storage.crate.proofs.Values use value_of_placed, values_after_set
+from Rattle.storage.specs.Columns use value_in
+from Rattle.storage.specs.Lemmas.Lists use at_place_of
+from Rattle.storage.specs.Lists use place_of, updated
+use Rattle.storage.crate.needs as needs
+from native.List use drop, get_elem?, length-set, set, take
+from std.Path use ap, sym, ◌∙◌
+
+pub column-pair_mut-returns-clause-lends {𝓁} : needs.column-pair_mut-returns-clause-lends-goal {𝓁}
+column-pair_mut-returns-clause-lends _ known =
+    let list = known.args.values.old in
+    let (below_first, below_second, apart) = known.requires in
+    elim known.if-first-second.branch [
+      | inl way ↦
+          let split = way.split_at_mut-front.ensures in
+          (sym (at_take list known.args.second known.args.first way.if-first-second.is)
+              ∙ ap (λ it. get_elem? it known.args.first) (sym split.front) ∙ way.element-front.is
+              ∙ ap (λ pair. Some pair.0.old) (sym way.value-is),
+            sym (at_drop list known.args.second)
+              ∙ ap (λ it. get_elem? it 0) (sym split.rest) ∙ way.element-back.is
+              ∙ ap (λ pair. Some pair.1.old) (sym way.value-is))
+      | inr way ↦
+          let split = way.split_at_mut-front-else-first-second.ensures in
+          (sym (at_drop list known.args.first)
+              ∙ ap (λ it. get_elem? it 0) (sym split.rest) ∙ way.element-back.is
+              ∙ ap (λ pair. Some pair.0.old) (sym way.value-is),
+            sym (at_take list known.args.first known.args.second
+                (omega only (way.if-first-second.is, apart)))
+              ∙ ap (λ it. get_elem? it known.args.second) (sym split.front) ∙ way.element-front.is
+              ∙ ap (λ pair. Some pair.1.old) (sym way.value-is))
+    ]
+
+pub column-pair_mut-returns-clause-writes_back {𝓁} : needs.column-pair_mut-returns-clause-writes_back-goal {𝓁}
+column-pair_mut-returns-clause-writes_back _ known =
+    let list = known.args.values.old in
+    let (_, _, apart) = known.requires in
+    let first = known.args.first in
+    let second = known.args.second in
+    elim known.if-first-second.branch [
+      | inl way ↦
+          let split = way.split_at_mut-front.ensures in
+          known.end-values ∙ way.values-is ∙ split.writes_back
+          ∙ ap (λ it. it ++ way.split_at_mut-front.result.1.new) way.end-front
+          ∙ ap (λ it. set way.split_at_mut-front.result.0.old first way.borrow-front.new ++ it) way.end-back
+          ∙ ap (λ it. set it first way.borrow-front.new ++ set way.split_at_mut-front.result.1.old 0 way.borrow-back.new) split.front
+          ∙ ap (λ it. set (take second list) first way.borrow-front.new ++ set it 0 way.borrow-back.new) split.rest
+          ∙ split_written list second first way.borrow-front.new way.borrow-back.new way.if-first-second.is
+          ∙ ap (λ pair. set (set list first pair.0.new) second pair.1.new) (sym way.value-is)
+      | inr way ↦
+          let lent = way.split_at_mut-front-else-first-second in
+          let split = lent.ensures in
+          known.end-values ∙ way.values-is ∙ split.writes_back
+          ∙ ap (λ it. it ++ lent.result.1.new) way.end-front
+          ∙ ap (λ it. set lent.result.0.old second way.borrow-earlier.new ++ it) way.end-back
+          ∙ ap (λ it. set it second way.borrow-earlier.new ++ set lent.result.1.old 0 way.borrow-back-else-first-second.new) split.front
+          ∙ ap (λ it. set (take first list) second way.borrow-earlier.new ++ set it 0 way.borrow-back-else-first-second.new) split.rest
+          ∙ split_written list first second way.borrow-earlier.new way.borrow-back-else-first-second.new
+              (omega only (way.if-first-second.is, apart))
+          ∙ set_swapped list second first way.borrow-earlier.new way.borrow-back-else-first-second.new (λ same. apart (sym same))
+          ∙ ap (λ pair. set (set list first pair.0.new) second pair.1.new) (sym way.value-is)
+    ]
+
+placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ Some place → place < length members
+placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
+
+pub column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses {𝓁} :
+    needs.column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses-goal {𝓁}
+column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses _ known _ =
+    let members = known.fields_of-self.entities.members in
+    let one = sym known.position-one.ensures.value ∙ known.in_ok-one.is in
+    let other = sym known.position-other.ensures.value ∙ known.in_ok-other.is in
+    let at_one = at_place_of members known.args.first known.in_ok-one.field-0 one in
+    let at_other = at_place_of members known.args.second known.in_ok-other.field-0 other in
+    inl (grind only (at_one, at_other, known.if-one-other.is))
+
+pub column-impl-Column-T-write_pair-pair_mut-requires {𝓁} : needs.column-impl-Column-T-write_pair-pair_mut-requires-goal {𝓁}
+column-impl-Column-T-write_pair-pair_mut-requires _ known =
+    let members = known.fields_of-self.entities.members in
+    let lengths : length known.as_mut_slice.result.old ≡ length members =
+      ap length known.as_mut_slice.ensures.before ∙ known.invariant_of-self.paired.lengths in
+    (omega only (placed_inside members known.args.first known.in_ok-one.field-0
+        (sym known.position-one.ensures.value ∙ known.in_ok-one.is), lengths),
+      omega only (placed_inside members known.args.second known.in_ok-other.field-0
+        (sym known.position-other.ensures.value ∙ known.in_ok-other.is), lengths),
+      known.if-one-other.is)
+
+pub column-impl-Column-T-write_pair-returns-clause-pair {𝓁} : needs.column-impl-Column-T-write_pair-returns-clause-pair-goal {𝓁}
+column-impl-Column-T-write_pair-returns-clause-pair _ known =
+    let self = known.fields_of-self in
+    let members = self.entities.members in
+    let values = self.values in
+    let one = known.in_ok-one.field-0 in
+    let other = known.in_ok-other.field-0 in
+    let placed_one = sym known.position-one.ensures.value ∙ known.in_ok-one.is in
+    let placed_other = sym known.position-other.ensures.value ∙ known.in_ok-other.is in
+    let pair = known.pair_mut.result in
+    let before = known.as_mut_slice.ensures.before in
+    let (lends_one, lends_other) = known.pair_mut.ensures.lends in
+    let paired = known.invariant_of-self.paired in
+    let model_is = known.fields_of-self.is in
+    let written : known.borrow-as_mut_slice.new ≡ set (set values one pair.0.new) other pair.1.new =
+      known.as_mut_slice.ensures.after ∙ known.end-value ∙ known.pair_mut.ensures.writes_back
+      ∙ ap (λ it. set (set it one pair.0.new) other pair.1.new) before in
+    (ap (λ it. it.value known.args.first) model_is
+        ∙ value_of_placed members values known.args.first one placed_one
+        ∙ ap (λ it. get_elem? it one) (sym before) ∙ lends_one,
+      ap (λ it. it.value known.args.second) model_is
+        ∙ value_of_placed members values known.args.second other placed_other
+        ∙ ap (λ it. get_elem? it other) (sym before) ∙ lends_other,
+      ap (λ it. it.value) known.end-self
+        ∙ ap (value_in members) written
+        ∙ values_after_set members (set values one pair.0.new) known.args.second other pair.1.new
+            (length-set values one pair.0.new ∙ paired.lengths) paired.distinct placed_other
+        ∙ ap (λ it. updated it known.args.second (Some pair.1.new))
+            (values_after_set members values known.args.first one pair.0.new paired.lengths paired.distinct placed_one)
+        ∙ ap (λ it. updated (updated it.value known.args.first (Some pair.0.new)) known.args.second (Some pair.1.new))
+            (sym model_is))

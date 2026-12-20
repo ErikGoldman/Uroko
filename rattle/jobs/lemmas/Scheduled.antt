@@ -1,0 +1,174 @@
+-- Running a schedule's stages one after another, each in any order, gives what running the jobs in the order
+-- that they were added gives.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, length, ltb, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌,
+    ◌≤◌, ◌⊎◌
+from Rattle.jobs.specs.Effects use Components, Stays
+from Rattle.jobs.specs.Lemmas.Commuting use commute_jobs
+from Rattle.jobs.specs.Lemmas.Reordering use Precedes, Reorders, in_joined, reorder, run_list
+from Rattle.schedule.specs use EachOnce, In, Ordered, appearances, conflict_at, count, idle, member, stage_at
+from Rattle.schedule.types use JobAccess
+from Rattle.storage.specs.Lists use IsIn, NoneTwice
+from native.Bool use eqb-eq-true_iff
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The jobs of the stages, stage by stage.
+abbrev pub flatten : List (List ℕ) → List ℕ
+flatten [] = []
+flatten (stage ∷ rest) = stage ++ flatten rest
+
+-- `from`, `from + 1`, and so on, `count` of them.
+abbrev pub upto : (from count : ℕ) → List ℕ
+upto _ zero = []
+upto from (suc count) = from ∷ upto (suc from) count
+
+-- ---- Membership
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+member_in : (n : ℕ) (list : List ℕ) → member n list ≡ true → IsIn n list
+member_in _ [] never = absurd (grind only never)
+member_in n (first ∷ rest) is = elim (bool_cases (eqb n first)) [
+  | inl same ↦ inl ((eqb-eq-true_iff n first).0 same)
+  | inr other ↦ inr (member_in n rest (grind only (is, other)))
+]
+
+count_joined : (n : ℕ) (front back : List ℕ) → count n (front ++ back) ≡ count n front + count n back
+count_joined _ [] _ = grind
+count_joined n (first ∷ rest) back = grind (count_joined n rest back)
+
+count_flat : (n : ℕ) (stages : List (List ℕ)) → count n (flatten stages) ≡ appearances n stages
+count_flat _ [] = refl
+count_flat n (stage ∷ rest) = count_joined n stage (flatten rest) ∙ grind (count_flat n rest)
+
+counted : (n : ℕ) (list : List ℕ) → IsIn n list → 0 < count n list
+counted _ [] never = absurd never
+counted n (first ∷ rest) (inl is) = grind (is, (eqb-eq-true_iff n first).1 is)
+counted n (first ∷ rest) (inr later) = grind (counted n rest later)
+
+uncounted : (n : ℕ) (list : List ℕ) → 0 < count n list → IsIn n list
+uncounted _ [] never = absurd (omega only never)
+uncounted n (first ∷ rest) some = elim (bool_cases (eqb n first)) [
+  | inl same ↦ inl ((eqb-eq-true_iff n first).0 same)
+  | inr other ↦ inr (uncounted n rest (grind only (some, other)))
+]
+
+once_of_count : (list : List ℕ) → ((n : ℕ) → count n list ≤ 1) → NoneTwice list
+once_of_count [] _ = record {}
+once_of_count (first ∷ rest) at_most =
+    (λ is_in. absurd (grind only (at_most first, counted first rest is_in, eqb_self first)),
+      once_of_count rest (λ n. grind only (at_most n)))
+  where
+    eqb_self : (n : ℕ) → eqb n n ≡ true
+    eqb_self n = (eqb-eq-true_iff n n).1 refl
+
+in_upto : (from count job : ℕ) → IsIn job (upto from count) → (from ≤ job) × (job < from + count)
+in_upto _ zero _ never = absurd never
+in_upto from (suc count) job (inl is) = (omega only is, omega only is)
+in_upto from (suc count) job (inr later) = let (low, high) = in_upto (suc from) count job later in (omega only low, omega only high)
+
+upto_in : (from count job : ℕ) → from ≤ job → job < from + count → IsIn job (upto from count)
+upto_in _ zero _ low high = absurd (omega only (low, high))
+upto_in from (suc count) job low high = elim (at_or_after from job low) [
+  | inl is ↦ inl (sym is)
+  | inr after ↦ inr (upto_in (suc from) count job after (omega only high))
+]
+  where
+    at_or_after : (a b : ℕ) → a ≤ b → (a ≡ b) ⊎ (suc a ≤ b)
+    at_or_after a b le = omega
+
+upto_once : (from count : ℕ) → NoneTwice (upto from count)
+upto_once _ zero = record {}
+upto_once from (suc count) =
+    (λ is_in. let (low, _) = in_upto (suc from) count from is_in in absurd (omega only low), upto_once (suc from) count)
+
+upto_precedes : (from count a b : ℕ) → Precedes (upto from count) a b → a < b
+upto_precedes _ zero _ _ never = absurd never
+upto_precedes from (suc count) a b (inl (is, later)) = let (low, _) = in_upto (suc from) count b later in omega only (is, low)
+upto_precedes from (suc count) a b (inr later) = upto_precedes (suc from) count a b later
+
+-- ---- Stages
+
+in_member : (n : ℕ) (list : List ℕ) → IsIn n list → member n list ≡ true
+in_member _ [] never = absurd never
+in_member n (first ∷ rest) (inl is) = grind only ((eqb-eq-true_iff n first).1 is)
+in_member n (first ∷ rest) (inr later) = grind only (in_member n rest later)
+
+in_stage : (stages : List (List ℕ)) (job : ℕ) → IsIn job (flatten stages) → (stage : ℕ) × In stages stage job
+in_stage [] _ never = absurd never
+in_stage (first ∷ rest) job is_in = elim (in_joined first (flatten rest) job is_in) [
+  | inl here ↦ (0, in_member job first here)
+  | inr later ↦ let (stage, found) = in_stage rest job later in (suc stage, found)
+]
+
+precedes_in : (list : List ℕ) (a b : ℕ) → Precedes list a b → IsIn a list × IsIn b list
+precedes_in [] _ _ never = absurd never
+precedes_in (first ∷ rest) a b (inl (is, later)) = (inl (sym is), inr later)
+precedes_in (first ∷ rest) a b (inr later) = let (in_a, in_b) = precedes_in rest a b later in (inr in_a, inr in_b)
+
+precedes_joined : (front back : List ℕ) (a b : ℕ) → Precedes (front ++ back) a b
+    → Precedes front a b ⊎ ((IsIn a front × IsIn b back) ⊎ Precedes back a b)
+precedes_joined [] _ _ _ precedes = inr (inr precedes)
+precedes_joined (first ∷ rest) back a b (inl (is, in_b)) = elim (in_joined rest back b in_b) [
+  | inl before ↦ inl (inl (is, before))
+  | inr after ↦ inr (inl (inl (sym is), after))
+]
+precedes_joined (first ∷ rest) back a b (inr later) = elim (precedes_joined rest back a b later) [
+  | inl before ↦ inl (inr before)
+  | inr (inl (in_a, in_b)) ↦ inr (inl (inr in_a, in_b))
+  | inr (inr after) ↦ inr (inr after)
+]
+
+-- What runs first in the stages is in a stage no later.
+pub stage_order : (stages : List (List ℕ)) (a b : ℕ) → Precedes (flatten stages) a b
+    → (early : ℕ) × (late : ℕ) × (early ≤ late) × In stages early a × In stages late b
+stage_order [] _ _ never = absurd never
+stage_order (first ∷ rest) a b precedes = elim (precedes_joined first (flatten rest) a b precedes) [
+  | inl both ↦ let (in_a, in_b) = precedes_in first a b both in (0, 0, refl_le, in_member a first in_a, in_member b first in_b)
+  | inr (inl (in_a, in_b)) ↦
+      let (late, found) = in_stage rest b in_b in (0, suc late, omega, in_member a first in_a, found)
+  | inr (inr later) ↦
+      let (early, late, le, found_a, found_b) = stage_order rest a b later in
+      (suc early, suc late, omega only le, found_a, found_b)
+]
+  where
+    refl_le : 0 ≤ 0
+    refl_le = omega
+
+-- ---- The schedule
+
+pub schedule_reorders : (jobs : List JobAccess) (stages : List (List ℕ)) (run : ℕ → Components → Components)
+    → ((job : ℕ) → Stays (get_or jobs job idle).reads (get_or jobs job idle).writes (run job))
+    → Ordered jobs stages → EachOnce (length jobs) stages
+    → Reorders run (flatten stages) (upto 0 (length jobs))
+schedule_reorders jobs stages run stays ordered once = record {
+  to_other = λ job is_in.
+    let some = subst (λ it. 0 < it) (count_flat job stages) (counted job (flatten stages) is_in) in
+    let below : job < length jobs = grind only (some, once job) in
+    upto_in 0 (length jobs) job (omega) (omega only below);
+  to_one = λ job is_in.
+    let (_, below) = in_upto 0 (length jobs) job is_in in
+    let one : appearances job stages ≡ 1 = grind only (once job, below) in
+    uncounted job (flatten stages) (omega only (count_flat job stages ∙ one));
+  one_once = once_of_count (flatten stages) (λ n. grind only (count_flat n stages, once n));
+  other_once = upto_once 0 (length jobs);
+  differ = λ a b in_order in_stages.
+    let before = upto_precedes 0 (length jobs) a b in_order in
+    let (early, late, le, found_b, found_a) = stage_order stages b a in_stages in
+    elim (bool_cases (conflict_at jobs a b)) [
+      | inl conflicting ↦ absurd (omega only (le, ordered a b late early before conflicting found_a found_b))
+      | inr apart ↦ commute_jobs (get_or jobs a idle) (get_or jobs b idle) (run a) (run b) (stays a) (stays b) apart
+    ];
+}
+
+pub schedule_runs_the_same : (jobs : List JobAccess) (stages : List (List ℕ)) (run : ℕ → Components → Components)
+    → ((job : ℕ) → Stays (get_or jobs job idle).reads (get_or jobs job idle).writes (run job))
+    → Ordered jobs stages → EachOnce (length jobs) stages
+    → (components : Components) → run_list run (flatten stages) components ≡ run_list run (upto 0 (length jobs)) components
+schedule_runs_the_same jobs stages run stays ordered once =
+    reorder run (flatten stages) (upto 0 (length jobs)) (schedule_reorders jobs stages run stays ordered once)

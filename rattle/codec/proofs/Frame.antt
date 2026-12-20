@@ -1,0 +1,132 @@
+-- The answers to the goals of `write_value` and `read_value`.
+from RattleGenerated.Prelude use ThisTarget
+mod Frame ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Ok, length, take, ◌++◌, ◌-◌, ◌≡◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.bit_buffer.specs use low_bits, overwrite
+from Rattle.bit_buffer.specs.Lemmas.Bits use length-low_bits
+use Rattle.codec.crate.needs as needs
+from Rattle.codec.crate.proofs.Frames use after_payload, arrived, length_filled_in, past_frame
+from Rattle.codec.specs.Lemmas.Reading use never_both, past_both, same_ok, seen_by_ref
+from Rattle.codec.specs use IsNext, IsPastFrame, now_of, past, payload
+from native.List use take_left
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub frame-write_value-returns-clause-written {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-write_value-returns-clause-written-goal {𝓁}
+frame-write_value-returns-clause-written generics known =
+    let codec = known.args.codec.now in
+    let bits = payload generics.C-Codec.quantized generics.C-Codec.encoded codec (now_of known.args.baseline) known.args.value.now in
+    let previous = sym (known.as_ref.ensures.value ∙ seen_by_ref known.as_ref.result)
+          ∙ known.quantize_baseline-previous.ensures.value in
+    let (full, count) = after_payload known.args.out.old known.borrow-write_unsigned_bits.new known.borrow-serialize.new
+          (generics.C-Codec.encoded codec (now_of known.as_ref.result) known.quantize.result) bits
+          known.bit_size-start.result known.bit_size.result known.length.result
+          known.write_unsigned_bits.ensures.appends known.serialize.ensures.value
+          (λ i. generics.C-Codec.encoded codec (previous i) (known.quantize.ensures.value i))
+          known.bit_size-start.ensures.value known.bit_size.ensures.value known.length.is in
+    (omega only (count, known.if-length.is),
+      known.overwrite_unsigned_bits.ensures.replaces
+      ∙ (λ i. overwrite (full i) (known.bit_size-length_at.ensures.value i) (low_bits 32 (count i)))
+      ∙ λ i. record {
+          bits = length_filled_in known.args.out.old.bits (low_bits 32 0) (low_bits 32 (length bits)) bits
+              (length-low_bits 32 0 ∙ sym (length-low_bits 32 (length bits))) i;
+          cursor = known.args.out.old.cursor;
+        })
+
+pub frame-write_value-returns-then-length-clause-written {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-write_value-returns-then-length-clause-written-goal {𝓁}
+frame-write_value-returns-then-length-clause-written generics known =
+    let codec = known.args.codec.now in
+    let bits = payload generics.C-Codec.quantized generics.C-Codec.encoded codec (now_of known.args.baseline) known.args.value.now in
+    let previous = sym (known.as_ref.ensures.value ∙ seen_by_ref known.as_ref.result)
+          ∙ known.quantize_baseline-previous.ensures.value in
+    let (full, count) = after_payload known.args.out.old known.borrow-write_unsigned_bits.new known.borrow-serialize.new
+          (generics.C-Codec.encoded codec (now_of known.as_ref.result) known.quantize.result) bits
+          known.bit_size-start.result known.bit_size.result known.length.result
+          known.write_unsigned_bits.ensures.appends known.serialize.ensures.value
+          (λ i. generics.C-Codec.encoded codec (previous i) (known.quantize.ensures.value i))
+          known.bit_size-start.ensures.value known.bit_size.ensures.value known.length.is in
+    let old = known.args.out.old.bits in
+    (omega only (count, known.if-length.is),
+      ap (λ it. it.bits) known.truncate_bits.ensures.keeps
+      ∙ (λ i. take (known.bit_size-length_at.ensures.value i) (full i).bits)
+      ∙ ap (take (length old)) (append_assoc old (low_bits 32 0) bits)
+      ∙ take_left old (low_bits 32 0 ++ bits))
+
+pub frame-read_value-returns-then-length-available-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-read_value-returns-then-length-available-clause-reads_back-goal {𝓁}
+frame-read_value-returns-then-length-available-clause-reads_back generics known written value fits same next small =
+    let codec = known.args.codec.now in
+    let quantized = generics.C-Codec.quantized codec value in
+    let bits = payload generics.C-Codec.quantized generics.C-Codec.encoded codec written value in
+    let at = arrived bits known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
+          known.in_ok-read_unsigned_bits.field-0 known.length.result known.remaining_bits-available.result next small
+          known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is known.length.is
+          known.remaining_bits-available.ensures.left in
+    absurd (omega only (at.counted, at.fits, known.if-length-available.is))
+
+pub frame-read_value-returns-in_err-quantized-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-read_value-returns-in_err-quantized-clause-reads_back-goal {𝓁}
+frame-read_value-returns-in_err-quantized-clause-reads_back generics known written value fits same next small =
+    let codec = known.args.codec.now in
+    let quantized = generics.C-Codec.quantized codec value in
+    let bits = payload generics.C-Codec.quantized generics.C-Codec.encoded codec written value in
+    let at = arrived bits known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
+          known.in_ok-read_unsigned_bits.field-0 known.length.result known.remaining_bits-available.result next small
+          known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is known.length.is
+          known.remaining_bits-available.ensures.left in
+    let baseline = same ∙ sym known.quantize_baseline-previous.ensures.value
+          ∙ known.as_ref.ensures.value ∙ seen_by_ref known.as_ref.result in
+    let (is_value, moved) = known.deserialize-quantized.ensures.reads_back quantized fits
+          (subst (λ it. IsNext (generics.C-Codec.encoded codec it quantized) known.borrow-read_unsigned_bits.new) baseline at.next) in
+    absurd (never_both quantized known.in_err-quantized.field-0 is_value known.in_err-quantized.is)
+
+pub frame-read_value-returns-then-remaining_bits-available-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-read_value-returns-then-remaining_bits-available-clause-reads_back-goal {𝓁}
+frame-read_value-returns-then-remaining_bits-available-clause-reads_back generics known written value fits same next small =
+    let codec = known.args.codec.now in
+    let quantized = generics.C-Codec.quantized codec value in
+    let bits = payload generics.C-Codec.quantized generics.C-Codec.encoded codec written value in
+    let at = arrived bits known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
+          known.in_ok-read_unsigned_bits.field-0 known.length.result known.remaining_bits-available.result next small
+          known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is known.length.is
+          known.remaining_bits-available.ensures.left in
+    let baseline = same ∙ sym known.quantize_baseline-previous.ensures.value
+          ∙ known.as_ref.ensures.value ∙ seen_by_ref known.as_ref.result in
+    let (is_value, moved) = known.deserialize-quantized.ensures.reads_back quantized fits
+          (subst (λ it. IsNext (generics.C-Codec.encoded codec it quantized) known.borrow-read_unsigned_bits.new) baseline at.next) in
+    let after : known.borrow-deserialize.new ≡ past bits known.borrow-read_unsigned_bits.new =
+      moved ∙ ap (λ it. past (generics.C-Codec.encoded codec it quantized) known.borrow-read_unsigned_bits.new) (sym baseline) in
+    absurd (known.if-remaining_bits-available.is
+      (known.remaining_bits.ensures.left ∙ ap (λ it. length it.bits - it.cursor) after
+        ∙ ap (λ it. length it.bits - (past bits known.borrow-read_unsigned_bits.new).cursor) at.moved ∙ at.left))
+
+pub frame-read_value-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-read_value-returns-clause-reads_back-goal {𝓁}
+frame-read_value-returns-clause-reads_back generics known written value fits same next small =
+    let codec = known.args.codec.now in
+    let quantized = generics.C-Codec.quantized codec value in
+    let bits = payload generics.C-Codec.quantized generics.C-Codec.encoded codec written value in
+    let at = arrived bits known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
+          known.in_ok-read_unsigned_bits.field-0 known.length.result known.remaining_bits-available.result next small
+          known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is known.length.is
+          known.remaining_bits-available.ensures.left in
+    let baseline = same ∙ sym known.quantize_baseline-previous.ensures.value
+          ∙ known.as_ref.ensures.value ∙ seen_by_ref known.as_ref.result in
+    let (is_value, moved) = known.deserialize-quantized.ensures.reads_back quantized fits
+          (subst (λ it. IsNext (generics.C-Codec.encoded codec it quantized) known.borrow-read_unsigned_bits.new) baseline at.next) in
+    let after : known.borrow-deserialize.new ≡ past bits known.borrow-read_unsigned_bits.new =
+      moved ∙ ap (λ it. past (generics.C-Codec.encoded codec it quantized) known.borrow-read_unsigned_bits.new) (sym baseline) in
+    (ap Ok (known.dequantize.ensures.value
+        ∙ ap (generics.C-Codec.restored codec)
+            (same_ok known.in_ok-quantized.field-0 quantized known.in_ok-quantized.is is_value)),
+      known.end-input ∙ after ∙ ap (past bits) at.moved
+      ∙ past_both (low_bits 32 (length bits)) bits known.args.input.old)
+
+pub frame-read_value-returns-clause-whole {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-read_value-returns-clause-whole-goal {𝓁}
+frame-read_value-returns-clause-whole generics known _ _ =
+    subst (IsPastFrame known.args.input.old) (sym known.end-input)
+      (past_frame known.args.input.old known.borrow-read_unsigned_bits.new known.borrow-deserialize.new
+        known.read_unsigned_bits.result known.in_ok-read_unsigned_bits.field-0 known.length.result
+        known.remaining_bits-available.result known.remaining_bits.result
+        known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is known.length.is
+        known.remaining_bits-available.ensures.left known.if-length-available.is
+        known.deserialize-quantized.ensures.keeps_bits known.remaining_bits.ensures.within
+        known.remaining_bits.ensures.left known.if-remaining_bits-available.is)

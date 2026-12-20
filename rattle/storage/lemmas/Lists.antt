@@ -1,0 +1,687 @@
+-- Lists without repeats, and the maps that invert them.
+
+mod Lists where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.alloc.specs.Vec use swap_remove
+
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set, at_set_other, at_set_same, at_take, has_some, same_or_not
+from Rattle.storage.specs.Lists use
+    IsIn, NoneTwice, changed_at, is_some, one_further, place_of, set_if_some, swapped, updated, without_place
+from Rattle.storage.specs.Sets use AreIndices, AreInverse, IndexMap
+from Rattle.storage.types use NO_INDEX
+from native.Bool use eqb-eq-true_iff
+from native.List use get_elem?, get_or, length-set, length-take, set
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+pub eqb_itself : (n : ℕ) → eqb n n ≡ true
+eqb_itself n = (eqb-eq-true_iff n n).1 refl
+
+pub eqb_apart : (n m : ℕ) → n ≢ m → eqb n m ≡ false
+eqb_apart n m apart = go (eqb n m) refl
+  where
+    go : (is : Bool) → eqb n m ≡ is → eqb n m ≡ false
+    go true same = absurd (apart ((eqb-eq-true_iff n m).0 same))
+    go false same = same
+
+pub past_the_end : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → get_elem? list i ≡ None
+past_the_end [] _ _ = refl
+past_the_end (_ ∷ _) zero past = absurd (omega only past)
+past_the_end (_ ∷ rest) (suc i) past = past_the_end rest i (omega only past)
+
+pub at_pushed : {A : Type 0} (list : List A) (new : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ new ]) i ≡ Some x
+    → ((i ≡ length list) × (x ≡ new)) ⊎ (get_elem? list i ≡ Some x)
+at_pushed [] new zero x is = inl (refl, grind only is)
+at_pushed [] new (suc i) x is = absurd (grind only is)
+at_pushed (_ ∷ _) new zero x is = inr is
+at_pushed (_ ∷ rest) new (suc i) x is = elim (at_pushed rest new i x is) [
+  | inl here ↦ inl (omega only here.0, here.1)
+  | inr before ↦ inr before
+]
+
+pub updated_same : {A : Type 0} (map : ℕ → A) (key : ℕ) (value : A) → updated map key value key ≡ value
+updated_same map key value = ap (λ is. cond is value (map key)) (eqb_itself key)
+
+pub updated_other : {A : Type 0} (map : ℕ → A) (key : ℕ) (value : A) (other : ℕ)
+    → other ≢ key → updated map key value other ≡ map other
+updated_other map key value other apart = ap (λ is. cond is value (map other)) (eqb_apart other key apart)
+
+pub updated_at : {A : Type 0} (map : ℕ → A) (key : ℕ) (value : A) (other : ℕ) {is : A}
+    → updated map key value other ≡ is
+    → ((other ≡ key) × (value ≡ is)) ⊎ ((other ≢ key) × (map other ≡ is))
+updated_at map key value other found = elim (same_or_not other key) [
+  | inl same ↦ inl (same, sym (ap (updated map key value) same ∙ updated_same map key value) ∙ found)
+  | inr apart ↦ inr (apart, sym (updated_other map key value other apart) ∙ found)
+]
+
+-- A map is the update of another if it agrees at the key and elsewhere.
+pub is_updated : {A : Type 0} (map new : ℕ → A) (key : ℕ) (value : A)
+    → new key ≡ value
+    → ((other : ℕ) → other ≢ key → new other ≡ map other)
+    → new ≡ updated map key value
+is_updated map new key value at_key elsewhere = fun_ext λ other. elim (same_or_not other key) [
+  | inl same ↦ ap new same ∙ at_key ∙ sym (ap (updated map key value) same ∙ updated_same map key value)
+  | inr apart ↦ elsewhere other apart ∙ sym (updated_other map key value other apart)
+]
+
+-- ---- Membership and places
+
+pub is_in_at : (list : List ℕ) (place : ℕ) {n : ℕ} → get_elem? list place ≡ Some n → IsIn n list
+is_in_at [] _ found = absurd (grind only found)
+is_in_at (_ ∷ _) zero found = inl (grind only found)
+is_in_at (_ ∷ rest) (suc place) found = inr (is_in_at rest place found)
+
+pub place_of_in : (list : List ℕ) (n : ℕ) → IsIn n list → (place : ℕ) × (get_elem? list place ≡ Some n)
+place_of_in [] _ is_in = absurd is_in
+place_of_in (_ ∷ _) _ (inl is) = (0, ap Some (sym is))
+place_of_in (_ ∷ rest) n (inr is_in) = let (place, found) = place_of_in rest n is_in in (suc place, found)
+
+pub at_place_of : (list : List ℕ) (n : ℕ) (place : ℕ) → place_of list n ≡ Some place → get_elem? list place ≡ Some n
+at_place_of [] _ _ found = absurd (grind only found)
+at_place_of (first ∷ rest) n place found = elim (same_or_not n first) [
+      | inl same ↦
+          let is_0 : Some place ≡ Some 0 = sym found ∙ ap (λ is. cond is (Some 0) (one_further (place_of rest n)))
+                ((eqb-eq-true_iff n first).1 same) in
+          let start : 0 ≡ place = grind only is_0 in
+          subst (λ it. get_elem? (first ∷ rest) it ≡ Some n) start (ap Some (sym same))
+      | inr apart ↦
+          later (place_of rest n) refl (at_place_of rest n) (sym (ap (λ is. cond is (Some 0) (one_further (place_of rest n)))
+                (eqb_apart n first apart)) ∙ found)
+    ]
+  where
+    later : (is : Option ℕ) → place_of rest n ≡ is
+        → ((before : ℕ) → place_of rest n ≡ Some before → get_elem? rest before ≡ Some n)
+        → one_further (place_of rest n) ≡ Some place
+        → get_elem? (first ∷ rest) place ≡ Some n
+    later None is _ further = absurd (grind only (sym (ap one_further is) ∙ further))
+    later (Some before) is at_before further =
+        let same : suc before ≡ place = grind only (sym (ap one_further is) ∙ further) in
+        subst (λ it. get_elem? (first ∷ rest) it ≡ Some n) same (at_before before is)
+
+pub place_of_at : (list : List ℕ) (n place : ℕ)
+    → NoneTwice list → get_elem? list place ≡ Some n → place_of list n ≡ Some place
+place_of_at [] _ _ _ found = absurd (grind only found)
+place_of_at (first ∷ rest) n zero _ found =
+    ap (λ is. cond is (Some 0) (one_further (place_of rest n))) ((eqb-eq-true_iff n first).1 (grind only found))
+place_of_at (first ∷ rest) n (suc place) (once, others_once) found =
+    ap (λ is. cond is (Some 0) (one_further (place_of rest n)))
+        (eqb_apart n first λ same. once (subst (λ it. IsIn it rest) same (is_in_at rest place found)))
+    ∙ ap one_further (place_of_at rest n place others_once found)
+
+-- ---- Maps that invert a list
+
+pub one_place : (list : List ℕ) (map : IndexMap) → AreInverse list map → (n p q : ℕ)
+    → get_elem? list p ≡ Some n → get_elem? list q ≡ Some n → p ≡ q
+one_place _ _ inverse n p q at_p at_q = grind only (sym ((inverse n p).1 at_p) ∙ (inverse n q).1 at_q)
+
+none_twice_if : (list : List ℕ)
+    → ((n p q : ℕ) → get_elem? list p ≡ Some n → get_elem? list q ≡ Some n → p ≡ q) → NoneTwice list
+none_twice_if [] _ = record {}
+none_twice_if (first ∷ rest) one =
+    (λ is_in. let (place, found) = place_of_in rest first is_in in absurd (omega only (one first 0 (suc place) refl found)),
+      none_twice_if rest λ n p q at_p at_q. omega only (one n (suc p) (suc q) at_p at_q))
+
+pub inverse_distinct : (list : List ℕ) (map : IndexMap) → AreInverse list map → NoneTwice list
+inverse_distinct list map inverse = none_twice_if list (one_place list map inverse)
+
+pub inverse_is_place_of : (list : List ℕ) (map : IndexMap) → AreInverse list map → (n : ℕ) → map n ≡ place_of list n
+inverse_is_place_of list map inverse n = go (map n) (place_of list n) refl refl
+  where
+    go : (a b : Option ℕ) → map n ≡ a → place_of list n ≡ b → map n ≡ place_of list n
+    go None None is_a is_b = is_a ∙ sym is_b
+    go (Some place) _ is_a _ =
+        is_a ∙ sym (place_of_at list n place (inverse_distinct list map inverse) ((inverse n place).0 is_a))
+    go None (Some place) is_a is_b =
+        absurd (grind only (sym is_a ∙ (inverse n place).1 (at_place_of list n place is_b)))
+
+pub in_the_map : (list : List ℕ) (map : IndexMap) → AreInverse list map → (n : ℕ)
+    → IsIn n list → is_some (map n) ≡ true
+in_the_map list map inverse n is_in =
+    let (place, found) = place_of_in list n is_in in ap is_some ((inverse n place).1 found)
+
+pub not_in_the_map : (list : List ℕ) (map : IndexMap) → AreInverse list map → (n : ℕ)
+    → map n ≡ None → ¬ IsIn n list
+not_in_the_map list map inverse n is_none is_in =
+    absurd (grind only (sym (in_the_map list map inverse n is_in) ∙ ap is_some is_none))
+
+pub inverse_after_push : (list : List ℕ) (map : IndexMap) (n : ℕ)
+    → AreInverse list map → map n ≡ None
+    → AreInverse (list ++ [ n ]) (updated map n (Some (length list)))
+inverse_after_push list map n inverse is_new other place = (there, back)
+  where
+    there : updated map n (Some (length list)) other ≡ Some place → get_elem? (list ++ [ n ]) place ≡ Some other
+    there is = elim (updated_at map n (Some (length list)) other is) [
+      | inl (same, at) ↦
+          let is_last : place ≡ length list = grind only at in
+          ap (get_elem? (list ++ [ n ])) is_last ∙ at_end list n ∙ ap Some (sym same)
+      | inr (_, before) ↦
+          let found = (inverse other place).0 before in
+          at_front list [ n ] place (at_bound list place found) ∙ found
+    ]
+
+    back : get_elem? (list ++ [ n ]) place ≡ Some other → updated map n (Some (length list)) other ≡ Some place
+    back is = elim (at_pushed list n place other is) [
+      | inl (is_last, same) ↦
+          ap (updated map n (Some (length list))) same ∙ updated_same map n (Some (length list)) ∙ ap Some (sym is_last)
+      | inr found ↦
+          let at = (inverse other place).1 found in
+          updated_other map n (Some (length list)) other
+            (λ same. absurd (grind only (sym at ∙ ap map same ∙ is_new))) ∙ at
+    ]
+
+pub swapped_is : {A : Type 0} (list : List A) (left right : ℕ) (x y : A)
+    → get_elem? list left ≡ Some x → get_elem? list right ≡ Some y
+    → swapped list left right ≡ set (set list left y) right x
+swapped_is list left right x y at_left at_right i =
+    set_if_some (set_if_some list left (at_right i)) right (at_left i)
+
+pub inverse_after_swap : (list : List ℕ) (map : IndexMap) (left right x y first second : ℕ)
+    → AreInverse list map
+    → get_elem? list left ≡ Some x → get_elem? list right ≡ Some y
+    → get_elem? (set (set list left y) right x) left ≡ Some first
+    → get_elem? (set (set list left y) right x) right ≡ Some second
+    → AreInverse (set (set list left y) right x) (updated (updated map first (Some left)) second (Some right))
+inverse_after_swap list map left right x y first second inverse at_left at_right new_left new_right n place =
+    (there, back)
+  where
+    new : List ℕ
+    new = set (set list left y) right x
+
+    -- What a place outside the swap holds.
+    outside : (p : ℕ) → p ≢ left → p ≢ right
+        → get_elem? (set (set list left y) right x) p ≡ get_elem? list p
+    outside p not_left not_right =
+        at_set_other (set list left y) right p x not_right ∙ at_set_other list left p y not_left
+
+    inside : right < length (set list left y)
+    inside = omega only (at_bound list right at_right, length-set list left y)
+
+    second_is : second ≡ x
+    second_is = grind only (new_right, at_set_same (set list left y) right x inside)
+
+    first_is : left ≢ right → first ≡ y
+    first_is apart = grind only (new_left, at_set_other (set list left y) right left x apart,
+          at_set_same list left y (at_bound list left at_left))
+
+    there : updated (updated map first (Some left)) second (Some right) n ≡ Some place
+        → get_elem? (set (set list left y) right x) place ≡ Some n
+    there is = elim (updated_at (updated map first (Some left)) second (Some right) n is) [
+      | inl (same, at) ↦
+          ap (get_elem? (set (set list left y) right x)) (grind only at) ∙ new_right ∙ ap Some (sym same)
+      | inr (not_second, is_before) ↦ elim (updated_at map first (Some left) n is_before) [
+          | inl (same, at) ↦
+              ap (get_elem? (set (set list left y) right x)) (grind only at) ∙ new_left ∙ ap Some (sym same)
+          | inr (not_first, before) ↦
+              let found = (inverse n place).0 before in
+              let not_left : place ≢ left =
+                λ same. not_second (grind only (found, same, at_left, second_is)) in
+              let not_right : place ≢ right =
+                λ same. elim (same_or_not left right) [
+                  | inl one ↦ not_left (same ∙ sym one)
+                  | inr apart ↦ not_first (grind only (found, same, at_right, first_is apart))
+                ] in
+              outside place not_left not_right ∙ found
+        ]
+    ]
+
+    back : get_elem? (set (set list left y) right x) place ≡ Some n
+        → updated (updated map first (Some left)) second (Some right) n ≡ Some place
+    back is = elim (same_or_not place right) [
+      | inl at_the_right ↦
+          let same : n ≡ second = grind only (is, at_the_right, new_right) in
+          ap (updated (updated map first (Some left)) second (Some right)) same
+          ∙ updated_same (updated map first (Some left)) second (Some right) ∙ ap Some (sym at_the_right)
+      | inr not_right ↦ elim (same_or_not place left) [
+          | inl at_the_left ↦
+              let apart : left ≢ right = λ same. not_right (at_the_left ∙ same) in
+              let same : n ≡ first = grind only (is, at_the_left, new_left) in
+              let not_second : n ≢ second =
+                λ equal. apart (one_place list map inverse x left right at_left
+                  (grind only (at_right, same, first_is apart, equal, second_is))) in
+              updated_other (updated map first (Some left)) second (Some right) n not_second
+              ∙ ap (updated map first (Some left)) same ∙ updated_same map first (Some left) ∙ ap Some (sym at_the_left)
+          | inr not_left ↦
+              let found = sym (outside place not_left not_right) ∙ is in
+              let not_second : n ≢ second =
+                λ equal. not_left (one_place list map inverse n place left found (grind only (at_left, equal, second_is))) in
+              let not_first : n ≢ first =
+                λ equal. elim (same_or_not left right) [
+                  | inl one ↦ not_second (equal ∙ grind only (new_left, new_right, one))
+                  | inr apart ↦
+                      not_right (one_place list map inverse n place right found (grind only (at_right, equal, first_is apart)))
+                ] in
+              updated_other (updated map first (Some left)) second (Some right) n not_second
+              ∙ updated_other map first (Some left) n not_first
+              ∙ (inverse n place).1 found
+        ]
+    ]
+
+-- ---- Taking a place out
+
+pub without_place_is : {A : Type 0} (list : List A) (place : ℕ) (last : A)
+    → get_elem? list (length list - 1) ≡ Some last
+    → without_place list place ≡ take (length list - 1) (set list place last)
+without_place_is list place last at_last i = take (length list - 1) (set_if_some list place (at_last i))
+
+pub last_of : {A : Type 0} (list : List A) (place : ℕ)
+    → place < length list → (last : A) × (get_elem? list (length list - 1) ≡ Some last)
+last_of list place inside = has_some list (length list - 1) (omega only inside)
+
+-- `Vec::swap_remove` says the same in other words.
+pub swap_remove_is : {A : Type 0} (list : List A) (place : ℕ) (gone : A)
+    → place < length list → swap_remove list place gone ≡ without_place list place
+swap_remove_is list place gone inside =
+    let (last, at_last) = last_of list place inside in
+    ap (λ it. take (length list - 1) (set list place it)) (get_or_is list (length list - 1) gone last at_last)
+    ∙ sym (without_place_is list place last at_last)
+  where
+    get_or_is : {B : Type 0} (all : List B) (i : ℕ) (default x : B) → get_elem? all i ≡ Some x → get_or all i default ≡ x
+    get_or_is [] _ _ _ found = absurd (grind only found)
+    get_or_is (_ ∷ _) zero _ _ found = grind only found
+    get_or_is (_ ∷ rest) (suc i) default x found = get_or_is rest i default x found
+
+pub length-without_place : {A : Type 0} (list : List A) (place : ℕ)
+    → place < length list → length (without_place list place) ≡ length list - 1
+length-without_place list place inside =
+    let (last, at_last) = last_of list place inside in
+    ap length (without_place_is list place last at_last)
+    ∙ grind only (length-take (length list - 1) (set list place last), length-set list place last)
+
+pub at_without : {A : Type 0} (list : List A) (place : ℕ) (last : A) (i : ℕ) {x : A}
+    → place < length list
+    → get_elem? list (length list - 1) ≡ Some last
+    → get_elem? (without_place list place) i ≡ Some x
+    → (i < length list - 1) × (((i ≡ place) × (x ≡ last)) ⊎ ((i ≢ place) × (get_elem? list i ≡ Some x)))
+at_without list place last i {x} inside at_last found =
+    let below : i < length list - 1 =
+      omega only (at_bound (without_place list place) i found, length-without_place list place inside) in
+    let taken : get_elem? (take (length list - 1) (set list place last)) i ≡ Some x =
+      ap (λ all. get_elem? all i) (sym (without_place_is list place last at_last)) ∙ found in
+    (below, at_set list place i last (sym (at_take (set list place last) (length list - 1) i below) ∙ taken))
+
+pub without_at_place : {A : Type 0} (list : List A) (place : ℕ) (last : A)
+    → place < length list - 1
+    → get_elem? list (length list - 1) ≡ Some last
+    → get_elem? (without_place list place) place ≡ Some last
+without_at_place list place last below at_last =
+    ap (λ all. get_elem? all place) (without_place_is list place last at_last)
+    ∙ at_take (set list place last) (length list - 1) place below
+    ∙ at_set_same list place last (omega only below)
+
+pub without_at_other : {A : Type 0} (list : List A) (place i : ℕ) {x : A}
+    → place < length list → i < length list - 1 → i ≢ place
+    → get_elem? list i ≡ Some x → get_elem? (without_place list place) i ≡ Some x
+without_at_other list place i inside below apart found =
+    let (last, at_last) = last_of list place inside in
+    ap (λ all. get_elem? all i) (without_place_is list place last at_last)
+    ∙ at_take (set list place last) (length list - 1) i below
+    ∙ at_set_other list place i last apart ∙ found
+
+mod _ (list : List ℕ) (map : IndexMap) (n place : ℕ)
+    (inverse : AreInverse list map) (found : get_elem? list place ≡ Some n) where
+  inside : place < length list
+  inside = at_bound list place found
+
+  -- Once `n` is out of the map, it agrees with the new list but at the place of the last one.
+  there : (other p : ℕ) → updated map n None other ≡ Some p
+      → (get_elem? list p ≡ Some other) × (p ≢ place)
+  there other p is = elim (updated_at map n None other is) [
+    | inl (_, never) ↦ absurd (grind only never)
+    | inr (apart, before) ↦
+        let at = (inverse other p).0 before in
+        (at, λ same. apart (grind only (at, same, found)))
+  ]
+
+  still : (other p : ℕ) → get_elem? list p ≡ Some other → p ≢ place → updated map n None other ≡ Some p
+  still other p at apart =
+      updated_other map n None other (λ same. apart (one_place list map inverse n p place (grind only (at, same)) found))
+      ∙ (inverse other p).1 at
+
+  pub inverse_after_removal : (last : ℕ)
+      → place < length list - 1
+      → get_elem? list (length list - 1) ≡ Some last
+      → AreInverse (without_place list place) (updated (updated map n None) last (Some place))
+  inverse_after_removal last below at_last other p = (from_map, to_map)
+    where
+      from_map : updated (updated map n None) last (Some place) other ≡ Some p
+          → get_elem? (without_place list place) p ≡ Some other
+      from_map is = elim (updated_at (updated map n None) last (Some place) other is) [
+        | inl (same, at) ↦
+            ap (get_elem? (without_place list place)) (grind only at)
+            ∙ without_at_place list place last below at_last ∙ ap Some (sym same)
+        | inr (apart, before) ↦
+            let (at, elsewhere) = there other p before in
+            let not_last : p ≢ length list - 1 = λ same. apart (grind only (at, same, at_last)) in
+            without_at_other list place p inside (omega only (at_bound list p at, not_last)) elsewhere at
+      ]
+
+      to_map : get_elem? (without_place list place) p ≡ Some other
+          → updated (updated map n None) last (Some place) other ≡ Some p
+      to_map is = let (p_below, which) = at_without list place last p inside at_last is in elim which [
+        | inl (same, is_last) ↦
+            ap (updated (updated map n None) last (Some place)) is_last
+            ∙ updated_same (updated map n None) last (Some place) ∙ ap Some (sym same)
+        | inr (apart, at) ↦
+            updated_other (updated map n None) last (Some place) other
+              (λ same. absurd (omega only (p_below,
+                  one_place list map inverse last p (length list - 1) (grind only (at, same)) at_last)))
+            ∙ still other p at apart
+      ]
+
+  pub inverse_after_last : length list - 1 ≤ place → AreInverse (without_place list place) (updated map n None)
+  inverse_after_last is_last other p = (from_map, to_map)
+    where
+      at_last : get_elem? list (length list - 1) ≡ Some n
+      at_last =
+          let same : length list - 1 ≡ place = omega only (is_last, inside) in ap (get_elem? list) same ∙ found
+
+      from_map : updated map n None other ≡ Some p → get_elem? (without_place list place) p ≡ Some other
+      from_map is =
+          let (at, elsewhere) = there other p is in
+          without_at_other list place p inside (omega only (at_bound list p at, elsewhere, is_last, inside)) elsewhere at
+
+      to_map : get_elem? (without_place list place) p ≡ Some other → updated map n None other ≡ Some p
+      to_map is = let (below, which) = at_without list place n p inside at_last is in elim which [
+        | inl (same, _) ↦ absurd (omega only (below, same, is_last))
+        | inr (apart, at) ↦ still other p at apart
+      ]
+
+  pub stay_indices : AreIndices list → AreIndices (without_place list place)
+  stay_indices are other is_in =
+      let (p, at) = place_of_in (without_place list place) other is_in in
+      let (last, at_last) = last_of list place inside in
+      elim (at_without list place last p inside at_last at).1 [
+        | inl (_, same) ↦ are other (is_in_at list (length list - 1) (at_last ∙ ap Some (sym same)))
+        | inr (_, before) ↦ are other (is_in_at list p before)
+      ]
+
+pub among_swapped : (list : List ℕ) (left right x y n : ℕ)
+    → get_elem? list left ≡ Some x → get_elem? list right ≡ Some y
+    → IsIn n (set (set list left y) right x) → IsIn n list
+among_swapped list left right x y n at_left at_right is_in =
+    let (p, at) = place_of_in (set (set list left y) right x) n is_in in
+    elim (at_set (set list left y) right p x at) [
+      | inl (_, same) ↦ is_in_at list left (at_left ∙ ap Some (sym same))
+      | inr (_, before) ↦ elim (at_set list left p y before) [
+          | inl (_, same) ↦ is_in_at list right (at_right ∙ ap Some (sym same))
+          | inr (_, at_first) ↦ is_in_at list p at_first
+        ]
+    ]
+
+pub pushed_indices : (list : List ℕ) (n : ℕ) → n < NO_INDEX → AreIndices list → AreIndices (list ++ [ n ])
+pushed_indices list n below are other is_in =
+    let (p, at) = place_of_in (list ++ [ n ]) other is_in in
+    elim (at_pushed list n p other at) [
+      | inl (_, same) ↦ omega only (same, below)
+      | inr before ↦ are other (is_in_at list p before)
+    ]
+
+-- ---- A list of distinct indices can't be longer than there are indices
+
+-- The list without `n`, which was in it once.
+taken_out : (n : ℕ) (list : List ℕ) → IsIn n list → NoneTwice list
+    → (rest : List ℕ) × (length list ≡ suc (length rest)) × NoneTwice rest
+      × ((m : ℕ) → IsIn m rest → IsIn m list × (m ≢ n))
+taken_out _ [] is_in _ = absurd is_in
+taken_out n (first ∷ rest) (inl is) (once, others_once) =
+    (rest, refl, others_once, λ m is_in. (inr is_in, λ same. once (subst (λ it. IsIn it rest) (same ∙ is) is_in)))
+taken_out n (first ∷ rest) (inr is_in) (once, others_once) =
+    let (shorter, one_less, distinct, among) = taken_out n rest is_in others_once in
+    (first ∷ shorter, ap suc one_less, (λ again. once (among first again).0, distinct),
+      λ m is_m. elim is_m [
+        | inl same ↦ (inl same, λ is_n. once (subst (λ it. IsIn it rest) (sym is_n ∙ same) is_in))
+        | inr later ↦ (inr (among m later).0, (among m later).1)
+      ])
+
+is_in_or_not : (n : ℕ) (list : List ℕ) → IsIn n list ⊎ ¬ IsIn n list
+is_in_or_not _ [] = inr (λ never. never)
+is_in_or_not n (first ∷ rest) = elim (same_or_not n first) [
+  | inl same ↦ inl (inl same)
+  | inr apart ↦ elim (is_in_or_not n rest) [
+      | inl later ↦ inl (inr later)
+      | inr never ↦ inr (elim [ inl same ↦ apart same | inr later ↦ never later ])
+    ]
+]
+
+pub pigeonhole : (limit : ℕ) (list : List ℕ)
+    → NoneTwice list → ((n : ℕ) → IsIn n list → n < limit) → length list ≤ limit
+pigeonhole _ [] _ _ = omega
+pigeonhole zero (first ∷ _) _ below = absurd (omega only (below first (inl refl)))
+pigeonhole (suc limit) (first ∷ rest) distinct below = elim (is_in_or_not limit (first ∷ rest)) [
+  | inl is_in ↦
+      let (shorter, one_less, still_distinct, among) = taken_out limit (first ∷ rest) is_in distinct in
+      omega only (one_less, pigeonhole limit shorter still_distinct
+            (λ n later. omega only (below n (among n later).0, (among n later).1)))
+  | inr never ↦
+      omega only (pigeonhole limit (first ∷ rest) distinct λ n is_in.
+          let apart : n ≢ limit = λ same. never (subst (λ it. IsIn it (first ∷ rest)) same is_in) in
+          omega only (below n is_in, apart))
+]
+
+-- So another index always has a position below `NO_INDEX`.
+pub has_room : (list : List ℕ) (map : IndexMap) (n : ℕ)
+    → AreInverse list map → AreIndices list → n < NO_INDEX → map n ≡ None → length list < NO_INDEX
+has_room list map n inverse are below is_new =
+    pigeonhole NO_INDEX (n ∷ list)
+      (not_in_the_map list map inverse n is_new, inverse_distinct list map inverse)
+      (λ m. elim [ inl same ↦ omega only (same, below) | inr is_in ↦ are m is_in ])
+
+pub has_small_places : (list : List ℕ) (map : IndexMap) (place : ℕ)
+    → AreInverse list map → AreIndices list → place < length list → place < NO_INDEX
+has_small_places list map place inverse are below =
+    omega only (below, pigeonhole NO_INDEX list (inverse_distinct list map inverse) are)
+
+-- The two ways in which code that takes a place out can leave the map.
+pub inverse_after_swap_remove : (list new : List ℕ) (map new_map : IndexMap) (n place : ℕ)
+    → AreInverse list map
+    → get_elem? list place ≡ Some n
+    → new ≡ without_place list place
+    → ((moved : ℕ) × (get_elem? new place ≡ Some moved) × (new_map ≡ updated (updated map n None) moved (Some place)))
+      ⊎ ((length new ≤ place) × (new_map ≡ updated map n None))
+    → AreInverse new new_map
+inverse_after_swap_remove list new map new_map n place inverse found is_new way =
+    let inside = at_bound list place found in
+    let count : length new ≡ length list - 1 = ap length is_new ∙ length-without_place list place inside in
+    elim way [
+      | inl (moved, at_moved, is_map) ↦
+          let below : place < length list - 1 = omega only (at_bound new place at_moved, count) in
+          let (last, at_last) = last_of list place inside in
+          let same : last ≡ moved =
+            grind only (sym (without_at_place list place last below at_last) ∙ sym (ap (λ all. get_elem? all place) is_new)
+              ∙ at_moved) in
+          coe 1 0 (i. AreInverse (is_new i) (is_map i))
+            (inverse_after_removal list map n place inverse found moved below (at_last ∙ ap Some same))
+      | inr (past, is_map) ↦
+          coe 1 0 (i. AreInverse (is_new i) (is_map i))
+            (inverse_after_last list map n place inverse found (omega only (past, count)))
+    ]
+
+pub is_in_if_placed : (list : List ℕ) (n : ℕ) → is_some (place_of list n) ≡ true → IsIn n list
+is_in_if_placed list n placed = go (place_of list n) refl
+  where
+    go : (is : Option ℕ) → place_of list n ≡ is → IsIn n list
+    go None is = absurd (grind only (sym (ap is_some is) ∙ placed))
+    go (Some place) is = is_in_at list place (at_place_of list n place is)
+
+pub changed_at_is : {A : Type 0} (list : List A) (place : ℕ) (f : A → A) (x : A)
+    → get_elem? list place ≡ Some x → changed_at list place f ≡ set list place (f x)
+changed_at_is [] _ _ _ found = absurd (grind only found)
+changed_at_is (first ∷ rest) zero f x found =
+    let same : first ≡ x = grind only found in ap (λ it. f it ∷ rest) same
+changed_at_is (first ∷ rest) (suc place) f x found = ap (λ all. first ∷ all) (changed_at_is rest place f x found)
+
+pub has_place : (list : List ℕ) (n : ℕ) → IsIn n list → place_of list n ≢ None
+has_place [] _ is_in _ = is_in
+has_place (first ∷ rest) n is_in never = elim (same_or_not n first) [
+      | inl same ↦
+          absurd (grind only (sym never ∙ ap (λ is. cond is (Some 0) (one_further (place_of rest n)))
+              ((eqb-eq-true_iff n first).1 same)))
+      | inr apart ↦
+          later (place_of rest n) (elim is_in [ | inl same ↦ absurd (apart same) | inr in_rest ↦ has_place rest n in_rest ])
+            (sym (ap (λ is. cond is (Some 0) (one_further (place_of rest n))) (eqb_apart n first apart)) ∙ never)
+    ]
+  where
+    later : (is : Option ℕ) → is ≢ None → one_further is ≡ None → ⊥
+    later None some _ = some refl
+    later (Some place) _ none = absurd (grind only (none))
+
+pub place_of_inverts : (list : List ℕ) → NoneTwice list → AreInverse list (place_of list)
+place_of_inverts list distinct n place = (at_place_of list n place, place_of_at list n place distinct)
+
+pub no_place : (list : List ℕ) (n : ℕ) → ¬ IsIn n list → place_of list n ≡ None
+no_place list n never = go (place_of list n) refl
+  where
+    go : (is : Option ℕ) → place_of list n ≡ is → place_of list n ≡ None
+    go None is = is
+    go (Some place) is = absurd (never (is_in_at list place (at_place_of list n place is)))
+
+pub length-swapped : {A : Type 0} (list : List A) (left right : ℕ) → length (swapped list left right) ≡ length list
+length-swapped list left right = length_if_some (set_if_some list left (get_elem? list right)) right (get_elem? list left)
+      ∙ length_if_some list left (get_elem? list right)
+  where
+    length_if_some : {B : Type 0} (all : List B) (place : ℕ) (value : Option B) → length (set_if_some all place value) ≡ length all
+    length_if_some _ _ None = refl
+    length_if_some all place (Some value) = length-set all place value
+
+-- Where what is at a place goes when two places are swapped.
+abbrev pub goes_to : (left right place : ℕ) → ℕ
+goes_to left right place = cond (eqb place left) right (cond (eqb place right) left place)
+
+pub at_swapped : {A : Type 0} (list : List A) (left right place : ℕ) {x : A}
+    → left < length list → right < length list
+    → get_elem? list place ≡ Some x
+    → get_elem? (swapped list left right) (goes_to left right place) ≡ Some x
+at_swapped list left right place {x} in_left in_right found =
+    let (one, at_left) = has_some list left in_left in
+    let (other, at_right) = has_some list right in_right in
+    let is_set = swapped_is list left right one other at_left at_right in
+    let still_in : right < length (set list left other) = omega only (in_right, length-set list left other) in
+    elim (same_or_not place left) [
+      | inl same ↦
+          ap (get_elem? (swapped list left right))
+              (ap (λ is. cond is right (cond (eqb place right) left place)) ((eqb-eq-true_iff place left).1 same))
+          ∙ ap (λ all. get_elem? all right) is_set
+          ∙ at_set_same (set list left other) right one still_in
+          ∙ sym at_left ∙ ap (get_elem? list) (sym same) ∙ found
+      | inr not_left ↦
+          ap (get_elem? (swapped list left right))
+              (ap (λ is. cond is right (cond (eqb place right) left place)) (eqb_apart place left not_left))
+          ∙ elim (same_or_not place right) [
+              | inl same ↦
+                  ap (get_elem? (swapped list left right))
+                      (ap (λ is. cond is left place) ((eqb-eq-true_iff place right).1 same))
+                  ∙ ap (λ all. get_elem? all left) is_set
+                  ∙ at_set_other (set list left other) right left one (λ equal. not_left (same ∙ sym equal))
+                  ∙ at_set_same list left other in_left
+                  ∙ sym at_right ∙ ap (get_elem? list) (sym same) ∙ found
+              | inr not_right ↦
+                  ap (get_elem? (swapped list left right))
+                      (ap (λ is. cond is left place) (eqb_apart place right not_right))
+                  ∙ ap (λ all. get_elem? all place) is_set
+                  ∙ at_set_other (set list left other) right place one not_right
+                  ∙ at_set_other list left place other not_left ∙ found
+            ]
+    ]
+
+pub goes_from_left : (left right place : ℕ) → place ≡ left → goes_to left right place ≡ right
+goes_from_left left right place same =
+    ap (λ is. cond is right (cond (eqb place right) left place)) ((eqb-eq-true_iff place left).1 same)
+
+pub goes_nowhere : (left right place : ℕ) → place ≢ left → place ≢ right → goes_to left right place ≡ place
+goes_nowhere left right place not_left not_right =
+    ap (λ is. cond is right (cond (eqb place right) left place)) (eqb_apart place left not_left)
+    ∙ ap (λ is. cond is left place) (eqb_apart place right not_right)
+
+pub goes_from_right : (left right place : ℕ) → place ≢ left → place ≡ right → goes_to left right place ≡ left
+goes_from_right left right place not_left same =
+    ap (λ is. cond is right (cond (eqb place right) left place)) (eqb_apart place left not_left)
+    ∙ ap (λ is. cond is left place) ((eqb-eq-true_iff place right).1 same)
+
+goes_back : (left right place : ℕ) → goes_to left right (goes_to left right place) ≡ place
+goes_back left right place = elim (same_or_not place left) [
+  | inl same ↦ ap (goes_to left right) (goes_from_left left right place same) ∙ elim (same_or_not right left) [
+      | inl equal ↦ goes_from_left left right right equal ∙ equal ∙ sym same
+      | inr apart ↦ goes_from_right left right right apart refl ∙ sym same
+    ]
+  | inr not_left ↦ elim (same_or_not place right) [
+      | inl same ↦
+          ap (goes_to left right) (goes_from_right left right place not_left same)
+          ∙ goes_from_left left right left refl ∙ sym same
+      | inr not_right ↦
+          ap (goes_to left right) (goes_nowhere left right place not_left not_right)
+          ∙ goes_nowhere left right place not_left not_right
+    ]
+]
+
+pub goes_inside : (left right place limit : ℕ) → left < limit → right < limit → place < limit
+    → goes_to left right place < limit
+goes_inside left right place limit in_left in_right inside = grind only (in_left, in_right, inside)
+
+pub at_before_swap : {A : Type 0} (list : List A) (left right place : ℕ) {x : A}
+    → left < length list → right < length list
+    → get_elem? (swapped list left right) place ≡ Some x
+    → get_elem? list (goes_to left right place) ≡ Some x
+at_before_swap list left right place in_left in_right found =
+    let inside : place < length list =
+      omega only (at_bound (swapped list left right) place found, length-swapped list left right) in
+    let (y, at) = has_some list (goes_to left right place)
+          (goes_inside left right place (length list) in_left in_right inside) in
+    at ∙ sym (sym (ap (get_elem? (swapped list left right)) (goes_back left right place))
+          ∙ at_swapped list left right (goes_to left right place) in_left in_right at) ∙ found
+
+pub swapped_distinct : (list : List ℕ) (left right : ℕ)
+    → left < length list → right < length list → NoneTwice list → NoneTwice (swapped list left right)
+swapped_distinct list left right in_left in_right distinct =
+    let (x, at_left) = has_some list left in_left in
+    let (y, at_right) = has_some list right in_right in
+    let is_set = swapped_is list left right x y at_left at_right in
+    let same_length = ap length (sym is_set) ∙ length-swapped list left right in
+    let (first, new_left) = has_some (set (set list left y) right x) left (omega only (in_left, same_length)) in
+    let (second, new_right) = has_some (set (set list left y) right x) right (omega only (in_right, same_length)) in
+    subst NoneTwice (sym is_set)
+      (inverse_distinct (set (set list left y) right x)
+        (updated (updated (place_of list) first (Some left)) second (Some right))
+        (inverse_after_swap list (place_of list) left right x y first second (place_of_inverts list distinct)
+          at_left at_right new_left new_right))
+
+pub pushed_distinct : (list : List ℕ) (n : ℕ) → place_of list n ≡ None → NoneTwice list → NoneTwice (list ++ [ n ])
+pushed_distinct list n is_new distinct =
+    inverse_distinct (list ++ [ n ]) (updated (place_of list) n (Some (length list)))
+      (inverse_after_push list (place_of list) n (place_of_inverts list distinct) is_new)
+
+pub removed_distinct : (list : List ℕ) (n place : ℕ) → place_of list n ≡ Some place → NoneTwice list
+    → NoneTwice (without_place list place)
+removed_distinct list n place placed distinct =
+    let found = at_place_of list n place placed in
+    let inside = at_bound list place found in
+    let inverse = place_of_inverts list distinct in
+    let (last, at_last) = last_of list place inside in
+    let cases : (place < length list - 1) ⊎ (length list - 1 ≤ place) = omega in
+    elim cases [
+      | inl below ↦
+          inverse_distinct (without_place list place) (updated (updated (place_of list) n None) last (Some place))
+            (inverse_after_removal list (place_of list) n place inverse found last below at_last)
+      | inr is_last ↦
+          inverse_distinct (without_place list place) (updated (place_of list) n None)
+            (inverse_after_last list (place_of list) n place inverse found is_last)
+    ]
+
+-- The index that leaves isn't in what is left.
+pub gone : (list : List ℕ) (n place : ℕ) → NoneTwice list → get_elem? list place ≡ Some n
+    → ¬ IsIn n (without_place list place)
+gone list n place distinct found is_in =
+    let one = one_place list (place_of list) (place_of_inverts list distinct) in
+    let (p, at) = place_of_in (without_place list place) n is_in in
+    let inside = at_bound list place found in
+    let (last, at_last) = last_of list place inside in
+    let (below, which) = at_without list place last p inside at_last at in
+    elim which [
+      | inl (same, is_last) ↦
+          absurd (omega only (below, same, one n place (length list - 1) found (at_last ∙ ap Some (sym is_last))))
+      | inr (apart, before) ↦ apart (one n p place before found)
+    ]

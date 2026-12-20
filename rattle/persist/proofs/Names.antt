@@ -1,0 +1,191 @@
+-- The bits of a table of names, a name at a time.
+
+mod Names where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Result, Some, [], drop, inl, inr, min, ◌≤◌, ◌≢◌, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
+from Rattle.bit_buffer.specs use Buffer, append
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.persist.specs use AreNames, IsIn, IsName, IsNext, each_name, low_bits, name_bits, past
+from Rattle.bit_buffer.specs use Read, number
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from Rattle.codec.specs.Lemmas.Reading use first_then_second, never_both, past_both, read_number, same_ok
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, has_some
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
+from native.List use length-append, length-take, take_of_length-le
+from native.List use get_elem?, get_or
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub append_nothing : (buffer : Buffer) → append buffer [] ≡ buffer
+append_nothing buffer i = record { bits = append-nil buffer.bits i; cursor = buffer.cursor }
+
+pub append_twice : (buffer : Buffer) (first second : List Bool) → append (append buffer first) second ≡ append buffer (first ++ second)
+append_twice buffer first second i = record { bits = append_assoc buffer.bits first second i; cursor = buffer.cursor }
+
+pub each_name_snoc : (names : List (List ℕ)) (place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name
+    → each_name (take (place + 1) names) ≡ each_name (take place names) ++ name_bits name
+each_name_snoc [] _ _ found = absurd (grind only found)
+each_name_snoc (first ∷ rest) zero name found =
+    grind only (found, append-nil (name_bits first))
+each_name_snoc (first ∷ rest) (suc place) name found =
+    let shifted : suc place + 1 ≡ suc (place + 1) = omega in
+    ap (λ k. each_name (take k (first ∷ rest))) shifted
+    ∙ ap (λ it. name_bits first ++ it) (each_name_snoc rest place name found)
+    ∙ sym (append_assoc (name_bits first) (each_name (take place rest)) (name_bits name))
+
+pub each_name_rest : (names : List (List ℕ)) (place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name
+    → each_name (drop place names) ≡ name_bits name ++ each_name (drop (place + 1) names)
+each_name_rest [] _ _ found = absurd (grind only found)
+each_name_rest (first ∷ rest) zero name found = grind only found
+each_name_rest (first ∷ rest) (suc place) name found =
+    let shifted : suc place + 1 ≡ suc (place + 1) = omega in
+    each_name_rest rest place name found ∙ ap (λ k. name_bits name ++ each_name (drop k (first ∷ rest))) (sym shifted)
+
+-- Byte strings compare equal exactly when they are.
+pub same_when_eq : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ true → xs ≡ ys
+same_when_eq xs ys is = (same_bytes xs ys).0 is
+
+pub eq_itself : (xs : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs xs ≡ true
+eq_itself xs = (same_bytes xs xs).1 refl
+
+-- Bytes that a vector holds are below 256, as `IsName` and `bytes_back` ask.
+pub bounded : (bytes : List ℕ) → ((index x : ℕ) → get_elem? bytes index ≡ Some x → x < 2 ^ 8) → (k : ℕ) → get_or bytes k 0 < 2 ^ 8
+bounded [] _ _ = omega
+bounded (x ∷ _) each zero = each 0 x refl
+bounded (_ ∷ rest) each (suc k) = bounded rest (λ index y found. each (suc index) y found) k
+
+pub take_snoc : {A : Type 0} (list : List A) (place : ℕ) (x : A) → get_elem? list place ≡ Some x
+    → take (place + 1) list ≡ take place list ++ [ x ]
+take_snoc [] _ _ found = absurd (grind only found)
+take_snoc (first ∷ rest) zero x found = grind only found
+take_snoc (first ∷ rest) (suc place) x found =
+    let shifted : suc place + 1 ≡ suc (place + 1) = omega in
+    ap (λ k. take k (first ∷ rest)) shifted ∙ ap (λ it. first ∷ it) (take_snoc rest place x found)
+
+-- ---- Reading a table, a name at a time
+
+-- What the names read so far are, and, if the bits are a table, where in it the reader is.
+pub record ReadSoFar (start now : Buffer) (read : List (List ℕ)) (count end : ℕ) : Type 0 where
+  pub length_is : length read ≡ count
+  pub each : (place : ℕ) (name : List ℕ) → get_elem? read place ≡ Some name → IsName name
+  pub distinct : (one other : ℕ) (name : List ℕ) → get_elem? read one ≡ Some name → get_elem? read other ≡ Some name → one ≡ other
+  pub table : (names : List (List ℕ)) → AreNames names → IsNext (low_bits 32 (length names) ++ each_name names) start
+      → (end ≡ length names) × (read ≡ take count names)
+        × IsNext (each_name (drop count names)) now
+        × (now ≡ past (low_bits 32 (length names) ++ each_name (take count names)) start)
+
+pub started : (start middle : Buffer) (result : Result ℕ BitBufferError) (end : ℕ)
+    → Read 32 start middle result (λ value bits. value ≡ number bits) → result ≡ Ok end
+    → ReadSoFar start middle [] 0 end
+started start middle result end reads is_ok = record {
+  length_is = refl;
+  each = λ place name found. absurd (grind only found);
+  distinct = λ one other name found found'. absurd (grind only found);
+  table = λ names are next.
+    let (first, rest) = first_then_second (low_bits 32 (length names)) (each_name names) start next in
+    let (is_count, moved) = read_number 32 (length names) start middle result first are.few (omega) reads in
+    (same_ok end (length names) is_ok is_count, refl, subst (IsNext (each_name names)) (sym moved) rest,
+      moved ∙ ap (λ bits. past bits start) (sym (append-nil (low_bits 32 (length names)))));
+}
+
+-- Facts about the name at the reader, if the bits are a table.
+record AtName (start now : Buffer) (read : List (List ℕ)) (count : ℕ) (names : List (List ℕ)) : Type 0 where
+  name : List ℕ
+  at_name : get_elem? names count ≡ Some name
+  is_name : IsName name
+  next : IsNext (name_bits name) now
+  after : IsNext (each_name (drop (count + 1) names)) (past (name_bits name) now)
+
+at_name : (start now : Buffer) (read : List (List ℕ)) (count end : ℕ) (names : List (List ℕ))
+    → ReadSoFar start now read count end → count < end → AreNames names
+    → IsNext (low_bits 32 (length names) ++ each_name names) start → AtName start now read count names
+at_name start now read count end names so below are next =
+    let (end_is, _, rest_next, _) = so.table names are next in
+    let (name, found) = has_some names count (omega only (below, end_is)) in
+    let split = each_name_rest names count name found in
+    let (here, after) = first_then_second (name_bits name) (each_name (drop (count + 1) names)) now
+          (subst (λ it. IsNext it now) split rest_next) in
+    record { name = name; at_name = found; is_name = are.each count name found; next = here; after = after; }
+
+pub next_name : {E : Type 0} (start now after : Buffer) (read : List (List ℕ)) (count end : ℕ)
+    (result : Result (List ℕ) E) (name : List ℕ)
+    → ReadSoFar start now read count end → count < end
+    → ((n : List ℕ) → IsName n → IsNext (name_bits n) now → (result ≡ Ok n) × (after ≡ past (name_bits n) now))
+    → ((n : List ℕ) → result ≡ Ok n → IsName n)
+    → result ≡ Ok name → (IsIn name read → ⊥)
+    → ReadSoFar start after (read ++ [ name ]) (count + 1) end
+next_name start now after read count end result name so below reads_back checked is_ok fresh = record {
+  length_is = omega only (length-append read [ name ], so.length_is);
+  each = λ place n found. elim (at_pushed read name place n found) [
+    | inl (_, is) ↦ subst IsName (sym is) (checked name is_ok)
+    | inr old ↦ so.each place n old
+  ];
+  distinct = λ one other n found found'. elim (at_pushed read name one n found) [
+    | inl (one_is, is) ↦ elim (at_pushed read name other n found') [
+        | inl (other_is, _) ↦ one_is ∙ sym other_is
+        | inr old ↦ absurd (fresh (other, subst (λ it. get_elem? read other ≡ Some it) is old))
+      ]
+    | inr old ↦ elim (at_pushed read name other n found') [
+        | inl (_, is) ↦ absurd (fresh (one, subst (λ it. get_elem? read one ≡ Some it) is old))
+        | inr old' ↦ so.distinct one other n old old'
+      ]
+  ];
+  table = λ names are next.
+    let (end_is, read_is, _, now_is) = so.table names are next in
+    let it = at_name start now read count end names so below are next in
+    let (is_ok', moved) = reads_back it.name it.is_name it.next in
+    let same : name ≡ it.name = same_ok name it.name is_ok is_ok' in
+    let low = low_bits 32 (length names) in
+    (end_is,
+      (λ i. read_is i ++ [ same i ]) ∙ sym (take_snoc names count it.name it.at_name),
+      subst (IsNext (each_name (drop (count + 1) names))) (sym moved) it.after,
+      moved ∙ ap (past (name_bits it.name)) now_is ∙ past_both (low ++ each_name (take count names)) (name_bits it.name) start
+        ∙ ap (λ bits. past bits start)
+            (append_assoc low (each_name (take count names)) (name_bits it.name)
+              ∙ ap (λ rest. low ++ rest) (sym (each_name_snoc names count it.name it.at_name))));
+}
+
+pub name_failed : {E : Type 0} (start now after : Buffer) (read : List (List ℕ)) (count end : ℕ)
+    (result : Result (List ℕ) E) (error : E)
+    → ReadSoFar start now read count end → count < end
+    → ((n : List ℕ) → IsName n → IsNext (name_bits n) now → (result ≡ Ok n) × (after ≡ past (name_bits n) now))
+    → result ≡ Err error
+    → (names : List (List ℕ)) → AreNames names → IsNext (low_bits 32 (length names) ++ each_name names) start → ⊥
+name_failed start now after read count end result error so below reads_back failed names are next =
+    let it = at_name start now read count end names so below are next in
+    never_both it.name error (reads_back it.name it.is_name it.next).0 failed
+
+pub name_repeated : {E : Type 0} (start now after : Buffer) (read : List (List ℕ)) (count end : ℕ)
+    (result : Result (List ℕ) E) (name : List ℕ)
+    → ReadSoFar start now read count end → count < end
+    → ((n : List ℕ) → IsName n → IsNext (name_bits n) now → (result ≡ Ok n) × (after ≡ past (name_bits n) now))
+    → result ≡ Ok name → IsIn name read
+    → (names : List (List ℕ)) → AreNames names → IsNext (low_bits 32 (length names) ++ each_name names) start → ⊥
+name_repeated start now after read count end result name so below reads_back is_ok (place, found) names are next =
+    let (_, read_is, _, _) = so.table names are next in
+    let it = at_name start now read count end names so below are next in
+    let same : name ≡ it.name = same_ok name it.name is_ok (reads_back it.name it.is_name it.next).0 in
+    let in_prefix : get_elem? (take count names) place ≡ Some it.name =
+      ap (λ list. get_elem? list place) (sym read_is) ∙ found ∙ ap Some same in
+    let before : place < count = omega only (at_bound (take count names) place in_prefix, length-take count names) in
+    let earlier : get_elem? names place ≡ Some it.name = sym (at_take names count place before) ∙ in_prefix in
+    absurd (omega only (before, are.distinct place count it.name earlier it.at_name))
+
+pub finished : (start now : Buffer) (read : List (List ℕ)) (count end : ℕ)
+    → ReadSoFar start now read count end → end ≤ count → count ≤ end
+    → (names : List (List ℕ)) → AreNames names → IsNext (low_bits 32 (length names) ++ each_name names) start
+    → (read ≡ names) × (now ≡ past (low_bits 32 (length names) ++ each_name names) start)
+finished start now read count end so done within names are next =
+    let (end_is, read_is, _, now_is) = so.table names are next in
+    let all : take count names ≡ names = take_of_length-le names (omega only (done, within, end_is)) in
+    (read_is ∙ all, now_is ∙ ap (λ list. past (low_bits 32 (length names) ++ each_name list) start) all)
+
+pub all_names : (start now : Buffer) (read : List (List ℕ)) (count end : ℕ)
+    → ReadSoFar start now read count end → count ≤ end → end < 2 ^ 32 → AreNames read
+all_names start now read count end so within few = record {
+  few = omega only (so.length_is, within, few);
+  each = so.each;
+  distinct = so.distinct;
+}

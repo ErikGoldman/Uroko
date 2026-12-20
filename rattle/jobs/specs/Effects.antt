@@ -1,0 +1,22 @@
+-- What running a job does to the components, and which of them it may read and write.
+
+from RattleGenerated.Prelude use Bool, List, Option, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.registry.specs.Components use Component
+from Rattle.schedule.specs use member
+
+pub record Declared : Type 0 where
+  pub reads : List ℕ
+  pub writes : List ℕ
+  pub structural : Bool
+
+-- The components, by their entities' indices.
+abbrev pub Components : Type 0
+Components = ℕ → Option Component
+
+-- A job that isn't structural, as a function of the components: it changes only what it writes, and what it
+-- writes depends only on what it reads or writes.
+pub record Stays (reads writes : List ℕ) (run : Components → Components) : Type 0 where
+  pub framed : (components : Components) (index : ℕ) → member index writes ≢ true → run components index ≡ components index
+  pub local : (one other : Components)
+      → ((index : ℕ) → (member index reads ≡ true ⊎ member index writes ≡ true) → one index ≡ other index)
+      → (index : ℕ) → member index writes ≡ true → run one index ≡ run other index

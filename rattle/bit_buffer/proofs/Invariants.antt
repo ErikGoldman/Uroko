@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bit_buffer.crate.given use
+    impl-BitBuffer-append_slice-given, impl-BitBuffer-read_bytes-given, impl-BitBuffer-write_bytes-given,
+    packed-load-given, packed-store-given
+use Rattle.bit_buffer.specs as specs
+from RattleGenerated.Prelude use ltb, take, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub packed-store {𝓁} : packed-store-given {𝓁, _}
+packed-store = record {
+  loop-at = λ now.
+      (now.start ≤ now.at) × (now.at ≤ now.end)
+      × specs.Stored now.start now.at now.value now.args.bytes.old now.bytes.old;
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub packed-load {𝓁} : packed-load-given {𝓁, _}
+packed-load = record {
+  loop-at = λ now.
+      (now.start ≤ now.at) × (now.at ≤ now.end)
+      × ((i : ℕ) → specs.test_bit now.value i
+          ≡ (ltb i (now.at - now.start) && specs.bit_at now.bytes.now (now.start + i)));
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub impl-BitBuffer-append_slice {𝓁} : impl-BitBuffer-append_slice-given {𝓁, _}
+impl-BitBuffer-append_slice = record {
+  loop-at = λ now.
+      (now.start ≤ now.at) × (now.at ≤ now.end)
+      × (now.self.old ≡ specs.append now.args.self.old (specs.slice now.start now.at now.source.now.bits));
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub impl-BitBuffer-write_bytes {𝓁} : impl-BitBuffer-write_bytes-given {𝓁, _}
+impl-BitBuffer-write_bytes = record {
+  loop-byte = λ now.
+      specs.append now.self.old (specs.bits_of now.byte-iterator)
+      ≡ specs.append now.args.self.old (specs.bits_of now.bytes.now);
+}
+
+abbrev pub impl-BitBuffer-read_bytes {𝓁} : impl-BitBuffer-read_bytes-given {𝓁, _}
+impl-BitBuffer-read_bytes = record {
+  loop-index = λ now.
+      specs.bits_of (take now.index now.out.old)
+      ≡ specs.slice now.start (now.start + 8 * now.index) now.args.self.old.bits;
+}

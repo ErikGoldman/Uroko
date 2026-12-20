@@ -1,0 +1,197 @@
+use storage::{Entity, EntityStore, NO_INDEX, Removal, SparseSet};
+
+use super::{Registry, component_mut};
+use crate::component::Component;
+use crate::{Key, SingletonKey};
+
+/// Why a snapshot can't be installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreError {
+    /// The slots and free list are no entity store's.
+    NotAStore,
+    /// The snapshot has destroyed a component's entity, the holder of singletons, or an entity that a singleton
+    /// is on.
+    Kills,
+}
+
+/// A snapshot's member of a component, and whether it was dirty. Its value, if it has one, comes separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub index: u32,
+    pub dirty: bool,
+}
+
+/// Why a snapshot's rows of a component can't be installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowError {
+    /// A row's entity isn't alive.
+    NotAlive,
+    /// Two rows, or two removals, have the same index.
+    Repeated,
+    /// There aren't as many values as rows.
+    Lengths,
+    /// A removal has the index that no entity can have.
+    NoIndex,
+}
+
+impl Registry {
+    /// Installs the entities of a snapshot. Every component that isn't a singleton is emptied, for `restore_rows`
+    /// to fill again; singletons and every registration stay as they are.
+    #[partial]
+    pub fn restore_entities(&mut self, slots: Vec<Entity>, first_free: u32) -> Result<(), RestoreError>
+        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures not_a_store { result ≡ Err types.NotAStore → ¬ specs.IsImage slots first_free }
+        ensures restores {
+            (done : _) → result ≡ Ok done →
+              (self.new.entities ≡ specs.store_in slots first_free) × (self.new.holder ≡ self.old.holder)
+              × specs.AllCleared self.old.components self.new.components × (self.new.events ≡ self.old.events)
+        }
+        panics_only_if { ⊤ }
+    {
+        let Some(entities) = EntityStore::from_slots(slots, first_free) else {
+            return Err(RestoreError::NotAStore);
+        };
+        if !survive(&entities, self.holder, self.components.values()) {
+            return Err(RestoreError::Kills);
+        }
+        clear_ordinary(self.components.values_mut());
+        self.entities = entities;
+        Ok(())
+    }
+
+    /// Installs a snapshot's members, values and removals of a component, after `restore_entities`. The members
+    /// keep the rows' order, none of them is added, and each is dirty as its row says.
+    pub fn restore_rows<T: Drop>(&mut self, key: &Key<T>, rows: &[Row], values: Vec<T>, removals: &[Removal])
+        -> Result<(), (RowError, Vec<T>)>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures refused { (error : _) → result ≡ Err error → (self.new ≡ self.old) × (error.1 ≡ values) }
+        ensures restores {
+            (done : _) → result ≡ Ok done → specs.Kept self.old self.new
+              × specs.Changes self key.now.id λ old new.
+                  specs.Restored rows.now removals.now new.entities
+                  × (specs.typed_items key.now.reading this-call.ends new.values ≡ values)
+        }
+    {
+        if values.len() != rows.len() {
+            return Err((RowError::Lengths, values));
+        }
+        let set = match restored_set(&self.entities, rows, removals) {
+            Ok(set) => set,
+            Err(error) => return Err((error, values)),
+        };
+        component_mut(&mut self.components, key.id).restore(&key.type_key, set, values);
+        Ok(())
+    }
+
+    /// `restore_rows` for a tag.
+    pub fn restore_tag_rows(&mut self, tag: Entity, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
+        requires { specs.IsTag self.old tag }
+        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures restores {
+            (done : _) → result ≡ Ok done → specs.Kept self.old self.new
+              × specs.Changes self tag λ old new.
+                  specs.Restored rows.now removals.now new.entities × (new.values ≡ old.values)
+        }
+    {
+        let set = restored_set(&self.entities, rows, removals)?;
+        component_mut(&mut self.components, tag).restore_tag(set);
+        Ok(())
+    }
+
+    /// Installs a snapshot's value of a singleton, and whether it was dirty. A singleton always has its one
+    /// member, so there is nothing to refuse. Returns the value that this replaces.
+    pub fn restore_singleton<T>(&mut self, key: &SingletonKey<T>, value: T, dirty: bool) -> T
+        requires { specs.IsSingletonOf self.old key.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures restores {
+            specs.Changes self key.now.id λ old new.
+              specs.RestoresMember (specs.typed_items key.now.reading this-call.ends) old new self.old.holder.index
+                value dirty result
+        }
+    {
+        let holder = self.holder.index();
+        component_mut(&mut self.components, key.0.id).restore_member(&key.0.type_key, holder, value, dirty)
+    }
+}
+
+/// The set that a snapshot's rows and removals give, if each row's entity is alive and no index repeats.
+fn restored_set(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> Result<SparseSet, RowError>
+    ensures built {
+        (set : _) → result ≡ Ok set → specs.Restored rows.now removals.now set
+          × specs.AllLive entities.now set.members × specs.NoneTwice set.members
+    }
+{
+    let mut set = SparseSet::new();
+    let mut which = 0;
+    while which < rows.len() {
+        let row = rows[which];
+        if entities.at(row.index).is_none() {
+            return Err(RowError::NotAlive);
+        }
+        if set.contains(row.index) {
+            return Err(RowError::Repeated);
+        }
+        set.push_restored(row.index, row.dirty);
+        which += 1;
+    }
+    let mut next = 0;
+    while next < removals.len() {
+        let removal = removals[next];
+        if removal.entity.index() == NO_INDEX {
+            return Err(RowError::NoIndex);
+        }
+        if !set.restore_removal(removal) {
+            return Err(RowError::Repeated);
+        }
+        next += 1;
+    }
+    Ok(set)
+}
+
+/// Whether the holder, each component's entity and each entity that a singleton is on is alive in the store.
+fn survive(entities: &EntityStore, holder: Entity, components: &[Component]) -> bool
+    ensures { result ≡ true → specs.Survive entities.now holder components.now }
+{
+    if !entities.is_alive(holder) {
+        return false;
+    }
+    let mut which = 0;
+    while which < components.len() {
+        let component = &components[which];
+        if !entities.is_alive(component.id()) {
+            return false;
+        }
+        if component.is_singleton() && !all_live(entities, component.entities().members()) {
+            return false;
+        }
+        which += 1;
+    }
+    true
+}
+
+fn all_live(entities: &EntityStore, members: &[u32]) -> bool
+    ensures { result ≡ true → specs.AllLive entities.now members.now }
+{
+    let mut which = 0;
+    while which < members.len() {
+        if entities.at(members[which]).is_none() {
+            return false;
+        }
+        which += 1;
+    }
+    true
+}
+
+#[partial]
+fn clear_ordinary(components: &mut [Component])
+    ensures { specs.AreChanged specs.IsCleared components.old components.new }
+    panics_only_if { ⊤ }
+{
+    let mut which = 0;
+    while which < components.len() {
+        if !components[which].is_singleton() {
+            components[which].clear();
+        }
+        which += 1;
+    }
+}

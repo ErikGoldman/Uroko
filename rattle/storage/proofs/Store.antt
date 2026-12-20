@@ -1,0 +1,207 @@
+-- The answers to the goals of `EntityStore::from_slots` and the walks that it makes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Store ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌, ◌⊎◌, ◌↔◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.storage.crate.proofs.Walks use unmarked,
+    Path, Walking, closed, extended, fewer, in_front, in_joined, in_pushed, none_marked, not_again, one_list, rest_of
+from Rattle.storage.specs.Lemmas.Lists use no_place, pushed_distinct
+use Rattle.storage.crate.needs as needs
+from Rattle.storage.specs.Handles use FreeAreMarked, FreeList, FreeWalk, IsUnmarkedFree, Links, Walks
+from Rattle.storage.specs.Lists use IsIn, NoneTwice
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from native.List use get_elem?, length-set, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- `all_versioned` and `all_free_visited`
+
+pub entity-all_versioned-returns {𝓁} : needs.entity-all_versioned-returns-goal {𝓁}
+entity-all_versioned-returns known =
+    (λ _ index slot at.
+      known.loop-which.invariant index slot
+        (omega only (at_bound known.args.slots.now index at, known.loop-which-test.is, known.len.ensures.value)) at,
+     λ _. refl)
+
+pub entity-all_free_visited-returns {𝓁} : needs.entity-all_free_visited-returns-goal {𝓁}
+entity-all_free_visited-returns known =
+    (λ _ index slot at free.
+      known.loop-which.invariant index slot
+        (omega only (at_bound known.args.slots.now index at, known.loop-which-test.is, known.len.ensures.value)) at free,
+     λ _. refl)
+
+-- ---- `is_unmarked_free`
+
+pub entity-is_unmarked_free-returns {𝓁} : needs.entity-is_unmarked_free-returns-goal {𝓁}
+entity-is_unmarked_free-returns known =
+    elim known.after-if-at-len.branch [
+      | inl way ↦
+          (λ _. (way.element-slots.value, way.element-slots.is,
+              subst (λ b. get_elem? known.args.visited.now known.args.at ≡ Some b) way.if-not-visited.is
+                way.element-visited.is,
+              way.if-index-at.is),
+           λ _. way.value-is)
+      | inr way ↦
+          (λ is. absurd (grind only (is, way.value-is)),
+           λ (slot, at, unmarked, apart). absurd (elim way.not-then-at-len.branch [
+             | inl way' ↦ omega only (at_bound known.args.slots.now known.args.at at, way'.if-at-len.is, known.len.ensures.value)
+             | inr (inl way') ↦ grind only (unmarked, way'.element-visited.is, way'.if-not-visited.is)
+             | inr (inr way') ↦ grind only (at, way'.element-slots.is, way'.if-index-at.is, apart)
+           ]))
+    ]
+
+-- ---- `walk_free`
+
+pub entity-walk_free-loop-current-init {𝓁} : needs.entity-walk_free-loop-current-init-goal {𝓁}
+entity-walk_free-loop-current-init known =
+    let made = known.vec!from_zero-visited in
+    ([], record {
+      path_from = refl;
+      distinct = record {};
+      marks = λ index. (λ is. absurd (none_marked known.vec!len.result index (subst (λ it. get_elem? it index ≡ Some true) made.ensures.elements is)), λ never. absurd never);
+      sized = made.ensures.len ∙ known.vec!len.ensures.value;
+      free = λ _ _ never. absurd never;
+    })
+
+unmarked_here : (slots : List Entity) (seen visited : List Bool) (at current : ℕ)
+    → IsUnmarkedFree slots seen at → seen ≡ visited → at ≡ current → IsUnmarkedFree slots visited current
+unmarked_here slots seen visited at current found seen_is at_is =
+    subst (λ it. IsUnmarkedFree slots visited it) at_is (subst (λ it. IsUnmarkedFree slots it at) seen_is found)
+
+pub entity-walk_free-in_bounds-slots {𝓁} : needs.entity-walk_free-in_bounds-slots-goal {𝓁}
+entity-walk_free-in_bounds-slots known =
+    let (_, found, _, _) = (known.is_unmarked_free.ensures.value).0 known.if-not-is_unmarked_free.is in
+    at_bound known.args.slots.now known.at.result found
+
+pub entity-walk_free-in_bounds-value {𝓁} : needs.entity-walk_free-in_bounds-value-goal {𝓁}
+entity-walk_free-in_bounds-value known =
+    let (_, found, _, _) = (known.is_unmarked_free.ensures.value).0 known.if-not-is_unmarked_free.is in
+    let (_, walking) = known.loop-current.invariant in
+    omega only (at_bound known.args.slots.now known.at.result found, walking.sized,
+      ap length known.deref_mut.ensures.before)
+
+pub entity-walk_free-loop-current-smaller {𝓁} : needs.entity-walk_free-loop-current-smaller-goal {𝓁}
+entity-walk_free-loop-current-smaller known =
+    let (_, _, fresh, _) = (known.is_unmarked_free.ensures.value).0 known.if-not-is_unmarked_free.is in
+    let seen = known.deref.ensures.value in
+    let lent = known.deref_mut.ensures in
+    let now : known.borrow-deref_mut.new ≡ set known.loop-current.visited known.at.result true =
+      sym lent.after ∙ known.end-value ∙ ap (λ it. set it known.at.result true) lent.before in
+    subst (λ it. unmarked it < unmarked known.loop-current.visited) (sym now)
+      (fewer known.loop-current.visited known.at.result
+        (subst (λ it. get_elem? it known.at.result ≡ Some false) seen fresh))
+
+pub entity-walk_free-loop-current-preserved {𝓁} : needs.entity-walk_free-loop-current-preserved-goal {𝓁}
+entity-walk_free-loop-current-preserved known =
+    let slots = known.args.slots.now in
+    let visited = known.loop-current.visited in
+    let current = known.loop-current.current in
+    let (path, walking) = known.loop-current.invariant in
+    let (slot, found, unmarked, apart) =
+      unmarked_here slots known.deref.result.now visited known.at.result current
+        ((known.is_unmarked_free.ensures.value).0 known.if-not-is_unmarked_free.is) known.deref.ensures.value known.at.is in
+    let next = known.element-slots.value in
+    let next_found : get_elem? slots current ≡ Some next = ap (get_elem? slots) (sym known.at.is) ∙ known.element-slots.is in
+    let same : next ≡ slot = grind only (found, next_found) in
+    let lent = known.deref_mut.ensures in
+    let now : known.borrow-deref_mut.new ≡ set visited current true =
+      sym lent.after ∙ known.end-value ∙ ap (λ it. set it known.at.result true) lent.before
+      ∙ ap (λ it. set visited it true) known.at.is in
+    let inside : current < length visited = omega only (at_bound slots current found, walking.sized) in
+    let not_on : ¬ IsIn current path = λ is_in. grind only (unmarked, (walking.marks current).1 is_in) in
+    (path ++ [ current ], record {
+      path_from = extended slots known.args.first_free path current next walking.path_from next_found;
+      distinct = pushed_distinct path current (no_place path current not_on) walking.distinct;
+      marks = λ index. elim (same_or_not index current) [
+        | inl is ↦
+            (λ _. subst (λ it. IsIn it (path ++ [ current ])) (sym is) (in_joined path [] current),
+             λ _. ap (λ it. get_elem? it index) now ∙ ap (get_elem? (set visited current true)) is
+               ∙ at_set_same visited current true inside)
+        | inr other ↦
+            let kept = ap (λ it. get_elem? it index) now ∙ at_set_other visited current index true other in
+            (λ marked. in_front path current index ((walking.marks index).0 (sym kept ∙ marked)),
+             λ is_in. elim (in_pushed path current index is_in) [
+               | inl before ↦ kept ∙ (walking.marks index).1 before
+               | inr is ↦ absurd (other is)
+             ])
+      ];
+      sized = ap length now ∙ length-set visited current true ∙ walking.sized;
+      free = λ index other is_in at. elim (in_pushed path current index is_in) [
+        | inl before ↦ walking.free index other before at
+        | inr is ↦
+            let one : other ≡ slot = grind only (at, found, is) in
+            λ points. apart (grind only (one, is, points))
+      ];
+    })
+
+pub entity-walk_free-returns-clause-walks {𝓁} : needs.entity-walk_free-returns-clause-walks-goal {𝓁}
+entity-walk_free-returns-clause-walks known visited is =
+    let (path, walking) = known.loop-current.invariant in
+    let same : known.loop-current.visited ≡ visited = grind only is in
+    subst (Walks known.args.slots.now known.args.first_free) same (path, record {
+      linked = closed known.args.slots.now known.args.first_free path known.loop-current.current walking.path_from
+        known.loop-current-test.is;
+      distinct = walking.distinct;
+      marks = walking.marks;
+      sized = walking.sized;
+      free = walking.free;
+    })
+
+-- On a store's free list, the walk's next slot is free and not yet marked.
+must_be_unmarked : (slots : List Entity) (head : ℕ) (visited : List Bool) (current : ℕ) (path : List ℕ)
+    → length slots ≤ NO_INDEX → current ≢ NO_INDEX → Walking slots head visited current path → FreeList slots head
+    → IsUnmarkedFree slots visited current
+must_be_unmarked slots head visited current path fits not_last walking list =
+    let (rest, is, links) = rest_of slots head path current list.free fits walking.path_from list.linked in
+    go rest is links
+  where
+    go : (rest : List ℕ) → list.free ≡ path ++ rest → Links slots current rest → IsUnmarkedFree slots visited current
+    go [] _ last = absurd (not_last last)
+    go (next ∷ more) is (is_next, slot, found_next, _) =
+        let found = ap (get_elem? slots) is_next ∙ found_next in
+        let on_list : IsIn current list.free =
+          subst (IsIn current) (sym is) (subst (λ it. IsIn current (path ++ it ∷ more)) is_next (in_joined path more current)) in
+        let distinct = subst NoneTwice is list.acyclic in
+        let apart = (list.has_the_free current slot found).0 on_list in
+        let inside : current < length visited = omega only (at_bound slots current found, walking.sized) in
+        let (mark, at_mark) = has_some visited current inside in
+        let fresh : get_elem? visited current ≡ Some false =
+          elim mark as (λ b. get_elem? visited current ≡ Some b → get_elem? visited current ≡ Some false) [
+            | false ↦ λ it. it
+            | true ↦ λ marked. absurd (not_again path more current
+                (subst (λ it. NoneTwice (path ++ it ∷ more)) (sym is_next) distinct) ((walking.marks current).0 marked))
+          ] at_mark in
+        (slot, found, fresh, apart)
+
+pub entity-walk_free-returns-then-not-is_unmarked_free-clause-refuses {𝓁} :
+    needs.entity-walk_free-returns-then-not-is_unmarked_free-clause-refuses-goal {𝓁}
+entity-walk_free-returns-then-not-is_unmarked_free-clause-refuses known _ list =
+    let (path, walking) = known.loop-current.invariant in
+    let here = must_be_unmarked known.args.slots.now known.args.first_free known.loop-current.visited
+          known.loop-current.current path known.requires known.loop-current-test.is walking list in
+    let seen : IsUnmarkedFree known.args.slots.now known.deref.result.now known.at.result =
+      subst (λ it. IsUnmarkedFree known.args.slots.now it known.at.result) (sym known.deref.ensures.value)
+        (subst (λ it. IsUnmarkedFree known.args.slots.now known.loop-current.visited it) (sym known.at.is) here) in
+    grind only (known.if-not-is_unmarked_free.is, (known.is_unmarked_free.ensures.value).1 seen)
+
+-- ---- `from_slots`
+
+-- With the walk's free list, the store's is the one that was walked, and each of its slots is marked.
+pub entity-impl-EntityStore-from_slots-returns-then-not-all_free_visited-clause-refuses {𝓁} :
+    needs.entity-impl-EntityStore-from_slots-returns-then-not-all_free_visited-clause-refuses-goal {𝓁}
+entity-impl-EntityStore-from_slots-returns-then-not-all_free_visited-clause-refuses known _ (fits, _, list) =
+    let slots = known.args.slots in
+    let visited = known.in_ok-visited.field-0 in
+    let walked : Walks known.deref-2.result.now known.args.first_free visited =
+      known.walk_free-visited.ensures.walks visited known.in_ok-visited.is in
+    let (path, walk) = subst (λ it. Walks it known.args.first_free visited) known.deref-2.ensures.value walked in
+    let same = one_list slots known.args.first_free path list.free fits walk.linked list.linked in
+    let marked : FreeAreMarked slots visited = λ index slot found apart.
+      (walk.marks index).1 (subst (IsIn index) same ((list.has_the_free index slot found).1 apart)) in
+    let seen : FreeAreMarked known.deref-3.result.now known.deref-4.result.now =
+      subst (λ it. FreeAreMarked it known.deref-4.result.now) (sym known.deref-3.ensures.value)
+        (subst (FreeAreMarked slots) (sym known.deref-4.ensures.value) marked) in
+    grind only (known.if-not-all_free_visited.is, (known.all_free_visited.ensures.value).1 seen)

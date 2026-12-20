@@ -1,0 +1,46 @@
+//! Operations on a hidden column whose contracts don't mention its component's type.
+//!
+//! Each is a pair. The first function's contract is about the items as a reader sees them, which the
+//! compiler proves. The second's is about the hidden items themselves, and only passes its arguments on.
+//! The proof of that is by hand: it takes the first at the reader that sees an item as it is.
+
+use crate::raw::{RawColumn, Reader};
+
+ghost { from native.List use length };
+
+unsafe fn swap_seen<T>(raw: &mut RawColumn, reader: &Reader<T>, one: usize, other: usize)
+    requires component { raw.old.component ≡ reader.now.component }
+    requires inside { (one < length raw.old.items) × (other < length raw.old.items) }
+    ensures component { raw.new.component ≡ raw.old.component }
+    ensures swaps { specs.slice.Swaps (specs.seen_through reader.now this-call.ends raw) one other }
+{
+    unsafe { raw.get_mut(reader) }.items.swap(one, other)
+}
+
+pub unsafe fn swap<T>(raw: &mut RawColumn, reader: &Reader<T>, one: usize, other: usize)
+    requires component { raw.old.component ≡ reader.now.component }
+    requires inside { (one < length raw.old.items) × (other < length raw.old.items) }
+    ensures component { raw.new.component ≡ raw.old.component }
+    ensures swaps { specs.slice.Swaps (specs.items_of raw) one other }
+{
+    unsafe { swap_seen(raw, reader, one, other) }
+}
+
+unsafe fn take_seen<T>(raw: &mut RawColumn, reader: &Reader<T>, index: usize) -> T
+    requires component { raw.old.component ≡ reader.now.component }
+    requires inside { index < length raw.old.items }
+    ensures component { raw.new.component ≡ raw.old.component }
+    ensures takes { specs.Takes (specs.seen_through reader.now this-call.ends raw) index result }
+{
+    unsafe { raw.get_mut(reader) }.items.swap_remove(index)
+}
+
+/// Moves the last item into the place of the one that it takes.
+pub unsafe fn take<T>(raw: &mut RawColumn, reader: &Reader<T>, index: usize) -> T
+    requires component { raw.old.component ≡ reader.now.component }
+    requires inside { index < length raw.old.items }
+    ensures component { raw.new.component ≡ raw.old.component }
+    ensures takes { specs.TakesSome (specs.items_of raw) index }
+{
+    unsafe { take_seen(raw, reader, index) }
+}

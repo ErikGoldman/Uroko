@@ -1,0 +1,91 @@
+-- A buffer is the list of its bits and the position of its read cursor.
+
+pub mod Lemmas
+pub mod SameBits
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, [], cond, drop, eqb, false, leb, length, ltb, take, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.bit_buffer.types use BitSizeExceedsPayload, ReadPastEnd, error-BitBufferError as BitBufferError
+pub from native.Bits use test_bit
+from native.List use get_or
+
+pub from Rattle.core.specs.Numbers.Bits use little_endian, of_f32 as f32_to_bits, to_f32 as f32_of_bits
+pub from Rattle.core.specs.Numbers.F64 use to_bits as f64_to_bits, from_bits as f64_of_bits
+pub from Rattle.core.specs.Numbers.Int use signed, unsigned
+
+pub record Buffer : Type 0 where
+  pub bits : List Bool
+  pub cursor : ℕ
+
+abbrev pub empty : Buffer
+empty = record { bits = []; cursor = 0 }
+
+-- The low `count` bits of a number, from the lowest up.
+abbrev pub low_bits : (count n : ℕ) → List Bool
+low_bits zero _ = []
+low_bits (suc count) n = eqb (n % 2) 1 ∷ low_bits count (n / 2)
+
+-- The number that has those bits.
+abbrev pub number : List Bool → ℕ
+number [] = 0
+number (bit ∷ rest) = cond bit 1 0 + 2 * number rest
+
+abbrev pub bits_of : (bytes : List ℕ) → List Bool
+bits_of [] = []
+bits_of (byte ∷ rest) = low_bits 8 byte ++ bits_of rest
+
+-- The bits at `start` and after it, up to `end`.
+abbrev pub slice : (start end : ℕ) → List Bool → List Bool
+slice start end bits = take (end - start) (drop start bits)
+
+abbrev pub append : Buffer → List Bool → Buffer
+append buffer bits = record { bits = buffer.bits ++ bits; cursor = buffer.cursor }
+
+abbrev pub overwrite : Buffer → (offset : ℕ) → List Bool → Buffer
+overwrite buffer offset bits = record {
+  bits = take offset buffer.bits ++ (bits ++ drop (offset + length bits) buffer.bits);
+  cursor = buffer.cursor;
+}
+
+-- Either there were `count` bits left, the cursor has passed them, and the value `Gives` them, or there were
+-- fewer and the buffer is as it was.
+abbrev pub Read : {A : Type 0} → (count : ℕ) (before after : Buffer) → Result A BitBufferError
+    → (Gives : A → List Bool → Type 0) → Type 0
+Read count before after (Ok value) Gives =
+    (before.cursor + count ≤ length before.bits)
+    × (after ≡ record { bits = before.bits; cursor = before.cursor + count })
+    × Gives value (slice before.cursor (before.cursor + count) before.bits)
+Read count before after (Err error) _ =
+    (length before.bits < before.cursor + count) × (after ≡ before) × (error ≡ ReadPastEnd)
+
+abbrev pub Loaded : (bytes : List ℕ) (size : ℕ) → Result Buffer BitBufferError → Type 0
+Loaded bytes size (Ok buffer) =
+    (size ≤ 8 * length bytes) × (buffer ≡ record { bits = take size (bits_of bytes); cursor = 0 })
+Loaded bytes size (Err error) = (8 * length bytes < size) × (error ≡ BitSizeExceedsPayload)
+
+abbrev pub bytes_for : (bits : ℕ) → ℕ
+bytes_for bits = (bits + 7) / 8
+
+abbrev pub bit_at : (bytes : List ℕ) (i : ℕ) → Bool
+bit_at bytes i = test_bit (get_or bytes (i / 8) 0) (i % 8)
+
+abbrev pub ZeroFrom : (start : ℕ) (bytes : List ℕ) → Type 0
+ZeroFrom start bytes = (i : ℕ) → start ≤ i → bit_at bytes i ≡ false
+
+-- The rest is only for private functions.
+
+abbrev pub ReadEnd : Buffer → (count : ℕ) → Result ℕ BitBufferError → Type 0
+ReadEnd buffer count (Ok end) = (end ≡ buffer.cursor + count) × (end ≤ length buffer.bits)
+ReadEnd buffer count (Err error) = (length buffer.bits < buffer.cursor + count) × (error ≡ ReadPastEnd)
+
+abbrev pub between : (start end i : ℕ) → Bool
+between start end i = leb start i && ltb i end
+
+abbrev pub Stored : (start end value : ℕ) (old new : List ℕ) → Type 0
+Stored start end value old new =
+    (i : ℕ) → bit_at new i ≡ cond (between start end i) (test_bit value (i - start)) (bit_at old i)
+
+abbrev pub Cut : (size : ℕ) (old new : List ℕ) → Type 0
+Cut size old new = (i : ℕ) → bit_at new i ≡ (ltb i size && bit_at old i)

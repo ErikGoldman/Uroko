@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use
+    List, [], cond, eqb, max, min, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌∷◌, ◌≡◌, ◌⊎◌, ⊤
+from Rattle.core.types use ops-range-Range as Range
+
+-- As many threads as get `least` entities each, with the last one getting what is left.
+abbrev pub threads : (most least entities : ℕ) → ℕ
+threads most least entities = min most (max 1 (entities / least + cond (eqb (entities % least) 0) 0 1))
+
+-- The ranges follow each other without a gap, from `start` to `end`.
+abbrev pub Tiles : (start end : ℕ) → List (Range ℕ) → Type 0
+Tiles start end [] = start ≡ end
+Tiles start end (range ∷ rest) = (range.start ≡ start) × Tiles range.end end rest
+
+-- Each range has `shortest` entities or one more.
+abbrev pub Even : (shortest : ℕ) → List (Range ℕ) → Type 0
+Even _ [] = ⊤
+Even shortest (range ∷ rest) =
+    ((range.end ≡ range.start + shortest) ⊎ (range.end ≡ range.start + shortest + 1)) × Even shortest rest

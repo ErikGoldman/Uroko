@@ -1,0 +1,201 @@
+-- Why the events that `destroy` records are the ones that `RemovedFrom` asks for.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ℕ, ◌++◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.registry.crate.proofs.Worlds use index_at_place, place_of_value
+from Rattle.registry.specs.Components use Component, has
+from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at
+from Rattle.registry.specs.Worlds use
+    IsRegistry, RemovedFrom, World, alive, component_at, contains, fired_if, removals_from, watched_at,
+    watched_if_some
+from Rattle.registry.types use Removed, registry-events-ComponentEvent as ComponentEvent
+from Rattle.storage.specs.Columns use AreValuesOf, Values, without_value
+from Rattle.storage.specs.Lemmas.Lists use updated_other, updated_same
+from Rattle.storage.specs.Lists use place_of, updated
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev Removal : Entity → Component → ComponentEvent
+Removal entity component = record { kind = Removed; component = component.id; entity = entity }
+
+abbrev Fires : Entity → Component → Bool
+Fires entity component = component.watched && has component entity.index
+
+-- ---- Events and the places of the list that they come from
+
+abbrev Source : List Component → Entity → ComponentEvent → Type 0
+Source list entity event = (place : ℕ) × (component : Component) × (get_elem? list place ≡ Some component)
+    × (Fires entity component ≡ true) × (event ≡ Removal entity component)
+
+later : {first : Component} {rest : List Component} {entity : Entity} {event : ComponentEvent}
+    → Source rest entity event → Source (first ∷ rest) entity event
+later (place, component, at, fires, is) = (suc place, component, at, fires, is)
+
+pub event_source : (list : List Component) (entity : Entity) (at : ℕ) (event : ComponentEvent)
+    → get_elem? (removals_from list entity) at ≡ Some event → Source list entity event
+event_source [] _ _ _ never = absurd (grind only never)
+event_source (first ∷ rest) entity zero event found = decide (Fires entity first) refl (event_source rest entity zero event)
+  where
+    decide : (fires : Bool) → Fires entity first ≡ fires
+        → (get_elem? (removals_from rest entity) zero ≡ Some event → Source rest entity event)
+        → Source (first ∷ rest) entity event
+    decide true is _ =
+        let here = subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) zero ≡ Some event)
+              is found in
+        (zero, first, refl, is, sym (grind only here))
+    decide false is next =
+        later (next (subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) zero ≡ Some event)
+          is found))
+event_source (first ∷ rest) entity (suc at) event found =
+    decide (Fires entity first) refl (event_source rest entity at event) (event_source rest entity (suc at) event)
+  where
+    decide : (fires : Bool) → Fires entity first ≡ fires
+        → (get_elem? (removals_from rest entity) at ≡ Some event → Source rest entity event)
+        → (get_elem? (removals_from rest entity) (suc at) ≡ Some event → Source rest entity event)
+        → Source (first ∷ rest) entity event
+    decide true is next _ =
+        later (next (subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) (suc at) ≡ Some event)
+          is found))
+    decide false is _ next =
+        later (next (subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) (suc at) ≡ Some event)
+          is found))
+
+abbrev Recorded : List Component → Entity → Component → Type 0
+Recorded list entity component = (at : ℕ) × (get_elem? (removals_from list entity) at ≡ Some (Removal entity component))
+
+pub event_of_source : (list : List Component) (entity : Entity) (place : ℕ) (component : Component)
+    → get_elem? list place ≡ Some component → Fires entity component ≡ true → Recorded list entity component
+event_of_source [] _ _ _ never _ = absurd (grind only never)
+event_of_source (first ∷ rest) entity zero component found fires =
+    let same : first ≡ component = grind only found in
+    let first_fires = subst (λ it. Fires entity it ≡ true) (sym same) fires in
+    let here : get_elem? (removals_from (first ∷ rest) entity) zero ≡ Some (Removal entity first) =
+      subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) zero ≡ Some (Removal entity first))
+        (sym first_fires) refl in
+    subst (λ it. Recorded (first ∷ rest) entity it) same (zero, here)
+event_of_source (first ∷ rest) entity (suc place) component found fires =
+    decide (Fires entity first) refl (event_of_source rest entity place component found fires)
+  where
+    decide : (fires' : Bool) → Fires entity first ≡ fires' → Recorded rest entity component
+        → Recorded (first ∷ rest) entity component
+    decide true is (at, there) =
+        (suc at, subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) (suc at)
+          ≡ Some (Removal entity component)) (sym is) there)
+    decide false is (at, there) =
+        (at, subst (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) at
+          ≡ Some (Removal entity component)) (sym is) there)
+
+-- ---- No component's removal is recorded twice
+
+abbrev Distinct : List Component → Type 0
+Distinct list = (place place' : ℕ) (component component' : Component) → get_elem? list place ≡ Some component
+    → get_elem? list place' ≡ Some component' → component.id ≡ component'.id → place ≡ place'
+
+abbrev Once : List Component → Entity → Type 0
+Once list entity = (at at' : ℕ) (event event' : ComponentEvent)
+    → get_elem? (removals_from list entity) at ≡ Some event → get_elem? (removals_from list entity) at' ≡ Some event'
+    → event.component ≡ event'.component → at ≡ at'
+
+distinct_rest : {first : Component} {rest : List Component} → Distinct (first ∷ rest) → Distinct rest
+distinct_rest distinct place place' component component' at at' same =
+    grind only (distinct (suc place) (suc place') component component' at at' same)
+
+-- The first's event, if it has one, is not one of the rest's.
+not_first : (first : Component) (rest : List Component) (entity : Entity) → Distinct (first ∷ rest)
+    → (at : ℕ) (event : ComponentEvent) → get_elem? (removals_from rest entity) at ≡ Some event
+    → event.component ≢ first.id
+not_first first rest entity distinct at event found same =
+    let (place, component, there, _, is) = event_source rest entity at event found in
+    let ids : first.id ≡ component.id = sym same ∙ ap (λ it. it.component) is in
+    absurd (grind only (distinct zero (suc place) first component refl there ids))
+
+shifted : (first : Component) (rest : List Component) (entity : Entity) → Distinct (first ∷ rest)
+    → Once rest entity → (event event' : ComponentEvent)
+    → (at at' : ℕ) → get_elem? (Removal entity first ∷ removals_from rest entity) at ≡ Some event
+    → get_elem? (Removal entity first ∷ removals_from rest entity) at' ≡ Some event'
+    → event.component ≡ event'.component → at ≡ at'
+shifted _ _ _ _ _ _ _ zero zero _ _ _ = refl
+shifted first rest entity distinct _ event event' zero (suc at') here there same =
+    let is : event ≡ Removal entity first = grind only here in
+    absurd (not_first first rest entity distinct at' event' there (sym same ∙ ap (λ it. it.component) is))
+shifted first rest entity distinct _ event event' (suc at) zero there here same =
+    let is : event' ≡ Removal entity first = grind only here in
+    absurd (not_first first rest entity distinct at event there (same ∙ ap (λ it. it.component) is))
+shifted _ _ _ _ once event event' (suc at) (suc at') there there' same = ap suc (once at at' event event' there there' same)
+
+pub removals_once : (list : List Component) (entity : Entity) → Distinct list → Once list entity
+removals_once [] _ _ _ _ _ _ never _ _ = absurd (grind only never)
+removals_once (first ∷ rest) entity distinct at at' event event' found found' same =
+    decide (Fires entity first) refl (removals_once rest entity (distinct_rest distinct))
+  where
+    decide : (fires : Bool) → Fires entity first ≡ fires → Once rest entity → at ≡ at'
+    decide true is once =
+        let move = λ (n : ℕ) (e : ComponentEvent). subst
+              (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) n ≡ Some e) is in
+        shifted first rest entity distinct once event event' at at' (move at event found) (move at' event' found') same
+    decide false is once =
+        let move = λ (n : ℕ) (e : ComponentEvent). subst
+              (λ b. get_elem? (fired_if b Removed first.id entity ++ removals_from rest entity) n ≡ Some e) is in
+        once at at' event event' (move at event found) (move at' event' found') same
+
+-- ---- The list that `destroy` walks: the components, but for the entity's own
+
+watched_some : (at : Option Component) → watched_if_some at ≡ true → (component : Component) × (at ≡ Some component)
+watched_some None never = absurd (grind only never)
+watched_some (Some component) _ = (component, refl)
+
+mod _ (world : World) (valid : IsRegistry world) (entity : Entity) (live : alive world entity ≡ true)
+    (old between : Values Component) (list : List Component)
+    (is_old : world.components ≡ old.value) (is_between : between ≡ without_value old entity false)
+    (are : AreValuesOf between list) where
+  -- The column that the list has the values of is the world's, but for the entity's index.
+  between_at : (index : ℕ) → index ≢ entity.index → between.value index ≡ world.components index
+  between_at index apart =
+      ap (λ it. it.value index) is_between ∙ updated_other old.value entity.index None index apart
+      ∙ sym (ap (λ it. it index) is_old)
+
+  abbrev Listed : Component → Type 0
+  Listed component = (component_at world component.id ≡ Some component) × (component.id.index ≢ entity.index)
+      × (place_of between.entities.members component.id.index ≢ None)
+
+  of_list : (place : ℕ) (component : Component) → get_elem? list place ≡ Some component
+      → Listed component × (place_of between.entities.members component.id.index ≡ Some place)
+  of_list place component at =
+      let (index, found, placed) = index_at_place between list are place component at in
+      let apart : index ≢ entity.index = λ same. absurd (grind only
+            (sym found ∙ ap (λ it. it.value index) is_between
+              ∙ ap (λ it. updated old.value entity.index None it) same ∙ updated_same old.value entity.index None)) in
+      let was : world.components index ≡ Some component = sym (between_at index apart) ∙ found in
+      let index_is : component.id.index ≡ index = (valid.registered index component was).0 in
+      let placed_id = subst (λ it. place_of between.entities.members it ≡ Some place) (sym index_is) placed in
+      ((at_itself world index component valid was,
+          λ same. apart (sym index_is ∙ same),
+          λ none. absurd (grind only (sym placed_id ∙ none))),
+        placed_id)
+
+  pub removed_from : RemovedFrom world entity (removals_from list entity)
+  removed_from = record {
+    each = λ at event found.
+      let (place, component, there, fires, is) = event_source list entity at event found in
+      let ((exists, apart, _), _) = of_list place component there in
+      let comp : event.component ≡ component.id = ap (λ it. it.component) is in
+      let watched : component.watched ≡ true = grind only fires in
+      (subst (λ it. event ≡ record { kind = Removed; component = it; entity = entity }) (sym comp) is,
+        subst (λ it. watched_at world it ≡ true) (sym comp) (ap watched_if_some exists ∙ watched),
+        subst (λ it. contains world it entity ≡ true) (sym comp) (grind only (live, exists, fires)),
+        subst (λ it. it.index ≢ entity.index) (sym comp) apart);
+    every = λ id watched has apart.
+      let (component, exists) = watched_some (component_at world id) watched in
+      let (at, id_is) = found_at world id component exists in
+      let (place, there) = place_of_value between list are id.index component (between_at id.index apart ∙ at) in
+      let fires : Fires entity component ≡ true = grind only (watched, has, exists) in
+      let (event_at, recorded) = event_of_source list entity place component there fires in
+      (event_at, subst (λ it. get_elem? (removals_from list entity) event_at
+          ≡ Some (record { kind = Removed; component = it; entity = entity })) id_is recorded);
+    once = removals_once list entity λ place place' component component' at at' same.
+      let (_, placed) = of_list place component at in
+      let (_, placed') = of_list place' component' at' in
+      grind only (sym placed ∙ ap (λ it. place_of between.entities.members it.index) same ∙ placed');
+  }

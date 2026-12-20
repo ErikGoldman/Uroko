@@ -1,0 +1,78 @@
+//! Things that a snapshot's body is made of, each with a proof that it reads back as written, and lists of them.
+
+use bit_buffer::BitBuffer;
+
+/// The bits don't hold what they should, or they end too soon.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum WireError {
+    Truncated,
+    Invalid,
+}
+
+/// What reading may need to know, such as whether a component's rows have values, is the context.
+pub trait Wire: Drop {
+    type Context;
+
+    ghost bits: { Self-Context → Self → List Bool };
+    /// Which values the bits can stand for. Clauses see a `u32` as any natural number, so its size goes here.
+    ghost Valid: { Self-Context → Self → Type 0 };
+
+    fn is_valid(&self, context: &Self::Context) -> bool
+        ensures { specs.Decides (Valid context.now self.now) result };
+
+    fn write(&self, context: &Self::Context, out: &mut BitBuffer)
+        requires { Valid context.now self.now }
+        ensures { out.new ≡ specs.append out.old (bits context.now self.now) };
+
+    /// Any bits may come. If they start with those of a value, whatever is after them, it reads that value.
+    fn read(context: &Self::Context, input: &mut BitBuffer) -> Result<Self, WireError>
+        ensures reads_back {
+            (item : Self) → Valid context.now item → specs.IsNext (bits context.now item) input.old
+            → (result ≡ Ok item) × (input.new ≡ specs.past (bits context.now item) input.old)
+        }
+        ensures checked { (item : Self) → result ≡ Ok item → Valid context.now item };
+}
+
+pub fn are_valid<T: Wire>(context: &T::Context, items: &[T]) -> bool
+    ensures { specs.Decides (specs.AreValid T-Wire.Valid context.now items.now) result }
+{
+    if items.len() > u32::MAX as usize {
+        return false;
+    }
+    for index in 0..items.len() {
+        if !items[index].is_valid(context) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The count in 32 bits, and then each item.
+pub fn write_list<T: Wire>(context: &T::Context, items: &[T], out: &mut BitBuffer)
+    requires { specs.AreValid T-Wire.Valid context.now items.now }
+    ensures { out.new ≡ specs.append out.old (specs.list_bits T-Wire.bits context.now items.now) }
+{
+    out.write_unsigned_bits(items.len() as u64, 32);
+    for index in 0..items.len() {
+        items[index].write(context, out);
+    }
+}
+
+pub fn read_list<T: Wire>(context: &T::Context, input: &mut BitBuffer) -> Result<Vec<T>, WireError>
+    ensures reads_back {
+        (items : List T) → specs.AreValid T-Wire.Valid context.now items
+        → specs.IsNext (specs.list_bits T-Wire.bits context.now items) input.old
+        → (result ≡ Ok items) × (input.new ≡ specs.past (specs.list_bits T-Wire.bits context.now items) input.old)
+    }
+    ensures checked { (items : _) → result ≡ Ok items → specs.AreValid T-Wire.Valid context.now items }
+{
+    let count = match input.read_unsigned_bits(32) {
+        Ok(count) => count,
+        Err(_) => return Err(WireError::Truncated),
+    };
+    let mut items: Vec<T> = Vec::new();
+    for _ in 0..count {
+        items.push(T::read(context, input)?);
+    }
+    Ok(items)
+}

@@ -1,0 +1,14 @@
+//! What a hidden pointer points to.
+
+use std::marker::Model;
+
+#[derive(Drop)]
+pub struct Column<T> {
+    /// `specs.items_in` relies on this being the first field.
+    pub items: Vec<T>,
+}
+
+impl<T> Model for Column<T> {
+    ghost Value = { List T };
+    ghost Column = { λ items. items };
+}

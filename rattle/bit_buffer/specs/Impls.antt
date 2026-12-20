@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use Bool
+from Rattle.bit_buffer.specs use Buffer
+from Rattle.bit_buffer.specs.SameBits use same_bits
+
+-- `==` ignores the cursors.
+abbrev pub impl-PartialEq-for-BitBuffer-eq : Buffer → Buffer → Bool
+impl-PartialEq-for-BitBuffer-eq left right = same_bits left.bits right.bits

@@ -1,0 +1,791 @@
+-- The answers to the goals of `SparseSet`'s methods.
+from RattleGenerated.Prelude use ThisTarget
+mod SparseSet ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌
+from Rattle.alloc.specs.Vec use swap_remove
+
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.storage.specs.Lemmas.Lists use
+    among_swapped, at_place_of, changed_at_is, gone, has_room, has_small_places, inverse_after_push, inverse_after_swap,
+    inverse_after_swap_remove, inverse_distinct, inverse_is_place_of, is_in_at, is_in_if_placed, is_updated,
+    no_place, not_in_the_map, pushed_indices, stay_indices, swap_remove_is
+from Rattle.storage.crate.proofs.Removals use
+    index_at, indices_after_push, indices_after_set, indices_without_place, latest_after_push, latest_after_removal,
+    latest_after_set, latest_at, length-indices, no_latest, removal_at
+use Rattle.storage.crate.needs as needs
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, changed_at, is_some, place_of, updated, without_place
+from Rattle.storage.specs.Sets use
+    AreIndices, AreInverse, IndexMap, Set, indices_of, latest_in, with_changes_at, with_removal, without_place_in
+from Rattle.storage.types use NO_INDEX, sparse_set-Changes as Changes, sparse_set-Removal as Removal
+from native.List use get_elem?, length-append, length-set, replicate, set
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub sparse_set-impl-SparseSet-members-returns-clause-distinct {𝓁} : needs.sparse_set-impl-SparseSet-members-returns-clause-distinct-goal {𝓁}
+sparse_set-impl-SparseSet-members-returns-clause-distinct known =
+    let self = known.fields_of-self in
+    subst NoneTwice (sym known.deref.ensures.value) (inverse_distinct self.members self.positions known.invariant_of-self.placed)
+
+pub sparse_set-impl-SparseSet-position-returns {𝓁} : needs.sparse_set-impl-SparseSet-position-returns-goal {𝓁}
+sparse_set-impl-SparseSet-position-returns known =
+    let self = known.fields_of-self in
+    known.get.ensures.value
+    ∙ inverse_is_place_of self.members self.positions known.invariant_of-self.placed known.args.index
+    ∙ ap (λ it. place_of it.members known.args.index) (sym self.is)
+
+-- ---- `insert`
+
+pub sparse_set-impl-SparseSet-insert-assert!abort-else-not-contains-allowed {𝓁} : needs.sparse_set-impl-SparseSet-insert-assert!abort-else-not-contains-allowed-goal {𝓁}
+sparse_set-impl-SparseSet-insert-assert!abort-else-not-contains-allowed known _ =
+    inl (is_in_if_placed known.args.self.old.members known.args.entity.index
+      (ap (λ n. is_some (place_of known.args.self.old.members n)) (sym known.index-index.ensures.value)
+        ∙ sym known.assert!contains-then-index-ne4294967295.ensures.value
+        ∙ known.assert!if-not-contains-then-index-ne4294967295.is))
+
+is_none : (it : Option ℕ) → is_some it ≡ false → it ≡ None
+is_none None _ = refl
+is_none (Some _) never = absurd (grind only never)
+
+pub sparse_set-impl-SparseSet-insert-set-requires {𝓁} : needs.sparse_set-impl-SparseSet-insert-set-requires-goal {𝓁}
+sparse_set-impl-SparseSet-insert-set-requires known =
+    let self = known.fields_of-self in
+    let index = known.index-index.result in
+    let same_members : known.after-match-removal.self.members ≡ known.args.self.old.members =
+      elim known.after-match-removal.branch [
+        | inl way ↦ ap (λ it. it.members) way.self-is ∙ elim way.if-eq.branch [
+            | inl forgot ↦ ap (λ it. it.members) (forgot.self-is ∙ forgot.forget_removal.ensures.value)
+            | inr kept ↦ ap (λ it. it.members) kept.self-is
+          ]
+        | inr way ↦ ap (λ it. it.members) way.self-is
+      ] in
+    let is_new : self.positions index ≡ None =
+      inverse_is_place_of self.members self.positions known.invariant_of-self.placed index
+      ∙ ap (λ all. place_of all index) (sym (ap (λ it. it.members) self.is) ∙ same_members)
+      ∙ is_none (place_of known.args.self.old.members index)
+          (sym known.assert!contains-then-index-ne4294967295.ensures.value
+            ∙ known.assert!if-not-contains-then-index-ne4294967295.is) in
+    let below : index < NO_INDEX =
+      omega only (known.assert!if-index-ne4294967295.is, known.index-index.ensures.value, known.ranges.entity-index) in
+    subst (λ n. n < NO_INDEX) (sym known.len.ensures.value)
+      (has_room self.members self.positions index known.invariant_of-self.placed known.invariant_of-self.in_range below is_new)
+
+pub sparse_set-impl-SparseSet-insert-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-insert-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-insert-invariant_of-self known =
+    let self = known.fields_of-self in
+    let index = known.index-index.result in
+    let same_members : known.after-match-removal.self.members ≡ known.args.self.old.members =
+      elim known.after-match-removal.branch [
+        | inl way ↦ ap (λ it. it.members) way.self-is ∙ elim way.if-eq.branch [
+            | inl forgot ↦ ap (λ it. it.members) (forgot.self-is ∙ forgot.forget_removal.ensures.value)
+            | inr kept ↦ ap (λ it. it.members) kept.self-is
+          ]
+        | inr way ↦ ap (λ it. it.members) way.self-is
+      ] in
+    let is_new : self.positions index ≡ None =
+      inverse_is_place_of self.members self.positions known.invariant_of-self.placed index
+      ∙ ap (λ all. place_of all index) (sym (ap (λ it. it.members) self.is) ∙ same_members)
+      ∙ is_none (place_of known.args.self.old.members index)
+          (sym known.assert!contains-then-index-ne4294967295.ensures.value
+            ∙ known.assert!if-not-contains-then-index-ne4294967295.is) in
+    let below : index < NO_INDEX =
+      omega only (known.assert!if-index-ne4294967295.is, known.index-index.ensures.value, known.ranges.entity-index) in
+    let members = known.push.ensures.value in
+    let positions : known.borrow-set.new ≡ updated self.positions index (Some (length self.members)) =
+      known.set.ensures.value ∙ ap (λ n. updated self.positions index (Some n)) known.len.ensures.value in
+    record {
+      paired = grind (members, known.push-2.ensures.value, length-append, known.invariant_of-self.paired);
+      placed = coe 1 0 (i. AreInverse (members i) (positions i))
+            (inverse_after_push self.members self.positions index known.invariant_of-self.placed is_new);
+      removals_placed = known.invariant_of-self.removals_placed;
+      in_range = subst AreIndices (sym members)
+            (pushed_indices self.members index below known.invariant_of-self.in_range);
+      removals_in_range = known.invariant_of-self.removals_in_range;
+    }
+
+-- ---- `push_restored`
+
+restored_is_new : (members : List ℕ) (positions : IndexMap) (index : ℕ) → AreInverse members positions
+    → ¬ IsIn index members → positions index ≡ None
+restored_is_new members positions index placed fresh =
+    inverse_is_place_of members positions placed index ∙ no_place members index fresh
+
+pub sparse_set-impl-SparseSet-push_restored-set-requires {𝓁} : needs.sparse_set-impl-SparseSet-push_restored-set-requires-goal {𝓁}
+sparse_set-impl-SparseSet-push_restored-set-requires known =
+    let self = known.fields_of-self in
+    subst (λ n. n < NO_INDEX) (sym known.len.ensures.value)
+      (has_room self.members self.positions known.args.index known.invariant_of-self.placed known.invariant_of-self.in_range
+        known.requires.1 (restored_is_new self.members self.positions known.args.index known.invariant_of-self.placed
+          (subst (λ it. ¬ IsIn known.args.index it.members) self.is known.requires.0)))
+
+pub sparse_set-impl-SparseSet-push_restored-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-push_restored-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-push_restored-invariant_of-self known =
+    let self = known.fields_of-self in
+    let index = known.args.index in
+    let members = known.push.ensures.value in
+    let positions : known.borrow-set.new ≡ updated self.positions index (Some (length self.members)) =
+      known.set.ensures.value ∙ ap (λ n. updated self.positions index (Some n)) known.len.ensures.value in
+    record {
+      paired = grind (members, known.push-2.ensures.value, length-append, known.invariant_of-self.paired);
+      placed = coe 1 0 (i. AreInverse (members i) (positions i))
+            (inverse_after_push self.members self.positions index known.invariant_of-self.placed (restored_is_new self.members self.positions known.args.index known.invariant_of-self.placed
+          (subst (λ it. ¬ IsIn known.args.index it.members) self.is known.requires.0)));
+      removals_placed = known.invariant_of-self.removals_placed;
+      in_range = subst AreIndices (sym members)
+            (pushed_indices self.members index known.requires.1 known.invariant_of-self.in_range);
+      removals_in_range = known.invariant_of-self.removals_in_range;
+    }
+
+-- ---- `swap_remove`
+
+pub sparse_set-impl-SparseSet-swap_remove-swap_remove-allowed {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-swap_remove-allowed-goal {𝓁}
+sparse_set-impl-SparseSet-swap_remove-swap_remove-allowed known past =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members entity.index ≡ Some place =
+      (λ i. place_of (sym self.is i).members (sym known.index-index.ensures.value i))
+      ∙ sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let found = at_place_of self.members entity.index place placed in
+    absurd (omega only (past, at_bound self.members place found))
+
+pub sparse_set-impl-SparseSet-swap_remove-swap_remove-2-allowed {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-swap_remove-2-allowed-goal {𝓁}
+sparse_set-impl-SparseSet-swap_remove-swap_remove-2-allowed known past =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members entity.index ≡ Some place =
+      (λ i. place_of (sym self.is i).members (sym known.index-index.ensures.value i))
+      ∙ sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let found = at_place_of self.members entity.index place placed in
+    absurd (omega only (past, at_bound self.members place found, valid.paired))
+
+pub sparse_set-impl-SparseSet-swap_remove-set-requires {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-set-requires-goal {𝓁}
+sparse_set-impl-SparseSet-swap_remove-set-requires known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members entity.index ≡ Some place =
+      (λ i. place_of (sym self.is i).members (sym known.index-index.ensures.value i))
+      ∙ sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let found = at_place_of self.members entity.index place placed in
+    has_small_places self.members self.positions place valid.placed valid.in_range (at_bound self.members place found)
+
+pub sparse_set-impl-SparseSet-swap_remove-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-swap_remove-invariant_of-self known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members entity.index ≡ Some place =
+      (λ i. place_of (sym self.is i).members (sym known.index-index.ensures.value i))
+      ∙ sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let found = at_place_of self.members entity.index place placed in
+    let members : known.borrow-swap_remove.new ≡ without_place self.members place =
+      known.swap_remove.ensures.rest
+      ∙ swap_remove_is self.members place known.swap_remove.result (at_bound self.members place found) in
+    let changes : known.borrow-swap_remove-2.new ≡ without_place self.changes place =
+      known.swap_remove-2.ensures.rest
+      ∙ swap_remove_is self.changes place known.swap_remove-2.result
+          (omega only (at_bound self.members place found, valid.paired)) in
+    let cleared : known.borrow-clear.new ≡ updated self.positions entity.index None =
+      known.clear.ensures.value ∙ ap (λ n. updated self.positions n None) known.index-index.ensures.value in
+    record {
+      paired = omega only (known.swap_remove.ensures.len, known.swap_remove-2.ensures.len, valid.paired);
+      placed = inverse_after_swap_remove self.members known.borrow-swap_remove.new self.positions
+            known.if-position-len.self-positions entity.index place valid.placed found members
+            (elim known.if-position-len.branch [
+                | inl way ↦
+                    inl (way.element-value.value,
+                      ap (λ all. get_elem? all place) (sym way.deref.ensures.value) ∙ way.element-value.is,
+                      way.self-positions-is ∙ way.set.ensures.value
+                      ∙ ap (λ it. updated it way.element-value.value (Some place)) cleared)
+                | inr way ↦
+                    inr (omega only (way.if-position-len.is, known.len.ensures.value), way.self-positions-is ∙ cleared)
+              ]);
+      removals_placed = valid.removals_placed;
+      in_range = subst AreIndices (sym members)
+            (stay_indices self.members self.positions entity.index place valid.placed found valid.in_range);
+      removals_in_range = valid.removals_in_range;
+    }
+
+pub sparse_set-impl-SparseSet-swap_remove-record_removal-requires {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-record_removal-requires-goal {𝓁}
+sparse_set-impl-SparseSet-swap_remove-record_removal-requires known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members entity.index ≡ Some place =
+      (λ i. place_of (sym self.is i).members (sym known.index-index.ensures.value i))
+      ∙ sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let found = at_place_of self.members entity.index place placed in
+    valid.in_range entity.index (is_in_at self.members place found)
+
+pub sparse_set-impl-SparseSet-swap_remove-returns-clause-set {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-returns-clause-set-goal {𝓁}
+sparse_set-impl-SparseSet-swap_remove-returns-clause-set known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members entity.index ≡ Some place =
+      (λ i. place_of (sym self.is i).members (sym known.index-index.ensures.value i))
+      ∙ sym known.position-position.ensures.value ∙ known.in-Some.is in
+    let found = at_place_of self.members entity.index place placed in
+    let members : known.borrow-swap_remove.new ≡ without_place self.members place =
+      known.swap_remove.ensures.rest
+      ∙ swap_remove_is self.members place known.swap_remove.result (at_bound self.members place found) in
+    let changes : known.borrow-swap_remove-2.new ≡ without_place self.changes place =
+      known.swap_remove-2.ensures.rest
+      ∙ swap_remove_is self.changes place known.swap_remove-2.result
+          (omega only (at_bound self.members place found, valid.paired)) in
+    let removal : Removal = record { entity = entity; entity_destroyed = known.args.entity_destroyed } in
+    known.end-self ∙ known.record_removal.ensures.value
+    ∙ (λ i. record {
+        members = members i;
+        changes = changes i;
+        removals = updated (latest_in self.removals) entity.index (Some removal);
+      })
+    ∙ (λ i. without_place_in (sym self.is i) (sym placed i) entity.index removal)
+    ∙ ap (λ it. without_place_in known.args.self.old (place_of it.members entity.index) entity.index removal) (sym self.is)
+
+-- ---- `swap`
+
+pub sparse_set-impl-SparseSet-swap-set-requires {𝓁} : needs.sparse_set-impl-SparseSet-swap-set-requires-goal {𝓁}
+sparse_set-impl-SparseSet-swap-set-requires known =
+    let self = known.fields_of-self in
+    has_small_places self.members self.positions known.args.left known.invariant_of-self.placed
+      known.invariant_of-self.in_range (subst (λ it. known.args.left < length it.members) self.is known.requires.0)
+
+pub sparse_set-impl-SparseSet-swap-set-2-requires {𝓁} : needs.sparse_set-impl-SparseSet-swap-set-2-requires-goal {𝓁}
+sparse_set-impl-SparseSet-swap-set-2-requires known =
+    let self = known.fields_of-self in
+    has_small_places self.members self.positions known.args.right known.invariant_of-self.placed
+      known.invariant_of-self.in_range (subst (λ it. known.args.right < length it.members) self.is known.requires.1)
+
+pub sparse_set-impl-SparseSet-swap-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-swap-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-swap-invariant_of-self known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let left = known.args.left in
+    let right = known.args.right in
+    let (x, y, at_left, at_right, is_swapped) = known.swap.ensures.value in
+    let (_, _, _, _, changes_swapped) = known.swap-2.ensures.value in
+    let before = known.deref_mut.ensures.before in
+    let old_left = ap (λ all. get_elem? all left) (sym before) ∙ at_left in
+    let old_right = ap (λ all. get_elem? all right) (sym before) ∙ at_right in
+    let members : known.borrow-deref_mut.new ≡ set (set self.members left y) right x =
+      sym known.deref_mut.ensures.after ∙ is_swapped ∙ ap (λ all. set (set all left y) right x) before in
+    let first = known.element-value.value in
+    let second = known.element-value-2.value in
+    let new_left = ap (λ all. get_elem? all left) (sym (known.deref.ensures.value ∙ members)) ∙ known.element-value.is in
+    let new_right = ap (λ all. get_elem? all right) (sym (known.deref-2.ensures.value ∙ members)) ∙ known.element-value-2.is in
+    let positions : known.borrow-set-2.new ≡ updated (updated self.positions first (Some left)) second (Some right) =
+      known.set-2.ensures.value ∙ ap (λ it. updated it second (Some right)) known.set.ensures.value in
+    record {
+      paired = grind (members, known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, changes_swapped,
+            length-set, valid.paired);
+      placed = coe 1 0 (i. AreInverse (members i) (positions i))
+            (inverse_after_swap self.members self.positions left right x y first second valid.placed old_left old_right
+              new_left new_right);
+      removals_placed = valid.removals_placed;
+      in_range = subst AreIndices (sym members)
+            (λ n is_in. valid.in_range n (among_swapped self.members left right x y n old_left old_right is_in));
+      removals_in_range = valid.removals_in_range;
+    }
+
+-- ---- Changes
+
+pub sparse_set-impl-SparseSet-mark_dirty-returns {𝓁} : needs.sparse_set-impl-SparseSet-mark_dirty-returns-goal {𝓁}
+sparse_set-impl-SparseSet-mark_dirty-returns known =
+    let self = known.fields_of-self in
+    let it = known.element-value.value in
+    let before = known.deref_mut.ensures.before in
+    let found = ap (λ all. get_elem? all known.args.position) (sym before) ∙ known.element-value.is in
+    let dirty : Changes = record { dirty = true; added = it.added } in
+    let written : known.borrow-deref_mut.new ≡ changed_at self.changes known.args.position (λ c. record { dirty = true; added = c.added }) =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ all. set all known.args.position dirty) before
+      ∙ sym (changed_at_is self.changes known.args.position (λ c. record { dirty = true; added = c.added }) it found) in
+    known.end-self
+    ∙ (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
+    ∙ ap (λ old. with_changes_at old known.args.position (λ c. record { dirty = true; added = c.added })) (sym self.is)
+
+pub sparse_set-impl-SparseSet-restore_changes-returns {𝓁} : needs.sparse_set-impl-SparseSet-restore_changes-returns-goal {𝓁}
+sparse_set-impl-SparseSet-restore_changes-returns known =
+    let self = known.fields_of-self in
+    let it = known.element-value.value in
+    let before = known.deref_mut.ensures.before in
+    let found = ap (λ all. get_elem? all known.args.position) (sym before) ∙ known.element-value.is in
+    let restored : Changes → Changes = λ _. record { dirty = known.args.dirty; added = false } in
+    let written : known.borrow-deref_mut.new ≡ changed_at self.changes known.args.position restored =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ all. set all known.args.position (restored it)) before
+      ∙ sym (changed_at_is self.changes known.args.position restored it found) in
+    known.end-self
+    ∙ (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
+    ∙ ap (λ old. with_changes_at old known.args.position restored) (sym self.is)
+
+pub sparse_set-impl-SparseSet-is_dirty-in_bounds-value {𝓁} : needs.sparse_set-impl-SparseSet-is_dirty-in_bounds-value-goal {𝓁}
+sparse_set-impl-SparseSet-is_dirty-in_bounds-value known =
+    let self = known.fields_of-self in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members known.args.index ≡ Some place =
+      ap (λ it. place_of it.members known.args.index) (sym self.is) ∙ sym known.position.ensures.value ∙ known.in-Some.is in
+    let inside : place < length self.changes =
+      omega only (at_bound self.members place (at_place_of self.members known.args.index place placed), known.invariant_of-self.paired) in
+    subst (λ all. place < length all) (sym known.deref.ensures.value) inside
+
+pub sparse_set-impl-SparseSet-clear_dirty-in_bounds-value {𝓁} : needs.sparse_set-impl-SparseSet-clear_dirty-in_bounds-value-goal {𝓁}
+sparse_set-impl-SparseSet-clear_dirty-in_bounds-value known =
+    let self = known.fields_of-self in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members known.args.index ≡ Some place =
+      ap (λ it. place_of it.members known.args.index) (sym self.is) ∙ sym known.position.ensures.value ∙ known.in-Some.is in
+    let inside : place < length self.changes =
+      omega only (at_bound self.members place (at_place_of self.members known.args.index place placed), known.invariant_of-self.paired) in
+    subst (λ all. place < length all) (sym known.deref_mut.ensures.before) inside
+
+pub sparse_set-impl-SparseSet-clear_added-in_bounds-value {𝓁} : needs.sparse_set-impl-SparseSet-clear_added-in_bounds-value-goal {𝓁}
+sparse_set-impl-SparseSet-clear_added-in_bounds-value known =
+    let self = known.fields_of-self in
+    let place = known.in-Some.field-0 in
+    let placed : place_of self.members known.args.index ≡ Some place =
+      ap (λ it. place_of it.members known.args.index) (sym self.is) ∙ sym known.position.ensures.value ∙ known.in-Some.is in
+    let inside : place < length self.changes =
+      omega only (at_bound self.members place (at_place_of self.members known.args.index place placed), known.invariant_of-self.paired) in
+    subst (λ all. place < length all) (sym known.deref_mut.ensures.before) inside
+
+abbrev cleared_at : Set → (index : ℕ) → Option ℕ → Set
+cleared_at set index place = elim place [
+  | None ↦ with_removal set index None
+  | Some at ↦ with_changes_at set at (λ _. record { dirty = false; added = false })
+]
+
+pub sparse_set-impl-SparseSet-clear_dirty-returns {𝓁} : needs.sparse_set-impl-SparseSet-clear_dirty-returns-goal {𝓁}
+sparse_set-impl-SparseSet-clear_dirty-returns known = elim known.match-position.branch [
+      | inl way ↦
+          let self = way.fields_of-self in
+          let place = way.in-Some.field-0 in
+          let it = way.element-value.value in
+          let before = way.deref_mut.ensures.before in
+          let found = ap (λ all. get_elem? all place) (sym before) ∙ way.element-value.is in
+          let placed = sym known.position.ensures.value ∙ way.in-Some.is in
+          let written : way.borrow-deref_mut.new ≡ changed_at self.changes place (λ _. record { dirty = false; added = false }) =
+            sym way.deref_mut.ensures.after ∙ way.end-value
+            ∙ ap (λ all. set all place (record { dirty = false; added = false })) before
+            ∙ sym (changed_at_is self.changes place (λ _. record { dirty = false; added = false }) it found) in
+          way.end-self
+          ∙ (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
+          ∙ ap (λ old. with_changes_at old place (λ _. record { dirty = false; added = false })) (sym self.is)
+          ∙ sym (ap (cleared_at known.args.self.old known.args.index) placed)
+      | inr way ↦
+          way.forget_removal.ensures.value
+          ∙ sym (ap (cleared_at known.args.self.old known.args.index) (sym known.position.ensures.value ∙ way.in-None.is))
+    ]
+
+abbrev without_added_at : Set → Option ℕ → Set
+without_added_at set place = elim place [
+  | None ↦ set
+  | Some at ↦ with_changes_at set at (λ it. record { dirty = it.dirty; added = false })
+]
+
+pub sparse_set-impl-SparseSet-clear_added-returns {𝓁} : needs.sparse_set-impl-SparseSet-clear_added-returns-goal {𝓁}
+sparse_set-impl-SparseSet-clear_added-returns known =
+    let self = known.fields_of-self in
+    known.end-self
+    ∙ elim known.after-match-position.branch [
+        | inl way ↦
+            let place = way.in-Some.field-0 in
+            let it = way.element-value.value in
+            let before = way.deref_mut.ensures.before in
+            let found = ap (λ all. get_elem? all place) (sym before) ∙ way.element-value.is in
+            let written : known.after-match-position.self-changes
+                  ≡ changed_at self.changes place (λ c. record { dirty = c.dirty; added = false }) =
+              way.self-changes-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ all. set all place (record { dirty = it.dirty; added = false })) before
+              ∙ sym (changed_at_is self.changes place (λ c. record { dirty = c.dirty; added = false }) it found) in
+            (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
+            ∙ ap (λ old. with_changes_at old place (λ c. record { dirty = c.dirty; added = false })) (sym self.is)
+            ∙ sym (ap (without_added_at known.args.self.old) (sym known.position.ensures.value ∙ way.in-Some.is))
+        | inr way ↦
+            (λ i. record { members = self.members; changes = way.self-changes-is i; removals = latest_in self.removals })
+            ∙ sym self.is
+            ∙ sym (ap (without_added_at known.args.self.old) (sym known.position.ensures.value ∙ way.in-None.is))
+      ]
+
+all_unchanged : (changes : List Changes) (it : Changes) → replicate (length changes) it ≡ map (λ _. it) changes
+unfolding replicate
+all_unchanged [] _ = refl
+all_unchanged (_ ∷ rest) it = ap (λ all. it ∷ all) (all_unchanged rest it)
+
+pub sparse_set-impl-SparseSet-clear_all_dirty-loop-removal-init {𝓁} : needs.sparse_set-impl-SparseSet-clear_all_dirty-loop-removal-init-goal {𝓁}
+sparse_set-impl-SparseSet-clear_all_dirty-loop-removal-init known n place is =
+    let self = known.fields_of-self in
+    subst (λ all. IsIn n (indices_of all)) (sym known.into_iter.ensures.value)
+      (is_in_at (indices_of self.removals) place ((known.invariant_of-self.removals_placed n place).0 is))
+
+pub sparse_set-impl-SparseSet-clear_all_dirty-returns {𝓁} : needs.sparse_set-impl-SparseSet-clear_all_dirty-returns-goal {𝓁}
+sparse_set-impl-SparseSet-clear_all_dirty-returns known =
+    let self = known.fields_of-self in
+    let clean : Changes = record { dirty = false; added = false } in
+    let changes : known.borrow-deref_mut.new ≡ map (λ _. record { dirty = false; added = false }) self.changes =
+      sym known.deref_mut.ensures.after
+      ∙ equal_copies (replicate (length known.deref_mut.result.old) clean) known.deref_mut.result.new known.fill.ensures.value
+      ∙ ap (λ all. replicate (length all) clean) known.deref_mut.ensures.before
+      ∙ all_unchanged self.changes clean in
+    known.end-self
+    ∙ (λ i. record {
+        members = (sym self.is i).members;
+        changes = changes i;
+        removals = latest_in (known.clear-2.ensures.empties i);
+      })
+    ∙ ap (λ it. record {
+        members = known.args.self.old.members;
+        changes = map (λ _. record { dirty = false; added = false }) it.changes;
+        removals = λ _. None;
+      }) (sym self.is)
+
+-- ---- Removals
+
+pub sparse_set-impl-SparseSet-removals-returns-clause-distinct {𝓁} : needs.sparse_set-impl-SparseSet-removals-returns-clause-distinct-goal {𝓁}
+sparse_set-impl-SparseSet-removals-returns-clause-distinct known =
+    let self = known.fields_of-self in
+    subst (λ all. NoneTwice (indices_of all)) (sym known.deref.ensures.value)
+      (inverse_distinct (indices_of self.removals) self.removal_positions known.invariant_of-self.removals_placed)
+
+-- What the map says of an index with a removal.
+recorded : (removals : List Removal) (positions : IndexMap) (index place : ℕ)
+    → AreInverse (indices_of removals) positions
+    → positions index ≡ Some place
+    → (it : Removal) × (get_elem? removals place ≡ Some it) × (it.entity.index ≡ index) × (latest_in removals index ≡ Some it)
+recorded removals positions index place inverse is =
+    let (it, at, same) = removal_at removals place index ((inverse index place).0 is) in
+    (it, at, same,
+      ap (latest_in removals) (sym same)
+      ∙ latest_at removals place it (inverse_distinct (indices_of removals) positions inverse) at)
+
+not_recorded : (removals : List Removal) (positions : IndexMap) (index : ℕ)
+    → AreInverse (indices_of removals) positions → positions index ≡ None → latest_in removals index ≡ None
+not_recorded removals positions index inverse is =
+    no_latest removals index (not_in_the_map (indices_of removals) positions inverse index is)
+
+pub sparse_set-impl-SparseSet-removal-in_bounds-value {𝓁} : needs.sparse_set-impl-SparseSet-removal-in_bounds-value-goal {𝓁}
+sparse_set-impl-SparseSet-removal-in_bounds-value known =
+    let self = known.fields_of-self in
+    let place = known.in-Some.field-0 in
+    let (_, at, _, _) = recorded self.removals self.removal_positions known.args.index place
+          known.invariant_of-self.removals_placed (sym known.get.ensures.value ∙ known.in-Some.is) in
+    subst (λ all. place < length all) (sym known.deref.ensures.value) (at_bound self.removals place at)
+
+pub sparse_set-impl-SparseSet-removal-returns {𝓁} : needs.sparse_set-impl-SparseSet-removal-returns-goal {𝓁}
+sparse_set-impl-SparseSet-removal-returns known =
+    let self = known.fields_of-self in
+    let inverse = known.invariant_of-self.removals_placed in
+    elim known.match-get.branch [
+      | inl way ↦
+          let place = way.in-Some.field-0 in
+          let (it, at, _, latest) = recorded self.removals self.removal_positions known.args.index place inverse
+                (sym known.get.ensures.value ∙ way.in-Some.is) in
+          way.value-is ∙ sym way.element-value.is ∙ ap (λ all. get_elem? all place) way.deref.ensures.value ∙ at
+          ∙ sym latest
+      | inr way ↦
+          way.value-is
+          ∙ sym (not_recorded self.removals self.removal_positions known.args.index inverse
+              (sym known.get.ensures.value ∙ way.in-None.is))
+    ]
+    ∙ ap (λ it. it.removals known.args.index) (sym self.is)
+
+pub sparse_set-impl-SparseSet-record_removal-in_bounds-value {𝓁} : needs.sparse_set-impl-SparseSet-record_removal-in_bounds-value-goal {𝓁}
+sparse_set-impl-SparseSet-record_removal-in_bounds-value known =
+    let self = known.fields_of-self in
+    let place = known.in-Some.field-0 in
+    let (_, at, _, _) = recorded self.removals self.removal_positions known.index-index.result place
+          known.invariant_of-self.removals_placed (sym known.get.ensures.value ∙ known.in-Some.is) in
+    subst (λ all. place < length all) (sym known.deref_mut.ensures.before) (at_bound self.removals place at)
+
+pub sparse_set-impl-SparseSet-record_removal-set-requires {𝓁} : needs.sparse_set-impl-SparseSet-record_removal-set-requires-goal {𝓁}
+sparse_set-impl-SparseSet-record_removal-set-requires known =
+    let self = known.fields_of-self in
+    let index = known.index-index.result in
+    subst (λ n. n < NO_INDEX) (sym (known.len.ensures.value ∙ sym (length-indices self.removals)))
+      (has_room (indices_of self.removals) self.removal_positions index known.invariant_of-self.removals_placed
+        known.invariant_of-self.removals_in_range
+        (subst (λ n. n < NO_INDEX) (sym known.index-index.ensures.value) known.requires)
+        (sym known.get.ensures.value ∙ known.in-None.is))
+
+-- How the two ways of recording a removal leave the list and the map.
+pub record Records (removals : List Removal) (positions : IndexMap) (it : Removal)
+    (new : List Removal) (new_positions : IndexMap) : Type 0 where
+  pub placed : AreInverse (indices_of new) new_positions
+  pub in_range : AreIndices (indices_of new)
+  pub latest : latest_in new ≡ updated (latest_in removals) it.entity.index (Some it)
+
+mod _ (removals : List Removal) (positions : IndexMap) (it : Removal)
+    (inverse : AreInverse (indices_of removals) positions) (are : AreIndices (indices_of removals)) where
+  overwrites : (place : ℕ) → positions it.entity.index ≡ Some place
+      → Records removals positions it (set removals place it) positions
+  overwrites place is =
+      let (old, at, same, _) = recorded removals positions it.entity.index place inverse is in
+      let unmoved : indices_of (set removals place it) ≡ indices_of removals =
+        indices_after_set removals place it
+        ∙ ap (set (indices_of removals) place) (sym same)
+        ∙ set_itself (indices_of removals) place old.entity.index (index_at removals place old at) in
+      record {
+        placed = subst (λ all. AreInverse all positions) (sym unmoved) inverse;
+        in_range = subst AreIndices (sym unmoved) are;
+        latest = latest_after_set removals place old it (inverse_distinct (indices_of removals) positions inverse) at same;
+      }
+    where
+      set_itself : (list : List ℕ) (p x : ℕ) → get_elem? list p ≡ Some x → set list p x ≡ list
+      set_itself [] _ _ found = refl
+      set_itself (first ∷ rest) zero x found = let same : x ≡ first = grind only found in ap (λ n. n ∷ rest) same
+      set_itself (first ∷ rest) (suc p) x found = ap (λ all. first ∷ all) (set_itself rest p x found)
+
+  adds : positions it.entity.index ≡ None → it.entity.index < NO_INDEX
+      → Records removals positions it (removals ++ [ it ])
+          (updated positions it.entity.index (Some (length removals)))
+  adds is_new below =
+      let pushed = indices_after_push removals it in
+      record {
+        placed = coe 1 0
+              (i. AreInverse (pushed i) (updated positions it.entity.index (Some (sym (length-indices removals) i))))
+              (inverse_after_push (indices_of removals) positions it.entity.index inverse is_new);
+        in_range = subst AreIndices (sym pushed) (pushed_indices (indices_of removals) it.entity.index below are);
+        latest = latest_after_push removals it (not_in_the_map (indices_of removals) positions inverse it.entity.index is_new);
+      }
+
+pub sparse_set-impl-SparseSet-record_removal-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-record_removal-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-record_removal-invariant_of-self known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let it = known.args.removal in
+    let index = known.index-index.ensures.value in
+    let records : Records self.removals self.removal_positions it known.match-get.self-removals
+          known.match-get.self-removal_positions =
+      elim known.match-get.branch [
+        | inl way ↦
+            let place = way.in-Some.field-0 in
+            let is = ap self.removal_positions (sym index) ∙ sym known.get.ensures.value ∙ way.in-Some.is in
+            let written : known.match-get.self-removals ≡ set self.removals place it =
+              way.self-removals-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ all. set all place it) way.deref_mut.ensures.before in
+            coe 1 0 (i. Records self.removals self.removal_positions it (written i) (way.self-removal_positions-is i))
+              (overwrites self.removals self.removal_positions it valid.removals_placed valid.removals_in_range place is)
+        | inr way ↦
+            let is = ap self.removal_positions (sym index) ∙ sym known.get.ensures.value ∙ way.in-None.is in
+            let pushed : known.match-get.self-removals ≡ self.removals ++ [ it ] =
+              way.self-removals-is ∙ way.push.ensures.value in
+            let positions : known.match-get.self-removal_positions
+                  ≡ updated self.removal_positions it.entity.index (Some (length self.removals)) =
+              way.self-removal_positions-is ∙ way.set.ensures.value
+              ∙ (λ i. updated self.removal_positions (index i) (Some (way.len.ensures.value i))) in
+            coe 1 0 (i. Records self.removals self.removal_positions it (pushed i) (positions i))
+              (adds self.removals self.removal_positions it valid.removals_placed valid.removals_in_range is known.requires)
+      ] in
+    record {
+      paired = valid.paired;
+      placed = valid.placed;
+      removals_placed = records.placed;
+      in_range = valid.in_range;
+      removals_in_range = records.in_range;
+    }
+
+pub sparse_set-impl-SparseSet-record_removal-returns {𝓁} : needs.sparse_set-impl-SparseSet-record_removal-returns-goal {𝓁}
+sparse_set-impl-SparseSet-record_removal-returns known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let it = known.args.removal in
+    let index = known.index-index.ensures.value in
+    let records : Records self.removals self.removal_positions it known.match-get.self-removals
+          known.match-get.self-removal_positions =
+      elim known.match-get.branch [
+        | inl way ↦
+            let place = way.in-Some.field-0 in
+            let is = ap self.removal_positions (sym index) ∙ sym known.get.ensures.value ∙ way.in-Some.is in
+            let written : known.match-get.self-removals ≡ set self.removals place it =
+              way.self-removals-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ all. set all place it) way.deref_mut.ensures.before in
+            coe 1 0 (i. Records self.removals self.removal_positions it (written i) (way.self-removal_positions-is i))
+              (overwrites self.removals self.removal_positions it valid.removals_placed valid.removals_in_range place is)
+        | inr way ↦
+            let is = ap self.removal_positions (sym index) ∙ sym known.get.ensures.value ∙ way.in-None.is in
+            let pushed : known.match-get.self-removals ≡ self.removals ++ [ it ] =
+              way.self-removals-is ∙ way.push.ensures.value in
+            let positions : known.match-get.self-removal_positions
+                  ≡ updated self.removal_positions it.entity.index (Some (length self.removals)) =
+              way.self-removal_positions-is ∙ way.set.ensures.value
+              ∙ (λ i. updated self.removal_positions (index i) (Some (way.len.ensures.value i))) in
+            coe 1 0 (i. Records self.removals self.removal_positions it (pushed i) (positions i))
+              (adds self.removals self.removal_positions it valid.removals_placed valid.removals_in_range is known.requires)
+      ] in
+    known.end-self
+    ∙ (λ i. record { members = self.members; changes = self.changes; removals = records.latest i })
+    ∙ ap (λ old. with_removal old it.entity.index (Some it)) (sym self.is)
+
+-- ---- `forget_removal`
+
+pub sparse_set-impl-SparseSet-forget_removal-returns-else-get {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-returns-else-get-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-returns-else-get known =
+    let self = known.fields_of-self in
+    let nothing = not_recorded self.removals self.removal_positions known.args.index
+          known.invariant_of-self.removals_placed (sym known.get-position.ensures.value ∙ known.in-None.is) in
+    let same = ap (λ it. it.removals known.args.index) self.is ∙ nothing in
+    known.end-self
+    ∙ λ i. record known.args.self.old {
+      removals = is_updated known.args.self.old.removals known.args.self.old.removals known.args.index None same
+            (λ _ _. refl) i;
+    }
+
+pub sparse_set-impl-SparseSet-forget_removal-returns-else-get-clause-had_one {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-returns-else-get-clause-had_one-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-returns-else-get-clause-had_one known =
+    let self = known.fields_of-self in
+    let nothing = not_recorded self.removals self.removal_positions known.args.index
+          known.invariant_of-self.removals_placed (sym known.get-position.ensures.value ∙ known.in-None.is) in
+    sym (ap is_some (ap (λ it. it.removals known.args.index) self.is ∙ nothing))
+
+pub sparse_set-impl-SparseSet-forget_removal-swap_remove-allowed {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-swap_remove-allowed-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-swap_remove-allowed known past =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let place = known.in-Some.field-0 in
+    let index = known.args.index in
+    let is = sym known.get-position.ensures.value ∙ known.in-Some.is in
+    let (it, at, same, latest) = recorded self.removals self.removal_positions index place valid.removals_placed is in
+    let inside = at_bound self.removals place at in
+    let found = (valid.removals_placed index place).0 is in
+    absurd (omega only (past, inside))
+
+pub sparse_set-impl-SparseSet-forget_removal-set-requires {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-set-requires-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-set-requires known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let place = known.in-Some.field-0 in
+    let index = known.args.index in
+    let is = sym known.get-position.ensures.value ∙ known.in-Some.is in
+    let (it, at, same, latest) = recorded self.removals self.removal_positions index place valid.removals_placed is in
+    let inside = at_bound self.removals place at in
+    let found = (valid.removals_placed index place).0 is in
+    has_small_places (indices_of self.removals) self.removal_positions place valid.removals_placed valid.removals_in_range
+      (at_bound (indices_of self.removals) place found)
+
+pub sparse_set-impl-SparseSet-forget_removal-invariant_of-self {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-invariant_of-self-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-invariant_of-self known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let place = known.in-Some.field-0 in
+    let index = known.args.index in
+    let is = sym known.get-position.ensures.value ∙ known.in-Some.is in
+    let (it, at, same, latest) = recorded self.removals self.removal_positions index place valid.removals_placed is in
+    let inside = at_bound self.removals place at in
+    let found = (valid.removals_placed index place).0 is in
+    let removals : known.borrow-swap_remove.new ≡ without_place self.removals place =
+      known.swap_remove.ensures.rest ∙ swap_remove_is self.removals place known.swap_remove.result inside in
+    let indices : indices_of known.borrow-swap_remove.new ≡ without_place (indices_of self.removals) place =
+      ap indices_of removals ∙ indices_without_place self.removals place inside in
+    let placed : AreInverse (indices_of known.borrow-swap_remove.new) known.if-position-len.self-removal_positions =
+      inverse_after_swap_remove (indices_of self.removals) (indices_of known.borrow-swap_remove.new)
+        self.removal_positions known.if-position-len.self-removal_positions index place valid.removals_placed found indices
+        (elim known.if-position-len.branch [
+            | inl way ↦
+                let last = way.element-value.value in
+                inl (last.entity.index,
+                  index_at known.borrow-swap_remove.new place last
+                    (ap (λ all. get_elem? all place) (sym way.deref.ensures.value) ∙ way.element-value.is),
+                  way.self-removal_positions-is ∙ way.set.ensures.value
+                  ∙ (λ i. updated (known.clear.ensures.value i) (way.index.ensures.value i) (Some place)))
+            | inr way ↦
+                inr (omega only (way.if-position-len.is, known.len.ensures.value,
+                      length-indices known.borrow-swap_remove.new),
+                  way.self-removal_positions-is ∙ known.clear.ensures.value)
+          ]) in
+    record {
+      paired = valid.paired;
+      placed = valid.placed;
+      removals_placed = placed;
+      in_range = valid.in_range;
+      removals_in_range = subst AreIndices (sym indices)
+            (stay_indices (indices_of self.removals) self.removal_positions index place valid.removals_placed found
+              valid.removals_in_range);
+    }
+
+pub sparse_set-impl-SparseSet-forget_removal-returns {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-returns-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-returns known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let place = known.in-Some.field-0 in
+    let index = known.args.index in
+    let is = sym known.get-position.ensures.value ∙ known.in-Some.is in
+    let (it, at, same, latest) = recorded self.removals self.removal_positions index place valid.removals_placed is in
+    let inside = at_bound self.removals place at in
+    let found = (valid.removals_placed index place).0 is in
+    let removals : known.borrow-swap_remove.new ≡ without_place self.removals place =
+      known.swap_remove.ensures.rest ∙ swap_remove_is self.removals place known.swap_remove.result inside in
+    let indices : indices_of known.borrow-swap_remove.new ≡ without_place (indices_of self.removals) place =
+      ap indices_of removals ∙ indices_without_place self.removals place inside in
+    let placed : AreInverse (indices_of known.borrow-swap_remove.new) known.if-position-len.self-removal_positions =
+      inverse_after_swap_remove (indices_of self.removals) (indices_of known.borrow-swap_remove.new)
+        self.removal_positions known.if-position-len.self-removal_positions index place valid.removals_placed found indices
+        (elim known.if-position-len.branch [
+            | inl way ↦
+                let last = way.element-value.value in
+                inl (last.entity.index,
+                  index_at known.borrow-swap_remove.new place last
+                    (ap (λ all. get_elem? all place) (sym way.deref.ensures.value) ∙ way.element-value.is),
+                  way.self-removal_positions-is ∙ way.set.ensures.value
+                  ∙ (λ i. updated (known.clear.ensures.value i) (way.index.ensures.value i) (Some place)))
+            | inr way ↦
+                inr (omega only (way.if-position-len.is, known.len.ensures.value,
+                      length-indices known.borrow-swap_remove.new),
+                  way.self-removal_positions-is ∙ known.clear.ensures.value)
+          ]) in
+    let latest_now : latest_in known.borrow-swap_remove.new ≡ updated (latest_in self.removals) index None =
+      ap latest_in removals
+      ∙ latest_after_removal self.removals place it
+          (inverse_distinct (indices_of self.removals) self.removal_positions valid.removals_placed)
+          (subst (λ all. NoneTwice (indices_of all)) removals
+            (inverse_distinct (indices_of known.borrow-swap_remove.new) known.if-position-len.self-removal_positions placed))
+          (λ is_in. gone (indices_of self.removals) index place
+                (inverse_distinct (indices_of self.removals) self.removal_positions valid.removals_placed) found
+            (subst (IsIn index) (indices_without_place self.removals place inside)
+              (subst (λ n. IsIn n (indices_of (without_place self.removals place))) same is_in)))
+          at
+      ∙ ap (λ n. updated (latest_in self.removals) n None) same in
+    known.end-self
+    ∙ (λ i. record { members = self.members; changes = self.changes; removals = latest_now i })
+    ∙ ap (λ old. with_removal old index None) (sym self.is)
+
+pub sparse_set-impl-SparseSet-forget_removal-returns-clause-had_one {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-returns-clause-had_one-goal {𝓁}
+sparse_set-impl-SparseSet-forget_removal-returns-clause-had_one known =
+    let self = known.fields_of-self in
+    let valid = known.invariant_of-self in
+    let place = known.in-Some.field-0 in
+    let index = known.args.index in
+    let is = sym known.get-position.ensures.value ∙ known.in-Some.is in
+    let (it, at, same, latest) = recorded self.removals self.removal_positions index place valid.removals_placed is in
+    let inside = at_bound self.removals place at in
+    let found = (valid.removals_placed index place).0 is in
+    sym (ap is_some (ap (λ old. old.removals index) self.is ∙ latest))
+
+
+-- ---- `Changing`
+
+pub sparse_set-impl-Changing-a-position-returns {𝓁} : needs.sparse_set-impl-Changing-a-position-returns-goal {𝓁}
+sparse_set-impl-Changing-a-position-returns known =
+    let self = known.fields_of-self in
+    known.get.ensures.value
+    ∙ inverse_is_place_of self.members.now self.positions.now known.invariant_of-self.placed known.args.index
+    ∙ ap (λ it. place_of it.members known.args.index) (sym self.is)
+
+pub sparse_set-impl-Changing-a-mark_dirty-returns-clause-changes {𝓁} :
+    needs.sparse_set-impl-Changing-a-mark_dirty-returns-clause-changes-goal {𝓁}
+sparse_set-impl-Changing-a-mark_dirty-returns-clause-changes known =
+    let self = known.fields_of-self in
+    let it = known.element-self-changes.value in
+    let marked : Changes → Changes = λ c. record { dirty = true; added = c.added } in
+    ap (λ lent. lent.changes.old) known.end-self
+    ∙ sym (changed_at_is self.changes.old known.args.position marked it known.element-self-changes.is)
+    ∙ ap (λ lent. changed_at lent.changes.old known.args.position marked) (sym self.is)

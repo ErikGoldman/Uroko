@@ -1,0 +1,128 @@
+-- Lists of bits, numbers and bytes, compared one bit at a time.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, eqb, false, length, ltb, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+from Rattle.bit_buffer.specs use bit_at, bits_of, little_endian, low_bits, number
+from native.Bits use test_bit, test_bit-mod-two-pow, test_bit-suc, test_bit-zero, zero-test_bit
+from native.Decide use dec_lt
+from native.List use get_elem?, get_or, get_or-eq_default, length-append
+from native.Nat use div-div-eq-div-mul, pow-succ'
+from std.List use append_assoc
+use std.Logic.Dec
+from std.Path use ap, sym, ◌∙◌
+
+-- Two lists of the same length with the same elements are the same.
+pub same_list : {A : Type 0} (otherwise : A) (xs ys : List A) → length xs ≡ length ys
+    → ((i : ℕ) → get_or xs i otherwise ≡ get_or ys i otherwise) → xs ≡ ys
+same_list _ [] [] _ _ = refl
+same_list _ [] (_ ∷ _) long _ = absurd (omega only long)
+same_list _ (_ ∷ _) [] long _ = absurd (omega only long)
+same_list otherwise (x ∷ xs) (y ∷ ys) long same =
+    λ i. same 0 i ∷ same_list otherwise xs ys (omega only long) (λ k. same (suc k)) i
+
+pub length-low_bits : (count n : ℕ) → length (low_bits count n) ≡ count
+length-low_bits zero _ = refl
+length-low_bits (suc count) n = omega (length-low_bits count (n / 2))
+
+pub get_or-low_bits : (count n i : ℕ) → get_or (low_bits count n) i false ≡ (ltb i count && test_bit n i)
+get_or-low_bits zero n i = grind
+get_or-low_bits (suc count) n zero = grind (test_bit-zero n)
+get_or-low_bits (suc count) n (suc i) = grind (get_or-low_bits count (n / 2) i, test_bit-suc n i)
+
+pub get_or-joined : (front back : List Bool) (i : ℕ)
+    → get_or (front ++ back) i false
+      ≡ cond (ltb i (length front)) (get_or front i false) (get_or back (i - length front) false)
+get_or-joined [] back i = grind
+get_or-joined (x ∷ front) back zero = grind
+get_or-joined (x ∷ front) back (suc i) = grind (get_or-joined front back i)
+
+pub length-bits_of : (bytes : List ℕ) → length (bits_of bytes) ≡ 8 * length bytes
+length-bits_of [] = refl
+length-bits_of (byte ∷ rest) =
+    length-append (low_bits 8 byte) (bits_of rest) ∙ omega (length-low_bits 8 byte, length-bits_of rest)
+
+pub get_or-bits_of : (bytes : List ℕ) (i : ℕ) → get_or (bits_of bytes) i false ≡ bit_at bytes i
+get_or-bits_of [] i = sym (zero-test_bit (i % 8))
+get_or-bits_of (byte ∷ rest) i =
+    get_or-joined (low_bits 8 byte) (bits_of rest) i
+    ∙ decide (dec_lt i 8) (get_or-bits_of rest (i - 8))
+  where
+    decide : Dec (i < 8) → get_or (bits_of rest) (i - 8) false ≡ bit_at rest (i - 8)
+        → cond (ltb i 8) (get_or (low_bits 8 byte) i false) (get_or (bits_of rest) (i - 8) false)
+        ≡ bit_at (byte ∷ rest) i
+    decide (yes first) _ =
+        let below : ltb i 8 ≡ true = grind only first in
+        let in_first : 0 ≡ i / 8 = omega only first in
+        let itself : i ≡ i % 8 = omega only first in
+        ap (λ test. cond test (get_or (low_bits 8 byte) i false) (get_or (bits_of rest) (i - 8) false)) below
+        ∙ get_or-low_bits 8 byte i
+        ∙ ap (λ test. test && test_bit byte i) below
+        ∙ ap (λ k. test_bit (get_or (byte ∷ rest) k 0) i) in_first
+        ∙ ap (λ k. test_bit (get_or (byte ∷ rest) (i / 8) 0) k) itself
+    decide (no later) in_rest =
+        let above : ltb i 8 ≡ false = grind only later in
+        let next : suc ((i - 8) / 8) ≡ i / 8 = omega only later in
+        let same : (i - 8) % 8 ≡ i % 8 = omega only later in
+        ap (λ test. cond test (get_or (low_bits 8 byte) i false) (get_or (bits_of rest) (i - 8) false)) above
+        ∙ in_rest
+        ∙ ap (λ k. test_bit (get_or rest ((i - 8) / 8) 0) k) same
+        ∙ ap (λ k. test_bit (get_or (byte ∷ rest) k 0) (i % 8)) next
+
+pub test_bit-number : (xs : List Bool) (i : ℕ) → test_bit (number xs) i ≡ get_or xs i false
+test_bit-number [] i = zero-test_bit i
+test_bit-number (x ∷ xs) zero = grind (test_bit-zero (number (x ∷ xs)))
+test_bit-number (x ∷ xs) (suc i) =
+    test_bit-suc (number (x ∷ xs)) i ∙ ap (λ n. test_bit n i) (half x (number xs)) ∙ test_bit-number xs i
+  where
+    half : (x : Bool) (n : ℕ) → (cond x 1 0 + 2 * n) / 2 ≡ n
+    half true n = omega
+    half false n = omega
+
+-- `low_bits` undoes `number`.
+pub low_bits-number : (xs : List Bool) → low_bits (length xs) (number xs) ≡ xs
+low_bits-number xs = same_list false _ xs (length-low_bits (length xs) (number xs)) (λ i.
+    get_or-low_bits (length xs) (number xs) i ∙ ap (λ bit. ltb i (length xs) && bit) (test_bit-number xs i) ∙ inside i)
+  where
+    inside : (i : ℕ) → (ltb i (length xs) && get_or xs i false) ≡ get_or xs i false
+    inside i = grind (get_or-eq_default)
+
+pub bits_of-append : (front back : List ℕ) → bits_of (front ++ back) ≡ bits_of front ++ bits_of back
+bits_of-append [] _ = refl
+bits_of-append (byte ∷ rest) back =
+    ap (λ it. low_bits 8 byte ++ it) (bits_of-append rest back)
+    ∙ sym (append_assoc (low_bits 8 byte) (bits_of rest) (bits_of back))
+
+low_bits-add : (first second n : ℕ)
+    → low_bits (first + second) n ≡ low_bits first n ++ low_bits second (n / 2 ^ first)
+low_bits-add zero second n = ap2 (omega) (omega)
+  where
+    ap2 : {a b : ℕ} {m k : ℕ} → a ≡ b → m ≡ k → low_bits a m ≡ low_bits b k
+    ap2 size same = λ i. low_bits (size i) (same i)
+low_bits-add (suc first) second n =
+    ap (λ count. low_bits count n) {y = suc (first + second)} (omega)
+    ∙ ap (λ it. eqb (n % 2) 1 ∷ it) (low_bits-add first second (n / 2)
+        ∙ ap (λ it. low_bits first (n / 2) ++ low_bits second it) 
+            (div-div-eq-div-mul n 2 (2 ^ first) ∙ ap (λ it. n / it) (sym (pow-succ' 2 first))))
+
+pub low_bits-mod : (count n : ℕ) → low_bits count (n % 2 ^ count) ≡ low_bits count n
+low_bits-mod count n = same_list false _ _ (length-low_bits count _ ∙ sym (length-low_bits count n)) (λ i.
+    get_or-low_bits count (n % 2 ^ count) i
+    ∙ grind (test_bit-mod-two-pow count n i)
+    ∙ sym (get_or-low_bits count n i))
+
+-- A scalar's bytes have the bits of its number.
+pub bits_of-little_endian : (count n : ℕ) → bits_of (little_endian count n) ≡ low_bits (8 * count) n
+bits_of-little_endian zero _ = refl
+bits_of-little_endian (suc count) n =
+    ap (λ it. it ++ bits_of (little_endian count (n / 256))) (low_bits-mod 8 n)
+    ∙ ap (λ it. low_bits 8 n ++ it) (bits_of-little_endian count (n / 256))
+    ∙ sym (low_bits-add 8 (8 * count) n)
+    ∙ ap (λ size. low_bits size n) {y = 8 * suc count} (omega)
+
+pub found : {A : Type 0} (list : List A) (at : ℕ) (x otherwise : A)
+    → get_elem? list at ≡ Some x → get_or list at otherwise ≡ x
+found [] at x otherwise is = absurd (grind only is)
+found (first ∷ rest) zero x otherwise is = grind only is
+found (first ∷ rest) (suc at) x otherwise is = found rest at x otherwise is

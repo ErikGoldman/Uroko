@@ -1,0 +1,366 @@
+-- How a registry stays one as its entities and components change.
+
+mod Worlds where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌-◌, ◌⊎◌, ◌++◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.erased.specs.Raw use Contents
+from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_itself, is_live_of, one_alive, same_entity
+from Rattle.registry.specs.Components use Component, IsSame, changed_items, kind_of, without_item, without_row
+from Rattle.registry.specs.Worlds use
+    AreChanged, IsRegistry, IsWithout, World, alive, component_at, destroys, if_is, is_entity, kind_at, kind_if_some, row_gone,
+    with_component, without_everything
+from Rattle.storage.specs.Columns use AreValuesOf, Values, value_at, value_in, with_entity_at, without_value
+from Rattle.storage.specs.Handles use Entities, Index, Store, is_alive, next_version, without_entity, without_live
+from Rattle.storage.specs.Lemmas.Lists use
+    at_place_of, at_without, eqb_apart, eqb_itself, is_in_at, last_of, past_the_end, place_of_at, place_of_in,
+    updated_at, updated_other, updated_same, without_at_other, without_at_place
+from Rattle.storage.specs.Lists use IsIn, place_of, updated, without_place
+from Rattle.storage.specs.Sets use Set, without_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.Model use Model
+from native.Bool use eqb-eq-true_iff
+from native.List use get_elem?
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+-- ---- Lists of components and the map that a column shows
+
+mod _ {T : Type 0} (column : Values T) (values : List T) (are : AreValuesOf column values) where
+  pub place_of_value : (index : ℕ) (x : T) → column.value index ≡ Some x → (place : ℕ) × (get_elem? values place ≡ Some x)
+  place_of_value index x found = go (place_of column.entities.members index) (sym (are.each index) ∙ found)
+    where
+      go : (at : Option ℕ) → value_at values at ≡ Some x → (place : ℕ) × (get_elem? values place ≡ Some x)
+      go None never = absurd (grind only never)
+      go (Some place) is = (place, is)
+
+  pub value_at_place : (place : ℕ) (x : T) → get_elem? values place ≡ Some x → (index : ℕ) × (column.value index ≡ Some x)
+  value_at_place place x found =
+      let (index, member) = has_some column.entities.members place
+            (omega only (at_bound values place found, are.paired.lengths)) in
+      (index, are.each index
+          ∙ ap (value_at values) (place_of_at column.entities.members index place are.paired.distinct member)
+          ∙ found)
+
+  -- And no other place has the index.
+  pub index_at_place : (place : ℕ) (x : T) → get_elem? values place ≡ Some x
+      → (index : ℕ) × (column.value index ≡ Some x) × (place_of column.entities.members index ≡ Some place)
+  index_at_place place x found =
+      let (index, member) = has_some column.entities.members place
+            (omega only (at_bound values place found, are.paired.lengths)) in
+      let placed = place_of_at column.entities.members index place are.paired.distinct member in
+      (index, are.each index ∙ ap (value_at values) placed ∙ found, placed)
+
+-- ---- One component changes
+
+pub same_kind : {f : List Model → List Model} (values : Option Contents) → kind_of (changed_items f values) ≡ kind_of values
+same_kind None = refl
+same_kind (Some _) = refl
+
+pub changed_valid : (world : World) (id : Entity) (old new : Component)
+    → IsRegistry world
+    → component_at world id ≡ Some old
+    → IsSame old new
+    → ((n : ℕ) → IsIn n new.entities.members
+        → IsIn n old.entities.members ⊎ ((world.entities.entities n).is_live ≡ true))
+    → (new.singleton ≡ true → IsIn world.holder.index new.entities.members)
+    → IsRegistry (with_component world id new)
+changed_valid world id old new valid found same members held = record {
+      holder_alive = valid.holder_alive;
+      holder_in_range = valid.holder_in_range;
+      holder_no_component =
+        updated_other world.components id.index (Some new) world.holder.index
+          (λ same. absurd (grind only (sym valid.holder_no_component ∙ ap world.components same ∙ at_index)))
+        ∙ valid.holder_no_component;
+      singletons_held = λ index component at single. elim (was index component at) [
+        | inl (_, is) ↦ subst (λ it. IsIn world.holder.index it.entities.members) is (held (ap (λ it. it.singleton) is ∙ single))
+        | inr before ↦ valid.singletons_held index component before single
+      ];
+      registered = λ index component at. elim (was index component at) [
+        | inl (here, is) ↦
+            let (is_at, alive) = valid.registered index old (ap world.components here ∙ at_index) in
+            subst (λ it. (it.index ≡ index) × (is_alive world.entities.entities it ≡ true))
+              (sym same.id ∙ ap (λ it. it.id) is) (is_at, alive)
+        | inr before ↦ valid.registered index component before
+      ];
+      members_live = λ index n component at is_in. elim (was index component at) [
+        | inl (here, is) ↦ elim (members n (subst (λ it. IsIn n it.entities.members) (sym is) is_in)) [
+            | inl before ↦ valid.members_live index n old (ap world.components here ∙ at_index) before
+            | inr live ↦ live
+          ]
+        | inr before ↦ valid.members_live index n component before is_in
+      ];
+      names_differ = λ index index' component component' at at' named is_same.
+        let (one, was_one, name_one) = named_before index component at in
+        let (other, was_other, name_other) = named_before index' component' at' in
+        valid.names_differ index index' one other was_one was_other
+          (λ none. named (sym name_one ∙ none)) (name_one ∙ is_same ∙ sym name_other);
+    }
+  where
+    at_index : world.components id.index ≡ Some old
+    at_index = (found_at world id old found).0
+
+    was : (index : ℕ) (component : Component) → (with_component world id new).components index ≡ Some component
+        → ((index ≡ id.index) × (new ≡ component)) ⊎ (world.components index ≡ Some component)
+    was index component at = elim (updated_at world.components id.index (Some new) index at) [
+      | inl (here, is) ↦ inl (here, grind only is)
+      | inr (_, before) ↦ inr before
+    ]
+
+    named_before : (index : ℕ) (component : Component) → (with_component world id new).components index ≡ Some component
+        → (before : Component) × (world.components index ≡ Some before) × (before.name ≡ component.name)
+    named_before index component at = elim (was index component at) [
+      | inl (here, is) ↦ (old, ap world.components here ∙ at_index, sym same.name ∙ ap (λ it. it.name) is)
+      | inr before ↦ (component, before, refl)
+    ]
+
+among_pushed : (list : List ℕ) (last n : ℕ) → IsIn n (list ++ [ last ]) → IsIn n list ⊎ (n ≡ last)
+among_pushed [] _ _ is_in = elim is_in [ | inl is ↦ inr is | inr never ↦ absurd never ]
+among_pushed (_ ∷ _) _ _ (inl is) = inl (inl is)
+among_pushed (_ ∷ rest) last n (inr later) = elim (among_pushed rest last n later) [
+  | inl before ↦ inl (inr before)
+  | inr is ↦ inr is
+]
+
+-- Adding an entity adds at most that.
+pub joined : (set : Set) (entity : Entity) (member : ℕ)
+    → IsIn member (with_entity_at set entity (place_of set.members entity.index)).members
+    → IsIn member set.members ⊎ (member ≡ entity.index)
+joined set entity member = go (place_of set.members entity.index)
+  where
+    go : (at : Option ℕ) → IsIn member (with_entity_at set entity at).members
+        → IsIn member set.members ⊎ (member ≡ entity.index)
+    go None is_in = among_pushed set.members entity.index member is_in
+    go (Some _) is_in = inl is_in
+
+-- Taking another member out leaves this one.
+pub kept_in : (set : Set) (entity : Entity) (destroyed : Bool) (member : ℕ)
+    → IsIn member set.members → member ≢ entity.index → IsIn member (without_member set entity destroyed).members
+kept_in set entity destroyed member is_in apart = go (place_of set.members entity.index) refl
+  where
+    go : (at : Option ℕ) → place_of set.members entity.index ≡ at
+        → IsIn member (without_place_in set at entity.index (record { entity = entity; entity_destroyed = destroyed })).members
+    go None _ = is_in
+    go (Some place) placed =
+        let members = set.members in
+        let (p, at_member) = place_of_in members member is_in in
+        let at_entity = at_place_of members entity.index place placed in
+        let inside = at_bound members place at_entity in
+        let (last, at_last) = last_of members place inside in
+        let not_there : p ≢ place = λ same. apart (grind only (sym at_member ∙ ap (get_elem? members) same ∙ at_entity)) in
+        let cases : (p < length members - 1) ⊎ (length members - 1 ≤ p) = omega in
+        elim cases [
+          | inl below ↦ is_in_at (without_place members place) p (without_at_other members place p inside below not_there at_member)
+          | inr is_last ↦
+              let p_last : p ≡ length members - 1 = omega only (is_last, at_bound members p at_member) in
+              let last_is : last ≡ member = grind only (sym at_last ∙ ap (get_elem? members) (sym p_last) ∙ at_member) in
+              is_in_at (without_place members place) place
+                (without_at_place members place last (omega only (inside, p_last, not_there)) at_last ∙ ap Some last_is)
+        ]
+
+-- Taking a member out adds none.
+pub still_in : (set : Set) (entity : Entity) (destroyed : Bool) (member : ℕ)
+    → IsIn member (without_member set entity destroyed).members → IsIn member set.members
+still_in set entity destroyed member = go (place_of set.members entity.index) refl
+  where
+    go : (at : Option ℕ) → place_of set.members entity.index ≡ at
+        → IsIn member (without_place_in set at entity.index (record { entity = entity; entity_destroyed = destroyed })).members
+        → IsIn member set.members
+    go None _ is_in = is_in
+    go (Some place) placed is_in =
+        let (i, at) = place_of_in (without_place set.members place) member is_in in
+        let inside = at_bound set.members place (at_place_of set.members entity.index place placed) in
+        let (last, at_last) = last_of set.members place inside in
+        elim (at_without set.members place last i inside at_last at).1 [
+          | inl (_, is_last) ↦
+              is_in_at set.members (length set.members - 1) (at_last ∙ ap Some (sym is_last))
+          | inr (_, before) ↦ is_in_at set.members i before
+        ]
+
+-- ---- An entity is destroyed
+
+-- How `destroy` changes the column of components: it takes the entity's own out, and then the entity out
+-- of each of the others.
+pub record Steps (world : World) (entity : Entity) (new : Values Component) : Type 0 where
+  pub old : Values Component
+  pub between : Values Component
+  pub before : List Component
+  pub after : List Component
+  pub is_old : world.components ≡ old.value
+  pub is_between : between ≡ without_value old entity false
+  pub are_before : AreValuesOf between before
+  pub changed : AreChanged (IsWithout entity) before after
+  pub same : new.entities ≡ between.entities
+  pub are_after : AreValuesOf new after
+
+mod _ {world : World} (entity : Entity) where
+  all_without : (new : Values Component) → Steps world entity new → new.value ≡ (without_everything world entity).components
+  all_without new steps = fun_ext λ index.
+      steps.are_after.each index
+      ∙ ap (λ set. value_in set.members steps.after index) steps.same
+      ∙ go index (place_of steps.between.entities.members index)
+      ∙ ap (row_gone entity) (sym (steps.are_before.each index) ∙ ap (λ it. it.value index) steps.is_between)
+      ∙ at_index index
+    where
+      go : (index : ℕ) (at : Option ℕ) → value_at steps.after at ≡ row_gone entity (value_at steps.before at)
+      go index None = refl
+      go index (Some place) = there (get_elem? steps.before place) refl
+        where
+          not_before : get_elem? steps.before place ≡ None → length steps.before ≤ place
+          not_before none =
+              let cases : (place < length steps.before) ⊎ (length steps.before ≤ place) = omega in
+              elim cases [
+                | inl inside ↦ let (_, at) = has_some steps.before place inside in absurd (grind only (sym none ∙ at))
+                | inr past ↦ past
+              ]
+
+          there : (was : Option Component) → get_elem? steps.before place ≡ was
+              → get_elem? steps.after place ≡ row_gone entity (get_elem? steps.before place)
+          there None was =
+              past_the_end steps.after place (omega only (not_before was, steps.changed.lengths)) ∙ ap (row_gone entity) (sym was)
+          there (Some component) was =
+              let (is, at) = has_some steps.after place (omega only (at_bound steps.before place was, steps.changed.lengths)) in
+              at ∙ ap Some (steps.changed.each place component is was at).0 ∙ ap (row_gone entity) (sym was)
+
+      at_index : (index : ℕ) → row_gone entity (updated steps.old.value entity.index None index)
+          ≡ (without_everything world entity).components index
+      at_index index = elim (same_or_not index entity.index) [
+        | inl same ↦
+            ap (λ is. row_gone entity (cond is None (steps.old.value index))) (is_same same)
+            ∙ ap (λ is. cond is None (row_gone entity (world.components index))) (sym (is_same same))
+        | inr apart ↦
+            ap (λ is. row_gone entity (cond is None (steps.old.value index))) (eqb_apart index entity.index apart)
+            ∙ ap (λ all. row_gone entity (all index)) (sym steps.is_old)
+            ∙ ap (λ is. cond is None (row_gone entity (world.components index))) (sym (eqb_apart index entity.index apart))
+      ]
+        where
+          is_same : index ≡ entity.index → eqb index entity.index ≡ true
+          is_same = (eqb-eq-true_iff index entity.index).1
+
+  without_valid : IsRegistry world → alive world entity ≡ true → entity ≢ world.holder
+      → ((index : ℕ) (component : Component) → (without_everything world entity).components index ≡ Some component
+          → ¬ IsIn entity.index component.entities.members)
+      → IsRegistry (without_everything world entity)
+  without_valid valid live not_holder is_gone = record {
+        holder_alive =
+          ap (λ at. at.is_live && eqb at.version world.holder.version)
+              (updated_other world.entities.entities entity.index freed world.holder.index holder_apart)
+          ∙ valid.holder_alive;
+        holder_in_range = valid.holder_in_range;
+        holder_no_component =
+          updated_other (λ i. row_gone entity (world.components i)) entity.index None world.holder.index holder_apart
+          ∙ ap (row_gone entity) valid.holder_no_component;
+        singletons_held = λ index component at single.
+          let (before, was, _, is) = kept index component at in
+          subst (λ it. IsIn world.holder.index it.entities.members) is
+            (kept_in before.entities entity true world.holder.index
+              (valid.singletons_held index before was (ap (λ it. it.singleton) is ∙ single)) holder_apart);
+        registered = λ index component at.
+          let (before, was, apart, is) = kept index component at in
+          let (is_at, live) = valid.registered index before was in
+          let other : before.id.index ≢ entity.index = λ same. apart (sym is_at ∙ same) in
+          subst (λ it. (it.id.index ≡ index) × (is_alive (without_live world.entities entity).entities it.id ≡ true)) is
+            (is_at,
+              ap (λ at. at.is_live && eqb at.version before.id.version)
+                  (updated_other world.entities.entities entity.index freed before.id.index other)
+              ∙ live);
+        members_live = λ index member component at is_in.
+          let (before, was, _, is) = kept index component at in
+          let other : member ≢ entity.index =
+            λ same. is_gone index component at (subst (λ n. IsIn n component.entities.members) same is_in) in
+          ap (λ at. at.is_live) (updated_other world.entities.entities entity.index freed member other)
+          ∙ valid.members_live index member before was
+              (still_in before.entities entity true member
+                (subst (λ it. IsIn member it.entities.members) (sym is) is_in));
+        names_differ = λ index index' component component' at at' named same.
+          let (before, was, _, is) = kept index component at in
+          let (before', was', _, is') = kept index' component' at' in
+          let name = ap (λ it. it.name) is in
+          let name' = ap (λ it. it.name) is' in
+          valid.names_differ index index' before before' was was'
+            (λ none. named (sym name ∙ none)) (name ∙ same ∙ sym name');
+      }
+    where
+      freed : Index
+      freed = record { version = next_version entity.version; is_live = false }
+
+      holder_apart : world.holder.index ≢ entity.index
+      holder_apart same = not_holder (sym (one_alive world.entities.entities world.holder entity same valid.holder_alive live))
+
+      kept : (index : ℕ) (component : Component) → (without_everything world entity).components index ≡ Some component
+          → (before : Component) × (world.components index ≡ Some before) × (index ≢ entity.index)
+              × (without_row before entity true ≡ component)
+      kept index component at =
+          elim (updated_at (λ i. row_gone entity (world.components i)) entity.index None index at) [
+            | inl (_, never) ↦ absurd (grind only never)
+            | inr (apart, is) ↦ go (world.components index) refl apart is
+          ]
+        where
+          go : (was : Option Component) → world.components index ≡ was → index ≢ entity.index
+              → row_gone entity was ≡ Some component
+              → (before : Component) × (world.components index ≡ Some before) × (index ≢ entity.index)
+                  × (without_row before entity true ≡ component)
+          go None _ _ never = absurd (grind only never)
+          go (Some before) was apart is = (before, was, apart, grind only is)
+
+  -- None of the others has it, since each is in the new list.
+  none_has_it : (new : Values Component) → Steps world entity new → (index : ℕ) (component : Component)
+      → new.value index ≡ Some component → ¬ IsIn entity.index component.entities.members
+  none_has_it new steps index component found =
+      let (place, at) = place_of_value new steps.after steps.are_after index component found in
+      let (was, at_before) = has_some steps.before place
+            (omega only (at_bound steps.after place at, steps.changed.lengths)) in
+      (steps.changed.each place was component at_before at).1
+
+  pub destroyed_is : IsRegistry world → {does : Bool} → does ≡ destroys world entity → does ≡ true
+      → {entities : Store} → entities ≡ without_entity world.entities entity
+      → {new : Values Component} → Steps world entity new
+      → (record { entities = entities; components = new.value; holder = world.holder; events = world.events } ≡ without_everything world entity)
+          × IsRegistry (without_everything world entity)
+  destroyed_is valid is_does does {entities} is_without {new} steps =
+      let components = all_without new steps in
+      let (is_live, not_holder) = parts (alive world entity) (is_entity entity world.holder) (sym is_does ∙ does) in
+      let freed = is_without
+            ∙ ap (λ is. cond is (without_live world.entities entity) world.entities) is_live in
+      ((λ i. record { entities = freed i; components = components i; holder = world.holder; events = world.events }),
+        without_valid valid is_live (λ same. not_holder (ap (is_entity entity) (sym same) ∙ is_itself entity))
+          λ index component found. none_has_it new steps index component (ap (λ all. all index) components ∙ found))
+    where
+      parts : (live other : Bool) → (live && not other) ≡ true → (live ≡ true) × (other ≢ true)
+      parts true false _ = (refl, λ never. absurd (grind only never))
+      parts true true never = absurd (grind only never)
+      parts false _ never = absurd (grind only never)
+
+  -- Destroying an entity leaves every other component as registered as it was.
+  pub others_kept : (id : Entity) → id ≢ entity → IsRegistry world → alive world entity ≡ true
+      → kind_at (without_everything world entity) id ≡ kind_at world id
+  others_kept id other valid was_alive = elim (same_or_not id.index entity.index) [
+        | inl same ↦
+            ap kind_if_some
+              (ap (if_is id) (ap (without_everything world entity).components same
+                  ∙ updated_same (λ i. row_gone entity (world.components i)) entity.index None))
+            ∙ sym (ap kind_if_some (none_there same (component_at world id) refl))
+        | inr apart ↦
+            ap (λ at. kind_if_some (if_is id at))
+              (updated_other (λ i. row_gone entity (world.components i)) entity.index None id.index apart)
+            ∙ kind_stays (world.components id.index)
+      ]
+    where
+      none_there : id.index ≡ entity.index → (at : Option Component) → component_at world id ≡ at → at ≡ None
+      none_there same None _ = refl
+      none_there same (Some component) found =
+          let (at, is) = found_at world id component found in
+          let live = subst (λ it. alive world it ≡ true) is (valid.registered id.index component at).1 in
+          absurd (other (one_alive world.entities.entities id entity same live was_alive))
+
+      kind_stays : (at : Option Component) → kind_if_some (if_is id (row_gone entity at)) ≡ kind_if_some (if_is id at)
+      kind_stays None = refl
+      kind_stays (Some component) = go (is_entity component.id id)
+        where
+          go : (is : Bool) → kind_if_some (cond is (Some (without_row component entity true)) None)
+              ≡ kind_if_some (cond is (Some component) None)
+          go true = λ i. Some (record {
+            values = same_kind {f = without_item (place_of component.entities.members entity.index)} component.values i;
+            singleton = component.singleton;
+          })
+          go false = refl

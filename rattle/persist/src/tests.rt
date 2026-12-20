@@ -1,0 +1,241 @@
+use bit_buffer::BitBuffer;
+
+use crate::{
+    Body, DELTA, WriteError, FULL, FrameError, NameError, Removal, Row, Storage, read_body, read_frame, read_names,
+    write_body, write_frame, write_names,
+};
+
+fn three_bits() -> BitBuffer {
+    let mut body = BitBuffer::new();
+    body.write_bool(true);
+    body.write_bool(false);
+    body.write_bool(true);
+    body
+}
+
+#[test]
+#[partial]
+fn frames_match_the_cpp_bytes() {
+    let mut out: Vec<u8> = Vec::new();
+    write_frame(FULL, &three_bits(), &mut out);
+    let expected: [u8; 21] = [
+        0x45, 0x43, 0x53, 0x50, 1, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0b101,
+    ];
+    assert!(out.as_slice() == expected.as_slice());
+}
+
+#[test]
+#[partial]
+fn frames_read_back_and_say_where_they_end() {
+    let mut out: Vec<u8> = Vec::new();
+    write_frame(DELTA, &three_bits(), &mut out);
+    write_frame(FULL, &BitBuffer::new(), &mut out);
+    out.push(0xff);
+
+    let first = read_frame(&out, DELTA).unwrap();
+    assert!(first.body == three_bits());
+    assert!(first.bytes_read == 21);
+    let second = read_frame(&out[first.bytes_read..], FULL).unwrap();
+    assert!(second.body == BitBuffer::new());
+    assert!(second.bytes_read == 20);
+}
+
+#[test]
+#[partial]
+fn short_or_foreign_frames_are_errors() {
+    let mut out: Vec<u8> = Vec::new();
+    write_frame(FULL, &three_bits(), &mut out);
+    for end in 0..out.len() {
+        assert!(matches!(read_frame(&out[..end], FULL), Err(FrameError::Truncated)));
+    }
+    assert!(matches!(read_frame(&out, DELTA), Err(FrameError::BadHeader)));
+    let mut other_version = out.clone();
+    other_version[4] = 2;
+    assert!(matches!(read_frame(&other_version, FULL), Err(FrameError::BadHeader)));
+    let mut too_long = out.clone();
+    too_long[19] = 0x80;
+    assert!(matches!(read_frame(&too_long, FULL), Err(FrameError::Truncated)));
+}
+
+fn names_of(texts: &[&str]) -> Vec<String> {
+    let mut names = Vec::new();
+    for index in 0..texts.len() {
+        names.push(String::from(texts[index]));
+    }
+    names
+}
+
+#[test]
+#[partial]
+fn names_read_back_in_order() {
+    let names = names_of(&["Position", "Velocity", "ü"]);
+    let mut buffer = BitBuffer::new();
+    assert!(write_names(&names, &mut buffer).is_ok());
+    assert!(buffer.bit_size() == 32 + 3 * 32 + 8 * (8 + 8 + 2));
+    assert!(read_names(&mut buffer) == Ok(names));
+    assert!(buffer.remaining_bits() == 0);
+}
+
+#[test]
+#[partial]
+fn names_are_laid_out_as_cpp_writes_them() {
+    let mut buffer = BitBuffer::new();
+    assert!(write_names(&names_of(&["AB"]), &mut buffer).is_ok());
+    let mut expected = BitBuffer::new();
+    expected.write_unsigned_bits(1, 32);
+    expected.write_unsigned_bits(2, 32);
+    expected.write_bytes(b"AB");
+    assert!(buffer == expected);
+}
+
+fn table(sizes_and_bytes: &[(u32, &[u8])]) -> BitBuffer {
+    let mut buffer = BitBuffer::new();
+    buffer.write_unsigned_bits(sizes_and_bytes.len() as u64, 32);
+    for index in 0..sizes_and_bytes.len() {
+        let (size, bytes) = sizes_and_bytes[index];
+        buffer.write_unsigned_bits(size as u64, 32);
+        buffer.write_bytes(bytes);
+    }
+    buffer
+}
+
+#[test]
+#[partial]
+fn bad_tables_are_errors() {
+    assert!(read_names(&mut table(&[(1, b"A"), (1, b"A")])) == Err(NameError::Repeated));
+    assert!(read_names(&mut table(&[(1, b"A"), (0, b"")])) == Err(NameError::Empty));
+    assert!(read_names(&mut table(&[(2, b"\xff\xfe")])) == Err(NameError::NotUtf8));
+    assert!(read_names(&mut table(&[(9, b"short")])) == Err(NameError::Truncated));
+    assert!(read_names(&mut table(&[(u32::MAX, b"")])) == Err(NameError::Truncated));
+    let mut too_many = BitBuffer::new();
+    too_many.write_unsigned_bits(2, 32);
+    too_many.write_unsigned_bits(1, 32);
+    too_many.write_bytes(b"A");
+    assert!(read_names(&mut too_many) == Err(NameError::Truncated));
+    assert!(read_names(&mut BitBuffer::new()) == Err(NameError::Truncated));
+}
+
+fn payload(bits: &[bool]) -> BitBuffer {
+    let mut buffer = BitBuffer::new();
+    for bit in bits {
+        buffer.write_bool(*bit);
+    }
+    buffer
+}
+
+fn sample_body() -> Body {
+    body_naming(1)
+}
+
+/// The sample body, with its first component naming the name at this place in the table.
+fn body_naming(position_name: u32) -> Body {
+    let position = Storage {
+        name: position_name,
+        tag: false,
+        singleton: false,
+        rows: vec![
+            Row { index: 0, dirty: true, payload: Some(payload(&[true, false, true])) },
+            Row { index: 2, dirty: false, payload: Some(BitBuffer::new()) },
+        ],
+        removals: vec![Removal { entity: (3u64 << 32) | 1, flags: 3 }],
+    };
+    let frozen = Storage {
+        name: 0,
+        tag: true,
+        singleton: false,
+        rows: vec![Row { index: 2, dirty: false, payload: None }],
+        removals: Vec::new(),
+    };
+    Body {
+        state_token: 7,
+        baseline_token: 0,
+        has_entities: true,
+        free_head: 1,
+        entities: vec![0, (3u64 << 32) | 4294967295, 2],
+        names: names_of(&["Frozen", "Position"]),
+        storages: vec![position, frozen],
+    }
+}
+
+#[test]
+#[partial]
+fn bodies_read_back() {
+    let body = sample_body();
+    let mut out = BitBuffer::new();
+    write_body(&body, &mut out).unwrap();
+    out.write_bool(true);
+    let read = read_body(&mut out).unwrap();
+    assert!(read == body);
+    assert!(out.remaining_bits() == 1);
+}
+
+#[test]
+#[partial]
+fn every_cut_body_is_an_error() {
+    let mut whole = BitBuffer::new();
+    write_body(&sample_body(), &mut whole).unwrap();
+    for size in 0..whole.bit_size() {
+        let mut cut = BitBuffer::new();
+        whole.reset_read();
+        whole.read_buffer_bits(&mut cut, size).unwrap_or(());
+        assert!(read_body(&mut cut).is_err());
+    }
+}
+
+#[test]
+#[partial]
+fn a_storage_must_name_a_name_in_the_table() {
+    let body = body_naming(2);
+    let mut out = BitBuffer::new();
+    assert!(write_body(&body, &mut out) == Err(WriteError::Invalid));
+    assert!(out == BitBuffer::new());
+}
+
+/// A full snapshot as the C++ library writes it (`rattle/persist/cpp/full_snapshot.cpp`): a `height` component at
+/// `u32` with one value, the `flag` tag on that entity, and a second entity that had a height and was destroyed.
+const CPP_FULL_SNAPSHOT: [u8; 240] = [
+    0x45, 0x43, 0x53, 0x50, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xdf, 0x06, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x1d, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0xff,
+    0x05, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0xd0, 0xca, 0xd2, 0xce,
+    0xd0, 0xe8, 0x08, 0x00, 0x00, 0x00, 0xcc, 0xd8, 0xc2, 0xce, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x68, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x50, 0x00,
+    0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0xe0, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x30, 0x10,
+    0x00, 0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x40, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+#[partial]
+fn a_cpp_snapshot_reads_and_writes_back_to_the_same_bytes() {
+    let mut frame = read_frame(&CPP_FULL_SNAPSHOT, FULL).unwrap();
+    assert!(frame.bytes_read == CPP_FULL_SNAPSHOT.len());
+    let body = read_body(&mut frame.body).unwrap();
+    assert!(frame.body.remaining_bits() == 0);
+    assert!(body.baseline_token == 0 && body.has_entities);
+    assert!(body.names == names_of(&["height", "flag"]));
+    assert!(body.storages.len() == 2);
+
+    let height = body.storages.get(0).unwrap();
+    let mut five = BitBuffer::new();
+    five.write_bytes(&[5, 0, 0, 0]);
+    assert!(height.name == 0 && !height.tag && !height.singleton);
+    assert!(height.rows.len() == 1 && height.rows.get(0).unwrap().payload == Some(five));
+    assert!(height.removals.len() == 1 && height.removals.get(0).unwrap().flags == 3);
+
+    let flag = body.storages.get(1).unwrap();
+    assert!(flag.name == 1 && flag.tag && flag.rows.len() == 1 && flag.rows.get(0).unwrap().payload.is_none());
+    assert!(flag.rows.get(0).unwrap().index == height.rows.get(0).unwrap().index);
+
+    let mut rewritten = BitBuffer::new();
+    write_body(&body, &mut rewritten).unwrap();
+    let mut out: Vec<u8> = Vec::new();
+    write_frame(FULL, &rewritten, &mut out);
+    assert!(out.as_slice() == CPP_FULL_SNAPSHOT.as_slice());
+}

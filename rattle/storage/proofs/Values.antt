@@ -1,0 +1,166 @@
+-- The map from index to value, as a column's lists change.
+
+mod Values where
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.storage.specs.Lemmas.Lists use
+    among_swapped, at_place_of, at_pushed, at_swapped, at_without, goes_to, gone, is_in_at, is_updated, last_of,
+    no_place, place_of_at, place_of_in, swapped_is, pushed_distinct, removed_distinct, swapped_distinct,
+    without_at_other, without_at_place
+from Rattle.storage.specs.Columns use value_at, value_in
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, swapped, updated, without_place
+from native.List use get_elem?, set
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+mod _ {T : Type 0} where
+  pub value_of_placed : (members : List ℕ) (values : List T) (n place : ℕ)
+      → place_of members n ≡ Some place → value_in members values n ≡ get_elem? values place
+  value_of_placed members values n place placed = ap (value_at values) placed
+
+  value_of_member : (members : List ℕ) (values : List T) (n place : ℕ)
+      → NoneTwice members → get_elem? members place ≡ Some n → value_in members values n ≡ get_elem? values place
+  value_of_member members values n place distinct found =
+      value_of_placed members values n place (place_of_at members n place distinct found)
+
+  pub value_of_none : (members : List ℕ) (values : List T) (n : ℕ)
+      → place_of members n ≡ None → value_in members values n ≡ None
+  value_of_none members values n never = ap (value_at values) never
+
+  pub values_after_push : (members : List ℕ) (values : List T) (n : ℕ) (value : T)
+      → length values ≡ length members → NoneTwice members → place_of members n ≡ None
+      → value_in (members ++ [ n ]) (values ++ [ value ]) ≡ updated (value_in members values) n (Some value)
+  values_after_push members values n value paired distinct is_new =
+      is_updated (value_in members values) (value_in (members ++ [ n ]) (values ++ [ value ])) n (Some value)
+        (value_of_member (members ++ [ n ]) (values ++ [ value ]) n (length members) now_distinct (at_end members n)
+          ∙ ap (get_elem? (values ++ [ value ])) (sym paired) ∙ at_end values value)
+        (λ other apart. go other apart (place_of members other) refl)
+    where
+      now_distinct : NoneTwice (members ++ [ n ])
+      now_distinct = pushed_distinct members n is_new distinct
+
+      go : (other : ℕ) → other ≢ n → (was : Option ℕ) → place_of members other ≡ was
+          → value_in (members ++ [ n ]) (values ++ [ value ]) other ≡ value_in members values other
+      go other apart (Some place) was =
+          let found = at_place_of members other place was in
+          let inside = at_bound members place found in
+          value_of_member (members ++ [ n ]) (values ++ [ value ]) other place now_distinct
+            (at_front members [ n ] place inside ∙ found)
+          ∙ at_front values [ value ] place (omega only (inside, paired))
+          ∙ sym (value_of_placed members values other place was)
+      go other apart None was =
+          value_of_none (members ++ [ n ]) (values ++ [ value ]) other
+            (no_place (members ++ [ n ]) other λ is_in.
+              let (place, at) = place_of_in (members ++ [ n ]) other is_in in
+              elim (at_pushed members n place other at) [
+                | inl (_, same) ↦ apart same
+                | inr before ↦ absurd (grind only (sym was ∙ place_of_at members other place distinct before))
+              ])
+          ∙ sym (value_of_none members values other was)
+
+  pub values_after_set : (members : List ℕ) (values : List T) (n place : ℕ) (value : T)
+      → length values ≡ length members → NoneTwice members → place_of members n ≡ Some place
+      → value_in members (set values place value) ≡ updated (value_in members values) n (Some value)
+  values_after_set members values n place value paired distinct placed =
+      let at_n = at_place_of members n place placed in
+      is_updated (value_in members values) (value_in members (set values place value)) n (Some value)
+        (value_of_placed members (set values place value) n place placed
+          ∙ at_set_same values place value (omega only (at_bound members place at_n, paired)))
+        (λ other apart. go other apart (place_of members other) refl)
+    where
+      go : (other : ℕ) → other ≢ n → (was : Option ℕ) → place_of members other ≡ was
+          → value_in members (set values place value) other ≡ value_in members values other
+      go other apart None was =
+          value_of_none members (set values place value) other was ∙ sym (value_of_none members values other was)
+      go other apart (Some p) was =
+          let elsewhere : p ≢ place = λ same.
+                apart (grind only (at_place_of members other p was, same, at_place_of members n place placed)) in
+          value_of_placed members (set values place value) other p was
+          ∙ at_set_other values place p value elsewhere
+          ∙ sym (value_of_placed members values other p was)
+
+  pub values_after_removal : (members : List ℕ) (values : List T) (n place : ℕ)
+      → length values ≡ length members → NoneTwice members → place_of members n ≡ Some place
+      → value_in (without_place members place) (without_place values place) ≡ updated (value_in members values) n None
+  values_after_removal members values n place paired distinct placed =
+      is_updated (value_in members values) (value_in (without_place members place) (without_place values place)) n None
+        (value_of_none (without_place members place) (without_place values place) n
+          (no_place (without_place members place) n (gone members n place distinct at_n)))
+        (λ other apart. go other apart (place_of members other) refl)
+    where
+      at_n : get_elem? members place ≡ Some n
+      at_n = at_place_of members n place placed
+
+      inside : place < length members
+      inside = at_bound members place at_n
+
+      now_distinct : NoneTwice (without_place members place)
+      now_distinct = removed_distinct members n place placed distinct
+
+      go : (other : ℕ) → other ≢ n → (was : Option ℕ) → place_of members other ≡ was
+          → value_in (without_place members place) (without_place values place) other ≡ value_in members values other
+      go other apart None was =
+          value_of_none (without_place members place) (without_place values place) other
+            (no_place (without_place members place) other λ is_in.
+              let (p, at) = place_of_in (without_place members place) other is_in in
+              let (last, at_last) = last_of members place inside in
+              elim (at_without members place last p inside at_last at).1 [
+                | inl (_, same) ↦
+                    absurd (grind only (sym was
+                        ∙ place_of_at members other (length members - 1) distinct (at_last ∙ ap Some (sym same))))
+                | inr (_, before) ↦ absurd (grind only (sym was ∙ place_of_at members other p distinct before))
+              ])
+          ∙ sym (value_of_none members values other was)
+      go other apart (Some p) was =
+          let at = at_place_of members other p was in
+          let p_inside = at_bound members p at in
+          let elsewhere : p ≢ place = λ same. apart (grind only (at, same, at_n)) in
+          let (value, at_value) = has_some values p (omega only (p_inside, paired)) in
+          elim (same_or_not p (length members - 1)) [
+            | inl is_last ↦
+                let below : place < length members - 1 = omega only (elsewhere, is_last, inside) in
+                let same_end : p ≡ length values - 1 = omega only (is_last, paired) in
+                value_of_member (without_place members place) (without_place values place) other place now_distinct
+                  (without_at_place members place other below (ap (get_elem? members) (sym is_last) ∙ at))
+                ∙ without_at_place values place value (omega only (below, paired))
+                    (ap (get_elem? values) (sym same_end) ∙ at_value)
+                ∙ sym at_value ∙ sym (value_of_placed members values other p was)
+            | inr before ↦
+                value_of_member (without_place members place) (without_place values place) other p now_distinct
+                  (without_at_other members place p inside (omega only (before, p_inside)) elsewhere at)
+                ∙ without_at_other values place p (omega only (inside, paired)) (omega only (before, p_inside, paired))
+                    elsewhere at_value
+                ∙ sym at_value ∙ sym (value_of_placed members values other p was)
+          ]
+
+  pub values_after_swap : (members : List ℕ) (values : List T) (left right : ℕ)
+      → length values ≡ length members → NoneTwice members → left < length members → right < length members
+      → value_in (swapped members left right) (swapped values left right) ≡ value_in members values
+  values_after_swap members values left right paired distinct in_left in_right =
+      fun_ext λ n. go n (place_of members n) refl (place_of (swapped members left right) n) refl
+    where
+      now_distinct : NoneTwice (swapped members left right)
+      now_distinct = swapped_distinct members left right in_left in_right distinct
+
+      go : (n : ℕ) (was : Option ℕ) → place_of members n ≡ was
+          → (is : Option ℕ) → place_of (swapped members left right) n ≡ is
+          → value_in (swapped members left right) (swapped values left right) n ≡ value_in members values n
+      go n (Some place) was _ _ =
+          let at = at_place_of members n place was in
+          let (value, at_value) = has_some values place (omega only (at_bound members place at, paired)) in
+          value_of_member (swapped members left right) (swapped values left right) n (goes_to left right place) now_distinct
+            (at_swapped members left right place in_left in_right at)
+          ∙ at_swapped values left right place (omega only (in_left, paired)) (omega only (in_right, paired)) at_value
+          ∙ sym at_value ∙ sym (value_of_placed members values n place was)
+      go n None was None is =
+          value_of_none (swapped members left right) (swapped values left right) n is
+          ∙ sym (value_of_none members values n was)
+      go n None was (Some place) is =
+          let (x, at_left) = has_some members left in_left in
+          let (y, at_right) = has_some members right in_right in
+          let is_in = is_in_at (swapped members left right) place (at_place_of (swapped members left right) n place is) in
+          let was_in = among_swapped members left right x y n at_left at_right
+                (subst (IsIn n) (swapped_is members left right x y at_left at_right) is_in) in
+          let (p, at) = place_of_in members n was_in in
+          absurd (grind only (sym was ∙ place_of_at members n p distinct at))

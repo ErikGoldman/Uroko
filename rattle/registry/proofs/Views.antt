@@ -1,0 +1,185 @@
+-- The proofs that `matching` finds exactly the entities that have all of the components.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Views ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌∷◌
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
+from Rattle.registry.specs use
+    Component, Entity, IsRegistry, Matches, NoneTwice, World, alive, component_at, contains, indices_of, kind_if_some,
+    members_at
+from Rattle.registry.specs.Lemmas.Worlds use found_at, one_alive
+from Rattle.storage.specs.Sets use Set
+from Rattle.registry.crate.proofs.Visits use Visited, at_is_alive, at_is_dead, both, kept, matches_alive, skipped
+from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.storage.specs.Lemmas.Lists use
+    at_pushed, eqb_itself, is_in_at, is_in_if_placed, no_place, place_of_in, one_place, place_of_inverts, pushed_distinct
+from Rattle.storage.specs.Lists use IsIn, is_some, place_of
+from native.List use get_elem?
+use Rattle.registry.crate.needs as needs
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden,
+    sparse_set-SparseSet-read-Hidden
+from Rattle.storage.specs.Lemmas.Lists use at_place_of
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from std.Path use ap, subst, sym, ◌∙◌
+
+in_members : (at : Option Set) (set : Set) (index : ℕ) → at ≡ Some set
+    → elim at [ None ↦ false | Some set ↦ is_some (place_of set.members index) ] ≡ true
+    → is_some (place_of set.members index) ≡ true
+in_members None _ _ is _ = absurd (grind only is)
+in_members (Some found) set index is has =
+    let same : found ≡ set = grind only is in
+    subst (λ (it : Set). is_some (place_of it.members index) ≡ true) same has
+
+-- ---- `has_all`
+
+pub registry-views-impl-Registry-has_all-returns {𝓁} : needs.registry-views-impl-Registry-has_all-returns-goal {𝓁}
+registry-views-impl-Registry-has_all-returns known =
+    (λ _ place id at.
+      known.loop-which.invariant place id
+        (omega only (at_bound known.args.ids.now place at, known.loop-which-test.is, known.len.ensures.value)) at,
+     λ _. refl)
+
+-- ---- `matching`
+
+pub registry-views-impl-Registry-matching-loop-which-preserved {𝓁} :
+    needs.registry-views-impl-Registry-matching-loop-which-preserved-goal {𝓁}
+registry-views-impl-Registry-matching-loop-which-preserved known =
+    let world = known.args.self.now in
+    let ids = known.args.ids.now in
+    let members = known.members-members.result.now in
+    let visited = known.loop-which.invariant in
+    let member = known.element-members.value in
+    let at_member = known.element-members.is in
+    let entities_are : world.entities.entities ≡ known.fields_of-self.entities.entities =
+      ap (λ it. it.entities.entities) known.fields_of-self.is in
+    let at_world : known.at.result ≡ entity_at world.entities.entities member =
+      known.at.ensures.value ∙ ap (λ it. entity_at it member) (sym entities_are) in
+    let some = known.requires.some in
+    let skip : ((entity : Entity) → Matches world ids entity → entity.index ≡ member → ⊥)
+        → Visited world ids members (known.loop-which.which + 1) known.loop-which.found =
+      skipped world ids members known.loop-which.which member known.loop-which.found visited at_member in
+    let result : Visited world ids members (known.loop-which.which + 1) known.after-match-at.found =
+      elim known.after-match-at.branch [
+      | inl way ↦
+          let entity = way.in-Some.field-0 in
+          let (live, index_is) = at_is_alive world.entities.entities member entity (sym at_world ∙ way.in-Some.is) in
+          let only : (other : Entity) → Matches world ids other → other.index ≡ member → other ≡ entity =
+            λ other matches same.
+              one_alive world.entities.entities other entity (same ∙ sym index_is)
+                (matches_alive world ids other some matches) live in
+          elim way.if-has_all.branch [
+            | inl pushed ↦
+                subst (Visited world ids members (known.loop-which.which + 1))
+                  (sym (way.found-is ∙ pushed.found-is ∙ pushed.push.ensures.value))
+                  (kept world ids members known.loop-which.which known.loop-which.found entity
+                    known.members-members.ensures.distinct visited
+                    (subst (λ it. get_elem? members known.loop-which.which ≡ Some it) (sym index_is) at_member)
+                    ((way.has_all.ensures.value).0 pushed.if-has_all.is)
+                    (λ other matches same. only other matches (same ∙ index_is)))
+            | inr not ↦
+                subst (Visited world ids members (known.loop-which.which + 1)) (sym (way.found-is ∙ not.found-is))
+                  (skip λ other matches same.
+                    let is_it = only other matches same in
+                    absurd (grind only (not.if-has_all.is,
+                      (way.has_all.ensures.value).1 (subst (Matches world ids) is_it matches))))
+          ]
+      | inr way ↦
+          subst (Visited world ids members (known.loop-which.which + 1)) (sym way.found-is)
+            (skip λ other matches same.
+              absurd (grind only (matches_alive world ids other some matches,
+                at_is_dead world.entities.entities member other (sym at_world ∙ way.in-None.is) same)))
+    ] in
+    subst (λ which. Visited world ids members which known.after-match-at.found) (sym known.which.is) result
+
+pub registry-views-impl-Registry-matching-returns-clause-all {𝓁} :
+    needs.registry-views-impl-Registry-matching-returns-clause-all-goal {𝓁}
+registry-views-impl-Registry-matching-returns-clause-all known entity matches =
+    let world = known.args.self.now in
+    let id = known.element-ids.value in
+    let has = (both _ _ (matches known.smallest.result id known.element-ids.is)).1 in
+    let members = known.members-members.result.now in
+    let set = known.entities_with.result.now in
+    let placed : is_some (place_of set.members entity.index) ≡ true =
+      in_members (members_at world id) set entity.index (sym known.entities_with.ensures.value) has in
+    let (place, at) = place_of_in set.members entity.index (is_in_if_placed set.members entity.index placed) in
+    let at_members : get_elem? members place ≡ Some entity.index =
+      ap (λ it. get_elem? it place) known.members-members.ensures.value ∙ at in
+    known.loop-which.invariant.found_all entity matches
+      (place, omega only (at_bound members place at_members, known.loop-which-test.is, known.len.ensures.value), at_members)
+
+-- ---- `member_entity`
+
+pub registry-impl-Registry-2-member_entity-unreachable!abort-allowed {𝓁} :
+    needs.registry-impl-Registry-2-member_entity-unreachable!abort-allowed-goal {𝓁}
+registry-impl-Registry-2-member_entity-unreachable!abort-allowed known _ =
+    let world = known.args.self.now in
+    let id = known.args.id in
+    let member = known.element-value.value in
+    absurd (go (component_at world id) refl)
+  where
+    go : (at : Option Component) → component_at known.args.self.now known.args.id ≡ at → ⊥
+    go None is = known.requires.component (ap kind_if_some is)
+    go (Some component) is =
+        let world = known.args.self.now in
+        let (stored, _) = found_at world known.args.id component is in
+        let set_is : known.entities_with.result.now ≡ component.entities =
+          grind only (known.entities_with.ensures.value, is) in
+        let is_member : IsIn known.element-value.value component.entities.members =
+          is_in_at component.entities.members known.args.position
+            (ap (λ it. get_elem? it known.args.position) (ap (λ it. it.members) (sym set_is) ∙ sym known.members-index.ensures.value)
+              ∙ known.element-value.is) in
+        let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+        let live = valid.members_live known.args.id.index known.element-value.value component stored is_member in
+        let entities_are : world.entities.entities ≡ known.fields_of-self.entities.entities =
+          ap (λ it. it.entities.entities) known.fields_of-self.is in
+        grind only (known.at.ensures.value, known.in-None.is, entities_are, live)
+
+-- ---- `Read`
+
+pub view-impl-Read-a-T-entity_at-unreachable!abort-allowed {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.view-impl-Read-a-T-entity_at-unreachable!abort-allowed-goal {𝓁}
+view-impl-Read-a-T-entity_at-unreachable!abort-allowed generics known _ =
+    let members = known.fields_of-self.members.now.members in
+    let is_member : IsIn known.element-value.value members =
+        is_in_at members known.args.position (grind only (known.members.ensures.value, known.element-value.is)) in
+    let live = known.invariant_of-self.live known.element-value.value is_member in
+    absurd (grind only (known.at.ensures.value, known.in-None.is, live))
+
+-- Every member of a registered component is alive, so the members that `read` shows are too.
+pub registry-views-impl-Registry-2-read-new-requires-clause-live {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
+    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.registry-views-impl-Registry-2-read-new-requires-clause-live-goal {𝓁}
+registry-views-impl-Registry-2-read-new-requires-clause-live generics known member is_member =
+    let world = known.args.self.now in
+    let id = known.fields_of-key.id in
+    let component = known.in-Some.field-0.now in
+    let is : component_at world id ≡ Some component =
+        grind only (known.component_at-component.ensures.value, known.in-Some.is) in
+    let (stored, _) = found_at world id component is in
+    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+    let in_component : IsIn member component.entities.members =
+        grind only (is_member, known.values-values.ensures.members) in
+    let live = valid.members_live id.index member component stored in_component in
+    grind only (live, ap (λ it. it.entities.entities) known.fields_of-self.is)
+
+-- A member's place is one of its positions.
+pub view-impl-Read-a-T-position_of-returns-clause-inside {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.view-impl-Read-a-T-position_of-returns-clause-inside-goal {𝓁}
+view-impl-Read-a-T-position_of-returns-clause-inside generics known place is =
+    let members = known.fields_of-self.members.now.members in
+    let placed = at_place_of members known.args.index place (grind only (known.position.ensures.value, is)) in
+    grind only (at_bound members place placed, known.fields_of-self.is)
+
+pub view-impl-Write-a-T-position_of-returns-clause-inside {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄
+    → needs.view-impl-Write-a-T-position_of-returns-clause-inside-goal {𝓁}
+view-impl-Write-a-T-position_of-returns-clause-inside generics known place is =
+    let members = known.fields_of-self.changes.members in
+    let placed = at_place_of members known.args.index place (grind only (known.position.ensures.value, is)) in
+    grind only (at_bound members place placed, known.fields_of-self.is)

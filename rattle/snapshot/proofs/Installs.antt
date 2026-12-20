@@ -1,0 +1,44 @@
+-- What installing one component leaves of the others, and which components are installed.
+
+mod Installs where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, refl, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌
+from Rattle.registry.specs use World, component_at, is_entity, with_component
+from Rattle.registry.specs.Components use Component
+from Rattle.snapshot.specs use Entity, Excludes
+from Rattle.snapshot.crate.proofs.Pairs use at_end, before_end
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub same_entity_of : (left right : Entity) → is_entity left right ≡ true → left ≡ right
+same_entity_of left right same = grind only same
+
+-- Another component is found as before: at another index nothing changed, and at the same index neither world has
+-- a component of that id.
+pub elsewhere : (world : World) (id other : Entity) (old new : Component) → component_at world id ≡ Some old → new.id ≡ id
+    → is_entity other id ≡ false → component_at (with_component world id new) other ≡ component_at world other
+elsewhere world id other old new found same differs = grind (found, same, differs)
+
+pub here : (world : World) (id : Entity) (new : Component) → new.id ≡ id → component_at (with_component world id new) id ≡ Some new
+here world id new same = grind (same)
+
+pub excluded_before : (ids : List Entity) (id other : Entity) → Excludes (ids ++ [ id ]) other → Excludes ids other
+excluded_before ids id other excludes place found =
+    excludes place (before_end ids id place (at_bound ids place found) ∙ found)
+
+pub excluded_new : (ids : List Entity) (id other : Entity) → Excludes (ids ++ [ id ]) other → is_entity other id ≡ false
+excluded_new ids id other excludes = go (is_entity other id) refl
+  where
+    go : (same : Bool) → is_entity other id ≡ same → is_entity other id ≡ false
+    go false is = is
+    go true is = absurd (excludes (length ids) (at_end ids id ∙ ap Some (sym (same_entity_of other id is))))
+
+-- An id that a list excludes is none of the list's.
+pub excluded_differs : (ids : List Entity) (id other : Entity) (place : ℕ) → Excludes ids id → get_elem? ids place ≡ Some other
+    → is_entity other id ≡ false
+excluded_differs ids id other place excludes found = go (is_entity other id) refl
+  where
+    go : (same : Bool) → is_entity other id ≡ same → is_entity other id ≡ false
+    go false is = is
+    go true is = absurd (excludes place (found ∙ ap Some (same_entity_of other id is)))

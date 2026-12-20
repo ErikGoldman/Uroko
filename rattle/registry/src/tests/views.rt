@@ -1,0 +1,132 @@
+use std::any::Any;
+
+use crate::{Key, Registry, SameComponent};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+    y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Velocity {
+    dx: i32,
+    dy: i32,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn matches_the_entities_that_have_every_component() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let still = registry.create();
+    let moving = registry.create();
+    let drifting = registry.create();
+    assert!(registry.add(&position, still, Position { x: 0, y: 0 }).is_ok());
+    assert!(registry.add(&position, moving, Position { x: 1, y: 1 }).is_ok());
+    assert!(registry.add(&velocity, moving, Velocity { dx: 2, dy: 3 }).is_ok());
+    assert!(registry.add(&velocity, drifting, Velocity { dx: 1, dy: 0 }).is_ok());
+    assert_eq!(registry.matching(&[position.id(), velocity.id()]), vec![moving]);
+    assert_eq!(registry.matching(&[position.id()]).len(), 2);
+}
+
+#[test]
+#[partial]
+fn writes_through_a_lent_component_and_marks_it_dirty() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1, y: 2 }).is_ok());
+    registry.clear_all_dirty(position.id());
+    {
+        let mut lent = registry.lend(&position);
+        if let Some(value) = lent.write(entity) {
+            value.x = 5;
+        }
+        assert_eq!(lent.get(entity), Some(&Position { x: 5, y: 2 }));
+    }
+    assert_eq!(registry.get(&position, entity), Some(&Position { x: 5, y: 2 }));
+    assert!(registry.is_dirty(position.id(), entity));
+}
+
+#[test]
+#[partial]
+fn lends_two_components_at_once() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1, y: 1 }).is_ok());
+    assert!(registry.add(&velocity, entity, Velocity { dx: 2, dy: 3 }).is_ok());
+    let entities = registry.matching(&[position.id(), velocity.id()]);
+    match registry.lend_pair(&position, &velocity) {
+        Ok((mut positions, velocities)) => {
+            for &entity in &entities {
+                if let (Some(at), Some(speed)) = (positions.write(entity), velocities.get(entity)) {
+                    at.x = at.x.wrapping_add(speed.dx);
+                    at.y = at.y.wrapping_add(speed.dy);
+                }
+            }
+        }
+        Err(_) => panic!(),
+    }
+    assert_eq!(registry.get(&position, entity), Some(&Position { x: 3, y: 4 }));
+    assert_eq!(registry.lend_pair(&position, &position).err(), Some(SameComponent { component: position.id() }));
+}
+
+#[test]
+#[partial]
+fn writes_by_position_and_marks_only_that_value_dirty() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let first = registry.create();
+    let second = registry.create();
+    assert!(registry.add(&position, first, Position { x: 1, y: 2 }).is_ok());
+    assert!(registry.add(&position, second, Position { x: 3, y: 4 }).is_ok());
+    registry.clear_all_dirty(position.id());
+    {
+        let mut lent = registry.lend(&position);
+        let Some(at) = lent.position_of(second.index()) else { panic!() };
+        assert_eq!(lent.index_at(at), second.index());
+        lent.write_at(at).x = 9;
+        assert_eq!(lent.value_at(at), &Position { x: 9, y: 4 });
+    }
+    assert!(registry.is_dirty(position.id(), second));
+    assert!(!registry.is_dirty(position.id(), first));
+}
+
+#[test]
+#[partial]
+fn reads_each_shared_member_by_position() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let still = registry.create();
+    let moving = registry.create();
+    assert!(registry.add(&position, still, Position { x: 0, y: 0 }).is_ok());
+    assert!(registry.add(&position, moving, Position { x: 1, y: 1 }).is_ok());
+    assert!(registry.add(&velocity, moving, Velocity { dx: 2, dy: 3 }).is_ok());
+    let positions = registry.read(&position);
+    let velocities = registry.read(&velocity);
+    assert_eq!(velocities.len(), 1);
+    if velocities.len() == 0 { panic!() }
+    assert_eq!(velocities.entity_at(0), moving);
+    let Some(found) = positions.position_of(velocities.index_at(0)) else { panic!() };
+    assert_eq!(positions.value_at(found), &Position { x: 1, y: 1 });
+    assert_eq!(velocities.value_at(0), &Velocity { dx: 2, dy: 3 });
+    assert!(positions.position_of(still.index()).is_some());
+    assert!(velocities.position_of(still.index()).is_none());
+}

@@ -1,0 +1,75 @@
+-- What a component knows, and what each of its methods does to that.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], ℕ, ◌≡◌
+from Rattle.erased.specs.Raw use Contents, Reading, seen_by
+from Rattle.storage.specs.Columns use ArePaired, Values, column_of, with_entity_at
+from Rattle.storage.specs.Lists use NoneTwice, is_some, place_of, without_place
+from Rattle.storage.specs.Sets use Set, without_member
+from Rattle.storage.types use entity-Entity as Entity
+from RattleLanguage.Types use Concrete
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model
+
+pub record Component : Type 0 where
+  pub id : Entity
+  pub name : List ℕ
+  pub entities : Set
+  -- Each member's value, by position and as the logic has it, or `None` for a tag.
+  pub values : Option Contents
+  -- One value, which the registry's holder of singletons has.
+  pub singleton : Bool
+  -- Whether the registry records when an entity gets it or loses it.
+  pub watched : Bool
+
+abbrev pub kind_of : Option Contents → Option Concrete
+kind_of None = None
+kind_of (Some values) = Some values.component
+
+abbrev pub hidden_items : Option Contents → List Model
+hidden_items None = []
+hidden_items (Some values) = values.items
+
+abbrev pub IsPaired : Set → Option Contents → Type 0
+IsPaired entities None = NoneTwice entities.members
+IsPaired entities (Some values) = ArePaired entities values.items
+
+-- What can't change while a component is registered.
+pub record IsSame (old new : Component) : Type 0 where
+  pub id : new.id ≡ old.id
+  pub name : new.name ≡ old.name
+  pub kind : kind_of new.values ≡ kind_of old.values
+  pub singleton : new.singleton ≡ old.singleton
+  pub watched : new.watched ≡ old.watched
+
+abbrev pub has : Component → (index : ℕ) → Bool
+has component index = is_some (place_of component.entities.members index)
+
+mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
+  abbrev pub typed_items : Option Contents → List T
+  typed_items None = []
+  typed_items (Some values) = seen_by reading ends values
+
+  -- The component as code that knows its values' type sees it.
+  abbrev pub typed : Component → Values T
+  typed component = column_of component.entities (typed_items component.values)
+
+-- ---- The same for every type
+
+abbrev pub with_tagged : Component → Entity → Component
+with_tagged component entity = record component {
+  entities = with_entity_at component.entities entity (place_of component.entities.members entity.index);
+}
+
+abbrev pub without_item : {A : Type 0} → (place : Option ℕ) → List A → List A
+without_item None items = items
+without_item (Some place) items = without_place items place
+
+abbrev pub changed_items : (List Model → List Model) → Option Contents → Option Contents
+changed_items _ None = None
+changed_items f (Some values) = Some (record { component = values.component; items = f values.items })
+
+abbrev pub without_row : Component → Entity → (entity_destroyed : Bool) → Component
+without_row component entity entity_destroyed = record component {
+  entities = without_member component.entities entity entity_destroyed;
+  values = changed_items (without_item (place_of component.entities.members entity.index)) component.values;
+}

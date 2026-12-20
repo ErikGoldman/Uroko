@@ -1,0 +1,113 @@
+use storage::{Column, Entity, SparseSet};
+
+use crate::{Group, OwnedSet};
+
+/// The first entity with this index.
+fn entity(index: u32) -> Entity
+    ensures { result.index ≡ index }
+{
+    Entity::from_bits((1 << 32) + index as u64)
+}
+
+/// Adds an index to one of a group's sets, as the registry does.
+#[partial]
+fn add(group: &mut Group, sets: &mut [SparseSet], which: usize, index: u32)
+    requires { which < length sets.old × specs.IsGroup (specs.all_members specs.members_of_set sets.old) group.old }
+    ensures { specs.IsGroup (specs.all_members specs.members_of_set sets.new) group.new }
+{
+    sets[which].insert(entity(index));
+    group.enter(sets, index);
+}
+
+/// Removes an index from one of a group's sets, as the registry does.
+#[partial]
+fn remove(group: &mut Group, sets: &mut [SparseSet], which: usize, index: u32)
+    requires { which < length sets.old × specs.IsGroup (specs.all_members specs.members_of_set sets.old) group.old }
+    ensures { specs.IsGroup (specs.all_members specs.members_of_set sets.new) group.new }
+{
+    group.leave(sets, index);
+    sets[which].swap_remove(entity(index), false);
+}
+
+/// Adds the indices without telling any group.
+#[partial]
+fn fill(sets: &mut [SparseSet], which: usize, index: u32)
+    requires { which < length sets.old × specs.AreDistinct (specs.all_members specs.members_of_set sets.old) }
+    ensures { specs.AreDistinct (specs.all_members specs.members_of_set sets.new) }
+{
+    sets[which].insert(entity(index));
+}
+
+#[partial]
+fn assert_front<S: OwnedSet>(group: Group, sets: &[S], front: &[u32]) {
+    assert_eq!(group.size(), front.len());
+    for set in sets {
+        for (position, &index) in front.iter().enumerate() {
+            assert_eq!(set.position(index), Some(position));
+        }
+    }
+}
+
+#[test]
+#[partial]
+fn enters_once_every_set_has_the_index() {
+    let sets = &mut [SparseSet::new(), SparseSet::new()];
+    let mut group = Group::build(sets);
+    add(&mut group, sets, 0, 5);
+    add(&mut group, sets, 0, 6);
+    add(&mut group, sets, 1, 7);
+    assert_front(group, sets, &[]);
+    add(&mut group, sets, 1, 6);
+    assert_front(group, sets, &[6]);
+    add(&mut group, sets, 1, 5);
+    assert_front(group, sets, &[6, 5]);
+    assert!(group.contains(sets, 5));
+    assert!(!group.contains(sets, 7));
+}
+
+#[test]
+#[partial]
+fn leaves_before_a_removal() {
+    let sets = &mut [SparseSet::new(), SparseSet::new()];
+    let mut group = Group::build(sets);
+    add(&mut group, sets, 0, 0);
+    add(&mut group, sets, 0, 1);
+    add(&mut group, sets, 0, 2);
+    add(&mut group, sets, 1, 2);
+    add(&mut group, sets, 1, 1);
+    add(&mut group, sets, 1, 0);
+    assert_front(group, sets, &[2, 1, 0]);
+    remove(&mut group, sets, 1, 2);
+    assert_front(group, sets, &[0, 1]);
+    assert!(!group.contains(sets, 2));
+    assert_eq!(sets[0].len(), 3);
+    assert_eq!(sets[1].len(), 2);
+    remove(&mut group, sets, 0, 2);
+    assert_front(group, sets, &[0, 1]);
+}
+
+#[test]
+#[partial]
+fn builds_from_sets_in_any_order() {
+    let sets = &mut [SparseSet::new(), SparseSet::new()];
+    fill(sets, 0, 0);
+    fill(sets, 0, 1);
+    fill(sets, 0, 2);
+    fill(sets, 0, 3);
+    fill(sets, 1, 9);
+    fill(sets, 1, 3);
+    fill(sets, 1, 1);
+    let group = Group::build(sets);
+    assert_front(group, sets, &[3, 1]);
+}
+
+#[test]
+#[partial]
+fn moves_a_columns_values_with_its_members() {
+    let columns = &mut [Column::new()];
+    columns[0].insert(entity(4), 40);
+    columns[0].insert(entity(2), 20);
+    OwnedSet::swap(&mut columns[0], 0, 1);
+    assert_eq!(OwnedSet::member(&columns[0], 0), 2);
+    assert_eq!(columns[0].values(), &[20, 40]);
+}

@@ -1,0 +1,220 @@
+-- Making a `RawColumn`, taking one apart, and looking through a `&` to one or to a `Reader`.
+mod Laws {𝓁} where
+from Prim.Native.Nat use ℕ
+from Rattle.alloc.specs.Heap use allocation
+from Rattle.alloc.specs.Lemmas.Blocks {𝓁} use allocation_defining
+from Rattle.core.specs.Lemmas.Objects.TypeCodes use code_of, concrete_in, concrete_in_code
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use
+    Means, look_at, owned_in, owned_out, with_a_parameter, without_parameters
+from Rattle.erased.specs.Raw use
+    Held, Hidden, Reads, column_of, contents_in, kind_definition, raw_definition, raw_value, is_read_by, reader_definition
+use Rattle.erased.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use truth
+from RattleAssertions.Shares use whole
+from RattleDescriptions.DataType {𝓁} use fixed_in, parameter_in, type_arguments
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Pointer, Value
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Builtin {𝓁} use HasBuiltins, Ref
+from RattleOwnership.Formula {𝓁} use Definition, fown
+from RattleOwnership.Formula.Forms {𝓁} use flent_place
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use mean, own, place, shared
+from RattleOwnership.Model use Model, left_of, pair, right_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of, item
+from RattleOwnership.Place {𝓁} use points
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use Token
+from RattleOwnership.Values use pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Script {𝓁} use both_twice
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    alone, along, comm, first, forget, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside, give
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleTypes.Builtin.Owned {𝓁} use place_in
+from RattleTypes.Builtin.Shared {𝓁} use
+    borrow_peek, both_included, freeze_bytes, lent_place, place_lent, readable, ref_out, some_twice
+from RattleTypes.Lifetime use ⊑_refl
+from RattleTypes.Rules.Borrows {𝓁} use borrow_open, fractured_included, fractured_twice, lend_one
+from RattleTypes.Rules.Ownership {𝓁} use Shares, share, shared_included, shared_twice
+from RattleTypes.SameName {𝓁} use same_name
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Raw : Name
+Raw = types.raw-RawColumn-name
+
+abbrev pub Kind : Name
+Kind = types.raw-Kind-name
+
+abbrev pub raw_type : Concrete
+raw_type = concrete_of Raw
+
+abbrev pub hiding : (component : Concrete) (column : Model) → Model
+hiding component column = pair (code_of component) column
+
+abbrev pub Column : Name → Name
+Column = types.column-Column-name
+
+abbrev pub Reader : Name → Name
+Reader = types.raw-Reader-name
+
+-- Reading a code back, where a model is known to be one.
+pub component_in : {m : Model} (h : Hidden m) → (contents_in m).component ≡ h.component
+component_in h =
+    ap (λ n. concrete_in (left_of n)) (sym h.is_model) ∙ concrete_in_code h.component
+
+pub reader_component : {m : Model} (T : Name) → Reads T m → concrete_in m ≡ concrete_of T
+reader_component T reads = ap concrete_in reads.is_type ∙ concrete_in_code (concrete_of T)
+
+-- A hidden column's type, once its component is known to be the reader's.
+pub column_is : {m n : Model} (T : Name) (h : Hidden m)
+    → Reads T n
+    → (contents_in m).component ≡ concrete_in n
+    → column_of h.component ≡ Column T
+column_is T h reads same =
+    ap column_of (sym (component_in h) ∙ same ∙ reader_component T reads)
+    ∙ ap Column (same_name _ T reads.is_plain)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev pub RawDefined : Type (𝓁 + 1)
+  RawDefined = Defines types.raw-RawColumn-head.id λ a. raw_definition (fixed_in a).self
+
+  mod _ (defined : RawDefined) where
+    raw_means : Means types.raw-RawColumn-head.id (type_arguments types.raw-RawColumn-head [] [] []) (raw_definition raw_type)
+    raw_means = without_parameters types.raw-RawColumn-head raw_definition defined
+
+    pub raw_in : (component : Concrete) (column : Model) (p : Pointer)
+        → place (column_of component) column p ∗ mean (allocation (column_of component) p 1)
+          ⊢ own Raw (hiding component column) (raw_value raw_type p)
+    raw_in component column p =
+        let hidden : Hidden (hiding component column) = record {
+          component = component;
+          column = column;
+          address = p;
+          is_model = refl;
+        } in
+        mono itself (allocation_defining (column_of component) p 1)
+        ⨾ choosing _ (record { hidden = hidden; is_value = refl }) itself
+        ⨾ owned_in raw_means raw_type (hiding component column) (raw_value raw_type p)
+
+    pub raw_out : (m : Model) (v : Value) → own Raw m v ⊢ mean ((raw_definition raw_type).owned m v)
+    raw_out m v = owned_out raw_means raw_type m v
+
+    raw_shares : (b : Name) (ϝ κ β : Lifetime) (m : Model) (l : Pointer)
+        → Means types.raw-RawColumn-head.id b (raw_definition raw_type)
+        → Shares
+            (item raw_type types.raw-RawColumn-head.id b)
+            (raw_definition raw_type)
+            ϝ κ β m l
+            (mean ((raw_definition raw_type).lent κ m l))
+    raw_shares b ϝ κ β m l it = record {
+      begins = λ r G σ lasts _. by do
+          let This = item raw_type types.raw-RawColumn-head.id b
+          begin [ "borrow", "alive" ]
+          update [ "borrow", "alive" ] [ "all" ] (freeze_bytes G σ This r m l lasts)
+          v ← obtain "all" itself
+          _ ← obtain "all" itself
+          have [ "all" ] [ "word", "borrow", "alive" ] itself
+          update [ "borrow", "alive" ] [ "opened", "hidden" ]
+              (borrow_open G σ (fown This m v) lasts)
+          held ← obtain "hidden" (owned_out it raw_type m v)
+          let z = held.hidden
+          let U = column_of z.component
+          have [ "hidden" ] [ "place", "block" ] itself
+          is_place ← learn [ "place" ] (for_each λ v. first _ ⨾ points_place _ _ _ v)
+          have [ "place" ] [ "place" ] (place_lent z.column z.address U)
+          update [ "opened", "place", "block" ] [ "place", "_", "alive" ] (
+              lend_one G (mean (allocation U z.address 1)) σ (fown This m v)
+                (flent_place U whole z.column z.address) (⊑_refl {α = β})
+                (mono (lent_place z.column z.address U) (allocation_defining U z.address 1)
+                  ⨾ choosing _ held itself
+                  ⨾ owned_in it raw_type m v))
+          update [ "place" ] [ "place" ] (share G β U whole z.column z.address)
+          have [ "word", "place" ] [ "lent" ] (
+              mono (along (readable raw_type β l) (sym held.is_value)) (give is_place)
+              ⨾ choosing _ z itself)
+          finish [ "lent", "alive" ] itself;
+      begins_pinned = tt;
+      twice = some_twice λ z.
+          both_twice (fractured_twice _ _) (
+            for_each λ is_place.
+              shared_twice (column_of z.component) β z.column z.address
+              ⨾ mono (give is_place) (give is_place));
+      shortens =
+          comm _ _
+          ⨾ for_each_beside _ _ λ z.
+            comm _ _
+            ⨾ choosing _ z (
+                both_included κ β _ _ (fractured_included κ β _) (
+                  comm _ _
+                  ⨾ for_each_beside _ _ λ is_place.
+                    comm _ _
+                    ⨾ shared_included (column_of z.component) κ β z.column z.address
+                    ⨾ give is_place));
+    }
+
+    pub look_raw : (κ : Lifetime) (τ : Token) (m : Model) (l : Pointer)
+        → τ.lifetime ⊑ κ
+        → shared Raw κ m l ∗ alive τ ⇛ mean ((raw_definition raw_type).lent κ m l) ∗ alive τ
+    look_raw κ τ m l lasts =
+        look_at raw_means raw_type τ m l _ lasts λ b β it. raw_shares b τ.lifetime κ β m l it
+
+  abbrev pub ReaderDefined : Type (𝓁 + 1)
+  ReaderDefined =
+      Defines types.raw-Reader-head.id λ a. reader_definition (parameter_in types.raw-Reader-head a 0)
+
+  mod _ (defined : ReaderDefined) (T : Name) where
+    abbrev reader_arguments : Name
+    reader_arguments = type_arguments types.raw-Reader-head [ concrete_of T ] [] [ T ]
+
+    reader_means : Means types.raw-Reader-head.id reader_arguments (reader_definition T)
+    reader_means =
+        with_a_parameter types.raw-Reader-head.id (λ _. reader_definition) T defined
+
+    abbrev is_read_by_T : Model → Assertion
+    is_read_by_T m = mean (is_read_by T m)
+
+    -- It is only evidence, so it can be kept in two places.
+    evidence_twice : (m : Model) → is_read_by_T m ⊢ is_read_by_T m ∗ is_read_by_T m
+    evidence_twice m = for_each λ h. alone ⨾ mono (choosing _ h itself) (choosing _ h itself)
+
+    pub reader_in : (m : Model) (v : Value) → is_read_by_T m ⊢ own (Reader T) m v
+    reader_in m v = owned_in reader_means (concrete_of (Reader T)) m v
+
+    pub look_reader : (κ : Lifetime) (τ : Token) (m : Model) (l : Pointer)
+        → τ.lifetime ⊑ κ
+        → shared (Reader T) κ m l ∗ alive τ ⇛ is_read_by_T m ∗ alive τ
+    look_reader κ τ m l lasts =
+        let c = concrete_of (Reader T) in
+        look_at reader_means c τ m l _ lasts λ b β it. record {
+          begins = λ r G σ live _. by do
+              let This = item c types.raw-Reader-head.id b
+              begin [ "borrow", "alive" ]
+              update [ "borrow", "alive" ] [ "all" ] (freeze_bytes G σ This r m l live)
+              v ← obtain "all" itself
+              _ ← obtain "all" itself
+              have [ "all" ] [ "_", "borrow", "alive" ] itself
+              update [ "borrow", "alive" ] [ "evidence", "_", "alive" ] (
+                  borrow_peek G (is_read_by_T m) σ (fown This m v) live (
+                    owned_out it c m v
+                    ⨾ evidence_twice m
+                    ⨾ mono (owned_in it c m v) itself))
+              finish [ "evidence", "alive" ] itself;
+          begins_pinned = tt;
+          twice = evidence_twice m;
+          shortens = second _;
+        }
+
+  abbrev pub KindDefined : Type (𝓁 + 1)
+  KindDefined = Defines types.raw-Kind-head.id λ _. kind_definition
+
+  pub kind_in : KindDefined → (m : Model) (v : Value) → emp ⊢ own Kind m v
+  kind_in defined m v = owned_in (without_parameters types.raw-Kind-head (λ _. kind_definition) defined) (concrete_of Kind) m v

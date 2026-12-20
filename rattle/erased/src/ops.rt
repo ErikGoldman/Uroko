@@ -1,0 +1,59 @@
+//! What a column can do for code that doesn't know its values' type.
+
+use crate::blind;
+use crate::key::{Tag, TypeKey};
+use crate::raw::RawColumn;
+use std::rc::Rc;
+
+ghost { from native.List use length };
+
+/// A `dyn` forgets which type it was made from, so a contract here can't say whose columns it is for. Each method is told
+/// the column's tag instead, and panics unless it is the tag that it was made with.
+pub(crate) trait ColumnOps {
+    fn swap(&self, tag: &Rc<Tag>, column: &mut RawColumn, one: usize, other: usize)
+        requires is_kind { tag.now.kind ≡ column.old.component }
+        requires inside { (one < length column.old.items) × (other < length column.old.items) }
+        ensures component { column.new.component ≡ column.old.component }
+        ensures swaps { specs.slice.Swaps (specs.items_of column) one other };
+
+    fn remove(&self, tag: &Rc<Tag>, column: &mut RawColumn, index: usize)
+        requires is_kind { tag.now.kind ≡ column.old.component }
+        requires inside { index < length column.old.items }
+        ensures component { column.new.component ≡ column.old.component }
+        ensures takes { specs.TakesSome (specs.items_of column) index };
+
+    fn free(&self, tag: &Rc<Tag>, column: RawColumn)
+        requires { tag.now.kind ≡ column.component };
+}
+
+impl<T> TypeKey<T> {
+    fn assert_is_own(&self, tag: &Rc<Tag>)
+        ensures { tag.now.kind ≡ self.now.component }
+        panics_only_if { ⊤ }
+    {
+        assert!(Rc::ptr_eq(&self.tag, tag), "another component's operations");
+    }
+}
+
+impl<T: Drop> ColumnOps for TypeKey<T> {
+    fn swap(&self, tag: &Rc<Tag>, column: &mut RawColumn, one: usize, other: usize)
+        panics_only_if { ⊤ }
+    {
+        self.assert_is_own(tag);
+        unsafe { blind::swap(column, &self.reader, one, other) }
+    }
+
+    fn remove(&self, tag: &Rc<Tag>, column: &mut RawColumn, index: usize)
+        panics_only_if { ⊤ }
+    {
+        self.assert_is_own(tag);
+        drop(unsafe { blind::take(column, &self.reader, index) });
+    }
+
+    fn free(&self, tag: &Rc<Tag>, column: RawColumn)
+        panics_only_if { ⊤ }
+    {
+        self.assert_is_own(tag);
+        drop(unsafe { column.into_typed(&self.reader) });
+    }
+}

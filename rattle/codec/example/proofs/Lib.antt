@@ -1,0 +1,152 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Reading
+
+from RattleGenerated.Prelude use
+    Ok, [], cond, drop, eqb, false, inl, inr, refl, ℕ, ◌++◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Reading use IsCountNext, after_flag, fits_alone, in_range, not_too_many
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.bit_buffer.specs use append, low_bits, number
+use Rattle.codec_example.crate.needs as needs
+from Rattle.codec_example.specs use encoded
+from Rattle.codec.specs use IsNext, Written, framed, now_of, past, payload
+from Rattle.codec.specs.Lemmas.Reading use number_fits, read_number, same_ok, still_there
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub impl-Codec-for-Steps-serialize-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.impl-Codec-for-Steps-serialize-returns-goal {𝓁}
+impl-Codec-for-Steps-serialize-returns known =
+    let old = known.args.out.old in
+    let count = known.args.count.now in
+    let bits = low_bits 32 count in
+    known.write_unsigned_bits.ensures.appends ∙ elim known.after-match-baseline.branch [
+      | inl way ↦
+          let same = eqb count way.in-Some.field-0.now in
+          let differs = sym way.is_same.is ∙ way.if-is_same.is in
+          ap (λ it. append it bits) (way.out-is ∙ way.write_bool.ensures.value ∙ ap (λ it. append old [ it ]) way.if-is_same.is)
+          ∙ (λ i. record { bits = append_assoc old.bits [ false ] bits i; cursor = old.cursor })
+          ∙ ap (λ it. append old (it ∷ cond it [] bits)) (sym differs)
+          ∙ ap (λ it. append old (encoded (now_of it) count)) (sym way.in-Some.is)
+      | inr way ↦
+          ap (λ it. append it bits) way.out-is ∙ ap (λ it. append old (encoded (now_of it) count)) (sym way.in-None.is)
+    ]
+
+pub impl-Codec-for-Steps-deserialize-cast-count {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.impl-Codec-for-Steps-deserialize-cast-count-goal {𝓁}
+impl-Codec-for-Steps-deserialize-cast-count known =
+    number_fits 32 known.in_ok-read_unsigned_bits.field-0 known.after-match-baseline.input known.args.input.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub impl-Codec-for-Steps-deserialize-returns-then-count-size {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.impl-Codec-for-Steps-deserialize-returns-then-count-size-goal {𝓁}
+impl-Codec-for-Steps-deserialize-returns-then-count-size known =
+    let some = known.ranges.self-invariant.some in
+    let size = known.args.self.now.size in
+    let reads = known.read_unsigned_bits.ensures.reads in
+    let ahead : (count : ℕ) → IsNext (encoded (now_of known.args.baseline) count) known.args.input.old
+          → IsCountNext (encoded (now_of known.args.baseline) count) count known.args.input.old known.after-match-baseline.input =
+      λ count next. elim known.after-match-baseline.branch [
+        | inl way ↦
+            let is = ap now_of way.in-Some.is in
+            subst (IsCountNext (encoded (now_of known.args.baseline) count) count known.args.input.old) (sym way.input-is)
+              (subst (λ it. IsCountNext (encoded it count) count known.args.input.old way.borrow-read_bool.new) (sym is)
+                (after_flag way.in-Some.field-0.now count known.args.input.old way.borrow-read_bool.new way.read_bool.result
+                  way.read_bool.ensures.value (way.in_ok-read_bool.is ∙ ap Ok way.if-read_bool.is)
+                  (subst (λ it. IsNext (encoded it count) known.args.input.old) is next)))
+        | inr way ↦
+            let is = ap (λ it. encoded (now_of it) count) way.in-None.is in
+            record {
+              next = subst (IsNext (low_bits 32 count)) (sym way.input-is) (subst (λ it. IsNext it known.args.input.old) is next);
+              end = (λ i. past (sym is i) (way.input-is i));
+            }
+      ] in
+    let kept : known.args.input.new.bits ≡ known.args.input.old.bits =
+      still_there (λ value bits. value ≡ number bits) 32 known.after-match-baseline.input known.args.input.new
+        known.read_unsigned_bits.result reads
+      ∙ elim known.after-match-baseline.branch [
+          | inl way ↦
+              ap (λ it. it.bits) way.input-is
+              ∙ still_there (λ value bits. [ value ] ≡ bits) 1 known.args.input.old way.borrow-read_bool.new
+                  way.read_bool.result way.read_bool.ensures.value
+          | inr way ↦ ap (λ it. it.bits) way.input-is
+        ] in
+    let reads_back : (count : ℕ) → count * size < 2 ^ 32 → IsNext (encoded (now_of known.args.baseline) count) known.args.input.old
+          → (known.count.result ≡ count)
+            × (known.args.input.new ≡ past (encoded (now_of known.args.baseline) count) known.args.input.old) =
+      λ count fits next.
+        let at = ahead count next in
+        let (is_ok, moved) = read_number 32 count known.after-match-baseline.input known.args.input.new
+              known.read_unsigned_bits.result at.next (fits_alone size count some fits) omega reads in
+        (known.count.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 count known.in_ok-read_unsigned_bits.is is_ok,
+          moved ∙ at.end) in
+    record {
+      fits = λ _ is. absurd (grind only is);
+      keeps_bits = kept;
+      reads_back = λ count (_, fits) next.
+        absurd (omega only (known.if-count-size.is, (reads_back count fits next).0, not_too_many size count some fits));
+    }
+
+pub impl-Codec-for-Steps-deserialize-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.impl-Codec-for-Steps-deserialize-returns-goal {𝓁}
+impl-Codec-for-Steps-deserialize-returns known =
+    let some = known.ranges.self-invariant.some in
+    let size = known.args.self.now.size in
+    let reads = known.read_unsigned_bits.ensures.reads in
+    let ahead : (count : ℕ) → IsNext (encoded (now_of known.args.baseline) count) known.args.input.old
+          → IsCountNext (encoded (now_of known.args.baseline) count) count known.args.input.old known.after-match-baseline.input =
+      λ count next. elim known.after-match-baseline.branch [
+        | inl way ↦
+            let is = ap now_of way.in-Some.is in
+            subst (IsCountNext (encoded (now_of known.args.baseline) count) count known.args.input.old) (sym way.input-is)
+              (subst (λ it. IsCountNext (encoded it count) count known.args.input.old way.borrow-read_bool.new) (sym is)
+                (after_flag way.in-Some.field-0.now count known.args.input.old way.borrow-read_bool.new way.read_bool.result
+                  way.read_bool.ensures.value (way.in_ok-read_bool.is ∙ ap Ok way.if-read_bool.is)
+                  (subst (λ it. IsNext (encoded it count) known.args.input.old) is next)))
+        | inr way ↦
+            let is = ap (λ it. encoded (now_of it) count) way.in-None.is in
+            record {
+              next = subst (IsNext (low_bits 32 count)) (sym way.input-is) (subst (λ it. IsNext it known.args.input.old) is next);
+              end = (λ i. past (sym is i) (way.input-is i));
+            }
+      ] in
+    let kept : known.args.input.new.bits ≡ known.args.input.old.bits =
+      still_there (λ value bits. value ≡ number bits) 32 known.after-match-baseline.input known.args.input.new
+        known.read_unsigned_bits.result reads
+      ∙ elim known.after-match-baseline.branch [
+          | inl way ↦
+              ap (λ it. it.bits) way.input-is
+              ∙ still_there (λ value bits. [ value ] ≡ bits) 1 known.args.input.old way.borrow-read_bool.new
+                  way.read_bool.result way.read_bool.ensures.value
+          | inr way ↦ ap (λ it. it.bits) way.input-is
+        ] in
+    let reads_back : (count : ℕ) → count * size < 2 ^ 32 → IsNext (encoded (now_of known.args.baseline) count) known.args.input.old
+          → (known.count.result ≡ count)
+            × (known.args.input.new ≡ past (encoded (now_of known.args.baseline) count) known.args.input.old) =
+      λ count fits next.
+        let at = ahead count next in
+        let (is_ok, moved) = read_number 32 count known.after-match-baseline.input known.args.input.new
+              known.read_unsigned_bits.result at.next (fits_alone size count some fits) omega reads in
+        (known.count.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 count known.in_ok-read_unsigned_bits.is is_ok,
+          moved ∙ at.end) in
+    record {
+      fits = λ count is.
+        (some, in_range size count some
+          (subst (λ it. it ≤ 4294967295 / size) (same_ok known.count.result count refl is) known.if-count-size.is));
+      keeps_bits = kept;
+      reads_back = λ count (_, fits) next.
+        let (is_count, end) = reads_back count fits next in (ap Ok is_count, end);
+    }
+
+pub send-returns-clause-arrives {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.send-returns-clause-arrives-goal {𝓁}
+send-returns-clause-arrives generics known received is_ok =
+    let codec = known.args.codec.now in
+    let quantized = generics.C-Codec.quantized in
+    let value = known.args.value.now in
+    let senders = now_of known.args.senders in
+    let bits = payload quantized generics.C-Codec.encoded codec senders value in
+    let (small, written) = subst (Written bits known.new-buffer.result known.borrow-write_value.new)
+          known.in_ok-write_value.is known.write_value.ensures.written in
+    let next : IsNext (framed bits) known.borrow-write_value.new =
+      ([], ap (λ it. drop it.cursor it.bits) (written ∙ ap (λ it. append it (framed bits)) known.new-buffer.ensures.value)
+        ∙ sym (append-nil (framed bits))) in
+    same_ok received known.read_value.result is_ok refl
+    ∙ (known.read_value.ensures.reads_back senders value known.write_value.ensures.fits known.requires next small).0

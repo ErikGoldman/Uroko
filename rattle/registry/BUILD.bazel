@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "registry",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//erased",
+        "//storage",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "registry_test",
+    size = "small",
+    crate = ":registry",
+)

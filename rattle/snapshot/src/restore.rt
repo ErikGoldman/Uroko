@@ -1,0 +1,172 @@
+//! A registry put back as a full snapshot's body has it.
+
+use bit_buffer::BitBuffer;
+use codec::{Codec, DecodeError};
+use persist::{Body, Storage};
+use registry::{Registry, Row, RowError};
+use storage::{Entity, Removal};
+
+use crate::{SerializerError, Serializers};
+
+ghost { from native.List use get_elem? };
+
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum RestoreError {
+    /// A delta snapshot's body, or one without the entities.
+    NotFull,
+    /// The entity slots aren't a store's, or they destroy what the registry has to keep.
+    Entities(registry::RestoreError),
+    /// A storage's name is not in the table, or the registry has no component of that name.
+    UnknownName(u32),
+    /// Two storages are of the same component.
+    Repeated(u32),
+    /// The registry's component of a storage's name is another kind than the storage's: a tag or a singleton when
+    /// the storage's isn't, or the other way round.
+    OtherKind(Entity),
+    Serializer(SerializerError),
+    Rows(Entity, RowError),
+    /// A row of a component with values has no bits, or bits that aren't exactly one of its codec's values.
+    Payload(Entity),
+    /// A removal's flags are neither C++'s dirty one nor its dirty and destroyed one.
+    Flags(Entity),
+    /// A singleton's storage doesn't have just the holder of singletons' row, or has removals.
+    Singleton(Entity),
+}
+
+/// The schema registry, with the body's entities and its components' members and values. Each component the body
+/// doesn't name is left without members, and a singleton keeps its value. A refused body would have been installed
+/// in part, so the registry is taken and only given back whole. Emptying components drops values whose types are
+/// erased, which can't be proved to end, so neither can this.
+#[partial]
+pub fn restore<T: Serializers>(mut registry: Registry, mut body: Body, serializers: &T) -> Result<Registry, RestoreError>
+    ensures entities { (restored : _) → result ≡ Ok restored → specs.HasEntitiesOf body restored }
+    ensures installs {
+        (restored : _) → result ≡ Ok restored
+        → specs.IsRestoreOf (λ id ends. T-Serializers.Installs serializers.now id ends None) this-call.ends registry body restored
+    }
+    panics_only_if { ⊤ }
+{
+    if body.baseline_token != 0 || !body.has_entities {
+        return Err(RestoreError::NotFull);
+    }
+    let mut slots: Vec<Entity> = Vec::new();
+    for index in 0..body.entities.len() {
+        slots.push(Entity::from_bits(body.entities[index]));
+    }
+    if let Err(error) = registry.restore_entities(slots, body.free_head) {
+        return Err(RestoreError::Entities(error));
+    }
+    let mut restored: Vec<Entity> = Vec::new();
+    for place in 0..body.storages.len() {
+        let name = body.storages[place].name;
+        let id = component_named(&registry, &body.names, name)?;
+        if restored.contains(&id) {
+            return Err(RestoreError::Repeated(name));
+        }
+        restore_storage(&mut registry, None, serializers, id, &mut body.storages[place])?;
+        restored.push(id);
+    }
+    Ok(registry)
+}
+
+fn component_named(registry: &Registry, names: &[String], name: u32) -> Result<Entity, RestoreError>
+    ensures component { (id : _) → result ≡ Ok id → specs.IsComponent registry.now id }
+    ensures named {
+        (id : _) → result ≡ Ok id → (text : _) × (get_elem? names.now name ≡ Some text) × specs.HasName registry.now id text
+    }
+{
+    let Some(text) = names.get(name as usize) else { return Err(RestoreError::UnknownName(name)) };
+    match registry.find(text) {
+        Some(id) => Ok(id),
+        None => Err(RestoreError::UnknownName(name)),
+    }
+}
+
+fn restore_storage<T: Serializers>(
+    registry: &mut Registry,
+    baseline: Option<&Registry>,
+    serializers: &T,
+    id: Entity,
+    storage: &mut Storage,
+) -> Result<(), RestoreError>
+    requires { specs.IsComponent registry.old id }
+    ensures entities { result ≡ Ok tt → registry.new.entities ≡ registry.old.entities }
+    ensures installs {
+        result ≡ Ok tt → specs.Kept registry.old registry.new
+          × specs.Changes registry id
+              (specs.IsInstalled storage.old (T-Serializers.Installs serializers.now id this-call.ends (specs.now_of baseline) storage.old))
+    }
+{
+    let tag = registry.is_tag(id);
+    if tag != storage.tag || registry.is_singleton(id) != storage.singleton {
+        return Err(RestoreError::OtherKind(id));
+    }
+    let removals = removals_of(id, storage)?;
+    if tag {
+        return match registry.restore_tag_rows(id, &rows_of(storage), &removals) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(RestoreError::Rows(id, error)),
+        };
+    }
+    serializers.load(registry, baseline, id, storage, &removals)
+}
+
+pub(crate) fn rows_of(storage: &Storage) -> Vec<Row>
+    ensures { specs.Pairwise specs.IsRowOf storage.now.rows result }
+{
+    let mut rows: Vec<Row> = Vec::new();
+    for place in 0..storage.rows.len() {
+        rows.push(Row { index: storage.rows[place].index, dirty: storage.rows[place].dirty });
+    }
+    rows
+}
+
+fn removals_of(id: Entity, storage: &Storage) -> Result<Vec<Removal>, RestoreError>
+    ensures { (removals : _) → result ≡ Ok removals → specs.Pairwise specs.IsLoaded storage.now.removals removals }
+{
+    let mut removals: Vec<Removal> = Vec::new();
+    for place in 0..storage.removals.len() {
+        let saved = storage.removals[place];
+        let entity_destroyed = match saved.flags {
+            crate::DIRTY => false,
+            crate::DIRTY_AND_DESTROYED => true,
+            _ => return Err(RestoreError::Flags(id)),
+        };
+        removals.push(Removal { entity: Entity::from_bits(saved.entity), entity_destroyed });
+    }
+    Ok(removals)
+}
+
+/// The one value of a row's payload, read against the baseline's quantized value if there is one, which has to be
+/// all of it.
+pub(crate) fn decoded<C: Codec>(codec: &C, previous: Option<C::Quantized>, id: Entity, payload: &mut Option<BitBuffer>)
+    -> Result<C::Value, RestoreError>
+    requires { specs.IfSome (C-Codec.Fits codec.now) previous }
+    ensures reads_back {
+        (quantized : C-Quantized) → C-Codec.Fits codec.now quantized
+        → payload.old ≡ Some (record { bits = C-Codec.encoded codec.now previous quantized; cursor = 0 })
+        → result ≡ Ok (C-Codec.restored codec.now quantized)
+    }
+{
+    let Some(bits) = payload else { return Err(RestoreError::Payload(id)) };
+    let Ok(quantized) = read_against(codec, previous, bits) else { return Err(RestoreError::Payload(id)) };
+    if bits.remaining_bits() != 0 {
+        return Err(RestoreError::Payload(id));
+    }
+    Ok(codec.dequantize(&quantized))
+}
+
+/// Reads a quantized value against the baseline's quantized value, if there is one.
+fn read_against<C: Codec>(codec: &C, previous: Option<C::Quantized>, input: &mut BitBuffer) -> Result<C::Quantized, DecodeError>
+    requires { specs.IfSome (C-Codec.Fits codec.now) previous }
+    ensures fits { (value : C-Quantized) → result ≡ Ok value → C-Codec.Fits codec.now value }
+    ensures reads_back {
+        (value : C-Quantized) → C-Codec.Fits codec.now value → specs.IsNext (C-Codec.encoded codec.now previous value) input.old
+        → (result ≡ Ok value) × (input.new ≡ specs.past (C-Codec.encoded codec.now previous value) input.old)
+    }
+{
+    match previous {
+        Some(baseline) => codec.deserialize(Some(&baseline), input),
+        None => codec.deserialize(None, input),
+    }
+}

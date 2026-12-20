@@ -1,0 +1,50 @@
+use std::marker::Model;
+
+use erased::TypeKey;
+use storage::Entity;
+
+/// Says that a component has values of type `T`. Only registering the component gives one.
+#[derive_where(Drop)]
+pub struct Key<T> {
+    pub(crate) id: Entity,
+    pub(crate) type_key: TypeKey<T>,
+}
+
+impl<T> Model for Key<T> {
+    ghost Value = { specs.KeyValue T };
+    ghost Key = { λ id type_key. record { id = id; reading = type_key } };
+}
+
+impl<T> Clone for Key<T> {
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    fn clone(&self) -> Key<T> {
+        Key { id: self.id, type_key: self.type_key.clone() }
+    }
+}
+
+impl<T> Key<T> {
+    /// The component's own entity.
+    pub fn id(&self) -> Entity
+        ensures { result ≡ self.now.id }
+    {
+        self.id
+    }
+}
+
+/// Says that a component is a singleton of type `T`.
+#[derive_where(Drop)]
+pub struct SingletonKey<T>(pub(crate) Key<T>);
+
+impl<T> Model for SingletonKey<T> {
+    ghost Value = { specs.KeyValue T };
+    ghost SingletonKey = { λ key. key };
+}
+
+impl<T> SingletonKey<T> {
+    pub fn id(&self) -> Entity
+        ensures { result ≡ self.now.id }
+    {
+        self.0.id
+    }
+}

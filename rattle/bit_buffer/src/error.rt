@@ -1,0 +1,20 @@
+use std::error::Error;
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitBufferError {
+    ReadPastEnd,
+    BitSizeExceedsPayload,
+}
+
+impl fmt::Display for BitBufferError {
+    #[partial]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            BitBufferError::ReadPastEnd => "bit buffer read past end",
+            BitBufferError::BitSizeExceedsPayload => "bit buffer bit size exceeds byte payload",
+        })
+    }
+}
+
+impl Error for BitBufferError {}

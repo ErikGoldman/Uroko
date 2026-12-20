@@ -1,0 +1,255 @@
+-- The answers to the goals of `Component`'s methods.
+from RattleGenerated.Prelude use ThisTarget
+mod Component ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use sparse_set-SparseSet-read-Hidden
+from native.List use length-map
+from Rattle.erased.specs.Raw use Contents, TakesSome
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.specs.Components use IsPaired, changed_items, without_item, without_row
+from Rattle.storage.specs.Columns use Writes, column_of, now_of, value_at, value_in, with_entity_at
+from Rattle.storage.specs.Lemmas.Lists use
+    at_place_of, gone, has_place, length-without_place, place_of_at, place_of_in, pushed_distinct, removed_distinct, swap_remove_is
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, without_place
+from Rattle.storage.specs.Sets use Set, with_member, without_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+from RattleOwnership.Model use Model
+from std.Path use ap, subst, sym, ◌∙◌
+
+distinct_of : (entities : Set) (values : Option Contents) → IsPaired entities values → NoneTwice entities.members
+distinct_of entities None distinct = distinct
+distinct_of entities (Some _) paired = paired.distinct
+
+placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ Some place → place < length members
+placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
+
+-- ---- `insert_tag`
+
+pub component-impl-Component-3-insert_tag-mark_dirty-requires {𝓁} :
+    needs.component-impl-Component-3-insert_tag-mark_dirty-requires-goal {𝓁}
+component-impl-Component-3-insert_tag-mark_dirty-requires known =
+    placed_inside known.fields_of-self.entities.members known.index.result known.in-Some.field-0
+      (sym known.position.ensures.value ∙ known.in-Some.is)
+
+pub component-impl-Component-3-insert_tag-insert-allowed {𝓁} :
+    needs.component-impl-Component-3-insert_tag-insert-allowed-goal {𝓁}
+component-impl-Component-3-insert_tag-insert-allowed known cause = elim cause [
+      | inl is_in ↦
+          let self = known.fields_of-self in
+          let index = known.args.entity.index in
+          let (place, at) = place_of_in self.entities.members index is_in in
+          absurd (grind only (
+              sym known.in-None.is ∙ known.position.ensures.value
+              ∙ ap (place_of self.entities.members) known.index.ensures.value
+              ∙ place_of_at self.entities.members index place
+                  (distinct_of self.entities self.values known.invariant_of-self.paired) at))
+      | inr reserved ↦ reserved
+    ]
+
+-- A tag has no values, so its members only have to stay distinct.
+pub component-impl-Component-3-insert_tag-invariant_of-self {𝓁} :
+    needs.component-impl-Component-3-insert_tag-invariant_of-self-goal {𝓁}
+component-impl-Component-3-insert_tag-invariant_of-self known =
+    let self = known.fields_of-self in
+    let is_tag : self.values ≡ None = sym (ap (λ it. it.values) self.is) ∙ known.requires in
+    let distinct = distinct_of self.entities self.values known.invariant_of-self.paired in
+    let still : NoneTwice known.match-position.self-entities.members =
+      elim known.match-position.branch [
+        | inl way ↦
+            subst NoneTwice (sym (ap (λ it. it.members) (way.self-entities-is ∙ way.mark_dirty.ensures.value))) distinct
+        | inr way ↦
+            subst NoneTwice (sym (ap (λ it. it.members) (way.self-entities-is ∙ way.insert.ensures.value)))
+              (pushed_distinct self.entities.members known.args.entity.index way.insert.ensures.is_new distinct)
+      ] in
+    record { paired = subst (IsPaired known.match-position.self-entities) (sym is_tag) still }
+
+-- ---- `remove_untyped`
+
+mod _ (entities : Set) (entity : Entity) (destroyed : Bool) (place : ℕ)
+    (placed : place_of entities.members entity.index ≡ Some place) where
+  members_are : (without_member entities entity destroyed).members ≡ without_place entities.members place
+  members_are =
+      ap (λ at. (without_place_in entities at entity.index (record { entity = entity; entity_destroyed = destroyed })).members)
+        placed
+
+  still_paired : (values : Option Contents) → IsPaired entities values
+      → IsPaired (without_member entities entity destroyed) (changed_items (without_item (Some place)) values)
+  still_paired None distinct =
+      subst NoneTwice (sym members_are) (removed_distinct entities.members entity.index place placed distinct)
+  still_paired (Some values) paired =
+      let inside = placed_inside entities.members entity.index place placed in
+      record {
+        lengths = length-without_place values.items place (omega only (inside, paired.lengths))
+            ∙ ap (λ n. n - 1) paired.lengths
+            ∙ sym (ap length members_are ∙ length-without_place entities.members place inside);
+        distinct = subst NoneTwice (sym members_are) (removed_distinct entities.members entity.index place placed paired.distinct);
+      }
+
+taken_is : (old new : List Model) (place : ℕ) → place < length old
+    → TakesSome (record { old = old; new = new }) place → new ≡ without_place old place
+taken_is old new place inside (gone, (_, is_new)) = is_new ∙ swap_remove_is old place gone inside
+
+pub component-impl-Component-3-remove_untyped-remove-requires {𝓁} :
+    needs.component-impl-Component-3-remove_untyped-remove-requires-goal {𝓁}
+component-impl-Component-3-remove_untyped-remove-requires known =
+    let self = known.fields_of-self in
+    let inside = placed_inside self.entities.members known.args.entity.index known.in-Some.field-0
+          (sym known.swap_remove-position.ensures.position ∙ known.in-Some.is) in
+    let paired = subst (IsPaired self.entities) known.in-Some-values.is known.invariant_of-self.paired in
+    omega only (inside, paired.lengths)
+
+pub component-impl-Component-3-remove_untyped-invariant_of-self-2 {𝓁} :
+    needs.component-impl-Component-3-remove_untyped-invariant_of-self-2-goal {𝓁}
+component-impl-Component-3-remove_untyped-invariant_of-self-2 known =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed = sym known.swap_remove-position.ensures.position ∙ known.in-Some.is in
+    let inside = placed_inside self.entities.members entity.index place placed in
+    let values : known.borrow-values.new ≡ changed_items (without_item (Some place)) self.values =
+      elim known.after-match-values.branch [
+        | inl way ↦
+            let held = way.in-Some-values.field-0 in
+            let paired = subst (IsPaired self.entities) way.in-Some-values.is known.invariant_of-self.paired in
+            let items = taken_is held.items way.borrow-values-in-Some.new.items place
+                  (omega only (inside, paired.lengths)) way.remove.ensures.takes in
+            way.end-value
+            ∙ (λ i. Some (record { component = way.remove.ensures.component i; items = items i }))
+            ∙ ap (changed_items (without_item (Some place))) (sym way.in-Some-values.is)
+        | inr way ↦
+            way.end-value ∙ way.in-None-values.is
+            ∙ ap (changed_items (without_item (Some place))) (sym way.in-None-values.is)
+      ] in
+    record {
+      paired = coe 1 0 (i. IsPaired (known.swap_remove-position.ensures.set i) (values i))
+          (still_paired self.entities entity known.args.entity_destroyed place placed self.values
+            known.invariant_of-self.paired);
+    }
+
+pub component-impl-Component-3-remove_untyped-returns-clause-unnamed-2 {𝓁} :
+    needs.component-impl-Component-3-remove_untyped-returns-clause-unnamed-2-goal {𝓁}
+component-impl-Component-3-remove_untyped-returns-clause-unnamed-2 known =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed = sym known.swap_remove-position.ensures.position ∙ known.in-Some.is in
+    let inside = placed_inside self.entities.members entity.index place placed in
+    let values : known.borrow-values.new ≡ changed_items (without_item (Some place)) self.values =
+      elim known.after-match-values.branch [
+        | inl way ↦
+            let held = way.in-Some-values.field-0 in
+            let paired = subst (IsPaired self.entities) way.in-Some-values.is known.invariant_of-self.paired in
+            let items = taken_is held.items way.borrow-values-in-Some.new.items place
+                  (omega only (inside, paired.lengths)) way.remove.ensures.takes in
+            way.end-value
+            ∙ (λ i. Some (record { component = way.remove.ensures.component i; items = items i }))
+            ∙ ap (changed_items (without_item (Some place))) (sym way.in-Some-values.is)
+        | inr way ↦
+            way.end-value ∙ way.in-None-values.is
+            ∙ ap (changed_items (without_item (Some place))) (sym way.in-None-values.is)
+      ] in
+    known.end-self
+    ∙ (λ i. record {
+        id = self.id;
+        name = self.name;
+        entities = known.swap_remove-position.ensures.set i;
+        values = (values ∙ ap (λ at. changed_items (without_item at) self.values) (sym placed)) i;
+        singleton = self.singleton;
+        watched = self.watched;
+      })
+    ∙ ap (λ old. without_row old entity known.args.entity_destroyed) (sym self.is)
+
+pub component-impl-Component-3-remove_untyped-returns-else-swap_remove-clause-is_gone {𝓁} :
+    needs.component-impl-Component-3-remove_untyped-returns-else-swap_remove-clause-is_gone-goal {𝓁}
+component-impl-Component-3-remove_untyped-returns-else-swap_remove-clause-is_gone known is_in =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let absent = sym known.swap_remove-position.ensures.position ∙ known.in-None.is in
+    let set_is = ap (λ it. it.entities) known.end-self ∙ known.swap_remove-position.ensures.set
+          ∙ ap (λ at. without_place_in self.entities at entity.index
+              (record { entity = entity; entity_destroyed = known.args.entity_destroyed })) absent in
+    has_place self.entities.members entity.index (subst (λ set. IsIn entity.index set.members) set_is is_in) absent
+
+pub component-impl-Component-3-remove_untyped-returns-clause-is_gone {𝓁} :
+    needs.component-impl-Component-3-remove_untyped-returns-clause-is_gone-goal {𝓁}
+component-impl-Component-3-remove_untyped-returns-clause-is_gone known is_in =
+    let self = known.fields_of-self in
+    let entity = known.args.entity in
+    let place = known.in-Some.field-0 in
+    let placed = sym known.swap_remove-position.ensures.position ∙ known.in-Some.is in
+    let members = ap (λ it. it.entities.members) known.end-self
+          ∙ ap (λ set. set.members) known.swap_remove-position.ensures.set
+          ∙ members_are self.entities entity known.args.entity_destroyed place placed in
+    gone self.entities.members entity.index place
+      (distinct_of self.entities self.values known.invariant_of-self.paired)
+      (at_place_of self.entities.members entity.index place placed)
+      (subst (IsIn entity.index) members is_in)
+
+-- ---- `get_member` and `write_member`
+
+-- A member has a value.
+member_valued : {A : Type 0} (members : List ℕ) (values : List A) (index : ℕ)
+    → length values ≡ length members → IsIn index members → value_in members values index ≢ None
+member_valued members values index lengths member = go (place_of members index) refl
+  where
+    go : (at : Option ℕ) → place_of members index ≡ at → value_at values at ≢ None
+    go None never _ = has_place members index member never
+    go (Some place) placed none =
+        let inside = at_bound members place (at_place_of members index place placed) in
+        let (_, found) = has_some values place (omega only (inside, lengths)) in
+        absurd (grind only (sym none ∙ found))
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub component-impl-Component-3-restore_member-unreachable!abort-allowed :
+      needs.component-impl-Component-3-restore_member-unreachable!abort-allowed-goal {𝓁}
+  component-impl-Component-3-restore_member-unreachable!abort-allowed _ known _ =
+      let self = known.fields_of-self in
+      absurd (has_place self.entities.members known.args.index
+        (subst (λ it. IsIn known.args.index it.entities.members) self.is known.requires.member)
+        (sym known.position-position.ensures.value ∙ known.in-None.is))
+
+  pub component-impl-Component-3-restore_member-restore_changes-requires :
+      needs.component-impl-Component-3-restore_member-restore_changes-requires-goal {𝓁}
+  component-impl-Component-3-restore_member-restore_changes-requires _ known =
+      placed_inside known.fields_of-self.entities.members known.args.index known.in-Some.field-0
+        (sym known.position-position.ensures.value ∙ known.in-Some.is)
+
+  pub component-impl-Component-3-restore_member-in_bounds-value :
+      needs.component-impl-Component-3-restore_member-in_bounds-value-goal {𝓁}
+  component-impl-Component-3-restore_member-in_bounds-value _ known =
+      let self = known.fields_of-self in
+      let paired = subst (IsPaired self.entities) known.in-Some-values.is known.invariant_of-self.paired in
+      let items = known.in-Some-values.field-0.items in
+      let inside = placed_inside self.entities.members known.args.index known.in-Some.field-0
+            (sym known.position-position.ensures.value ∙ known.in-Some.is) in
+      omega only (inside, ap length known.deref_mut.ensures.before ∙ ap length known.values_mut.ensures.lends
+        ∙ length-map items _ ∙ paired.lengths)
+
+  pub component-impl-Component-2-get_member-unreachable!abort-in-None-allowed :
+      needs.component-impl-Component-2-get_member-unreachable!abort-in-None-allowed-goal {𝓁}
+  component-impl-Component-2-get_member-unreachable!abort-in-None-allowed _ known _ =
+      let self = known.fields_of-self in
+      let paired = subst (IsPaired self.entities) known.in-Some.is known.invariant_of-self.paired in
+      let items = known.in-Some.field-0.items in
+      absurd (member_valued self.entities.members known.values.result.now known.args.index
+        (ap length known.values.ensures.value ∙ length-map items _ ∙ paired.lengths)
+        (subst (λ it. IsIn known.args.index it.entities.members) self.is known.requires.member)
+        (sym known.get.ensures.value ∙ ap now_of known.in-None-get.is))
+
+  pub component-impl-Component-2-write_member-unreachable!abort-in-None-allowed :
+      needs.component-impl-Component-2-write_member-unreachable!abort-in-None-allowed-goal {𝓁}
+  component-impl-Component-2-write_member-unreachable!abort-in-None-allowed _ known _ =
+      let self = known.fields_of-self in
+      let paired = subst (IsPaired self.entities) known.in-Some.is known.invariant_of-self.paired in
+      let items = known.in-Some.field-0.items in
+      let none = (subst (λ result. Writes (column_of self.entities known.values_mut.result.old) known.args.index result (column_of known.borrow-write.new known.values_mut.result.new))
+            known.in-None-write.is known.write.ensures.writes).0 in
+      absurd (member_valued self.entities.members known.values_mut.result.old known.args.index
+        (ap length known.values_mut.ensures.lends ∙ length-map items _ ∙ paired.lengths)
+        (subst (λ it. IsIn known.args.index it.entities.members) self.is known.requires.member)
+        none)

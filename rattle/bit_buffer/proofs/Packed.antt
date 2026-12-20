@@ -1,0 +1,148 @@
+-- What one step of `packed`'s loops does to each bit.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, bit_or, cond, eqb, false, leb, length, ltb, refl, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.bit_buffer.specs use Cut, Stored, between, bit_at, bytes_for
+from native.Bits use
+    bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-div-two-pow,
+    test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow-sub-one, zero-test_bit
+from native.Decide use ℕ_discrete
+from native.List use get_or, get_or-set-ne, get_or-set_same, length-take, set
+use std.Logic.Dec
+from std.Path use ap, sym, ◌∙◌
+
+pub bit_at-set : (bytes : List ℕ) (place byte i : ℕ) → place < length bytes
+    → bit_at (set bytes place byte) i ≡ cond (eqb (i / 8) place) (test_bit byte (i % 8)) (bit_at bytes i)
+bit_at-set bytes place byte i within = decide (ℕ_discrete (i / 8) place)
+  where
+    decide : Dec (i / 8 ≡ place)
+        → bit_at (set bytes place byte) i ≡ cond (eqb (i / 8) place) (test_bit byte (i % 8)) (bit_at bytes i)
+    decide (yes here) =
+        ap (λ it. test_bit it (i % 8))
+          (ap (λ k. get_or (set bytes place byte) k 0) here ∙ get_or-set_same bytes place byte 0 within)
+        ∙ grind only here
+    decide (no elsewhere) =
+        ap (λ it. test_bit it (i % 8)) (get_or-set-ne bytes place (i / 8) byte 0 (λ is. elsewhere (sym is)))
+        ∙ grind only elsewhere
+
+-- A bit of a byte that takes the bits under `mask` from a number, moved up by `shift`.
+pub merged : (old value done shift width mask j : ℕ) → j < 8 → mask < 2 ^ 8
+    → ((k : ℕ) → test_bit mask k ≡ between shift (shift + width) k)
+    → test_bit
+        (bit_or (bit_and old (2 ^ 8 - 1 - mask)) (bit_and (value / 2 ^ done % 256 * 2 ^ shift % 2 ^ 8) mask)) j
+      ≡ cond (between shift (shift + width) j) (test_bit value (done + (j - shift))) (test_bit old j)
+merged old value done shift width mask j within small masks =
+    grind (within, masks j, test_bit-bit_or, test_bit-bit_and, sym (bit_not_of_lt 8 mask small),
+      test_bit-bit_not 8 mask j, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-div-two-pow)
+
+-- `store`'s loop: one byte takes the bits from `at` up to `at + width`.
+pub stored_more : (old bytes : List ℕ) (start value at place shift width byte : ℕ)
+    → start ≤ at → at ≡ 8 * place + shift → shift + width ≤ 8 → place < length bytes
+    → Stored start at value old bytes
+    → ((j : ℕ) → j < 8 → test_bit byte j
+        ≡ cond (between shift (shift + width) j) (test_bit value (at - start + (j - shift)))
+            (test_bit (get_or bytes place 0) j))
+    → Stored start (at + width) value old (set bytes place byte)
+stored_more old bytes start value at place shift width byte after here fits within stored merges i =
+    bit_at-set bytes place byte i within ∙ decide (ℕ_discrete (i / 8) place)
+  where
+    is_at : (k : ℕ) → k ≡ i / 8 → test_bit (get_or bytes k 0) (i % 8) ≡ bit_at bytes i
+    is_at k same = ap (λ it. test_bit (get_or bytes it 0) (i % 8)) same
+    decide : Dec (i / 8 ≡ place)
+        → cond (eqb (i / 8) place) (test_bit byte (i % 8)) (bit_at bytes i)
+          ≡ cond (between start (at + width) i) (test_bit value (i - start)) (bit_at old i)
+    decide (yes in_byte) =
+        let split : i ≡ 8 * place + i % 8 = omega only in_byte in
+        let index : shift ≤ i % 8 → at - start + (i % 8 - shift) ≡ i - start =
+          λ past. omega only (past, split, here, after) in
+        let same_bit : shift ≤ i % 8
+              → test_bit value (at - start + (i % 8 - shift)) ≡ test_bit value (i - start) =
+          λ past. ap (test_bit value) (index past) in
+        grind only (in_byte, merges (i % 8) (omega), is_at place (sym in_byte), stored i, split,
+          same_bit, here, after, fits)
+    decide (no elsewhere) = grind only (elsewhere, stored i, here, after, fits)
+
+-- `load`'s loop.
+pub loaded_more : (bytes : List ℕ) (value start at place shift width mask : ℕ)
+    → start ≤ at → at ≡ 8 * place + shift → shift + width ≤ 8 → at + width ≤ start + 64
+    → ((k : ℕ) → test_bit mask k ≡ between shift (shift + width) k)
+    → ((i : ℕ) → test_bit value i ≡ (ltb i (at - start) && bit_at bytes (start + i)))
+    → (i : ℕ) → test_bit
+        (bit_or value (bit_and (get_or bytes place 0) mask / 2 ^ shift * 2 ^ (at - start) % 2 ^ 64)) i
+      ≡ (ltb i (at + width - start) && bit_at bytes (start + i))
+loaded_more bytes value start at place shift width mask after here fits small masks loaded i =
+    test_bit-bit_or value _ i ∙ ap (λ bit. test_bit value i || bit) part ∙ join
+  where
+    byte : ℕ
+    byte = get_or bytes place 0
+    before : ℕ
+    before = at - start
+    part : test_bit (bit_and byte mask / 2 ^ shift * 2 ^ before % 2 ^ 64) i
+        ≡ (ltb i 64 && (leb before i && (test_bit byte (shift + (i - before))
+            && between shift (shift + width) (shift + (i - before)))))
+    part = grind only (test_bit-mod-two-pow 64 (bit_and byte mask / 2 ^ shift * 2 ^ before) i,
+        test_bit-mul-two-pow before (bit_and byte mask / 2 ^ shift) i,
+        test_bit-div-two-pow shift (bit_and byte mask) (i - before),
+        test_bit-bit_and byte mask (shift + (i - before)), masks (shift + (i - before)))
+    same_bit : before ≤ i → i < before + width → test_bit byte (shift + (i - before)) ≡ bit_at bytes (start + i)
+    same_bit past inside =
+        let quotient : place ≡ (start + i) / 8 = omega (past, inside, here, after, fits) in
+        let rest : shift + (i - before) ≡ (start + i) % 8 = omega (past, inside, here, after, fits) in
+        ap (λ k. test_bit (get_or bytes k 0) (shift + (i - before))) quotient
+        ∙ ap (test_bit (get_or bytes ((start + i) / 8) 0)) rest
+    join : (test_bit value i || (ltb i 64 && (leb before i && (test_bit byte (shift + (i - before))
+            && between shift (shift + width) (shift + (i - before))))))
+        ≡ (ltb i (at + width - start) && bit_at bytes (start + i))
+    join = grind only (loaded i, same_bit, after, small)
+
+-- `low_mask` moved up by `shift`.
+pub mask_bits : (shift width i : ℕ) → shift + width ≤ 8
+    → test_bit ((2 ^ width - 1) * 2 ^ shift % 2 ^ 8) i ≡ between shift (shift + width) i
+mask_bits shift width i fits = grind only (test_bit-mod-two-pow 8 ((2 ^ width - 1) * 2 ^ shift) i,
+    test_bit-mul-two-pow shift (2 ^ width - 1) i, test_bit-two-pow-sub-one width (i - shift), fits)
+
+taken : (count : ℕ) (bytes : List ℕ) (k : ℕ) → get_or (take count bytes) k 0 ≡ cond (ltb k count) (get_or bytes k 0) zero
+taken zero bytes k = grind
+taken (suc count) [] k = grind
+taken (suc count) (byte ∷ bytes) zero = grind
+taken (suc count) (byte ∷ bytes) (suc k) = grind (taken count bytes k)
+
+bit_at-taken : (count : ℕ) (bytes : List ℕ) (i : ℕ) → bit_at (take count bytes) i ≡ (ltb (i / 8) count && bit_at bytes i)
+bit_at-taken count bytes i =
+    ap (λ byte. test_bit byte (i % 8)) (taken count bytes (i / 8)) ∙ either (ltb (i / 8) count)
+  where
+    either : (inside : Bool) → test_bit (cond inside (get_or bytes (i / 8) 0) 0) (i % 8) ≡ (inside && bit_at bytes i)
+    either true = refl
+    either false = zero-test_bit (i % 8)
+
+-- `cut`, when the last byte stays whole and when it doesn't.
+pub cut_whole : (bytes : List ℕ) (size : ℕ) → size % 8 ≡ 0 → Cut size bytes (take (bytes_for size) bytes)
+cut_whole bytes size whole i =
+    bit_at-taken (bytes_for size) bytes i ∙ ap (λ inside. inside && bit_at bytes i) same
+  where
+    same : ltb (i / 8) (bytes_for size) ≡ ltb i size
+    same = grind only whole
+
+pub cut_partly : (bytes : List ℕ) (size byte : ℕ) → size % 8 ≢ 0 → size ≤ 8 * length bytes
+    → get_or (take (bytes_for size) bytes) (size / 8) 0 ≡ byte
+    → Cut size bytes (set (take (bytes_for size) bytes) (size / 8) (bit_and byte (2 ^ (size % 8) - 1)))
+cut_partly bytes size byte partly within read i =
+    bit_at-set short last kept i (omega (length-take (bytes_for size) bytes, partly, within))
+    ∙ decide (ℕ_discrete (i / 8) last)
+  where
+    short : List ℕ
+    short = take (bytes_for size) bytes
+    last : ℕ
+    last = size / 8
+    kept : ℕ
+    kept = bit_and byte (2 ^ (size % 8) - 1)
+    decide : Dec (i / 8 ≡ last)
+        → cond (eqb (i / 8) last) (test_bit kept (i % 8)) (bit_at short i) ≡ (ltb i size && bit_at bytes i)
+    decide (yes here) =
+        let at_last : test_bit byte (i % 8) ≡ bit_at short i =
+          ap (λ it. test_bit it (i % 8)) (sym read ∙ ap (λ k. get_or short k 0) (sym here)) in
+        grind only (here, partly, at_last, bit_at-taken (bytes_for size) bytes i,
+          test_bit-bit_and byte (2 ^ (size % 8) - 1) (i % 8), test_bit-two-pow-sub-one (size % 8) (i % 8))
+    decide (no elsewhere) = grind only (elsewhere, partly, bit_at-taken (bytes_for size) bytes i)

@@ -1,0 +1,43 @@
+//! What proves that an erased column's values have some type.
+
+use crate::raw::{Kind, Reader};
+use std::any::Any;
+use std::marker::Model;
+use std::rc::Rc;
+
+/// Clones of one `Rc` have one kind, which is how code that can't name the type can tell.
+#[derive(Drop)]
+pub(crate) struct Tag {
+    pub(crate) kind: Kind,
+}
+
+/// A columns' type. Its clones are recognized at run time, but two keys that were made apart are not.
+#[derive_where(Drop)]
+pub struct TypeKey<T> {
+    pub(crate) tag: Rc<Tag>,
+    pub(crate) reader: Reader<T>,
+    ghost is_kind: { tag.kind ≡ reader.component },
+}
+
+impl<T> Model for TypeKey<T> {
+    ghost Value = { specs.Reading T };
+    ghost TypeKey = { λ _ reader. reader };
+}
+
+impl<T: Any> TypeKey<T> {
+    pub fn new() -> TypeKey<T>
+        total_if { ⊤ }
+        panics_only_if { ⊥ }
+    {
+        let reader = Reader::new();
+        TypeKey { tag: Rc::new(Tag { kind: Kind::of(&reader) }), reader }
+    }
+}
+
+impl<T> Clone for TypeKey<T> {
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    fn clone(&self) -> TypeKey<T> {
+        TypeKey { tag: self.tag.clone(), reader: self.reader.clone() }
+    }
+}

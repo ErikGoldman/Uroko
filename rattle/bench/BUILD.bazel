@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Unproved, so that it needs no proofs/; it links the proved crates below at O3, as one program.
+rattle_binary(
+    name = "basic_operations_benchmark",
+    o3 = True,
+    proved = False,
+    whole_program = True,
+    deps = [
+        "//jobs",
+        "//registry",
+        "//schedule",
+        "//storage",
+        "@rattle//library/std",
+    ],
+)

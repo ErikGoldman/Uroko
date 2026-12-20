@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], false, refl, ℕ, ◌++◌, ◌≡◌, ◌∷◌
+use Rattle.groups.crate.needs as needs
+from Rattle.groups.crate.proofs.Moves use map_at
+from Rattle.groups.specs use AreDistinct, IsAt, IsGroup, IsGroupButFor, IsGroupWithout, all_members, members_of_set
+from Rattle.groups.specs.Lemmas.Changes use distinct_after_push, group_after_push, group_after_removal, group_if_absent
+from Rattle.storage.specs.Lists use place_of
+from Rattle.storage.specs.Sets use Set, with_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+from native.List use length-set, map-set, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (sets : List Set) (which : ℕ) (old new : Set) (entity : Entity) (index : ℕ) (same : entity.index ≡ index)
+    (added : new ≡ with_member old entity) where
+  -- The members that the sets have after one of them gained the index.
+  after_insert : set (all_members members_of_set sets) which (old.members ++ [ index ])
+      ≡ all_members members_of_set (set sets which new)
+  after_insert =
+      ap (set (all_members members_of_set sets) which) (sym (ap (λ it. it.members) added ∙ ap (λ n. old.members ++ [ n ]) same))
+      ∙ sym (map-set members_of_set sets which new)
+
+pub tests-add-enter-requires {𝓁} : needs.tests-add-enter-requires-goal {𝓁}
+tests-add-enter-requires known =
+    let sets = known.args.sets.old in
+    let which = known.args.which in
+    let old = known.element-sets.value in
+    let index = known.args.index in
+    let same = known.entity.ensures.value in
+    let is_new = ap (place_of old.members) (sym same) ∙ known.insert.ensures.is_new in
+    (omega only (known.requires.0, length-set sets which known.borrow-insert.new),
+      subst (λ all. IsGroupButFor index all known.args.group.old)
+        (after_insert sets which old known.borrow-insert.new known.entity.result index same known.insert.ensures.value)
+        (group_after_push (all_members members_of_set sets) known.args.group.old which old.members index
+          (map_at members_of_set sets which known.element-sets.is) is_new known.requires.1))
+
+pub tests-fill-returns {𝓁} : needs.tests-fill-returns-goal {𝓁}
+tests-fill-returns known =
+    let sets = known.args.sets.old in
+    let which = known.args.which in
+    let old = known.element-sets.value in
+    let index = known.args.index in
+    let same = known.entity.ensures.value in
+    let is_new = ap (place_of old.members) (sym same) ∙ known.insert.ensures.is_new in
+    subst AreDistinct
+      (after_insert sets which old known.borrow-insert.new known.entity.result index same known.insert.ensures.value
+        ∙ ap (all_members members_of_set) (sym known.end-sets))
+      (distinct_after_push (all_members members_of_set sets) which old.members index
+        (map_at members_of_set sets which known.element-sets.is) is_new known.requires.1)
+
+after_removal : (all : List (List ℕ)) (size which : ℕ) (old : Set) (index : ℕ) (removal : Removal)
+    → IsAt all which old.members → IsGroupWithout index all size
+    → (place : Option ℕ) → place_of old.members index ≡ place
+    → IsGroup (set all which (without_place_in old place index removal).members) size
+after_removal all size which old index _ at left None never =
+    group_if_absent all size which old.members index at never left
+after_removal all size which old index _ at left (Some place) placed =
+    group_after_removal all size which old.members index place at placed left
+
+pub tests-remove-returns {𝓁} : needs.tests-remove-returns-goal {𝓁}
+tests-remove-returns known =
+    let sets = known.borrow-leave.new in
+    let which = known.args.which in
+    let old = known.element-sets.value in
+    let entity = known.entity.result in
+    let removal : Removal = record { entity = entity; entity_destroyed = false } in
+    let size = known.args.group.new in
+    let left = subst (λ index. IsGroupWithout index (all_members members_of_set sets) size) (sym known.entity.ensures.value)
+          known.leave.ensures.value in
+    let at = map_at members_of_set sets which known.element-sets.is in
+    subst (λ all. IsGroup all size)
+      (ap (set (all_members members_of_set sets) which) (sym (ap (λ it. it.members) known.swap_remove.ensures.set))
+        ∙ sym (map-set members_of_set sets which known.borrow-swap_remove.new)
+        ∙ ap (all_members members_of_set) (sym known.end-sets))
+      (after_removal (all_members members_of_set sets) size which old entity.index removal at left
+        (place_of old.members entity.index) refl)

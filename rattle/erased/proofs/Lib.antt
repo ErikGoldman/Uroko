@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Raw
+pub mod Blind
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.erased.crate.proofs.Raw.Functions use
+    raw-impl-Clone-for-Reader-T-clone-by_hand, raw-impl-Kind-of-by_hand,
+    raw-impl-RawColumn-get-by_hand, raw-impl-RawColumn-get_mut-by_hand,
+    raw-impl-RawColumn-into_typed-by_hand, raw-impl-RawColumn-new-by_hand,
+    raw-impl-Reader-T-new-by_hand
+pub from Rattle.erased.crate.proofs.Blind use blind-swap-by_hand, blind-take-by_hand

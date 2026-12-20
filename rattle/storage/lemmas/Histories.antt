@@ -1,0 +1,225 @@
+-- What holds over any sequence of calls to `EntityStore`. It follows from the contracts of `create` and
+-- `destroy` alone. A store's other methods don't change it.
+
+mod Histories where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.storage.specs.Handles use
+    Creates, Store, is_alive, next_version, without_entity, without_live
+from Rattle.storage.specs.Lemmas.Lists use eqb_apart, eqb_itself, updated_other, updated_same
+from Rattle.storage.specs.Lemmas.Reuse use same_every_time
+from Rattle.storage.specs.Lemmas.Versions use no_early_return, version_after
+from Rattle.storage.specs.Lists use updated
+from Rattle.storage.types use entity-Entity as Entity
+from native.Bool use eqb-eq-true_iff
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub data Call : Type 0 where
+  create : Call
+  destroy : Entity → Call
+
+-- The calls can take the store from `start` to `end`, with `made` being what each `create` returned.
+abbrev pub History : List Call → (start : Store) (made : List Entity) (end : Store) → Type 0
+History [] start made end = (made ≡ []) × (end ≡ start)
+History (create ∷ calls) start [] end = ⊥
+History (create ∷ calls) start (entity ∷ made) end =
+    (next : Store) × Creates start entity next × History calls next made end
+History (destroy gone ∷ calls) start made end =
+    (next : Store) × (next ≡ without_entity start gone) × History calls next made end
+
+abbrev pub IsNotAmong : Entity → List Entity → Type 0
+IsNotAmong _ [] = record {}
+IsNotAmong entity (first ∷ rest) = (first ≢ entity) × IsNotAmong entity rest
+
+-- 1 if the call destroys an entity with this index, and 0 if it does nothing or destroys another.
+abbrev pub ends_one : Store → (gone : Entity) (index : ℕ) → ℕ
+ends_one store gone index = cond (is_alive store.entities gone && eqb gone.index index) 1 0
+
+-- How many entities with this index were destroyed. A `destroy` of a stale handle doesn't count.
+abbrev pub times_destroyed : (index : ℕ) (calls : List Call) (start : Store) (made : List Entity) (end : Store)
+    → History calls start made end → ℕ
+times_destroyed index [] _ _ _ _ = 0
+times_destroyed index (create ∷ calls) _ [] _ never = absurd never
+times_destroyed index (create ∷ calls) _ (_ ∷ made) end (next, _, later) =
+    times_destroyed index calls next made end later
+times_destroyed index (destroy gone ∷ calls) start made end (next, _, later) =
+    ends_one start gone index + times_destroyed index calls next made end later
+
+-- ---- The same calls always give the same handles
+
+pub same_handles : (calls : List Call) (start start' : Store) (made made' : List Entity) (end end' : Store)
+    → start ≡ start'
+    → History calls start made end → History calls start' made' end'
+    → (made ≡ made') × (end ≡ end')
+same_handles [] start start' made made' end end' same one other =
+    (one.0 ∙ sym other.0, one.1 ∙ same ∙ sym other.1)
+same_handles (create ∷ _) _ _ [] _ _ _ _ never _ = absurd never
+same_handles (create ∷ _) _ _ (_ ∷ _) [] _ _ _ _ never = absurd never
+same_handles (create ∷ calls) start start' (entity ∷ made) (entity' ∷ made') end end' same
+      (next, one, later) (next', other, later') =
+    let (first, then) = same_every_time start entity entity' next next' one
+          (subst (λ it. Creates it entity' next') (sym same) other) in
+    let (rest, ends) = same_handles calls next next' made made' end end' then later later' in
+    (λ i. first i ∷ rest i, ends)
+same_handles (destroy gone ∷ calls) start start' made made' end end' same (next, one, later) (next', other, later') =
+    same_handles calls next next' made made' end end'
+      (one ∙ ap (λ it. without_entity it gone) same ∙ sym other) later later'
+
+-- ---- A handle isn't used again until its index has gone through all the versions
+
+version_after-next : (destroyed version : ℕ)
+    → version_after destroyed (next_version version) ≡ version_after (suc destroyed) version
+version_after-next zero _ = refl
+version_after-next (suc destroyed) version = ap next_version (version_after-next destroyed version)
+
+-- The index has been through `destroyed` entities since this one was created, its own destruction included.
+pub record Since (entity : Entity) (destroyed : ℕ) (store : Store) : Type 0 where
+  pub version : (store.entities entity.index).version ≡ version_after destroyed entity.version
+  pub is_live : destroyed ≡ 0 → (store.entities entity.index).is_live ≡ true
+
+both_are : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both_are true _ both = (refl, both)
+both_are false _ both = absurd (grind only both)
+
+pub since_alive : (store : Store) (entity : Entity) → is_alive store.entities entity ≡ true → Since entity 0 store
+since_alive store entity alive =
+    let (live, version) = both_are _ _ alive in
+    record {
+      version = (eqb-eq-true_iff (store.entities entity.index).version entity.version).0 version;
+      is_live = λ _. live;
+    }
+
+pub since_created : (start next : Store) (entity : Entity) → Creates start entity next → Since entity 0 next
+since_created start next entity made =
+    let now = ap (λ it. it entity.index) made.is_live ∙ updated_same start.entities entity.index _ in
+    record { version = ap (λ it. it.version) now; is_live = λ _. ap (λ it. it.is_live) now }
+
+mod _ (entity : Entity) (some : 0 < entity.version) (small : entity.version < 2 ^ 32) where
+  after_create : (destroyed : ℕ) (start next : Store) (new : Entity)
+      → Since entity destroyed start → Creates start new next → destroyed < 2 ^ 32 - 1
+      → Since entity destroyed next × (new ≢ entity)
+  after_create destroyed start next new since made few = elim (same_or_not entity.index new.index) [
+    | inr apart ↦
+        let kept = ap (λ it. it entity.index) made.is_live
+              ∙ updated_other start.entities new.index _ entity.index apart in
+        (record {
+          version = ap (λ it. it.version) kept ∙ since.version;
+          is_live = λ none. ap (λ it. it.is_live) kept ∙ since.is_live none;
+        }, λ same. apart (ap (λ it. it.index) (sym same)))
+    | inl same ↦
+        let before = ap start.entities same ∙ made.was_free in
+        let version : new.version ≡ version_after destroyed entity.version =
+          sym (ap (λ it. it.version) before) ∙ since.version in
+        let once : destroyed ≢ 0 = λ none.
+          absurd (grind only (sym (ap (λ it. it.is_live) before) ∙ since.is_live none)) in
+        let now = ap (λ it. it entity.index) made.is_live
+              ∙ ap (updated start.entities new.index (record { version = new.version; is_live = true })) same
+              ∙ updated_same start.entities new.index _ in
+        (record { version = ap (λ it. it.version) now ∙ version; is_live = λ none. absurd (once none) },
+          λ is. no_early_return destroyed entity.version some small (omega only once) few
+            (sym version ∙ ap (λ it. it.version) is))
+  ]
+
+  after_destroy : (destroyed : ℕ) (start next : Store) (gone : Entity)
+      → Since entity destroyed start → next ≡ without_entity start gone
+      → Since entity (ends_one start gone entity.index + destroyed) next
+  after_destroy destroyed start next gone since is = go (is_alive start.entities gone) refl
+    where
+      go : (alive : Bool) → is_alive start.entities gone ≡ alive
+          → Since entity (ends_one start gone entity.index + destroyed) next
+      go false stale =
+          let kept : next ≡ start = is ∙ ap (λ it. cond it (without_live start gone) start) stale in
+          let count : ends_one start gone entity.index ≡ 0 =
+            ap (λ it. cond (it && eqb gone.index entity.index) 1 0) stale in
+          subst (λ it. Since entity it next) (omega only count) (subst (Since entity destroyed) (sym kept) since)
+      go true alive =
+          let ended : next ≡ without_live start gone =
+            is ∙ ap (λ it. cond it (without_live start gone) start) alive in
+          elim (same_or_not entity.index gone.index) [
+            | inr apart ↦
+                let count : ends_one start gone entity.index ≡ 0 =
+                  (λ i. cond (alive i && eqb_apart gone.index entity.index (λ same. apart (sym same)) i) 1 0) in
+                let kept = ap (λ it. it.entities entity.index) ended
+                      ∙ updated_other start.entities gone.index _ entity.index apart in
+                subst (λ it. Since entity it next) (omega only count) (record {
+                  version = ap (λ it. it.version) kept ∙ since.version;
+                  is_live = λ none. ap (λ it. it.is_live) kept ∙ since.is_live none;
+                })
+            | inl same ↦
+                let count : ends_one start gone entity.index ≡ 1 =
+                  (λ i. cond (alive i && (ap (eqb gone.index) same ∙ eqb_itself gone.index) i) 1 0) in
+                let now = ap (λ it. it.entities entity.index) ended
+                      ∙ ap (without_live start gone).entities same
+                      ∙ updated_same start.entities gone.index _ in
+                let version : gone.version ≡ version_after destroyed entity.version =
+                  sym (since_alive start gone alive).version ∙ ap (λ it. (start.entities it).version) (sym same)
+                  ∙ since.version in
+                subst (λ it. Since entity it next) {x = suc destroyed} (omega only count) (record {
+                  version = ap (λ it. it.version) now ∙ ap next_version version;
+                  is_live = λ none. absurd (omega only none);
+                })
+          ]
+
+  pub since_then : (calls : List Call) (start : Store) (made : List Entity) (end : Store)
+      → (history : History calls start made end) (destroyed : ℕ)
+      → Since entity destroyed start
+      → times_destroyed entity.index calls start made end history + destroyed < 2 ^ 32 - 1
+      → Since entity (times_destroyed entity.index calls start made end history + destroyed) end
+        × IsNotAmong entity made
+  since_then [] start made end (none, same) destroyed since _ =
+      (subst (λ it. Since entity it end) {x = destroyed} (omega) (subst (Since entity destroyed) (sym same) since),
+        subst (IsNotAmong entity) (sym none) (record {}))
+  since_then (create ∷ _) _ [] _ never _ _ _ = absurd never
+  since_then (create ∷ calls) start (new ∷ made) end (next, creates, later) destroyed since few =
+      let (still, is_new) = after_create destroyed start next new since creates (omega only few) in
+      let (at_end, rest) = since_then calls next made end later destroyed still few in
+      (at_end, (is_new, rest))
+  since_then (destroy gone ∷ calls) start made end (next, is, later) destroyed since few =
+      let one = ends_one start gone entity.index in
+      let rest = times_destroyed entity.index calls next made end later in
+      let sum : rest + (one + destroyed) ≡ one + rest + destroyed = omega in
+      let (at_end, is_new) = since_then calls next made end later (one + destroyed)
+            (after_destroy destroyed start next gone since is) (omega only few) in
+      (subst (λ it. Since entity it end) sum at_end, is_new)
+
+  -- `destroyed` counts this entity's own end, so it isn't 0.
+  pub dead_since : (destroyed : ℕ) (store : Store)
+      → Since entity destroyed store → 0 < destroyed → destroyed < 2 ^ 32 - 1 → is_alive store.entities entity ≡ false
+  dead_since destroyed store since once few =
+      ap (λ it. (store.entities entity.index).is_live && it)
+        (eqb_apart (store.entities entity.index).version entity.version λ same.
+          no_early_return destroyed entity.version some small once few (sym since.version ∙ same))
+      ∙ never (store.entities entity.index).is_live
+    where
+      never : (is : Bool) → (is && false) ≡ false
+      never true = refl
+      never false = refl
+
+  -- From its creation on, no `create` gives an entity's handle again, whether it is still alive or not,
+  -- before its index has had 2^32 - 1 entities destroyed, its own included.
+  pub never_given_again : (start next : Store) (calls : List Call) (made : List Entity) (end : Store)
+      → Creates start entity next
+      → (history : History calls next made end)
+      → times_destroyed entity.index calls next made end history < 2 ^ 32 - 1
+      → IsNotAmong entity made
+  never_given_again start next calls made end creates history few =
+      (since_then calls next made end history 0 (since_created start next entity creates) (omega only few)).1
+
+  -- A destroyed entity stays dead, and its handle isn't given again, before its index has had 2^32 - 1
+  -- entities destroyed. Its own destruction is the 1 here.
+  pub stays_dead : (start next : Store) (calls : List Call) (made : List Entity) (end : Store)
+      → is_alive start.entities entity ≡ true
+      → next ≡ without_entity start entity
+      → (history : History calls next made end)
+      → times_destroyed entity.index calls next made end history + 1 < 2 ^ 32 - 1
+      → (is_alive end.entities entity ≡ false) × IsNotAmong entity made
+  stays_dead start next calls made end alive is history few =
+      let own : ends_one start entity entity.index ≡ 1 =
+        (λ i. cond (alive i && eqb_itself entity.index i) 1 0) in
+      let since = subst (λ it. Since entity it next) {y = 1} (omega only own)
+            (after_destroy 0 start next entity (since_alive start entity alive) is) in
+      let (at_end, is_new) = since_then calls next made end history 1 since few in
+      (dead_since _ end at_end (omega) few, is_new)

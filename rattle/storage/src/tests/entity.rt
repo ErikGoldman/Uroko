@@ -1,0 +1,55 @@
+use crate::{Entity, EntityStore};
+
+#[test]
+#[partial]
+fn creates_destroys_and_recycles_with_versions() {
+    let mut store = EntityStore::new();
+    let first = store.create();
+    assert!(store.is_alive(first));
+    assert_eq!((first.index(), first.version()), (0, 1));
+
+    assert!(store.destroy(first));
+    assert!(!store.is_alive(first));
+    assert!(!store.destroy(first));
+
+    let second = store.create();
+    assert_eq!((second.index(), second.version()), (0, 2));
+    assert!(store.is_alive(second));
+    assert!(!store.is_alive(first));
+}
+
+#[test]
+#[partial]
+fn recycles_the_last_freed_index_first() {
+    let mut store = EntityStore::new();
+    let entities = [store.create(), store.create(), store.create()];
+    for entity in entities {
+        assert!(store.destroy(entity));
+    }
+    assert_eq!(store.create().index(), 2);
+    assert_eq!(store.create().index(), 1);
+    assert_eq!(store.create().index(), 0);
+    assert_eq!(store.create().index(), 3);
+}
+
+#[test]
+#[partial]
+fn free_indices_have_no_entity() {
+    let mut store = EntityStore::new();
+    let first = store.create();
+    let second = store.create();
+    store.destroy(first);
+    store.destroy(second);
+    assert_eq!(store.at(first.index()), None);
+    assert_eq!(store.at(second.index()), None);
+    assert_eq!(store.at(u32::MAX), None);
+    assert!(!store.is_alive(Entity::default()));
+}
+
+#[test]
+#[partial]
+fn bits_hold_the_version_above_the_index() {
+    let entity = Entity::from_bits(0x0000000300000007);
+    assert_eq!((entity.index(), entity.version()), (7, 3));
+    assert_eq!(entity.to_bits(), 0x0000000300000007);
+}

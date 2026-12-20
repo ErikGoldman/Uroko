@@ -1,0 +1,157 @@
+use core::marker::Model;
+
+use crate::{Entity, SparseSet, rows};
+
+ghost { from native.List use get_elem?, set };
+
+/// The values of one component, each at its entity's position in the set.
+///
+/// Its contracts see a map from entity index to value, which moving members around doesn't change.
+#[derive(Drop)]
+pub struct Column<T> {
+    entities: SparseSet,
+    values: Vec<T>,
+    ghost paired: { specs.ArePaired entities values },
+}
+
+impl<T> Model for Column<T> {
+    ghost Value = { specs.Values T };
+    ghost Column = {
+        λ entities values. specs.column_of entities values
+    };
+}
+
+impl<T> Column<T> {
+    pub fn new() -> Column<T>
+        ensures { result ≡ specs.no_values }
+    {
+        Column { entities: SparseSet::new(), values: Vec::new() }
+    }
+
+    pub fn entities(&self) -> &SparseSet
+        ensures { result.now ≡ self.now.entities }
+    {
+        &self.entities
+    }
+
+    /// The values, by position.
+    pub fn values(&self) -> &[T]
+        ensures { specs.AreValuesOf self.now result.now }
+    {
+        let _ = &self.entities;
+        &self.values
+    }
+
+    /// The same, to change in place. This marks nothing as dirty.
+    pub fn values_mut(&mut self) -> &mut [T]
+        ensures entities { self.new.entities ≡ self.old.entities }
+        ensures lends { specs.AreValuesOf self.old result.old }
+        ensures writes_back { specs.AreValuesOf self.new result.new }
+    {
+        &mut self.values
+    }
+
+    pub fn get(&self, index: u32) -> Option<&T>
+        ensures { specs.now_of result ≡ self.now.value index }
+    {
+        rows::get(&self.entities, &self.values, index)
+    }
+
+    /// Marks the value as dirty.
+    pub fn write(&mut self, index: u32) -> Option<&mut T>
+        ensures { specs.Writes self.old index result self.new }
+    {
+        rows::write(&mut self.entities, &mut self.values, index)
+    }
+
+    /// Returns the value that this replaces. Either way the entity's value is now dirty, and it is
+    /// added if there was none.
+    pub fn insert(&mut self, entity: Entity, value: T) -> Option<T>
+        ensures replaced { result ≡ self.old.value entity.index }
+        ensures { self.new ≡ specs.with_value self.old entity value }
+        panics_only_if { entity.index ≡ types.NO_INDEX }
+    {
+        rows::insert(&mut self.entities, &mut self.values, entity, value)
+    }
+
+    pub fn remove(&mut self, entity: Entity) -> Option<T>
+        ensures removed { result ≡ self.old.value entity.index }
+        ensures { self.new ≡ specs.without_value self.old entity false }
+    {
+        rows::remove(&mut self.entities, &mut self.values, entity, false)
+    }
+
+    /// Removes the value since its entity is being destroyed, which the removal then says.
+    pub fn remove_destroyed(&mut self, entity: Entity) -> Option<T>
+        ensures removed { result ≡ self.old.value entity.index }
+        ensures { self.new ≡ specs.without_value self.old entity true }
+    {
+        rows::remove(&mut self.entities, &mut self.values, entity, true)
+    }
+
+    pub fn swap(&mut self, left: usize, right: usize)
+        requires { left < length self.old.entities.members × right < length self.old.entities.members }
+        ensures { self.new ≡ record self.old { entities = specs.with_swapped self.old.entities left right } }
+    {
+        rows::swap(&mut self.entities, &mut self.values, left, right);
+    }
+
+    pub fn clear_dirty(&mut self, index: u32) -> bool
+        ensures { self.new ≡ record self.old { entities = specs.without_dirty self.old.entities index } }
+        ensures had_changes { result ≡ specs.has_record self.old.entities index }
+    {
+        self.entities.clear_dirty(index)
+    }
+
+    pub fn clear_added(&mut self, index: u32)
+        ensures { self.new ≡ record self.old { entities = specs.without_added self.old.entities index } }
+    {
+        self.entities.clear_added(index);
+    }
+
+    pub fn clear_all_dirty(&mut self)
+        ensures { self.new ≡ record self.old { entities = specs.without_changes self.old.entities } }
+    {
+        self.entities.clear_all_dirty();
+    }
+
+    /// Two entities' values, to change at once. None if either has no value, or the two are one. This marks
+    /// nothing as dirty.
+    pub fn write_pair(&mut self, first: u32, second: u32) -> Option<(&mut T, &mut T)>
+        ensures entities { self.new.entities ≡ self.old.entities }
+        ensures pair {
+            elim result [
+              | None ↦ self.new ≡ self.old
+              | Some pair ↦
+                  (self.old.value first ≡ Some pair.0.old) × (self.old.value second ≡ Some pair.1.old)
+                  × (self.new.value ≡ specs.updated (specs.updated self.old.value first (Some pair.0.new)) second
+                      (Some pair.1.new))
+            ]
+        }
+        ensures refuses {
+            result ≡ None → (first ≡ second) ⊎ (self.old.value first ≡ None) ⊎ (self.old.value second ≡ None)
+        }
+    {
+        let one = self.entities.position(first)?;
+        let other = self.entities.position(second)?;
+        if one == other {
+            return None;
+        }
+        Some(pair_mut(self.values.as_mut_slice(), one, other))
+    }
+}
+
+fn pair_mut<T>(values: &mut [T], first: usize, second: usize) -> (&mut T, &mut T)
+    requires { (first < length values.old) × (second < length values.old) × (first ≢ second) }
+    ensures lends { (get_elem? values.old first ≡ Some result.0.old) × (get_elem? values.old second ≡ Some result.1.old) }
+    ensures writes_back { values.new ≡ set (set values.old first result.0.new) second result.1.new }
+{
+    if first < second {
+        let (front, back) = values.split_at_mut(second);
+        (&mut front[first], &mut back[0])
+    } else {
+        let (front, back) = values.split_at_mut(first);
+        let earlier = &mut front[second];
+        (&mut back[0], earlier)
+    }
+}

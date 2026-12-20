@@ -1,0 +1,15 @@
+//! Entities and their components, whose types the registry doesn't know.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod component;
+mod key;
+mod registry;
+mod view;
+#[cfg(test)]
+mod tests;
+
+pub use key::{Key, SingletonKey};
+pub use registry::{ComponentEvent, EventKind, NameTaken, Registry, RestoreError, Row, RowError, SameComponent};
+pub use view::{Read, Write};

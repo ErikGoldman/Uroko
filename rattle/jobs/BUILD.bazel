@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "jobs",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//registry",
+        "//schedule",
+        "//storage",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "jobs_test",
+    size = "small",
+    crate = ":jobs",
+)

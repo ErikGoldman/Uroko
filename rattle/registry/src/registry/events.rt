@@ -1,0 +1,81 @@
+use storage::Entity;
+
+use super::{Registry, component_mut};
+
+/// Whether an entity got a component or lost it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventKind {
+    Added,
+    Removed,
+}
+
+/// That an entity got a watched component or lost it. C++ calls hooks there; here the caller takes the events
+/// when it chooses, and can then change the registry as it likes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComponentEvent {
+    pub kind: EventKind,
+    pub component: Entity,
+    pub entity: Entity,
+}
+
+impl Registry {
+    /// Records from now on when an entity gets the component or loses it. Returns whether it wasn't watched.
+    pub fn watch(&mut self, id: Entity) -> bool
+        requires { specs.IsOrdinary self.old id }
+        ensures keys { specs.Kept self.old self.new }
+        ensures was { result ≡ not (specs.watched_at self.old id) }
+        ensures watches { specs.Watches self id true }
+    {
+        self.set_watched(id, true)
+    }
+
+    /// Stops recording the component's events. What was recorded stays. Returns whether it was watched.
+    pub fn unwatch(&mut self, id: Entity) -> bool
+        requires { specs.IsOrdinary self.old id }
+        ensures keys { specs.Kept self.old self.new }
+        ensures was { result ≡ specs.watched_at self.old id }
+        ensures watches { specs.Watches self id false }
+    {
+        self.set_watched(id, false)
+    }
+
+    /// Whether the component's events are recorded.
+    pub fn is_watched(&self, id: Entity) -> bool
+        requires { specs.IsComponent self.now id }
+        ensures { result ≡ specs.watched_at self.now id }
+    {
+        match self.component_at(id) {
+            Some(component) => component.is_watched(),
+            None => unreachable!(),
+        }
+    }
+
+    /// The events in the order they happened, which the registry then forgets.
+    pub fn take_events(&mut self) -> Vec<ComponentEvent>
+        ensures taken { result ≡ self.old.events }
+        ensures rest { self.new ≡ record self.old { events = [] } }
+    {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Records the event if `fires`.
+    pub(super) fn fire_if(&mut self, fires: bool, kind: EventKind, component: Entity, entity: Entity)
+        ensures { self.new ≡ specs.with_events self.old (specs.fired_if fires kind component entity) }
+    {
+        if fires {
+            self.events.push(ComponentEvent { kind, component, entity });
+        }
+    }
+
+    fn set_watched(&mut self, id: Entity, watched: bool) -> bool
+        requires { specs.IsOrdinary self.old id }
+        ensures keys { specs.Kept self.old self.new }
+        ensures was { result ≡ cond watched (not (specs.watched_at self.old id)) (specs.watched_at self.old id) }
+        ensures watches { specs.Watches self id watched }
+    {
+        let component = component_mut(&mut self.components, id);
+        let changes = component.is_watched() != watched;
+        component.set_watched(watched);
+        changes
+    }
+}

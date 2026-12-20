@@ -1,0 +1,112 @@
+-- For whoever owns the sets: one of them gains an index before `enter`, or loses one after `leave`.
+
+mod Changes where
+
+from RattleGenerated.Prelude use List, None, Some, [], inl, inr, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_front, at_set, at_set_other, at_set_same, same_or_not
+from Rattle.groups.specs use AreDistinct, Each, IsAt, IsGroup, IsGroupButFor, IsGroupWithout, IsInAll, StartsWith
+from Rattle.storage.specs.Lemmas.Lists use
+    at_place_of, at_pushed, at_without, gone, has_place, is_in_at, last_of, place_of_in, pushed_distinct,
+    removed_distinct, without_at_other
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, without_place
+from native.List use get_elem?, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (sets : List (List ℕ)) (k : ℕ) (old new : List ℕ) (at_old : IsAt sets k old) where
+  each_after_set : (P : List ℕ → Type 0) → Each sets P → P new → Each (set sets k new) P
+  each_after_set P each is_new place list at = elim (at_set sets k place new at) [
+    | inl (_, same) ↦ subst P (sym same) is_new
+    | inr (_, before) ↦ each place list before
+  ]
+
+  -- An index in all the sets now was in all, if it was in the one that changed.
+  was_in_all : (n : ℕ) → (IsIn n new → IsIn n old) → IsInAll (set sets k new) n → IsInAll sets n
+  was_in_all n was_in now place list at = elim (same_or_not place k) [
+    | inl same ↦
+        subst (IsIn n) (grind only (at, same, at_old))
+          (was_in (now k new (at_set_same sets k new (at_bound sets k at_old))))
+    | inr apart ↦ now place list (at_set_other sets k place new apart ∙ at)
+  ]
+
+pub distinct_after_push : (sets : List (List ℕ)) (k : ℕ) (list : List ℕ) (index : ℕ) → IsAt sets k list
+    → place_of list index ≡ None → AreDistinct sets → AreDistinct (set sets k (list ++ [ index ]))
+distinct_after_push sets k list index at is_new distinct =
+    each_after_set sets k list (list ++ [ index ]) at NoneTwice distinct
+      (pushed_distinct list index is_new (distinct k list at))
+
+pub group_after_push : (sets : List (List ℕ)) (size k : ℕ) (list : List ℕ) (index : ℕ) → IsAt sets k list
+    → place_of list index ≡ None → IsGroup sets size → IsGroupButFor index (set sets k (list ++ [ index ])) size
+group_after_push sets size k list index at is_new group = record {
+  front = group.front;
+  sized = group.sized;
+  leads = each_after_set sets k list (list ++ [ index ]) at (StartsWith group.front) group.leads
+        (λ place n at_front_n. let before = group.leads k list at place n at_front_n in
+          at_front list [ index ] place (at_bound list place before) ∙ before);
+  has_all = λ n apart now. group.has_all n _ (was_in_all sets k list (list ++ [ index ]) at n
+        (λ is_in. let (place, at_n) = place_of_in (list ++ [ index ]) n is_in in
+          elim (at_pushed list index place n at_n) [
+            | inl (_, same) ↦ absurd (apart same)
+            | inr before ↦ is_in_at list place before
+          ])
+        now);
+  distinct = distinct_after_push sets k list index at is_new group.distinct;
+}
+
+pub group_after_removal : (sets : List (List ℕ)) (size k : ℕ) (list : List ℕ) (index place : ℕ) → IsAt sets k list
+    → place_of list index ≡ Some place → IsGroupWithout index sets size
+    → IsGroup (set sets k (without_place list place)) size
+group_after_removal sets size k list index place at placed (group, outside) = record {
+  front = group.front;
+  sized = group.sized;
+  leads = each_after_set sets k list (without_place list place) at (StartsWith group.front) group.leads stays;
+  has_all = λ n _ now. elim (same_or_not n index) [
+    | inl same ↦
+        absurd (is_gone (subst (λ it. IsIn it (without_place list place)) same
+          (now k (without_place list place) (at_set_same sets k (without_place list place) (at_bound sets k at)))))
+    | inr apart ↦ group.has_all n apart (was_in_all sets k list (without_place list place) at n (was_in n) now)
+  ];
+  distinct = each_after_set sets k list (without_place list place) at NoneTwice group.distinct
+        (removed_distinct list index place placed distinct);
+}
+  where
+    distinct : NoneTwice list
+    distinct = group.distinct k list at
+
+    found : get_elem? list place ≡ Some index
+    found = at_place_of list index place placed
+
+    is_gone : ¬ IsIn index (without_place list place)
+    is_gone = gone list index place distinct found
+
+    stays : StartsWith group.front (without_place list place)
+    stays p n at_n =
+        let below = at_bound group.front p at_n in
+        let cases : (place < size) ⊎ (size ≤ place) = omega in
+        elim cases [
+          | inl inside ↦ absurd (outside k list at (place, placed, inside))
+          | inr beyond ↦
+              without_at_other list place p (at_bound list place found)
+                (omega only (below, group.sized, beyond, at_bound list place found))
+                (omega only (below, group.sized, beyond)) (group.leads k list at p n at_n)
+        ]
+
+    was_in : (n : ℕ) → IsIn n (without_place list place) → IsIn n list
+    was_in n is_in =
+        let (p, at_p) = place_of_in (without_place list place) n is_in in
+        let (last, at_last) = last_of list place (at_bound list place found) in
+        elim (at_without list place last p (at_bound list place found) at_last at_p).1 [
+          | inl (_, same) ↦ is_in_at list (length list - 1) (at_last ∙ ap Some (sym same))
+          | inr (_, before) ↦ is_in_at list p before
+        ]
+
+-- The same for a set that never had the index.
+pub group_if_absent : (sets : List (List ℕ)) (size k : ℕ) (list : List ℕ) (index : ℕ) → IsAt sets k list
+    → place_of list index ≡ None → IsGroupWithout index sets size → IsGroup (set sets k list) size
+group_if_absent sets size k list index at never (group, _) = record {
+  front = group.front;
+  sized = group.sized;
+  leads = each_after_set sets k list list at (StartsWith group.front) group.leads (group.leads k list at);
+  has_all = λ n _ now. let was = was_in_all sets k list list at n (λ is_in. is_in) now in
+        group.has_all n (λ same. has_place list index (subst (λ it. IsIn it list) same (was k list at)) never) was;
+  distinct = each_after_set sets k list list at NoneTwice group.distinct (group.distinct k list at);
+}

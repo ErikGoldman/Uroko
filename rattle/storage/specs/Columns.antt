@@ -1,0 +1,72 @@
+-- What a column knows, and what each of its methods does to that.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, length, ℕ, ◌≡◌
+from Rattle.storage.specs.Lists use NoneTwice, place_of, updated
+from Rattle.storage.specs.Sets use Set, empty_set, with_dirty, with_member, without_member
+from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.References use MutValue, RefValue
+from native.List use get_elem?
+
+pub record Values (T : Type 0) : Type 0 where
+  pub entities : Set
+  -- The value of each entity index that is a member.
+  pub value : (index : ℕ) → Option T
+
+abbrev pub value_at : {T : Type 0} → List T → (place : Option ℕ) → Option T
+value_at _ None = None
+value_at values (Some place) = get_elem? values place
+
+-- The value at a member's position is its own.
+abbrev pub value_in : {T : Type 0} (members : List ℕ) (values : List T) (index : ℕ) → Option T
+value_in members values index = value_at values (place_of members index)
+
+abbrev pub with_dirty_at : Set → (place : Option ℕ) → Set
+with_dirty_at set None = set
+with_dirty_at set (Some place) = with_dirty set place
+
+abbrev pub with_entity_at : Set → Entity → (place : Option ℕ) → Set
+with_entity_at set entity None = with_member set entity
+with_entity_at set _ (Some place) = with_dirty set place
+
+mod _ {T : Type 0} where
+  abbrev pub no_values : Values T
+  no_values = record { entities = empty_set; value = λ _. None }
+
+  -- The value at each position is for the member there.
+  pub record ArePaired (entities : Set) (values : List T) : Type 0 where
+    pub lengths : length values ≡ length entities.members
+    pub distinct : NoneTwice entities.members
+
+  abbrev pub column_of : Set → List T → Values T
+  column_of entities values = record { entities = entities; value = value_in entities.members values }
+
+  -- The values by position.
+  pub record AreValuesOf (column : Values T) (values : List T) : Type 0 where
+    pub paired : ArePaired column.entities values
+    pub each : (index : ℕ) → column.value index ≡ value_in column.entities.members values index
+
+  abbrev pub now_of : Option (RefValue T) → Option T
+  now_of None = None
+  now_of (Some it) = Some it.now
+
+  -- What is lent is the value, and what it is at the end is the new value.
+  abbrev pub Writes : (old : Values T) (index : ℕ) → Option (MutValue T) → (new : Values T) → Type 0
+  Writes old index None new = (old.value index ≡ None) × (new ≡ old)
+  Writes old index (Some it) new =
+      (old.value index ≡ Some it.old)
+      × (new ≡ record {
+          entities = with_dirty_at old.entities (place_of old.entities.members index);
+          value = updated old.value index (Some it.new);
+        })
+
+  abbrev pub with_value : Values T → Entity → T → Values T
+  with_value column entity value = record {
+    entities = with_entity_at column.entities entity (place_of column.entities.members entity.index);
+    value = updated column.value entity.index (Some value);
+  }
+
+  abbrev pub without_value : Values T → Entity → (entity_destroyed : Bool) → Values T
+  without_value column entity entity_destroyed = record {
+    entities = without_member column.entities entity entity_destroyed;
+    value = updated column.value entity.index None;
+  }

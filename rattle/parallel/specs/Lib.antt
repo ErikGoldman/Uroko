@@ -1,0 +1,19 @@
+-- What it means to do some work on each item of a list.
+
+from RattleGenerated.Prelude use List, Some, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from RattleOwnership.References use MutValue
+from native.List use get_elem?
+
+abbrev pub MayDoEach {𝓁} : {A : Type 0} → (May : MutValue A → Type 𝓁) → List A → Type 𝓁
+MayDoEach May items = (place : _) (item : MutValue _) → get_elem? items place ≡ Some item.old → May item
+
+-- The work was done once on the item at each place, whatever was done at the others.
+pub record DoesEach {𝓁} {A : Type 0} (Does : MutValue A → Type 𝓁) (items : MutValue (List A)) : Type 𝓁 where
+  pub same_length : length items.new ≡ length items.old
+  pub each : (place : ℕ) (old new : A) → get_elem? items.old place ≡ Some old → get_elem? items.new place ≡ Some new
+      → Does (record { old = old; new = new })
+
+-- The same, when only the items before `count` have had their turn.
+abbrev pub IsDoneTo {𝓁} : {A : Type 0} → (Does : MutValue A → Type 𝓁) → (count : ℕ) → (items : MutValue (List A)) → Type 𝓁
+IsDoneTo Does count items = (place : ℕ) (old new : _) → get_elem? items.old place ≡ Some old → get_elem? items.new place ≡ Some new
+    → (place < count → Does (record { old = old; new = new })) × (count ≤ place → new ≡ old)

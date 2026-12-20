@@ -1,0 +1,64 @@
+-- Doing the work on the two parts of a list separately.
+
+mod Halves where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from RattleOwnership.References use MutValue
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take
+from Rattle.parallel.specs use DoesEach, MayDoEach
+from native.List use get_elem?, length-append, length-drop, length-take
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub at_dropped : {A : Type 0} (list : List A) (count place : ℕ)
+    → get_elem? (drop count list) place ≡ get_elem? list (count + place)
+at_dropped list zero place = ap (get_elem? list) (omega)
+at_dropped [] (suc _) _ = refl
+at_dropped (first ∷ rest) (suc count) place =
+    let shifted : suc (count + place) ≡ suc count + place = omega in
+    at_dropped rest count place ∙ ap (get_elem? (first ∷ rest)) shifted
+
+pub may_front {𝓁} : {A : Type 0} (May : MutValue A → Type 𝓁) (items : List A) (middle : ℕ)
+    → MayDoEach May items → MayDoEach May (take middle items)
+may_front May items middle may place item found =
+    let below : place < middle = omega only (at_bound (take middle items) place found, length-take middle items) in
+    may place item (sym (at_take items middle place below) ∙ found)
+
+pub may_back {𝓁} : {A : Type 0} (May : MutValue A → Type 𝓁) (items : List A) (middle : ℕ)
+    → MayDoEach May items → MayDoEach May (drop middle items)
+may_back May items middle may place item found =
+    may (middle + place) item (sym (at_dropped items middle place) ∙ found)
+
+pub below_or_past : (place middle : ℕ) → (place < middle) ⊎ (middle ≤ place)
+below_or_past _ zero = inr (omega)
+below_or_past zero (suc _) = inl (omega)
+below_or_past (suc place) (suc middle) = elim (below_or_past place middle) [
+  | inl below ↦ inl (omega only below)
+  | inr past ↦ inr (omega only past)
+]
+
+pub both_parts {𝓁} : {A : Type 0} (Does : MutValue A → Type 𝓁) (items front back : MutValue (List A)) (middle : ℕ)
+    → middle ≤ length items.old
+    → front.old ≡ take middle items.old → back.old ≡ drop middle items.old → items.new ≡ front.new ++ back.new
+    → DoesEach Does front → DoesEach Does back → DoesEach Does items
+both_parts Does items front back middle inside is_front is_back joined first second = record {
+  same_length =
+    omega only (ap length joined, length-append front.new back.new, first.same_length, second.same_length,
+      ap length is_front, ap length is_back, length-take middle items.old, length-drop middle items.old, inside);
+  each = λ place old new is_old is_new.
+    let now : get_elem? (front.new ++ back.new) place ≡ Some new = ap (λ all. get_elem? all place) (sym joined) ∙ is_new in
+    elim (below_or_past place middle) [
+      | inl below ↦
+          first.each place old new
+            (ap (λ all. get_elem? all place) is_front ∙ at_take items.old middle place below ∙ is_old)
+            (sym (at_front front.new back.new place (omega only (below, front_size))) ∙ now)
+      | inr past ↦
+          second.each (place - middle) old new
+            (ap (λ all. get_elem? all (place - middle)) is_back ∙ at_dropped items.old middle (place - middle)
+              ∙ ap (get_elem? items.old) (omega only past) ∙ is_old)
+            (sym (at_back front.new back.new place (place - middle) (omega only (past, front_size))) ∙ now)
+    ];
+}
+  where
+    front_size : length front.new ≡ middle
+    front_size = omega only (first.same_length, ap length is_front, length-take middle items.old, inside)

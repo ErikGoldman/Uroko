@@ -1,0 +1,116 @@
+-- What a schedule promises. `pub mod Threads` has the same for splitting a job between threads.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, length, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.schedule.types use JobAccess
+from native.List use get_or
+
+pub mod Threads
+pub from Threads use Even, Tiles, threads
+
+abbrev pub member : ℕ → List ℕ → Bool
+member _ [] = false
+member x (y ∷ rest) = eqb x y || member x rest
+
+abbrev pub overlap : List ℕ → List ℕ → Bool
+overlap [] _ = false
+overlap (x ∷ rest) ys = member x ys || overlap rest ys
+
+-- Two jobs conflict if either is structural, or if one writes what the other reads or writes.
+abbrev pub conflict : JobAccess → JobAccess → Bool
+conflict a b = a.structural || (b.structural
+    || (overlap a.writes b.writes || (overlap a.writes b.reads || overlap a.reads b.writes)))
+
+abbrev pub idle : JobAccess
+idle = record { reads = []; writes = []; structural = false }
+
+abbrev pub conflict_at : List JobAccess → (left right : ℕ) → Bool
+conflict_at jobs left right = conflict (get_or jobs left idle) (get_or jobs right idle)
+
+-- A stage past the last one is empty.
+abbrev pub stage_at : List (List ℕ) → ℕ → List ℕ
+stage_at stages stage = get_or stages stage []
+
+abbrev pub In : List (List ℕ) → (stage job : ℕ) → Type 0
+In stages stage job = member job (stage_at stages stage) ≡ true
+
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count x (y ∷ rest) = cond (eqb x y) 1 0 + count x rest
+
+abbrev pub appearances : ℕ → List (List ℕ) → ℕ
+appearances _ [] = 0
+appearances job (stage ∷ rest) = count job stage + appearances job rest
+
+-- The jobs `0..jobs` each appear once in all of the stages, and nothing else does.
+abbrev pub EachOnce : ℕ → List (List ℕ) → Type 0
+EachOnce jobs stages = (job : ℕ) → appearances job stages ≡ cond (ltb job jobs) 1 0
+
+-- Of two jobs that conflict, the earlier one is in an earlier stage.
+abbrev pub Ordered : List JobAccess → List (List ℕ) → Type 0
+Ordered jobs stages = (early late stage stage' : ℕ) → early < late → conflict_at jobs early late ≡ true
+    → In stages stage early → In stages stage' late → stage < stage'
+
+-- No job could be a stage earlier: an earlier job that it conflicts with is in the stage before.
+abbrev pub Earliest : List JobAccess → List (List ℕ) → Type 0
+Earliest jobs stages = (job before : ℕ) → In stages (suc before) job
+    → (other : ℕ) × (other < job) × (conflict_at jobs other job ≡ true) × In stages before other
+
+abbrev pub NoIdleStage : List (List ℕ) → Type 0
+NoIdleStage stages = (stage : ℕ) → stage < length stages → (job : ℕ) × In stages stage job
+
+-- This follows from `Ordered`, and is here for readers.
+abbrev pub StructuralAlone : List JobAccess → List (List ℕ) → Type 0
+StructuralAlone jobs stages = (job other stage : ℕ) → (get_or jobs job idle).structural ≡ true
+    → In stages stage job → In stages stage other → other ≡ job
+
+-- The rest is only for private functions.
+
+abbrev pub meets : List JobAccess → List ℕ → ℕ → Bool
+meets _ [] _ = false
+meets jobs (other ∷ rest) job = conflict_at jobs other job || meets jobs rest job
+
+abbrev pub AllBelow : ℕ → List (List ℕ) → Type 0
+AllBelow jobs stages = (stage job : ℕ) → In stages stage job → job < jobs
+
+abbrev pub place : List (List ℕ) → (stage job : ℕ) → List (List ℕ)
+place [] _ job = (job ∷ []) ∷ []
+place (first ∷ rest) zero job = (first ++ (job ∷ [])) ∷ rest
+place (first ∷ rest) (suc stage) job = first ∷ place rest stage job
+
+abbrev pub raised : ℕ → ℕ → ℕ
+raised mark end = cond (ltb mark end) end mark
+
+-- Each component of each job has an entry in a table of this size.
+abbrev pub Fits : List JobAccess → ℕ → Type 0
+Fits jobs size = (job component : ℕ) → job < length jobs
+    → (member component (get_or jobs job idle).reads ≡ true ⊎ member component (get_or jobs job idle).writes ≡ true)
+    → component < size
+
+-- The table's entries for the components are raised to at least `end`, and no others change.
+pub record Raised (old new : List ℕ) (components : List ℕ) (end : ℕ) : Type 0 where
+  pub lengths : length new ≡ length old
+  pub each : (component : ℕ)
+      → get_or new component 0 ≡ cond (member component components) (raised (get_or old component 0) end) (get_or old component 0)
+
+-- `mark` is one past the latest stage that has a job that `uses` holds of, or 0 if none has.
+pub record Latest (stages : List (List ℕ)) (uses : ℕ → Bool) (mark : ℕ) : Type 0 where
+  pub bound : (stage job : ℕ) → In stages stage job → uses job ≡ true → suc stage ≤ mark
+  pub witness : 0 < mark → (job : ℕ) × In stages (mark - 1) job × (uses job ≡ true)
+  pub within : mark ≤ length stages
+
+abbrev pub writes_of : List JobAccess → (component job : ℕ) → Bool
+writes_of jobs component job = member component (get_or jobs job idle).writes
+
+abbrev pub reads_of : List JobAccess → (component job : ℕ) → Bool
+reads_of jobs component job = member component (get_or jobs job idle).reads
+
+abbrev pub structural_of : List JobAccess → ℕ → Bool
+structural_of jobs job = (get_or jobs job idle).structural
+
+-- The tables of `schedule` for these stages.
+pub record Tracks (jobs : List JobAccess) (stages : List (List ℕ)) (writes reads : List ℕ) (structural : ℕ) : Type 0 where
+  pub written : (component : ℕ) → Latest stages (writes_of jobs component) (get_or writes component 0)
+  pub read : (component : ℕ) → Latest stages (reads_of jobs component) (get_or reads component 0)
+  pub barrier : Latest stages (structural_of jobs) structural

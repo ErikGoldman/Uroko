@@ -1,0 +1,91 @@
+//! Runs of bits within packed bytes.
+
+/// Puts the low bits of `value` at `start..end`, and changes no other bit.
+pub fn store(bytes: &mut [u8], start: usize, end: usize, value: u64)
+    requires range { start ≤ end × end ≤ start + 64 }
+    requires within { end ≤ 8 * length bytes.old }
+    ensures size { length bytes.new ≡ length bytes.old }
+    ensures bits { specs.Stored start end value bytes.old bytes.new }
+{
+    let mut at = start;
+    while at < end {
+        let span = ByteSpan::at(at, end - at);
+        let mask = span.mask();
+        let part = (((value >> (at - start)) % 256) as u8) << span.shift;
+        bytes[span.byte] = (bytes[span.byte] & !mask) | (part & mask);
+        at += span.width;
+    }
+}
+
+/// The number whose bits are at `start..end`.
+pub fn load(bytes: &[u8], start: usize, end: usize) -> u64
+    requires range { start ≤ end × end ≤ start + 64 }
+    requires within { end ≤ 8 * length bytes.now }
+    ensures { result ≡ specs.number (specs.slice start end (specs.bits_of bytes.now)) }
+{
+    let mut value = 0u64;
+    let mut at = start;
+    while at < end {
+        let span = ByteSpan::at(at, end - at);
+        let part = (bytes[span.byte] & span.mask()) >> span.shift;
+        value |= (part as u64) << (at - start);
+        at += span.width;
+    }
+    value
+}
+
+/// Keeps only the first `bit_size` bits, and zeros up to a whole byte.
+pub fn cut(bytes: &mut Vec<u8>, bit_size: usize)
+    requires { bit_size ≤ 8 * length bytes.old }
+    ensures size { length bytes.new ≡ specs.bytes_for bit_size }
+    ensures bits { specs.Cut bit_size bytes.old bytes.new }
+{
+    bytes.truncate(bytes_for(bit_size));
+    let used_bits = bit_size % 8;
+    if used_bits != 0 {
+        let last = bit_size / 8;
+        bytes[last] = bytes[last] & low_mask(used_bits);
+    }
+}
+
+pub fn bytes_for(bit_size: usize) -> usize
+    ensures { result ≡ specs.bytes_for bit_size }
+{
+    bit_size / 8 + if bit_size % 8 == 0 { 0 } else { 1 }
+}
+
+/// The part of a bit range that lies in one byte.
+#[derive(Clone, Copy)]
+struct ByteSpan {
+    byte: usize,
+    shift: usize,
+    width: usize,
+}
+
+impl ByteSpan {
+    /// The first byte's part of the `remaining` bits from `bit_offset` on.
+    fn at(bit_offset: usize, remaining: usize) -> ByteSpan
+        requires { 0 < remaining }
+        ensures place { bit_offset ≡ 8 * result.byte + result.shift }
+        ensures fits { result.shift + result.width ≤ 8 }
+        ensures width { 0 < result.width × result.width ≤ remaining }
+    {
+        let shift = bit_offset % 8;
+        ByteSpan { byte: bit_offset / 8, shift, width: remaining.min(8 - shift) }
+    }
+
+    fn mask(&self) -> u8
+        requires { self.now.shift < 8 × self.now.shift + self.now.width ≤ 8 }
+        ensures { (i : ℕ) → specs.test_bit result i ≡ specs.between self.now.shift (self.now.shift + self.now.width) i }
+    {
+        low_mask(self.width) << self.shift
+    }
+}
+
+/// A byte whose lowest `count` bits are set.
+fn low_mask(count: usize) -> u8
+    requires { count ≤ 8 }
+    ensures { result ≡ 2 ^ count - 1 }
+{
+    ((1u16 << count) - 1) as u8
+}

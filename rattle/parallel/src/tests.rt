@@ -1,0 +1,25 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::for_each;
+
+#[test]
+#[partial]
+fn each_item_has_one_turn_with_any_number_of_threads() {
+    for threads in 0..9usize {
+        for count in 0..20u32 {
+            let mut items: Vec<u32> = Vec::new();
+            let mut expected: Vec<u32> = Vec::new();
+            for value in 0..count {
+                items.push(value);
+                expected.push(value * 3 + 1);
+            }
+            let turns = AtomicUsize::new(0);
+            for_each(&mut items, threads, &|item: &mut u32| {
+                turns.fetch_add(1, Ordering::Relaxed);
+                *item = item.wrapping_mul(3).wrapping_add(1);
+            });
+            assert!(turns.load(Ordering::Relaxed) == count as usize);
+            assert!(items == expected);
+        }
+    }
+}
