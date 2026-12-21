@@ -28,44 +28,6 @@ impl Ask for () {
     }
 
     fn driver<'a>(_: &()) -> Walk<'a> {
-        Walk::Once
-    }
-
-    fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
-        Some(())
-    }
-}
-
-/// A term that keeps every live entity, so that a request of it and of `without` terms walks every live entity
-/// that they keep, as C++'s `view<>().without_tags<X>()` does.
-#[derive(Clone, Copy, Debug, Drop)]
-pub struct Every;
-
-pub fn every() -> Every {
-    Every
-}
-
-impl Ask for Every {
-    type Item<'r> = ();
-    type Query<'a> = ();
-
-    fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
-
-    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
-
-    fn query<'a>(&self) {}
-
-    fn offer<'a>(&self, _: &mut (), lent: Lent<'a>) -> Option<Lent<'a>> {
-        Some(lent)
-    }
-
-    fn show<'a>(&self, _: &mut (), _: Shared<'a>) {}
-
-    fn is_ready<'a>(_: &()) -> bool {
-        true
-    }
-
-    fn driver<'a>(_: &()) -> Walk<'a> {
         Walk::Every
     }
 
@@ -93,7 +55,7 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     }
 
     fn keeps_every(&self) -> bool {
-        self.0.keeps_every() || self.1.keeps_every()
+        self.0.keeps_every() && self.1.keeps_every()
     }
 
     fn query<'a>(&self) -> (A::Query<'a>, B::Query<'a>) {
@@ -114,8 +76,8 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         A::is_ready(&query.0) && B::is_ready(&query.1)
     }
 
-    /// The shorter of two member lists, which is the fewer entities to walk; then every live entity, if either
-    /// asks for that.
+    /// The cheapest walk that finds every entity that both keep: the shorter of two member lists, then once, for
+    /// singletons, then every live entity, which a term that requires nothing leaves.
     fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Walk<'a> {
         match (A::driver(&query.0), B::driver(&query.1)) {
             (Walk::Members(first), Walk::Members(second)) => {
@@ -123,8 +85,8 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
             }
             (Walk::Members(first), _) => Walk::Members(first),
             (_, Walk::Members(second)) => Walk::Members(second),
-            (Walk::Every, _) | (_, Walk::Every) => Walk::Every,
-            (Walk::Once, Walk::Once) => Walk::Once,
+            (Walk::Once, _) | (_, Walk::Once) => Walk::Once,
+            (Walk::Every, Walk::Every) => Walk::Every,
         }
     }
 
@@ -323,8 +285,13 @@ impl Ask for Tag {
     fn driver<'a>(query: &Option<Tagged<'a>>) -> Walk<'a> {
         match *query {
             Some(tagged) if tagged.has => Walk::Members(tagged.members.members()),
-            _ => Walk::Once,
+            Some(_) => Walk::Every,
+            None => Walk::Once,
         }
+    }
+
+    fn keeps_every(&self) -> bool {
+        !self.has
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Tagged<'a>>, entity: Entity) -> Option<()> {
@@ -415,7 +382,11 @@ impl<A: Ask> Ask for Maybe<A> {
     }
 
     fn driver<'a>(_: &A::Query<'a>) -> Walk<'a> {
-        Walk::Once
+        Walk::Every
+    }
+
+    fn keeps_every(&self) -> bool {
+        true
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut A::Query<'a>, entity: Entity) -> Option<Option<A::Item<'r>>> {
@@ -459,7 +430,11 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     }
 
     fn driver<'a>(_: &Option<Values<'a, T>>) -> Walk<'a> {
-        Walk::Once
+        Walk::Every
+    }
+
+    fn keeps_every(&self) -> bool {
+        true
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, _: Entity) -> Option<Values<'r, T>> {
@@ -492,7 +467,11 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     }
 
     fn driver<'a>(_: &Option<Write<'a, T>>) -> Walk<'a> {
-        Walk::Once
+        Walk::Every
+    }
+
+    fn keeps_every(&self) -> bool {
+        true
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: Entity) -> Option<Write<'r, T>> {
@@ -509,10 +488,6 @@ pub trait Shareable: Ask {
 }
 
 impl Shareable for () {
-    fn copied<'a>(_: &()) {}
-}
-
-impl Shareable for Every {
     fn copied<'a>(_: &()) {}
 }
 

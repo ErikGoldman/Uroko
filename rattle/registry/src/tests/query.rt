@@ -1,6 +1,6 @@
 use std::any::Any;
 
-use crate::{Entry, Key, Registry, every, lookup, optional, read, singleton, with, without, write};
+use crate::{Entry, Key, Registry, lookup, optional, read, singleton, with, without, write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
 struct Position {
@@ -144,7 +144,7 @@ fn each_reverse_walks_the_other_way() {
 
 #[test]
 #[partial]
-fn every_walks_each_live_entity_that_the_filters_keep_either_way() {
+fn a_request_of_only_without_terms_walks_each_live_entity_that_they_keep_either_way() {
     let mut registry = Registry::new();
     let position: Key<Position> = registered(&mut registry, "Position");
     let Ok(disabled) = registry.register_tag("Disabled") else { panic!() };
@@ -156,25 +156,31 @@ fn every_walks_each_live_entity_that_the_filters_keep_either_way() {
     assert!(registry.is_tag(disabled) && registry.add_tag(disabled, hidden));
     assert!(registry.owns(&position) && registry.add(&position, last, Position { x: 1 }).is_ok());
 
-    let Some(mut view) = registry.view(&(every(), (without(disabled), ()))) else { panic!() };
     let mut forward = Vec::new();
-    view.each(|entity, _| forward.push(entity));
     let mut backward = Vec::new();
-    view.each_reverse(|entity, _| backward.push(entity));
+    let listed = {
+        let Some(mut view) = registry.view(&(without(disabled), ())) else { panic!() };
+        view.each(|entity, _| forward.push(entity));
+        view.each_reverse(|entity, _| backward.push(entity));
+        view.entities()
+    };
     backward.reverse();
-    let listed = view.entities();
     // The components and the tag are entities too, and none of them has the tag.
     assert!(forward.contains(&first) && forward.contains(&last) && forward.contains(&position.id()));
     assert!(!forward.contains(&gone) && !forward.contains(&hidden));
     assert!(backward == forward && listed == forward);
 
-    // A component term still drives the walk.
-    let Some(mut view) = registry.view(&(every(), (read(&position), ()))) else { panic!() };
-    let mut read = Vec::new();
-    view.each(|entity, Entry((_, (at, ())))| {
-        if at.x == 1 {
-            read.push(entity);
-        }
-    });
-    assert!(read == vec![last]);
+    // A component term drives the walk, and an optional one doesn't.
+    let mut optional_walk = Vec::new();
+    {
+        let Some(mut view) = registry.view(&(optional(read(&position)), (without(disabled), ()))) else { panic!() };
+        view.each(|entity, _| optional_walk.push(entity));
+    }
+    assert!(optional_walk == forward);
+    let mut driven = Vec::new();
+    {
+        let Some(mut view) = registry.view(&(read(&position), (without(disabled), ()))) else { panic!() };
+        view.each(|entity, _| driven.push(entity));
+    }
+    assert!(driven == vec![last]);
 }

@@ -14,7 +14,7 @@ mod view;
 mod tests;
 
 pub use ask::{Shareable, 
-    Every, every, Lookup, Maybe, Reads, Singleton, Tag, Writes, lookup, optional, read, singleton, with, without, write,
+    Lookup, Maybe, Reads, Singleton, Tag, Writes, lookup, optional, read, singleton, with, without, write,
 };
 pub use key::{Key, SingletonKey};
 pub use registry::{

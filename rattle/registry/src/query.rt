@@ -22,7 +22,7 @@ pub trait Ask {
     /// Adds the indices of the components that an entity has to have, and has not to have, to be kept.
     fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>);
 
-    /// Whether the request keeps an entity that has none of its components, as `every()` makes it.
+    /// Whether the request walks every live entity: none of its terms requires a component or is a singleton.
     fn keeps_every(&self) -> bool {
         false
     }
@@ -62,16 +62,17 @@ impl<'r, A: Ask> Drop for Entry<'r, A> {
     fn drop(&mut self);
 }
 
-/// Which entities a request's iteration walks.
+/// Which entities a request's iteration walks, which its terms choose as a query planner would: the shortest list
+/// of members that one of them requires, or else once for a request with a singleton, or else every live entity.
 #[derive(Clone, Copy, Drop)]
 pub enum Walk<'a> {
     /// The members of one of the components that filter the request.
     Members(&'a [u32]),
-    /// Every live entity, for a request that keeps any entity unless its `without` terms exclude it.
-    Every,
-    /// None: the body is called once, with the default entity, which is never alive, as C++ does for a view of
+    /// The body is called once, with the default entity, which is never alive, as C++ does for a view of
     /// singletons only.
     Once,
+    /// Every live entity, for a request whose terms require nothing, such as one of only `without` terms.
+    Every,
 }
 
 /// A request's query over the registry's entities, which `Registry::view` lends.
@@ -88,7 +89,7 @@ impl<'a, A: Ask> View<'a, A> {
 
     /// Calls the body for each live entity that the request's filters keep, with its item, as its `Walk` says. The
     /// order is that of the members of the component that it walks, which is unspecified, or of the entities'
-    /// indices for `every()`.
+    /// indices when it walks every live entity.
     #[partial]
     pub fn each<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, body: F)
         panics_only_if { ⊤ }

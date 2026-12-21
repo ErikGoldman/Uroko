@@ -1,7 +1,7 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
 use parallel::Workers;
-use registry::{ComponentEvent, EntityKind, Entry, EventKind, JobRecord, Registry, every, read, without, write};
+use registry::{ComponentEvent, EntityKind, Entry, EventKind, JobRecord, Registry, read, without, write};
 use storage::Entity;
 
 use crate::receipt::are_of;
@@ -492,7 +492,7 @@ fn a_split_job_takes_as_many_threads_as_cpp_does() {
 
 #[test]
 #[partial]
-fn a_job_of_every_entity_runs_for_each_live_one_that_its_filter_keeps() {
+fn a_job_of_only_without_terms_runs_for_each_live_entity_that_they_keep() {
     let mut registry = Registry::new();
     let disabled = tag(&mut registry, "Disabled");
     let Ok(seen) = registry.register_tag("Seen") else { panic!() };
@@ -504,7 +504,7 @@ fn a_job_of_every_entity_runs_for_each_live_one_that_its_filter_keeps() {
     let mut jobs = Jobs::sharing_from(0);
     let visited = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let visits = visited.clone();
-    let job = jobs.each(&mut registry, Job::named("count"), (every(), (without(disabled), ())), move |entity, _| {
+    let job = jobs.each(&mut registry, Job::named("count"), (without(disabled), ()), move |entity, _| {
         visits.lock().push(entity);
     });
     let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
