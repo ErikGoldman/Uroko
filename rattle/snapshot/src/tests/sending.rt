@@ -1,0 +1,55 @@
+//! What the contracts of capturing, writing, reading and restoring come to together.
+
+use bit_buffer::BitBuffer;
+use codec_example::Steps;
+use persist::{read_body, write_body};
+use registry::Registry;
+
+use crate::{Selection, Serializers, Singleton, Typed, capture, restore};
+
+/// A registry with the components of `schema`, sent the state of `source` as bits. What it has is a copy.
+#[partial]
+fn sent<T: Serializers>(source: &Registry, sender: &T, selection: &Selection, schema: Registry, receiver: &T) -> Option<Registry>
+    requires { T-Serializers.Matches sender.now receiver.now source.now schema }
+    ensures {
+        (received : _) → result ≡ Some received
+        → specs.IsCopyOf (λ id. T-Serializers.Copies sender.now receiver.now id this-call.ends this-call.ends)
+            (specs.selects selection.now.include selection.now.exclude) source.now received
+    }
+    panics_only_if { ⊤ }
+{
+    let Ok(body) = capture(source, sender, selection, 1) else { return None };
+    let mut bits = BitBuffer::new();
+    let Ok(()) = write_body(&body, &mut bits) else { return None };
+    let Ok(read) = read_body(&mut bits) else { return None };
+    let Ok(restored) = restore(schema, read, receiver) else { return None };
+    source.show_valid();
+    restored.show_valid();
+    Some(restored)
+}
+
+#[test]
+#[partial]
+fn a_sent_registry_is_a_copy() {
+    let mut source = Registry::new();
+    let height = source.register::<u32>("Height").unwrap();
+    let time = source.register_singleton::<u32>("Time", 777).unwrap();
+    let entity = source.create();
+    let _ = source.add(&height, entity, 35);
+    let mut schema = Registry::new();
+    let schema_height = schema.register::<u32>("Height").unwrap();
+    let schema_time = schema.register_singleton::<u32>("Time", 0).unwrap();
+
+    // The two sides' components go by their names, which is what a proof of `sent` needs.
+    assert!(source.owns(&height) && schema.owns(&schema_height));
+    assert!(source.name_of(height.id()) == schema.name_of(schema_height.id()));
+    assert!(source.owns_singleton(&time) && schema.owns_singleton(&schema_time));
+    assert!(source.name_of(time.id()) == schema.name_of(schema_time.id()));
+
+    let sender = (Typed { key: height, codec: Steps::new(10) }, (Singleton { key: time, codec: Steps::new(1) }, ()));
+    let receiver =
+        (Typed { key: schema_height, codec: Steps::new(10) }, (Singleton { key: schema_time, codec: Steps::new(1) }, ()));
+    let received = sent(&source, &sender, &Selection::every(), schema, &receiver).unwrap();
+    assert!(received.owns(&receiver.0.key) && received.get(&receiver.0.key, entity) == Some(&30));
+    assert!(received.owns_singleton(&receiver.1.0.key) && received.singleton(&receiver.1.0.key) == &777);
+}

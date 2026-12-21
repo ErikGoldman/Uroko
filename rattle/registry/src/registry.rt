@@ -105,6 +105,13 @@ impl Registry {
         self.entities.create()
     }
 
+    /// What is always so of a registry, for the proofs of code that uses one. It does nothing.
+    pub fn show_valid(&self)
+        ensures { specs.IsRegistry self.now }
+    {
+        let _ = &self.entities;
+    }
+
     /// The entity that has the singletons' values.
     pub fn holder(&self) -> Entity
         ensures { result ≡ self.now.holder }

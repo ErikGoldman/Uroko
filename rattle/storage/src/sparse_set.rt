@@ -291,6 +291,7 @@ impl SparseSet {
     pub fn restore_changes(&mut self, position: usize, dirty: bool)
         requires { position < length self.old.members }
         ensures { self.new ≡ specs.with_changes_at self.old position (λ _. record { dirty = dirty; added = false }) }
+        ensures marks { specs.is_dirty_at self.new position ≡ dirty }
     {
         self.changes[position] = Changes { dirty, added: false };
     }

@@ -22,6 +22,10 @@ use storage::Entity;
 
 use crate::restore::{decoded, rows_of};
 
+ghost { from Rattle.snapshot.specs.Lemmas.Copying use singleton_loads, typed_loads };
+ghost { from Rattle.snapshot.specs.Lemmas.Serializers use pair_loads };
+ghost { from std.Path use sym, ◌∙◌ };
+
 /// Writes and reads one component's values.
 pub trait Serializer {
     ghost id: { Self → specs.Entity };
@@ -35,6 +39,11 @@ pub trait Serializer {
     ghost Installs: {
         Self → specs.Ends → Option specs.World → specs.Storage → List specs.Removal → (old new : specs.Component) → Type 0
     };
+    /// That what one saves, the other can load: their codecs are the same.
+    ghost Matches: { (sender receiver : Self) → Type 0 };
+    /// That one component is what loading gives of the other, which was saved.
+    ghost Copies: { (sender receiver : Self) → (sent got : specs.Ends) → (saved copy : specs.Component) → Type 0 };
+    ghost loads_copy: { specs.LoadsCopy id payload fits Installs Matches Copies };
 
     fn id(&self) -> Entity
         ensures { result ≡ id self.now };
@@ -107,6 +116,19 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
               (specs.IsValueOf C-Codec.Fits C-Codec.encoded C-Codec.restored serializer.codec
                 (λ index. specs.quantized_if C-Codec.quantized serializer.codec (specs.baseline_value serializer.key ends baseline index)))
               storage.rows (specs.typed_items serializer.key.reading ends new.values)
+    };
+    ghost Matches = { λ sender receiver. sender.codec ≡ receiver.codec };
+    ghost Copies = {
+        λ sender receiver sent got saved copy. specs.SameSet saved.entities copy.entities
+          × specs.CopiesValues (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) sender.key.reading
+              receiver.key.reading sent got saved copy
+    };
+    ghost loads_copy = {
+        λ sender receiver sent got world saved old new storage removals same valid found rows removed
+            (loaded, loaded_rows, restored, values).
+          typed_loads C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
+            receiver.codec sent got world saved old new storage.rows removals same valid found rows removed loaded loaded_rows
+            restored values
     };
     ghost Applies = {
         λ serializer ends baseline entities storage removals old new.
@@ -202,7 +224,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
           (cond (specs.is_entity world.holder entity) (specs.value_of saver.key ends world world.holder) None)
     };
     ghost fits = {
-        λ saver ends world entity. specs.Quantizes C-Codec.quantized C-Codec.Fits saver.codec
+        λ saver ends world entity. specs.IsSingletonOf world saver.key × specs.Quantizes C-Codec.quantized C-Codec.Fits saver.codec
           (cond (specs.is_entity world.holder entity) (specs.value_of saver.key ends world world.holder) None)
     };
     ghost Installs = {
@@ -211,6 +233,19 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
           × specs.IsValueOf C-Codec.Fits C-Codec.encoded C-Codec.restored saver.codec
               (λ index. specs.quantized_if C-Codec.quantized saver.codec (specs.baseline_singleton saver.key ends baseline index)) 0 row value
           × specs.RestoresMember (specs.typed_items saver.key.reading ends) old new row.index value row.dirty replaced
+    };
+    ghost Matches = { λ sender receiver. sender.codec ≡ receiver.codec };
+    ghost Copies = {
+        λ sender receiver sent got saved copy. specs.HasMembersOf saved.entities copy.entities
+          × specs.CopiesValues (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) sender.key.reading
+              receiver.key.reading sent got saved copy
+    };
+    ghost loads_copy = {
+        λ sender receiver sent got world saved old new storage removals same valid found rows removed
+            (row, value, replaced, only, _, reads, restores).
+          singleton_loads C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
+            receiver.codec sent got world saved old new storage.rows removals same valid found rows row value replaced only reads
+            restores
     };
     ghost Applies = {
         λ saver ends baseline _ storage removals old new.
@@ -633,6 +668,19 @@ pub trait Serializers {
         Self → specs.Entity → specs.Ends → Option specs.World → specs.Storage → List specs.Removal → (old new : specs.Component)
         → Type 0
     };
+    /// That what these save, the others can load: each has its counterpart, for the component of the same name.
+    ghost Matches: { (sender receiver : Self) → (world restored : specs.World) → Type 0 };
+    /// That one component is what loading gives of the other, which has this id and was saved.
+    ghost Copies: {
+        (sender receiver : Self) → specs.Entity → (sent got : specs.Ends) → (saved copy : specs.Component) → Type 0
+    };
+    ghost loads_copies: { specs.LoadsCopies entries Saves Installs Matches Copies };
+    /// Matching depends on the receiving registry only by its components' names.
+    ghost matches_by_name: {
+        (sender receiver : Self) (world schema restored : specs.World)
+        → ((id : specs.Entity) → specs.name_at restored id ≡ specs.name_at schema id)
+        → Matches sender receiver world schema → Matches sender receiver world restored
+    };
 
     /// The rows of the component, with each payload relative to the baseline if there is one, which has to be of
     /// the same schema.
@@ -693,6 +741,10 @@ impl Serializers for () {
     ghost entries = { λ _. [] };
     ghost Saves = { λ _ _ _ _ _. ⊥ };
     ghost Installs = { λ _ _ _ _ _ _ _ _. ⊥ };
+    ghost Matches = { λ _ _ _ _. ⊤ };
+    ghost matches_by_name = { λ _ _ _ _ _ _ _. tt };
+    ghost Copies = { λ _ _ _ _ _ _ _. ⊥ };
+    ghost loads_copies = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ installed. installed };
     ghost Applies = { λ _ _ _ _ _ _ _ _ _. ⊥ };
 
     fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
@@ -741,6 +793,27 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
           ((specs.is_entity (S-Serializer.id pair.0) id ≡ true) × S-Serializer.Installs pair.0 ends baseline storage removals old new)
           ⊎ ((specs.is_entity (S-Serializer.id pair.0) id ≡ false)
               × Rest-Serializers.Installs pair.1 id ends baseline storage removals old new)
+    };
+    ghost Matches = {
+        λ sender receiver world restored. S-Serializer.Matches sender.0 receiver.0
+          × (specs.name_at world (S-Serializer.id sender.0) ≡ specs.name_at restored (S-Serializer.id receiver.0))
+          × Rest-Serializers.Matches sender.1 receiver.1 world restored
+    };
+    ghost Copies = {
+        λ sender receiver component sent got saved copy.
+          ((specs.is_entity (S-Serializer.id sender.0) component ≡ true) × S-Serializer.Copies sender.0 receiver.0 sent got saved copy)
+          ⊎ ((specs.is_entity (S-Serializer.id sender.0) component ≡ false)
+              × Rest-Serializers.Copies sender.1 receiver.1 component sent got saved copy)
+    };
+    ghost loads_copies = {
+        pair_loads S-Serializer.id S-Serializer.payload S-Serializer.fits S-Serializer.Installs S-Serializer.Matches S-Serializer.Copies
+          Rest-Serializers.entries Rest-Serializers.Saves Rest-Serializers.Installs Rest-Serializers.Matches Rest-Serializers.Copies
+          S-Serializer.loads_copy Rest-Serializers.loads_copies
+    };
+    ghost matches_by_name = {
+        λ sender receiver world schema restored names (same, named, rest).
+          (same, named ∙ sym (names (S-Serializer.id receiver.0)),
+            Rest-Serializers.matches_by_name sender.1 receiver.1 world schema restored names rest)
     };
     ghost Applies = {
         λ pair id ends baseline entities storage removals old new.

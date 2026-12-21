@@ -7,7 +7,7 @@ from Rattle.registry.specs.Components use Component, IsSame, has, is_internal, i
 from Rattle.storage.specs.Columns use Values, no_values
 from Rattle.storage.specs.Handles use Creates, Entities, Store, empty_store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
-from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, with_changes_at
+from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, is_dirty_at, with_changes_at
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Removal as Removal
 from Rattle.registry.types use
     Added, Invalid, Job, Removed, System, User, Component as ComponentEntity, registry-jobs-EntityKind as EntityKind,
@@ -434,6 +434,7 @@ RestoresMember items old new index value dirty replaced =
     (place : ℕ) × (place_of old.entities.members index ≡ Some place)
     × (get_elem? (items old.values) place ≡ Some replaced)
     × (new.entities ≡ with_changes_at old.entities place (λ _. record { dirty = dirty; added = false }))
+    × (is_dirty_at new.entities place ≡ dirty)
     × (items new.values ≡ set (items old.values) place value)
 
 -- ---- Jobs

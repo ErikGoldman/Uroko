@@ -5,12 +5,13 @@ mod Installs where
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, refl, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌
 from Rattle.registry.specs use World, component_at, is_entity, with_component
 from Rattle.registry.specs.Components use Component
+from Rattle.registry.specs use IsSame
 from Rattle.snapshot.specs use Entity, Excludes, HasName, IsInstalledIn, IsInstalling, Pairwise, Storage
-from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, weakened_at
+from Rattle.snapshot.specs.Lemmas.Pairs use paired_pushed, weakened_at
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
 from native.List use length-set, set, take
 from RattleGenerated.Prelude use ◌+◌, ◌<◌, ◌≤◌
-from Rattle.snapshot.crate.proofs.Pairs use at_end, before_end
+from Rattle.snapshot.specs.Lemmas.Pairs use at_end, before_end
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
@@ -55,11 +56,11 @@ pub installing_next : (Installs : Entity → Storage → (old new : Component) �
     → get_elem? sent place ≡ Some storage
     → get_elem? names storage.name ≡ Some text → HasName before id text
     → Excludes ids id
-    → component_at before id ≡ Some old → new.id ≡ id → new.name ≡ old.name
+    → component_at before id ≡ Some old → new.id ≡ id → IsSame old new
     → Installs id storage old new
     → IsInstalling Installs names sent cleared (with_component before id new) (place + 1) (ids ++ [ id ])
 installing_next Installs names sent cleared before place ids id storage text old new
-    inv at_sent named named_before fresh found same_id same_name holds =
+    inv at_sent named named_before fresh found same_id same holds =
     let after = with_component before id new in
     let Before = IsInstalledIn Installs names cleared before in
     let After = IsInstalledIn Installs names cleared after in
@@ -67,11 +68,12 @@ installing_next Installs names sent cleared before place ids id storage text old
     let new_one : After place storage id = record {
       text = text;
       named = named;
-      has_name = (new, here before id new same_id, same_name ∙ grind only (named_before.1, named_before.2, found));
+      has_name = (new, here before id new same_id, same.name ∙ grind only (named_before.1, named_before.2, found));
       old = old;
       was = sym was_cleared ∙ found;
       new = new;
       is = here before id new same_id;
+      same = same;
       installed = holds;
     } in
     let moved : (other : Entity) → is_entity other id ≡ false → component_at after other ≡ component_at before other =
@@ -82,7 +84,7 @@ installing_next Installs names sent cleared before place ids id storage text old
             let stays = moved other (excluded_differs ids id other k fresh at) in
             record {
               text = rel.text; named = rel.named; has_name = (rel.has_name.0, stays ∙ rel.has_name.1, rel.has_name.2);
-              old = rel.old; was = rel.was; new = rel.new; is = stays ∙ rel.is; installed = rel.installed;
+              old = rel.old; was = rel.was; new = rel.new; is = stays ∙ rel.is; same = rel.same; installed = rel.installed;
             })
           inv.installed in
     record {

@@ -7,10 +7,10 @@ mod Delta ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use Option, Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
 from Rattle.snapshot.crate.needs use same_bits-loop-place-preserved-goal, same_bits-returns-goal,
     capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
-from Rattle.snapshot.crate.proofs.Pairs use paired_all
+from Rattle.snapshot.specs.Lemmas.Pairs use paired_all
 from Rattle.snapshot.specs use selects, HasSent, IsDeltaOf, SendsEntities
 from Rattle.persist.specs use Body
-from Rattle.snapshot.crate.proofs.Pairs use listed_saved, listed_skipped, below_count, no_component, own_component, paired_taken, some_component
+from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped, below_count, no_component, own_component, paired_taken, some_component
 from Rattle.snapshot.specs use IsSlot, component_at, components_below, Entry, listed
 from Rattle.registry.specs use id_if_some
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
@@ -18,7 +18,7 @@ from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.std.contracts use string-String-read-Hidden
 from std.List use append-nil
-from Rattle.snapshot.crate.proofs.Pairs use paired_next, take_all, take_next
+from Rattle.snapshot.specs.Lemmas.Pairs use paired_next, take_all, take_next
 from Prim.Native.Nat use suc
 from Rattle.snapshot.specs use Component, Ends, Entity, IsDeltaSoFar, IsDeltaStored, IsNamed, Pairwise, Storage, World,
     changed_components, changed_storages, is_changed, numbered

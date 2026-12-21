@@ -1,0 +1,155 @@
+-- Which of a list's serializers saves and loads a component, and that the two sides' lists choose alike.
+
+mod Serializers where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
+from Rattle.persist.specs use Storage
+from Rattle.registry.specs use Component, IsRegistry, World, component_at, is_entity, name_at, name_if_some
+from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, same_entity
+from Rattle.snapshot.specs.Bodies use Ends, Entity, Entry, IsRow, IsSavedAt, Pairwise, Removal, entry_of, every_row, first_serializer
+from Rattle.snapshot.specs.Copies use LoadsCopies, LoadsCopy
+from Rattle.snapshot.specs.Lemmas.Pairs use weakened
+from Rattle.storage.specs.Handles use entity_at
+from Rattle.storage.specs.Sets use latest_in
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub first_is_for : (serializers : List Entry) (id : Entity) (serializer : Entry) → first_serializer serializers id ≡ Some serializer
+    → serializer.id ≡ id
+first_is_for [] id serializer none = absurd (grind only none)
+first_is_for (first ∷ rest) id serializer found = decide (is_entity first.id id) refl (first_is_for rest id serializer)
+  where
+    decide : (same : Bool) → is_entity first.id id ≡ same
+        → (first_serializer rest id ≡ Some serializer → serializer.id ≡ id) → serializer.id ≡ id
+    decide true is _ = grind only (found, is, same_entity first.id id is)
+    decide false is later = later (grind only (found, is))
+
+mod _ (baseline : Option World) (ends : Ends) (world : World) where
+  pub saved_as : (Saves Shows : (component member : Entity) → Type 0) (id : Entity) (serializer : Option Entry) (index : ℕ)
+      → ((it : Entry) → serializer ≡ Some it → it.id ≡ id) → ((member : Entity) → Saves id member → Shows id member)
+      → IsSavedAt baseline ends world Saves serializer index → IsSavedAt baseline ends world Shows serializer index
+  saved_as Saves Shows id None index is_for shows saved = tt
+  saved_as Saves Shows id (Some it) index is_for shows saved = go (entity_at world.entities.entities index) saved
+    where
+      go : (found : Option Entity) → elim found [ None ↦ ⊤ | Some member ↦ Saves it.id member ]
+          → elim found [ None ↦ ⊤ | Some member ↦ Shows it.id member ]
+      go None _ = tt
+      go (Some member) saves = subst (λ e. Shows e member) (sym (is_for it refl))
+          (shows member (subst (λ e. Saves e member) (is_for it refl) saves))
+
+-- ---- Names
+
+-- Two components of a registry with one name, which isn't empty, are one.
+pub same_name : (world : World) (left right : Entity) (one other : Component) → IsRegistry world
+    → component_at world left ≡ Some one → component_at world right ≡ Some other → one.name ≢ [] → one.name ≡ other.name → left ≡ right
+same_name world left right one other valid found found' named same =
+    let (at, is) = found_at world left one found in
+    let (at', is') = found_at world right other found' in
+    let index = valid.names_differ left.index right.index one other at at' named same in
+    let both : one ≡ other = grind only (at, at', index) in
+    sym is ∙ ap (λ (it : Component). it.id) both ∙ is'
+
+pub named : (found : Option Component) (name : List ℕ) → name_if_some found ≡ Some name
+    → (component : Component) × (found ≡ Some component) × (component.name ≡ name)
+named None name none = absurd (grind only none)
+named (Some component) name is = (component, refl, grind only is)
+
+-- A serializer is for a component exactly when its counterpart is for the component of that name.
+pub chosen_alike : (world restored : World) (sender receiver id : Entity) (saved copy : Component) → IsRegistry world → IsRegistry restored
+    → component_at world saved.id ≡ Some saved → component_at restored id ≡ Some copy → copy.name ≡ saved.name → saved.name ≢ []
+    → name_at world sender ≡ name_at restored receiver → is_entity receiver id ≡ is_entity sender saved.id
+chosen_alike world restored sender receiver id saved copy valid valid' found found' same some names =
+    decide (is_entity sender saved.id) refl (is_entity receiver id) refl
+  where
+    decide : (sends : Bool) → is_entity sender saved.id ≡ sends → (receives : Bool) → is_entity receiver id ≡ receives
+        → is_entity receiver id ≡ is_entity sender saved.id
+    decide true is true is' = is' ∙ sym is
+    decide false is false is' = is' ∙ sym is
+    decide true is false is' =
+        let here = same_entity sender saved.id is in
+        let (it, at, named_it) = named (component_at restored receiver) saved.name
+              (sym names ∙ ap (name_at world) here ∙ ap name_if_some found) in
+        let one = same_name restored receiver id it copy valid' at found' (λ none. some (sym named_it ∙ none)) (named_it ∙ sym same) in
+        absurd (grind only (is', subst (λ e. is_entity e id ≡ true) (sym one) (is_itself id)))
+    decide false is true is' =
+        let here = same_entity receiver id is' in
+        let (it, at, named_it) = named (component_at world sender) copy.name
+              (names ∙ ap (name_at restored) here ∙ ap name_if_some found') in
+        let one = same_name world sender saved.id it saved valid at found (λ none. some (sym same ∙ sym named_it ∙ none)) (named_it ∙ same) in
+        absurd (grind only (is, subst (λ e. is_entity e saved.id ≡ true) (sym one) (is_itself saved.id)))
+
+-- ---- Nested pairs
+
+mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option World → World → Entity → List Bool)
+    (fits : S → Ends → World → Entity → Type 0) (Installs : S → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+    (Matches : (sender receiver : S) → Type 0) (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0)
+    (entries : Rest → List Entry) (Saves : Rest → Ends → World → (component member : Entity) → Type 0)
+    (InstallsRest : Rest → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+    (MatchesRest : (sender receiver : Rest) → (world restored : World) → Type 0)
+    (CopiesRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0)
+    (first_loads : LoadsCopy id payload fits Installs Matches Copies)
+    (rest_loads : LoadsCopies entries Saves InstallsRest MatchesRest CopiesRest) where
+  pub pair_loads : LoadsCopies {S = S × Rest} (λ pair. entry_of (id pair.0) (payload pair.0) ∷ entries pair.1)
+      (λ pair ends world component member.
+        ((is_entity (id pair.0) component ≡ true) × fits pair.0 ends world member)
+        ⊎ ((is_entity (id pair.0) component ≡ false) × Saves pair.1 ends world component member))
+      (λ pair id' ends baseline storage removals old new.
+        ((is_entity (id pair.0) id' ≡ true) × Installs pair.0 ends baseline storage removals old new)
+        ⊎ ((is_entity (id pair.0) id' ≡ false) × InstallsRest pair.1 id' ends baseline storage removals old new))
+      (λ sender receiver world restored.
+        Matches sender.0 receiver.0 × (name_at world (id sender.0) ≡ name_at restored (id receiver.0))
+        × MatchesRest sender.1 receiver.1 world restored)
+      (λ sender receiver component sent got saved copy.
+        ((is_entity (id sender.0) component ≡ true) × Copies sender.0 receiver.0 sent got saved copy)
+        ⊎ ((is_entity (id sender.0) component ≡ false) × CopiesRest sender.1 receiver.1 component sent got saved copy))
+  pair_loads sender receiver sent got world restored id' saved old new storage removals (matches, names, matches_rest) valid valid' found
+      found' same some rows removed installs =
+      decide (is_entity (id sender.0) saved.id) refl
+    where
+      alike : is_entity (id receiver.0) id' ≡ is_entity (id sender.0) saved.id
+      alike = chosen_alike world restored (id sender.0) (id receiver.0) id' saved new valid valid' found found' same some names
+      SavesPair : (component member : Entity) → Type 0
+      SavesPair component member =
+          ((is_entity (id sender.0) component ≡ true) × fits sender.0 sent world member)
+          ⊎ ((is_entity (id sender.0) component ≡ false) × Saves sender.1 sent world component member)
+      Result : Type 0
+      Result = ((is_entity (id sender.0) saved.id ≡ true) × Copies sender.0 receiver.0 sent got saved new)
+          ⊎ ((is_entity (id sender.0) saved.id ≡ false) × CopiesRest sender.1 receiver.1 saved.id sent got saved new)
+      entry : Entry
+      entry = entry_of (id sender.0) (payload sender.0)
+      decide : (first : Bool) → is_entity (id sender.0) saved.id ≡ first → Result
+      decide true is =
+          let here = same_entity (id sender.0) saved.id is in
+          let own = subst (λ e. is_entity (id sender.0) e ≡ true) (sym here) is in
+          let rows = subst (λ serializer. Pairwise (IsRow None sent world SavesPair every_row serializer saved.entities)
+                saved.entities.members storage.rows) (ap (λ it. cond it (Some entry) (first_serializer (entries sender.1) saved.id)) is) rows in
+          let rows = weakened (IsRow None sent world SavesPair every_row (Some entry) saved.entities)
+                (IsRow None sent world (λ _. fits sender.0 sent world) every_row (Some entry) saved.entities) saved.entities.members storage.rows
+                (λ place index row (row_is, saves).
+                  (row_is, λ kept. saved_as None sent world SavesPair (λ _. fits sender.0 sent world) (id sender.0) (Some entry) index
+                    (λ it same. grind only same)
+                    (λ member saved_it. elim saved_it [ | inl (_, it) ↦ it | inr (never, _) ↦ absurd (grind only (own, never)) ])
+                    (saves kept))) rows in
+          elim installs [
+            | inl (_, installed) ↦
+                inl (is, first_loads sender.0 receiver.0 sent got world saved old new storage removals matches valid
+                  (ap (component_at world) here ∙ found) rows removed installed)
+            | inr (never, _) ↦ absurd (grind only (never, alike, is))
+          ]
+      decide false is =
+          let rows = subst (λ serializer. Pairwise (IsRow None sent world SavesPair every_row serializer saved.entities)
+                saved.entities.members storage.rows) (ap (λ it. cond it (Some entry) (first_serializer (entries sender.1) saved.id)) is) rows in
+          let chosen = first_serializer (entries sender.1) saved.id in
+          let rows = weakened (IsRow None sent world SavesPair every_row chosen saved.entities)
+                (IsRow None sent world (Saves sender.1 sent world) every_row chosen saved.entities) saved.entities.members storage.rows
+                (λ place index row (row_is, saves).
+                  (row_is, λ kept. saved_as None sent world SavesPair (Saves sender.1 sent world) saved.id chosen index
+                    (first_is_for (entries sender.1) saved.id)
+                    (λ member saved_it. elim saved_it [ | inl (never, _) ↦ absurd (grind only (is, never)) | inr (_, it) ↦ it ])
+                    (saves kept))) rows in
+          elim installs [
+            | inl (never, _) ↦ absurd (grind only (never, alike, is))
+            | inr (_, installed) ↦
+                inr (is, rest_loads sender.1 receiver.1 sent got world restored id' saved old new storage removals matches_rest valid valid'
+                  found found' same some rows removed installed)
+          ]

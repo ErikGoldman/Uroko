@@ -8,6 +8,8 @@ use crate::{
     capture, capture_delta, restore,
 };
 
+mod sending;
+
 #[test]
 #[partial]
 fn a_capture_holds_entities_rows_and_removals() {

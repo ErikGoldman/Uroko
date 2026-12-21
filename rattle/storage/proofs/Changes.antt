@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use
 from Rattle.alloc.specs.Vec use swap_remove
 
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same
 from Rattle.storage.specs.Lemmas.Lists use
     among_swapped, at_place_of, changed_at_is, gone, has_room, has_small_places, inverse_after_push, inverse_after_swap,
     inverse_after_swap_remove, inverse_distinct, inverse_is_place_of, place_of_at, is_in_at, is_in_if_placed, is_updated,
@@ -19,7 +19,7 @@ from Rattle.storage.crate.proofs.Removals use
 use Rattle.storage.crate.needs as needs
 from Rattle.storage.specs.Lists use IsIn, NoneTwice, changed_at, is_some, place_of, updated, without_place
 from Rattle.storage.specs.Sets use
-    AreIndices, AreInverse, IndexMap, Set, indices_of, latest_in, with_changes_at, with_removal, without_place_in
+    AreIndices, AreInverse, IndexMap, Set, indices_of, is_dirty_at, latest_in, with_changes_at, with_removal, without_place_in
 from Rattle.storage.types use NO_INDEX, sparse_set-Changes as Changes, sparse_set-Removal as Removal
 from native.List use get_elem?, length-append, length-set, replicate, set
 from std.List use map
@@ -40,6 +40,16 @@ sparse_set-impl-SparseSet-mark_dirty-returns known =
     known.end-self
     ∙ (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
     ∙ ap (λ old. with_changes_at old known.args.position (λ c. record { dirty = true; added = c.added })) (sym self.is)
+
+pub sparse_set-impl-SparseSet-restore_changes-returns-clause-marks {𝓁} : needs.sparse_set-impl-SparseSet-restore_changes-returns-clause-marks-goal {𝓁}
+sparse_set-impl-SparseSet-restore_changes-returns-clause-marks known =
+    let marked : Changes = record { dirty = known.args.dirty; added = false } in
+    let old = known.deref_mut.result.old in
+    let there : get_elem? known.borrow-deref_mut.new known.args.position ≡ Some marked =
+      ap (λ all. get_elem? all known.args.position) (sym known.deref_mut.ensures.after ∙ known.end-value)
+      ∙ at_set_same old known.args.position marked (at_bound old known.args.position known.element-value.is) in
+    ap (λ set. is_dirty_at set known.args.position) known.end-self
+    ∙ ap (λ it. elim it [ None ↦ false | Some changes ↦ changes.dirty ]) there
 
 pub sparse_set-impl-SparseSet-restore_changes-returns {𝓁} : needs.sparse_set-impl-SparseSet-restore_changes-returns-goal {𝓁}
 sparse_set-impl-SparseSet-restore_changes-returns known =

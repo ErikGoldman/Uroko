@@ -1,0 +1,71 @@
+-- When a component is a copy of one that was saved, and what a serializer has to do for loading to give one.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.registry.specs use Reading, Component, Entity, IsRegistry, IsTag, World, is_internal, component_at, typed
+from Rattle.snapshot.specs.Bodies use Ends, Entry, IsRow, Pairwise, Removal, Storage, entry_of, every_row, first_serializer
+from Rattle.storage.specs.Lists use place_of
+from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
+from native.List use get_elem?
+
+-- The same members in the same order, each as dirty as it was, and the same removals. Loading marks none as added.
+pub record SameSet (saved copy : Set) : Type 0 where
+  pub members : copy.members ≡ saved.members
+  pub dirty : (place index : ℕ) → get_elem? saved.members place ≡ Some index → is_dirty_at copy place ≡ is_dirty_at saved place
+  pub removals : copy.removals ≡ saved.removals
+
+-- Each saved member is one of the copy too, and as dirty. The copy of a singleton keeps the members that it had.
+abbrev pub HasMembersOf : (saved copy : Set) → Type 0
+HasMembersOf saved copy = (place index : ℕ) → get_elem? saved.members place ≡ Some index
+    → (there : ℕ) × (place_of copy.members index ≡ Some there) × (is_dirty_at copy there ≡ is_dirty_at saved place)
+
+-- What a codec makes of a value that it saves and loads.
+abbrev pub rounded : {C T Q : Type 0} → (quantized : C → T → Q) → (restored : C → Q → T) → C → T → T
+rounded quantized restored codec value = restored codec (quantized codec value)
+
+-- Each member's value, as code of its type sees it, is in the copy what `round` makes of it.
+abbrev pub CopiesValues : {T : Type 0} → (round : T → T) → (from to : Reading T) → (sent got : Ends) → (saved copy : Component)
+    → Type 0
+CopiesValues round from to sent got saved copy = (index : ℕ) (value : _) → (typed from sent saved).value index ≡ Some value
+    → (typed to got copy).value index ≡ Some (round value)
+
+-- Loading what a serializer saved of a component gives a copy of it, if the two sides' serializers match.
+abbrev pub LoadsCopy : {S : Type 0} → (id : S → Entity) → (payload : S → Ends → Option World → World → Entity → List Bool)
+    → (fits : S → Ends → World → Entity → Type 0)
+    → (Installs : S → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+    → (Matches : (sender receiver : S) → Type 0)
+    → (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0) → Type 0
+LoadsCopy {S} id payload fits Installs Matches Copies =
+    (sender receiver : S) (sent got : Ends) (world : World) (saved old new : Component) (storage : Storage) (removals : List Removal)
+    → Matches sender receiver → IsRegistry world → component_at world (id sender) ≡ Some saved
+    → Pairwise (IsRow None sent world (λ _. fits sender sent world) every_row (Some (entry_of (id sender) (payload sender)))
+          saved.entities) saved.entities.members storage.rows
+    → latest_in removals ≡ saved.entities.removals
+    → Installs receiver got None storage removals old new
+    → Copies sender receiver sent got saved new
+
+-- The same of several serializers, each for the components that no one before it is for. The component is found by its
+-- name in the registry that it was restored in, where no other has that name.
+abbrev pub LoadsCopies : {S : Type 0} → (entries : S → List Entry) → (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    → (Installs : S → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+    → (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    → (Copies : (sender receiver : S) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0) → Type 0
+LoadsCopies {S} entries Saves Installs Matches Copies =
+    (sender receiver : S) (sent got : Ends) (world restored : World) (id : Entity) (saved old new : Component) (storage : Storage)
+    (removals : List Removal)
+    → Matches sender receiver world restored → IsRegistry world → IsRegistry restored
+    → component_at world saved.id ≡ Some saved → component_at restored id ≡ Some new → new.name ≡ saved.name → saved.name ≢ []
+    → Pairwise (IsRow None sent world (Saves sender sent world) every_row (first_serializer (entries sender) saved.id) saved.entities)
+        saved.entities.members storage.rows
+    → latest_in removals ≡ saved.entities.removals
+    → Installs receiver id got None storage removals old new
+    → Copies sender receiver saved.id sent got saved new
+
+-- A registry that has, of another, the entities and a copy of each component that a snapshot saved. `Copies` says what a
+-- copy is of a component that has values.
+pub record IsCopyOf (Copies : Entity → (saved copy : Component) → Type 0) (selected : Entity → Bool) (world restored : World)
+    : Type 0 where
+  pub entities : restored.entities ≡ world.entities
+  pub each : (component : Component) → component_at world component.id ≡ Some component → is_internal component.role ≡ false
+      → selected component.id ≡ true
+      → (id : Entity) × (copy : Component) × (component_at restored id ≡ Some copy) × (copy.name ≡ component.name)
+        × ((IsTag world component.id × SameSet component.entities copy.entities) ⊎ Copies component.id component copy)

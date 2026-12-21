@@ -4,12 +4,12 @@ from Rattle.registry.specs use is_internal, is_singleton
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Capture ⦃this_target : ThisTarget⦄ where
 
-from Rattle.snapshot.crate.proofs.Pairs use listed_saved, listed_skipped,
+from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
 from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
 from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
-from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, take_all, take_next
+from Rattle.snapshot.specs.Lemmas.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
     restore-rows_of-loop-place-preserved-goal, restore-rows_of-returns-goal, restore-removals_of-loop-place-preserved-goal,
     restore-removals_of-returns-goal
@@ -19,15 +19,15 @@ from Rattle.snapshot.crate.needs use restore-restore-loop-place-init-goal, resto
     restore-restore-returns-clause-installs-goal
 from Rattle.snapshot.specs use IsRestoreOf
 from Rattle.snapshot.crate.proofs.Installs use elsewhere, excluded_before, excluded_differs, excluded_new, here, same_entity_of
-from Rattle.snapshot.crate.proofs.Pairs use weakened_at
+from Rattle.snapshot.specs.Lemmas.Pairs use weakened_at
 from Rattle.snapshot.specs use Excludes, Entity, component_at, is_entity
 from Prim.Native.Nat use ℕ
 from Rattle.snapshot.specs use IsInstalledIn
 from Rattle.snapshot.crate.needs use
     decoded_rows-loop-place-init-goal, decoded_rows-loop-place-preserved-goal
-from Rattle.snapshot.crate.proofs.Pairs use nothing_yet
+from Rattle.snapshot.specs.Lemmas.Pairs use nothing_yet
 from Rattle.snapshot.specs use IsValueOf, Restored
-from Rattle.snapshot.crate.proofs.Pairs use paired_all
+from Rattle.snapshot.specs.Lemmas.Pairs use paired_all
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
 from native.List use length-set, set
 from Rattle.snapshot.specs use HasEntitiesOf
@@ -44,7 +44,7 @@ from Rattle.snapshot.specs use Ends, World, Component, Storage, IsKeptStorageOf,
 from RattleGenerated.Prelude use Option, ⊤
 from Rattle.storage.specs.Sets use is_dirty_at
 from RattleGenerated.Prelude use List, ◌<◌
-from Rattle.snapshot.crate.proofs.Pairs use kept_pushed, kept_every
+from Rattle.snapshot.specs.Lemmas.Pairs use kept_pushed, kept_every
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
 from Rattle.persist.types use rows-Row as Row
 from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
@@ -144,12 +144,12 @@ impl-Serializer-for-Singleton-T-C-save-returns generics known =
             let chosen : Some way.singleton.result.now
                   ≡ cond (is_entity world.holder entity) (value_of key known.this-call.ends world world.holder) None =
                 grind only (known.eq.ensures.value, way.if-eq.is, known.holder.ensures.value, way.singleton.ensures.value) in
-            subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec) chosen
-              (subst (generics.C-Codec.Fits codec) way.quantize-quantized.ensures.value way.quantize-quantized.ensures.fits)
+            (known.requires.unnamed-1, subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec) chosen
+              (subst (generics.C-Codec.Fits codec) way.quantize-quantized.ensures.value way.quantize-quantized.ensures.fits))
         | inr way ↦
             let chosen : None ≡ cond (is_entity world.holder entity) (value_of key known.this-call.ends world world.holder) None =
                 grind only (known.eq.ensures.value, way.if-eq.is, known.holder.ensures.value) in
-            subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec) chosen tt
+            (known.requires.unnamed-1, subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec) chosen tt)
       ];
     }
 

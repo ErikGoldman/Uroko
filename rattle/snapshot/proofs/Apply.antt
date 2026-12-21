@@ -6,7 +6,7 @@ mod Apply ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use List, Some, ℕ, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, ◌++◌, [], ◌∷◌, take, length
 from Rattle.snapshot.crate.needs use apply-apply_delta-loop-place-preserved-goal, apply-apply_delta-returns-clause-applies-goal
 from Rattle.snapshot.crate.proofs.Installs use installing_next
-from Rattle.snapshot.crate.proofs.Pairs use component_is, take_all
+from Rattle.snapshot.specs.Lemmas.Pairs use component_is, take_all
 from Rattle.snapshot.specs use Excludes, IsApplied, IsDeltaApplyOf, IsInstalledIn, IsInstalling, Pairwise
 from Rattle.registry.specs use with_component
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
@@ -53,7 +53,7 @@ apply-apply_delta-loop-place-preserved generics known =
           (ap (λ w. w.entities) inv.entities) changes.holds in
     let next = installing_next Applies names original pruned before place applied id storage named.0 changes.old changes.new
         inv at_current (grind only (named.1, known.deref.ensures.value, same_storage)) named.2 fresh changes.found
-        (changes.same.id ∙ component_is before id changes.old changes.found) changes.same.name holds in
+        (changes.same.id ∙ component_is before id changes.old changes.found) changes.same holds in
     (known.loop-place.invariant.0,
      subst (λ n. Progress after n known.borrow-push.new) (sym wraps)
        (subst (λ world. Progress world (place + 1) known.borrow-push.new) (sym changes.world_is)

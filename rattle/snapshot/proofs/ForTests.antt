@@ -1,0 +1,66 @@
+-- That what was captured, written, read and restored is a copy.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use None, Ok, Some, [], ◌≡◌
+from Rattle.bit_buffer.specs use Buffer, append
+from Rattle.codec.specs.Lemmas.Reading use same_ok
+from Rattle.core.specs.Lemmas.Traits.Hash use same_text
+from Rattle.persist.contracts use rows-Rows-read-Hidden
+from Rattle.persist.specs use AreNames, Body, BodyFits, IsNext, Writes, body_bits
+from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
+from Rattle.registry.specs use World
+from Rattle.snapshot.specs use IsCopyOf, selects
+from Rattle.snapshot.specs.Lemmas.RoundTrip use names_kept, round_trip
+use Rattle.snapshot.crate.needs as needs
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub tests-sending-sent-returns {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-sending-sent-returns-goal {𝓁}
+tests-sending-sent-returns generics known received is =
+    let body = known.in-Ok.field-0 in
+    let ends = known.this-call.ends in
+    let sender = known.args.sender.now in
+    let receiver = known.args.receiver.now in
+    let world = known.args.source.now in
+    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
+    let restored = known.in-Ok-restore.field-0 in
+    let (written, (fits, are_names)) = subst (Writes (body_bits body) (BodyFits body × AreNames body.names) known.new-bits.result
+          known.borrow-write_body.new) known.in-Ok-write_body.is known.write_body.ensures.value in
+    let bits_are : known.borrow-write_body.new ≡ record { bits = body_bits body; cursor = 0 } =
+      written ∙ ap (λ start. append start (body_bits body)) known.new-bits.ensures.value in
+    let next : IsNext (body_bits body) known.borrow-write_body.new =
+      subst (IsNext (body_bits body)) (sym bits_are) ([], sym (append-nil (body_bits body))) in
+    let (read_ok, _) = known.read_body-read.ensures.reads_back body fits are_names next in
+    let same : known.in-Ok-read_body.field-0 ≡ body = same_ok known.in-Ok-read_body.field-0 body known.in-Ok-read_body.is read_ok in
+    let has = subst (λ (it : Body). Rattle.snapshot.specs.HasEntitiesOf it restored) same
+          (known.restore-restored.ensures.entities restored known.in-Ok-restore.is) in
+    let Installs = generics.T-Serializers.Installs in
+    let restores = subst (λ (it : Body). Rattle.snapshot.specs.IsRestoreOf (λ id ends. Installs receiver id ends None) ends known.args.schema it restored)
+          same (known.restore-restored.ensures.installs restored known.in-Ok-restore.is) in
+    let matches = generics.T-Serializers.matches_by_name sender receiver world known.args.schema restored
+          (names_kept (λ id ends. Installs receiver id ends None) ends known.args.schema body restored restores) known.requires in
+    subst (IsCopyOf (λ id. generics.T-Serializers.Copies sender receiver id ends ends) selected world) (grind only is)
+      (round_trip generics.T-Serializers.entries generics.T-Serializers.Saves Installs generics.T-Serializers.Matches generics.T-Serializers.Copies
+        generics.T-Serializers.loads_copies sender receiver ends ends world known.args.schema restored selected 1 body
+        (known.capture-body.ensures.value body known.in-Ok.is) are_names has restores known.show_valid.ensures.value
+        known.show_valid-2.ensures.value matches)
+
+-- The names that the test compared, and so the components that each side's serializers are for.
+pub tests-sending-a_sent_registry_is_a_copy-sent-requires {𝓁} : ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
+    ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-sending-a_sent_registry_is_a_copy-sent-requires-goal {𝓁}
+tests-sending-a_sent_registry_is_a_copy-sent-requires known =
+    let heights = same_text known.assert!name_of.result.now known.assert!name_of-2.result.now
+          (sym known.assert!eq.ensures.value ∙ known.assert!if-eq.is) in
+    let times = same_text known.assert!name_of-then-eq.result.now known.assert!name_of-then-eq-2.result.now
+          (sym known.assert!eq-then-eq.ensures.value ∙ known.assert!if-eq-then-eq.is) in
+    (grind only (known.new.ensures.value, known.new-3.ensures.value),
+      grind only (known.assert!name_of.ensures.value, known.assert!name_of-2.ensures.value, known.assert!id.ensures.value,
+        known.assert!id-2.ensures.value, heights),
+      (grind only (known.new-2.ensures.value, known.new-4.ensures.value),
+      grind only (known.assert!name_of-then-eq.ensures.value, known.assert!name_of-then-eq-2.ensures.value,
+        known.assert!id-then-eq.ensures.value, known.assert!id-then-eq-2.ensures.value, times),
+      tt))

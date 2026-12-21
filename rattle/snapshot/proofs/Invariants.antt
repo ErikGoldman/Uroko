@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use length, ℕ, ◌≤◌
 from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, same_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given, lists-given
 from Rattle.snapshot.specs use entry_of, lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
-from Rattle.snapshot.crate.proofs.Pairs use serializer_of
+from Rattle.snapshot.specs.Lemmas.Pairs use serializer_of
 from native.List use drop, get_elem?, take
 from RattleGenerated.Prelude use Some, None, false, ⊤, ◌≡◌
 from Rattle.snapshot.specs use now_of, quantized_if, baseline_value, kept_rows, IsDeltaSoFar
