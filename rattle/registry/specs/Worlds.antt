@@ -127,6 +127,34 @@ abbrev pub with_component : World → Entity → Component → World
 with_component world id component =
     record world { components = updated world.components id.index (Some component) }
 
+-- What a component is after being lent: its members and what can't change are as they were.
+pub record StaysLent (old new : Component) : Type 0 where
+  pub same : IsSame old new
+  pub members : new.entities.members ≡ old.entities.members
+
+-- And as `Leaves` says, which is what the borrower promised.
+abbrev pub LeftBy : (Leaves : (old new : Component) → Type 0) → (old new : Component) → Type 0
+LeftBy Leaves old new = StaysLent old new × Leaves old new
+
+-- One component on loan.
+pub record Loan : Type 0 where
+  pub alive : Entities
+  pub component : MutValue Component
+
+-- The component at an index, if there is one, has changed as `Holds` says. None comes or goes.
+abbrev pub ChangedAt : (Holds : (old new : Component) → Type 0) → Option Component → Option Component → Type 0
+ChangedAt _ None new = new ≡ None
+ChangedAt Holds (Some old) new = (component : Component) × (new ≡ Some component) × Holds old component
+
+-- Every component was offered, and at most its values and changes are new.
+pub record LentEach (Leaves : (old new : Component) → Type 0) (old new : World) : Type 0 where
+  pub kept : Kept old new
+  pub entities : new.entities ≡ old.entities
+  pub holder : new.holder ≡ old.holder
+  pub events : new.events ≡ old.events
+  pub jobs : new.jobs ≡ old.jobs
+  pub each : (index : ℕ) → ChangedAt (LeftBy Leaves) (old.components index) (new.components index)
+
 -- Only that component changes, and `Holds` says how.
 pub record Changes (world : MutValue World) (id : Entity) (Holds : (old new : Component) → Type 0) : Type 0 where
   pub old : Component

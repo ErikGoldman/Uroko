@@ -8,9 +8,9 @@
 #![targets("x86_64-linux")]
 
 use core::hint::black_box;
-use jobs::Job;
-use registry::{Key, Read, Registry, Write};
-use schedule::{JobAccess, schedule};
+use jobs::{Handler, Handlers, Job, Jobs};
+use registry::{ComponentEvent, Key, Read, Registry, Write};
+use schedule::{JobAccess, Threading, schedule};
 use std::time::Instant;
 use codec::Raw64;
 use snapshot::{Serializers, Typed, capture, capture_delta, restore};
@@ -364,6 +364,39 @@ fn run_jobs_single_thread(n: usize) {
     });
 }
 
+/// No component is watched, so it is never given an event.
+#[derive(Drop)]
+struct Unused;
+
+impl Handler for Unused {
+    fn handle(&mut self, _: &mut Registry, _: ComponentEvent) {}
+}
+
+/// One stage of eight jobs, each stepping every value of its own component.
+#[unconfined]
+fn run_jobs_stage(n: usize, name: &str, mut jobs: Jobs) {
+    let mut registry = Registry::new();
+    let keys = numbered(&mut registry, 8);
+    let entities = create_entities(&mut registry, n);
+    for key in keys.iter() {
+        for entity in entities.iter() {
+            let _ = registry.add(key, *entity, 1);
+        }
+        let entities = entities.clone();
+        let _ = jobs.add(&mut registry, "step", Job::new(key.clone()), move |mut values: Write<u64>| {
+            for entity in entities.iter() {
+                if let Some(value) = values.write(*entity) {
+                    *value = value.wrapping_mul(3).wrapping_add(1);
+                }
+            }
+        });
+    }
+    let mut handlers: Handlers<Unused> = Handlers::new();
+    measure(&format!("BM_RunJobsStage/{n}/{name}"), 8 * n as u64, || {
+        let _ = jobs.run_jobs(&mut registry, &mut handlers);
+    });
+}
+
 #[unconfined]
 fn main() {
     let filter: Option<String> = std::env::args().nth(1);
@@ -388,6 +421,10 @@ fn main() {
     }
     for (n, stride) in [(16384usize, 2usize), (16384, 10), (16384, 100), (65536, 10)] {
         if wants(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}")) { iterate_sparse_two_component_view(n, stride); }
+    }
+    for n in [16usize, 1024, 16384, 65536, 1048576] {
+        if wants(&format!("BM_RunJobsStage/{n}/single")) { run_jobs_stage(n, "single", Jobs::with_threading(Threading::SINGLE)); }
+        if wants(&format!("BM_RunJobsStage/{n}/auto")) { run_jobs_stage(n, "auto", Jobs::new()); }
     }
     for jobs in [16usize, 64, 256] {
         if wants(&format!("BM_JobScheduleReadOnly/{jobs}")) { job_schedule(jobs, false); }

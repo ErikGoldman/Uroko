@@ -8,14 +8,14 @@ from RattleGenerated.Prelude use
     ◌⊎◌
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
-from Rattle.registry.specs.Worlds use AllLive, AreChanged, IsRegistry, Kind, Survive, World, if_is, is_entity, kind_at, kind_if_some
+from Rattle.registry.specs.Worlds use AllLive, ChangedAt, IsRegistry, Kind, Survive, World, if_is, is_entity, kind_at, kind_if_some
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.crate.proofs.Events use take_all
 from Rattle.registry.crate.proofs.Folds use
     at_taken, drop_cons, in_pushed, pushed_in, drop_short, in_taken, live_at, pruned_at_none, pruned_at_some, pruned_taken, removal_of,
     removals_taken, rows_taken, tag_removal, tag_removals_taken, tag_rows_taken, taken_at, taken_one_more,
     with_row_is, with_tag_row_is
-from Rattle.registry.crate.proofs.Worlds use joined, kept_in, place_of_value, same_kind, still_in, value_at_place
+from Rattle.registry.crate.proofs.Worlds use changed_by, joined, kept_in, kinds_alike, place_of_value, same_kind, still_in, value_at_place, was_of
 from Rattle.registry.specs.Components use Component, IsSame, kind_of, typed, changed_items, with_tagged, without_item, without_row
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -534,69 +534,7 @@ kept_through old new component (index ∷ rest) member is_in stays =
     kept_through old new (pruned_at old new component index) rest member
       (step_keeps old new component index member is_in stays) stays
 
--- ---- Each component of the column, as each component of its list changed
-
-abbrev ChangedAt : ((old new : Component) → Type 0) → Option Component → Option Component → Type 0
-ChangedAt _ None new = new ≡ None
-ChangedAt Holds (Some old) new = (component : Component) × (new ≡ Some component) × Holds old component
-
-not_below : (list : List Component) (place : ℕ) → get_elem? list place ≡ None → length list ≤ place
-not_below list place none = elim (less_or_not place (length list)) [
-  | inl below ↦ let (_, at) = has_some list place below in absurd (grind only (at, none))
-  | inr not ↦ omega only not
-]
-  where
-    less_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
-    less_or_not a b = omega
-
-changed_by : (Holds : (old new : Component) → Type 0) (old new : Values Component) (before after : List Component)
-    → AreValuesOf old before → AreValuesOf new after → new.entities ≡ old.entities
-    → AreChanged Holds before after → (index : ℕ) → ChangedAt Holds (old.value index) (new.value index)
-changed_by Holds old new before after are_old are_new same changed index =
-    let members_same : new.entities.members ≡ old.entities.members = ap (λ it. it.members) same in
-    let new_is : new.value index ≡ value_at after (place_of old.entities.members index) =
-      are_new.each index ∙ ap (λ it. value_at after (place_of it index)) members_same in
-    subst (λ it. ChangedAt Holds it (new.value index)) (sym (are_old.each index))
-      (subst (ChangedAt Holds (value_at before (place_of old.entities.members index))) (sym new_is)
-        (go (place_of old.entities.members index)))
-  where
-    go : (at : Option ℕ) → ChangedAt Holds (value_at before at) (value_at after at)
-    go None = refl
-    go (Some place) = by_place (get_elem? before place) refl
-      where
-        by_place : (was : Option Component) → get_elem? before place ≡ was → ChangedAt Holds was (get_elem? after place)
-        by_place None none = past_the_end after place
-          (omega only (changed.lengths, not_below before place none))
-        by_place (Some component) found =
-          let (is, at) = has_some after place (omega only (at_bound before place found, changed.lengths)) in
-          (is, at, changed.each place component is found at)
-
-was_of : (Holds : (old new : Component) → Type 0) (old new : ℕ → Option Component) (index : ℕ) (component : Component)
-    → ((i : ℕ) → ChangedAt Holds (old i) (new i)) → new index ≡ Some component
-    → (was : Component) × (old index ≡ Some was) × Holds was component
-was_of Holds old new index component changed found = go (old index) refl
-  where
-    go : (it : Option Component) → old index ≡ it → (was : Component) × (old index ≡ Some was) × Holds was component
-    go None is =
-        let none : new index ≡ None = subst (λ it. ChangedAt Holds it (new index)) is (changed index) in
-        absurd (grind only (none, found))
-    go (Some was) is =
-        let (kept, at, holds) = subst (λ it. ChangedAt Holds it (new index)) is (changed index) in
-        let same : kept ≡ component = grind only (at, found) in
-        (was, is, subst (Holds was) same holds)
-
 -- ---- `apply_entities`
-
-kinds_alike : (id : Entity) (was component : Component) → IsSame was component
-    → kind_if_some (if_is id (Some component)) ≡ kind_if_some (if_is id (Some was))
-kinds_alike id was component same =
-    ap (λ i. kind_if_some (cond (is_entity i id) (Some component) None)) same.id ∙ go (is_entity was.id id)
-  where
-    go : (is : Bool) → kind_if_some (cond is (Some component) None) ≡ kind_if_some (cond is (Some was) None)
-    go true = ap (λ k. Some (record { values = k; singleton = component.singleton; internal = component.internal })) same.kind
-        ∙ ap (λ single. Some (record { values = kind_of was.values; singleton = single; internal = component.internal })) same.singleton
-        ∙ ap (λ it. Some (record { values = kind_of was.values; singleton = was.singleton; internal = it })) same.internal
-    go false = refl
 
 -- Pruning keeps each kind.
 kind_pruned : (old new : ℕ → Option Component) (before after : Store)

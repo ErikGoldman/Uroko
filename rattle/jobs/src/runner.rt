@@ -1,10 +1,12 @@
 use core::marker::Unconditional;
 use std::marker::Model;
+use std::thread;
 
 use registry::{ComponentEvent, Key, Registry, SameComponent, Write};
-use schedule::{JobAccess, schedule};
+use schedule::{JobAccess, Threading, schedule};
 use storage::Entity;
 
+use crate::stage::{Body, ForOne, ForTwo, run_stage};
 use crate::{Access, Job};
 
 ghost { from native.List use get_elem? };
@@ -114,9 +116,6 @@ pub fn dispatch<H: Handler + Drop>(registry: &mut Registry, handlers: &mut Handl
     }
 }
 
-/// A job's body as `Jobs` holds it, which `Jobs` builds so that it can reach only what the job's access names.
-type Body = Box<dyn FnMut(&mut Registry) + Unconditional + Drop>;
-
 /// A stage as `run_jobs` ran it: its jobs, and what `dispatch` did after it if it had a structural job.
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Stage {
@@ -131,29 +130,50 @@ pub struct Ran {
     pub stages: Vec<Stage>,
 }
 
+/// How many values a stage's jobs have to be lent for each thread that `Jobs::new` runs them on. Starting one takes
+/// about as long as the simplest jobs take for this many, so with fewer another thread could lose time.
+pub const MIN_VALUES_PER_THREAD: usize = 65536;
+
 /// Jobs, each declared by what it may reach, run by stage in the order that the schedule gives. Each is an
 /// entity of the registry that it was added for, as in C++, whose record has its position as `order`. Dropping
 /// one drops its bodies, which may not end.
 #[partial]
 #[derive(Drop)]
 pub struct Jobs {
-    /// By position, each job's access, which `add` derives from its keys or makes structural, and its body.
-    tasks: Vec<(Access, Body)>,
-    /// By position, each job's entity.
+    // Each by the job's position. `add` derives the access from the job's keys, or makes it structural.
+    accesses: Vec<Access>,
+    bodies: Vec<Body>,
     entities: Vec<Entity>,
-    ghost aligned: { length entities ≡ length tasks },
+    threading: Threading,
+    ghost aligned: { (length entities ≡ length accesses) × (length bodies ≡ length accesses) },
 }
 
 impl Model for Jobs {
     ghost Value = { List specs.Declared };
-    ghost Jobs = { λ tasks entities. specs.accesses_of tasks };
+    ghost Jobs = { λ accesses _ _ _. accesses };
 }
 
 impl Jobs {
+    /// They run on up to as many threads as the machine runs at once. A stage gets another only for each
+    /// `MIN_VALUES_PER_THREAD` values, so for jobs that do much with few values, use `with_threading`.
+    #[partial]
+    #[unconfined]
     pub fn new() -> Jobs
         ensures { result ≡ [] }
     {
-        Jobs { tasks: Vec::new(), entities: Vec::new() }
+        let threads = match thread::available_parallelism() {
+            Ok(threads) => threads.get(),
+            Err(_) => 1,
+        };
+        Jobs::with_threading(Threading::new(threads.max(1), MIN_VALUES_PER_THREAD))
+    }
+
+    /// Each stage runs on as many threads as `threading` gives the values that its jobs are lent. With
+    /// `Threading::SINGLE` the jobs run one at a time, on the thread that calls `run_jobs`.
+    pub fn with_threading(threading: Threading) -> Jobs
+        ensures { result ≡ [] }
+    {
+        Jobs { accesses: Vec::new(), bodies: Vec::new(), entities: Vec::new(), threading }
     }
 
     /// Each job's entity, by its position.
@@ -165,7 +185,7 @@ impl Jobs {
 
     /// A job of one key, whose body is lent only that component. Its access is what its key declares. Returns
     /// its entity, which the registry records it on.
-    pub fn add<T: 'static, F: for<'a> FnMut(Write<'a, T>) + Unconditional + Drop + 'static>(
+    pub fn add<T: Send + 'static, F: for<'a> FnMut(Write<'a, T>) + Unconditional + Drop + Send + 'static>(
         &mut self,
         registry: &mut Registry,
         name: &str,
@@ -177,22 +197,22 @@ impl Jobs {
         panics_only_if { specs.IsFull registry.old.entities.entities }
     {
         let access = job.access();
-        let mut body = body;
-        self.push(registry, name, access, Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
-            assert!(job.owned_by(registry), "a job's key is the registry's");
-            job.run(registry, |values| body(values));
-        }))
+        self.push(registry, name, access, Body::Typed(Box::new(ForOne { key: job.into_keys(), body })))
     }
 
     /// A job of two keys, whose body is lent only those two components. Refuses two keys of one component, and
     /// gives the body back.
-    pub fn add_pair<A: 'static, B: 'static, F: for<'a> FnMut(Write<'a, A>, Write<'a, B>) + Unconditional + Drop + 'static>(
+    pub fn add_pair<A, B, F>(
         &mut self,
         registry: &mut Registry,
         name: &str,
         job: Job<(Key<A>, Key<B>)>,
         body: F,
     ) -> Result<Entity, (SameComponent, F)>
+    where
+        A: Send + 'static,
+        B: Send + 'static,
+        F: for<'a> FnMut(Write<'a, A>, Write<'a, B>) + Unconditional + Drop + Send + 'static,
         ensures refused {
             (error : _) → result ≡ Err error → (self.new ≡ self.old) × (registry.new ≡ registry.old) × (error.1 ≡ body)
         }
@@ -207,11 +227,7 @@ impl Jobs {
             return Err((SameComponent { component: job.first_id() }, body));
         }
         let access = job.access();
-        let mut body = body;
-        Ok(self.push(registry, name, access, Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
-            assert!(job.owned_by(registry), "a job's keys are the registry's");
-            assert!(job.run(registry, |first, second| body(first, second)).is_ok(), "two components");
-        })))
+        Ok(self.push(registry, name, access, Body::Typed(Box::new(ForTwo { keys: job.into_keys(), body }))))
     }
 
     /// A job that is given the registry itself, so that it may add, remove, create and destroy. Its access is
@@ -226,7 +242,7 @@ impl Jobs {
         ensures records { specs.IsJob this-call.ends registry name.now (length self.old) specs.structural result }
         panics_only_if { specs.IsFull registry.old.entities.entities }
     {
-        self.push(registry, name, Access::structural(), Box::new(body))
+        self.push(registry, name, Access::structural(), Body::Structural(Box::new(body)))
     }
 
     fn push(&mut self, registry: &mut Registry, name: &str, access: Access, body: Body) -> Entity
@@ -234,27 +250,27 @@ impl Jobs {
         ensures records { specs.IsJob this-call.ends registry name.now (length self.old) access result }
         panics_only_if { specs.IsFull registry.old.entities.entities }
     {
-        let entity = registry.create_job(access.record(name, self.tasks.len()));
-        self.tasks.push((access, body));
+        let entity = registry.create_job(access.record(name, self.accesses.len()));
+        self.accesses.push(access);
+        self.bodies.push(body);
         self.entities.push(entity);
         entity
     }
 
     /// What the scheduler is told of each job.
-    fn accesses(&self) -> Vec<JobAccess>
+    fn job_accesses(&self) -> Vec<JobAccess>
         ensures { result ≡ specs.as_jobs self.now }
     {
         let mut accesses = Vec::new();
-        for which in 0..self.tasks.len() {
-            accesses.push(self.tasks[which].0.job_access());
+        for which in 0..self.accesses.len() {
+            accesses.push(self.accesses[which].job_access());
         }
         accesses
     }
 
-    /// Runs the jobs one at a time, stage by stage, as C++'s `run_jobs` does with `force_single_threaded`. First,
-    /// and after each stage that has a structural job, `dispatch` gives the handlers what has happened: C++ would
-    /// have called its hooks at each change. Nothing runs beside a handler, since none runs inside a stage.
-    /// Returns what it did.
+    /// Runs the jobs stage by stage, and a stage's jobs at once. First, and after each stage that has a structural
+    /// job, `dispatch` gives the handlers what has happened: C++ would have called its hooks at each change.
+    /// Nothing runs beside a handler, since none runs inside a stage. Returns what it did.
     #[partial]
     pub fn run_jobs<H: Handler + Drop>(&mut self, registry: &mut Registry, handlers: &mut Handlers<H>) -> Ran
         ensures jobs { self.new ≡ self.old }
@@ -263,18 +279,13 @@ impl Jobs {
         panics_only_if { ⊤ }
     {
         let first = dispatch(registry, handlers);
-        let accesses = self.accesses();
+        let accesses = self.job_accesses();
         let stages = schedule(&accesses);
         let mut ran = Vec::new();
         let mut stage = 0;
         while stage < stages.len() {
             let jobs = &stages[stage];
-            let mut next = 0;
-            while next < jobs.len() {
-                let (_, body) = &mut self.tasks[jobs[next]];
-                body(registry);
-                next += 1;
-            }
+            run_stage(registry, &self.accesses, &mut self.bodies, jobs, self.threading);
             let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };
             ran.push(Stage { jobs: jobs.clone(), handled });
             stage += 1;

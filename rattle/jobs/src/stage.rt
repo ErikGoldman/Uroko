@@ -1,0 +1,204 @@
+//! Runs one stage's jobs at once.
+//!
+//! Each job's views are taken on the calling thread, from one walk over the components. Only the views and the
+//! bodies go to other threads. Two views of a stage are never of one component, so nothing needs a lock.
+
+use core::marker::Unconditional;
+
+use registry::{Borrower, Key, Lent, Registry, Write};
+use schedule::Threading;
+
+use crate::Access;
+
+ghost { from native.List use get_elem? };
+
+/// A job's body as `Jobs` holds it.
+pub(crate) enum Body {
+    Typed(Box<dyn Typed + Drop>),
+    Structural(Box<dyn FnMut(&mut Registry) + Unconditional + Drop>),
+}
+
+impl Drop for Body {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ };
+}
+
+/// A job that is lent only the components of its keys.
+pub(crate) trait Typed {
+    fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a>;
+}
+
+/// What a job runs in a stage, with the views that it was lent.
+type Turn<'a> = Box<dyn FnOnce() + Unconditional + Drop + Send + 'a>;
+
+/// Takes a view of each component that a job's keys name, and then gives the job's turn.
+pub(crate) trait Taker<'a> {
+    fn offer(&mut self, lent: Lent<'a>)
+        ensures { specs.StaysLent lent.component.old lent.component.new };
+
+    /// None if a component was not offered, or was another registry's.
+    fn turn(&mut self) -> Option<Turn<'a>>;
+}
+
+pub(crate) struct ForOne<T, F> {
+    pub(crate) key: Key<T>,
+    pub(crate) body: F,
+}
+
+impl<T, F: Drop> Drop for ForOne<T, F> {
+    fn drop(&mut self);
+}
+
+#[derive_where(Drop)]
+struct TakesOne<'a, T, F> {
+    key: &'a Key<T>,
+    body: Option<&'a mut F>,
+    values: Option<Write<'a, T>>,
+}
+
+impl<T: Send + 'static, F: for<'b> FnMut(Write<'b, T>) + Unconditional + Send + 'static> Typed for ForOne<T, F> {
+    fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
+        Box::new(TakesOne { key: &self.key, body: Some(&mut self.body), values: None })
+    }
+}
+
+impl<'a, T: Send + 'static, F: for<'b> FnMut(Write<'b, T>) + Unconditional + Send + 'static> Taker<'a> for TakesOne<'a, T, F> {
+    fn offer(&mut self, lent: Lent<'a>) {
+        self.values = lent.view(self.key);
+    }
+
+    fn turn(&mut self) -> Option<Turn<'a>> {
+        let values = self.values.take()?;
+        let body = self.body.take()?;
+        Some(Box::new(move || body(values)))
+    }
+}
+
+pub(crate) struct ForTwo<A, B, F> {
+    pub(crate) keys: (Key<A>, Key<B>),
+    pub(crate) body: F,
+}
+
+impl<A, B, F: Drop> Drop for ForTwo<A, B, F> {
+    fn drop(&mut self);
+}
+
+#[derive_where(Drop)]
+struct TakesTwo<'a, A, B, F> {
+    keys: &'a (Key<A>, Key<B>),
+    body: Option<&'a mut F>,
+    first: Option<Write<'a, A>>,
+    second: Option<Write<'a, B>>,
+}
+
+impl<A, B, F> Typed for ForTwo<A, B, F>
+where
+    A: Send + 'static,
+    B: Send + 'static,
+    F: for<'b> FnMut(Write<'b, A>, Write<'b, B>) + Unconditional + Send + 'static,
+{
+    fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
+        Box::new(TakesTwo { keys: &self.keys, body: Some(&mut self.body), first: None, second: None })
+    }
+}
+
+impl<'a, A, B, F> Taker<'a> for TakesTwo<'a, A, B, F>
+where
+    A: Send + 'static,
+    B: Send + 'static,
+    F: for<'b> FnMut(Write<'b, A>, Write<'b, B>) + Unconditional + Send + 'static,
+{
+    fn offer(&mut self, lent: Lent<'a>) {
+        if lent.id() == self.keys.0.id() {
+            self.first = lent.view(&self.keys.0);
+        } else {
+            self.second = lent.view(&self.keys.1);
+        }
+    }
+
+    fn turn(&mut self) -> Option<Turn<'a>> {
+        let first = self.first.take()?;
+        let second = self.second.take()?;
+        let body = self.body.take()?;
+        Some(Box::new(move || body(first, second)))
+    }
+}
+
+/// The typed jobs of a stage. It gives each component to the job that declares it, and keeps no other.
+#[derive(Drop)]
+struct Takers<'a> {
+    takers: Vec<(&'a Access, Box<dyn Taker<'a> + Drop + 'a>)>,
+    /// How many values they were lent, which is how much work the stage is taken to have.
+    values: usize,
+}
+
+impl<'a> Borrower<'a> for Takers<'a> {
+    ghost leaves = { λ self old new. specs.NoneWrites (specs.shared_accesses_of self.takers) old.id.index → new ≡ old };
+
+    #[partial]
+    fn offer(&mut self, lent: Lent<'a>)
+        panics_only_if { ⊤ }
+    {
+        let component = lent.id().index();
+        for which in 0..self.takers.len() {
+            let (access, taker) = &mut self.takers[which];
+            if access.has_write(component) {
+                self.values = self.values.saturating_add(lent.len());
+                taker.offer(lent);
+                return;
+            }
+        }
+        lent.decline();
+    }
+}
+
+/// Runs these jobs, the typed ones at once on as many threads as `threading` gives their values. A typed job changes
+/// only the components that its access writes, since it is lent views of no others. A structural job has to be alone
+/// in its stage.
+#[partial]
+pub(crate) fn run_stage(
+    registry: &mut Registry,
+    accesses: &[Access],
+    bodies: &mut [Body],
+    jobs: &[usize],
+    threading: Threading,
+)
+    requires fits { length bodies.old ≡ length accesses.now }
+    requires named { (next job : ℕ) → get_elem? jobs.now next ≡ Some job → job < length accesses.now }
+    ensures framed {
+        specs.NoneStructural accesses.now jobs.now
+          → specs.LentEach (λ old new. specs.NoneWritesIn accesses.now jobs.now old.id.index → new ≡ old)
+              registry.old registry.new
+    }
+    panics_only_if { ⊤ }
+{
+    let mut waiting: Vec<Option<&mut Body>> = Vec::new();
+    for body in bodies.iter_mut() {
+        waiting.push(Some(body));
+    }
+    let mut takers = Takers { takers: Vec::new(), values: 0 };
+    for next in 0..jobs.len() {
+        let job = jobs[next];
+        let Some(body) = waiting[job].take() else { panic!("a stage has each job once") };
+        match body {
+            Body::Structural(run) => {
+                assert!(accesses[job].is_structural(), "only a structural job is given the registry");
+                run(registry);
+            }
+            Body::Typed(typed) => takers.takers.push((&accesses[job], typed.taker())),
+        }
+    }
+    registry.lend_each(&mut takers);
+    let mut turns = Vec::new();
+    let Takers { takers, values } = takers;
+    for (_, mut taker) in takers {
+        let Some(turn) = taker.turn() else { panic!("a job's keys are the registry's") };
+        turns.push(Some(turn));
+    }
+    parallel::for_each(&mut turns, threading.threads_for(values), &|turn: &mut Option<Turn>| {
+        if let Some(turn) = turn.take() {
+            turn()
+        }
+    });
+}

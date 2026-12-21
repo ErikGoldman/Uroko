@@ -12,12 +12,14 @@ use crate::component::Component;
 mod delta;
 mod events;
 mod jobs;
+mod loans;
 mod restore;
 mod views;
 
 pub use events::{ComponentEvent, EventKind};
 pub use jobs::{EntityKind, JobRecord};
 use jobs::JOBS;
+pub use loans::{Borrower, Lent};
 pub use restore::{RestoreError, Row, RowError};
 pub use views::SameComponent;
 

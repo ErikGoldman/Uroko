@@ -6,7 +6,7 @@ ghost { from native.List use get_elem? };
 
 /// One component's values, lent so that the borrower can read and write them, and mark them dirty, but can't
 /// change which entities have them.
-#[derive(Drop)]
+#[derive_where(Drop)]
 pub struct Write<'a, T> {
     entities: &'a EntityStore,
     values: &'a mut [T],

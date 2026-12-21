@@ -1,0 +1,24 @@
+-- Which components a stage's jobs may change.
+
+from RattleGenerated.Prelude use List, Some, true, ℕ, ◌≡◌, ◌≢◌
+from Rattle.jobs.specs.Effects use Declared
+from Rattle.schedule.specs use member
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+from std.List use map
+
+abbrev pub shared_accesses_of : {B : Type 0} → List (RefValue Declared × B) → List Declared
+shared_accesses_of takers = map (λ taker. taker.0.now) takers
+
+abbrev pub NoneWrites : List Declared → (index : ℕ) → Type 0
+NoneWrites jobs index = (place : ℕ) (job : Declared) → get_elem? jobs place ≡ Some job → member index job.writes ≢ true
+
+-- Each job of the stage, which names them by their positions, is as `Is` says.
+abbrev pub EachOf : (Is : Declared → Type 0) → List Declared → (stage : List ℕ) → Type 0
+EachOf Is jobs stage = (next place : ℕ) (job : Declared) → get_elem? stage next ≡ Some place → get_elem? jobs place ≡ Some job → Is job
+
+abbrev pub NoneWritesIn : List Declared → (stage : List ℕ) → (index : ℕ) → Type 0
+NoneWritesIn jobs stage index = EachOf (λ job. member index job.writes ≢ true) jobs stage
+
+abbrev pub NoneStructural : List Declared → (stage : List ℕ) → Type 0
+NoneStructural jobs stage = EachOf (λ job. job.structural ≢ true) jobs stage

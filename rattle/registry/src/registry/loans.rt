@@ -1,0 +1,95 @@
+use std::marker::Model;
+
+use storage::{Entity, EntityStore};
+
+use super::Registry;
+use crate::component::Component;
+use crate::{Key, Write};
+
+/// One component, lent to whoever `Registry::lend_each` offers it to. All that can be done with it is to view its
+/// values, so whatever its borrower does, it keeps its members and everything but their values and changes. It can't
+/// be dropped, so a borrower has to view it or decline it.
+pub struct Lent<'a> {
+    entities: &'a EntityStore,
+    component: &'a mut Component,
+}
+
+impl<'a> Model for Lent<'a> {
+    ghost Value = { specs.Loan };
+    ghost Lent = { λ entities component. record { alive = entities.now.entities; component = component } };
+}
+
+impl<'a> Lent<'a> {
+    pub fn id(&self) -> Entity
+        ensures { result ≡ self.now.component.old.id }
+    {
+        self.component.id()
+    }
+
+    /// How many entities have it.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.component.old.entities.members }
+    {
+        self.component.entities().len()
+    }
+
+    /// Leaves it as it was.
+    pub fn decline(self)
+        ensures { self.component.new ≡ self.component.old }
+    {
+        let Lent { entities: _, component: _ } = self;
+    }
+
+    /// Its values for writing, if it is the key's component.
+    pub fn view<T>(self, key: &Key<T>) -> Option<Write<'a, T>>
+        ensures stays { specs.StaysLent self.component.old self.component.new }
+        ensures lends {
+            (view : _) → result ≡ Some view
+              → (view.alive ≡ self.alive) × (self.component.old.id ≡ key.now.id)
+                × specs.LentFrom key.now.reading this-call.ends view self.component.old
+                × specs.WrittenBack key.now.reading this-call.ends view self.component.old self.component.new
+        }
+        ensures refuses { result ≡ None → self.component.new ≡ self.component.old }
+    {
+        let Lent { entities, component } = self;
+        if component.id() != key.id || !component.is_of(&key.type_key) {
+            return None;
+        }
+        let (values, changes) = component.lend(&key.type_key);
+        Some(Write::new(entities, values, changes))
+    }
+}
+
+/// What `Registry::lend_each` offers each component to. It may keep a view of it for as long as the registry is lent.
+pub trait Borrower<'a> {
+    /// What it may make of a component, on top of what `specs.StaysLent` says of all of them. No offer widens it.
+    ghost leaves: { Self → (old new : specs.Component) → Type 0 };
+
+    fn offer(&mut self, lent: Lent<'a>)
+        ensures stays { specs.StaysLent lent.component.old lent.component.new }
+        ensures leaves { leaves self.old lent.component.old lent.component.new }
+        ensures keeps { (old new : specs.Component) → leaves self.new old new → leaves self.old old new };
+}
+
+impl Registry {
+    /// Offers each component to the borrower, so that it can hold views of several at once. They are different
+    /// components, so the views can be used at the same time, and from different threads.
+    #[partial]
+    pub fn lend_each<'a, B: Borrower<'a>>(&'a mut self, borrower: &mut B)
+        ensures { specs.LentEach (B-Borrower.leaves borrower.old) self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        offer_all(&self.entities, self.components.values_mut(), borrower);
+    }
+}
+
+#[partial]
+fn offer_all<'a, B: Borrower<'a>>(entities: &'a EntityStore, components: &'a mut [Component], borrower: &mut B)
+    ensures { specs.AreChanged (specs.LeftBy (B-Borrower.leaves borrower.old)) components.old components.new }
+    panics_only_if { ⊤ }
+{
+    if let Some((component, rest)) = components.split_first_mut() {
+        borrower.offer(Lent { entities, component });
+        offer_all(entities, rest, borrower);
+    }
+}

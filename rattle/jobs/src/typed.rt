@@ -43,6 +43,13 @@ impl<K: Keys> Job<K> {
         Job { keys }
     }
 
+    pub(crate) fn into_keys(self) -> K
+        ensures { result ≡ self.keys }
+    {
+        let Job { keys } = self;
+        keys
+    }
+
     pub fn access(&self) -> Access
         ensures { result ≡ K-Keys.declared self.now.keys }
     {
@@ -51,14 +58,6 @@ impl<K: Keys> Job<K> {
 }
 
 impl<T> Job<Key<T>> {
-
-    /// Whether the registry owns the job's key, so that it may run there.
-    pub fn owned_by(&self, registry: &Registry) -> bool
-        ensures { result ≡ true → specs.IsKeyOf registry.now self.now.keys }
-    {
-        registry.owns(&self.keys)
-    }
-
     /// Runs a body that is given only the handle that the job's key lends, so that it changes only the component
     /// that the job declares.
     pub fn run<'a, F: FnOnce(Write<'a, T>) + Unconditional>(&self, registry: &'a mut Registry, body: F)
@@ -72,13 +71,6 @@ impl<T> Job<Key<T>> {
 }
 
 impl<A, B> Job<(Key<A>, Key<B>)> {
-    /// Whether the registry owns both of the job's keys, so that it may run there.
-    pub fn owned_by(&self, registry: &Registry) -> bool
-        ensures { result ≡ true → specs.IsKeyOf registry.now self.now.keys.0 × specs.IsKeyOf registry.now self.now.keys.1 }
-    {
-        registry.owns(&self.keys.0) && registry.owns(&self.keys.1)
-    }
-
     pub fn first_id(&self) -> storage::Entity
         ensures { result ≡ self.now.keys.0.id }
     {

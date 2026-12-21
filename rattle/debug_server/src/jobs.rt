@@ -1,7 +1,7 @@
 //! The registry's jobs, as C++'s `jobs`, `job(id)` and `matchingJobs` answer them.
 //!
-//! Rattle runs jobs one at a time, so every job is single-threaded, with one thread and C++'s default least
-//! number of entities for one, and none has accesses besides its reads and writes, or excluded components.
+//! Rattle runs a stage's jobs at once but each on one thread, so every job is single-threaded, with one thread and
+//! C++'s default least number of entities for one, and none has accesses besides its reads and writes, or excluded components.
 
 use registry::{JobRecord, Key, Registry};
 use storage::Entity;

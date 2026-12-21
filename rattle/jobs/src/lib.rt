@@ -6,10 +6,11 @@
 
 mod access;
 mod runner;
+mod stage;
 mod typed;
 #[cfg(test)]
 mod tests;
 
 pub use access::Access;
-pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, Ran, Stage, dispatch};
+pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_VALUES_PER_THREAD, Ran, Stage, dispatch};
 pub use typed::{Job, Keys};

@@ -4,6 +4,7 @@ rattle_library(
     name = "jobs",
     visibility = ["//visibility:public"],
     deps = [
+        "//parallel",
         "//registry",
         "//schedule",
         "//storage",

@@ -1,8 +1,11 @@
 pub mod Lemmas
 pub mod Effects
 pub mod Hooks
+pub mod Stages
 pub from Hooks use *
+pub from Stages use *
 pub from Effects use *
-pub from Rattle.registry.specs use ChangesTwo, Changes, IsKeyOf, IsTag, Kept
+pub from Rattle.registry.specs use ChangesTwo, Changes, Component, IsKeyOf, IsTag, Kept, LentEach, StaysLent
 pub from Rattle.storage.specs.Handles use IsFull
+pub from Rattle.schedule.specs use member
 pub from Rattle.storage.types use entity-Entity as Entity

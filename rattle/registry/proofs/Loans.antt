@@ -1,0 +1,47 @@
+-- The answers to the goals of `lend_each`.
+from RattleGenerated.Prelude use ThisTarget
+mod Loans ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ℕ, ◌≡◌
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.crate.proofs.Worlds use changed_by, lent, lent_each, lent_valid
+from Rattle.registry.specs.Components use Component
+from Rattle.registry.specs.Worlds use ChangedAt, LeftBy, LentEach, World
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.storage.specs.Columns use AreValuesOf
+from std.Path use subst, sym
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  mod _ {generics : _} (known : needs.registry-loans-impl-Registry-lend_each-known-0 {𝓁} generics) where
+    abbrev Leaves : (old new : Component) → Type 0
+    Leaves = generics.B-Borrower.leaves known.args.borrower.old
+
+    abbrev world : World
+    world = record {
+      entities = known.fields_of-self.entities;
+      components = known.fields_of-self.components.value;
+      holder = known.fields_of-self.holder;
+      events = known.fields_of-self.events;
+      jobs = known.fields_of-self.jobs;
+    }
+
+    changed : (index : ℕ) → ChangedAt (LeftBy Leaves) (world.components index) (known.borrow-values_mut.new.value index)
+    changed = changed_by (LeftBy Leaves) known.fields_of-self.components known.borrow-values_mut.new known.values_mut.result.old
+        known.borrow.new known.values_mut.ensures.lends
+        (subst (AreValuesOf known.borrow-values_mut.new) known.end-value known.values_mut.ensures.writes_back)
+        known.values_mut.ensures.entities known.offer_all.ensures.value
+
+  pub registry-loans-impl-Registry-lend_each-invariant_of-self : needs.registry-loans-impl-Registry-lend_each-invariant_of-self-goal {𝓁}
+  registry-loans-impl-Registry-lend_each-invariant_of-self _ known =
+      record { valid = lent_valid (Leaves known) (world known) known.borrow-values_mut.new.value (changed known) known.invariant_of-self.valid }
+
+  pub registry-loans-impl-Registry-lend_each-returns : needs.registry-loans-impl-Registry-lend_each-returns-goal {𝓁}
+  registry-loans-impl-Registry-lend_each-returns _ known =
+      let before = known.at-invariant_of-self in
+      subst (λ new. LentEach (Leaves before) known.args.self.old new) (sym known.end-self)
+        (subst (λ old. LentEach (Leaves before) old (lent (Leaves before) (world before) before.borrow-values_mut.new.value (changed before))) (sym known.fields_of-self.is)
+          (lent_each (Leaves before) (world before) before.borrow-values_mut.new.value (changed before)))

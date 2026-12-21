@@ -44,6 +44,23 @@ impl Access {
         self
     }
 
+    pub(crate) fn is_structural(&self) -> bool
+        ensures { result ≡ self.now.structural }
+    {
+        self.structural
+    }
+
+    pub(crate) fn has_write(&self, component: u32) -> bool
+        ensures { result ≡ specs.member component self.now.writes }
+    {
+        for which in 0..self.writes.len() {
+            if self.writes[which] == component {
+                return true;
+            }
+        }
+        false
+    }
+
     /// What the registry records of the job, which has this name and is at this position among the jobs.
     pub fn record(&self, name: &str, order: usize) -> JobRecord
         ensures { result ≡ specs.record_of name.now order self.now }
