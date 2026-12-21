@@ -1,0 +1,47 @@
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+rattle_library(
+    name = "game",
+    cc_deps = [],
+    proved = False,
+    deps = [
+        "//c_pool",
+        "//jobs",
+        "//registry",
+        "//storage",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_exports(
+    name = "exports",
+    crate = ":game",
+)
+
+# What the C++ side links to. It only runs once `engine` has joined the game's code to it.
+cc_binary(
+    name = "engine_image",
+    srcs = ["engine.cpp"],
+    copts = ["-std=c++17"],
+    tags = ["manual"],
+    deps = [
+        ":exports",
+        "//c_pool:header",
+    ],
+)
+
+rattle_join(
+    name = "engine",
+    crate = ":game",
+    image = ":engine_image",
+)
+
+sh_test(
+    name = "engine_test",
+    size = "small",
+    srcs = ["run.sh"],
+    args = ["$(rootpath :engine)"],
+    data = [":engine"],
+)

@@ -1,0 +1,38 @@
+//! A `Pool` that an engine written in C or C++ implements, as `UrokoPool` in uroko_pool.h.
+//!
+//! No proof covers this crate. It trusts the engine to call each task exactly once.
+
+#![targets("x86_64-linux")]
+
+use std::ffi::c_void;
+
+use parallel::{Deferred, Pool};
+
+type RunTask = extern "C" fn(*mut c_void);
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct CPool {
+    context: *mut c_void,
+    spawn: extern "C" fn(*mut c_void, RunTask, *mut c_void),
+    run_one: Option<extern "C" fn(*mut c_void) -> bool>,
+}
+
+impl Pool for CPool {
+    fn spawn(&self, task: Deferred) {
+        let task = Box::into_raw(Box::new(task));
+        (self.spawn)(self.context, run_task, task as *mut c_void)
+    }
+
+    fn run_one(&self) -> bool {
+        match self.run_one {
+            Some(run_one) => run_one(self.context),
+            None => false,
+        }
+    }
+}
+
+extern "C" fn run_task(task: *mut c_void) {
+    let task = unsafe { Box::from_raw(task as *mut Deferred) };
+    Box::into_inner(task).run()
+}

@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# Rattle can't prove a call through a C pointer yet, so what does that is kept out of the proved crates.
+rattle_library(
+    name = "c_pool",
+    cc_deps = [],
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//parallel",
+        "@rattle//library/std",
+    ],
+)
+
+cc_library(
+    name = "header",
+    hdrs = ["uroko_pool.h"],
+    visibility = ["//visibility:public"],
+)

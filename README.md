@@ -3,10 +3,10 @@
 A sparse-set entity component system written in [Rattle](https://github.com/anthropics/rattle) and formally
 verified.
 
-- **Proved, not just tested.** Building the library checks a machine proof that every crate is memory safe and
-  meets its contracts for every input. For example: a component's column holds exactly the values written for its
-  live members, a job changes only the components it declared, and a restore rebuilds exactly the world that was
-  captured.
+- **Proved, not just tested.** Building the library checks a machine proof that every crate but the C bridge is
+  memory safe and meets its contracts for every input. For example: a component's column holds exactly the values
+  written for its live members, a job changes only the components it declared, and a restore rebuilds exactly the
+  world that was captured.
 - **First-class deltas.** Every component tracks which values changed and which entities lost it. `capture_delta`
   writes only those changes since a baseline, and `apply_delta` brings a copy up to date, which suits replication
   and netcode. A delta is proved to hold exactly the changes, and applying it is proved to merge them as adds and
@@ -136,6 +136,7 @@ The crates are in [`rattle/`](rattle). Each depends only on the ones it lists:
 | Jobs | `schedule` | Sorts jobs into stages in which no two conflict, and splits a stage's entities between threads | — |
 | | `jobs` | `Jobs`: typed jobs, whose access comes from their keys, structural jobs, which get the whole registry and run alone, and the handlers that drain events after each stage | `parallel`, `registry`, `schedule`, `storage` |
 | | `parallel` | `Pool`, the trait by which an engine lends its threads, and `Workers`, a pool for programs without one | — |
+| | `c_pool` | `CPool`, a `Pool` that an engine in C or C++ implements as a struct of function pointers (`uroko_pool.h`) | `parallel` |
 | Serialization | `bit_buffer` | Bit-level reading and writing | — |
 | | `codec` | The `Codec` trait (quantize, then serialize, optionally against a baseline) and its laws, plus `Raw32` and `Raw64` | `bit_buffer` |
 | | `persist` | The snapshot format: frame, name table, and body (entities, free list, each component's rows and removals) | `bit_buffer`, `codec`, `storage` |
@@ -160,6 +161,10 @@ Some design choices:
   run on some thread. `run_jobs` starts no threads, and returns from a stage only when all its tasks have run. The
   calling thread runs one of them. If the pool's own threads call `run_jobs`, implement `run_one` as well, so that
   they can run waiting tasks instead of waiting for each other.
+- **The engine can be in Rattle or C++.** An engine in C++ fills in the `UrokoPool` of
+  [`uroko_pool.h`](rattle/c_pool/uroko_pool.h) and links your game's Rattle code as a library.
+  [`c_pool/example`](rattle/c_pool/example) is a small one with its own threads. Components and jobs are still written
+  in Rattle: there is no C++ API to the registry. The library builds for x86-64 Linux only.
 - **Small stages skip the pool.** Waking threads takes longer than a small stage's work, so `Jobs::new` runs a stage
   on the calling thread if its jobs are lent fewer than 65,536 values. If your jobs do much with few values, use
   `Jobs::sharing_from` with a lower number, or with 0 to use the pool always.
@@ -169,9 +174,9 @@ Some design choices:
 
 ## What is formally proved
 
-Every library crate is proved when it builds. A crate builds only if its proofs check. Every crate is proved to
-have no undefined behaviour: no out-of-bounds access, use after free or data race. Every crate except `persist` and
-`parallel` is `#![total]`, so each of its functions is also proved to end and never to panic, unless its
+Every library crate but `c_pool` is proved when it builds. A crate builds only if its proofs check. Each is proved to
+have no undefined behaviour: no out-of-bounds access, use after free or data race. All but `persist` and
+`parallel` are `#![total]`, so each of their functions is also proved to end and never to panic, unless its
 `panics_only_if` clause says when it may. Each crate also proves its own contracts:
 
 | Crate | Proved |
@@ -199,6 +204,7 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   runs out of stack or heap.
 - **Not proved, only tested:**
   - the benchmarks and the differential test driver;
+  - `c_pool`, which trusts the engine to run each task exactly once, and any program that a C++ engine hosts;
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
 - **What parallel jobs compute:** the proofs say which components a stage may change, not the values that its jobs

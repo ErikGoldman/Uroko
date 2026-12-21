@@ -2,3 +2,7 @@ module(name = "uroko")
 
 # Rattle isn't in a registry, so user.bazelrc has to say where its checkout is. See README.md.
 bazel_dep(name = "rattle")
+
+# For c_pool's header, and its example of an engine in C++.
+bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rules_shell", version = "0.8.0")

@@ -1,0 +1,87 @@
+//! A game's logic, for an engine in C++ (engine.cpp) that runs its jobs on the engine's own threads.
+
+#![targets("x86_64-linux")]
+
+use std::alloc::Heap;
+
+use c_pool::CPool;
+use jobs::{Handler, Handlers, Job, Jobs};
+use registry::{ComponentEvent, Key, Registry, Write};
+use storage::Entity;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+const COMPONENTS: usize = 4;
+
+#[derive(Drop)]
+struct Ignore;
+
+impl Handler for Ignore {
+    fn handle(&mut self, _: &mut Registry, _: ComponentEvent) {}
+}
+
+#[derive(Drop)]
+pub struct Game {
+    registry: Registry,
+    keys: Vec<Key<u64>>,
+    entities: Vec<Entity>,
+    jobs: Jobs,
+    handlers: Handlers<Ignore>,
+}
+
+/// Has a job for each component, which adds one to each entity's value of it.
+fn new_game(entity_count: usize) -> Game {
+    let mut registry = Registry::new();
+    let mut entities = Vec::new();
+    for _ in 0..entity_count {
+        entities.push(registry.create());
+    }
+    let mut keys = Vec::new();
+    // The game is small, so its jobs would otherwise all run on the calling thread.
+    let mut jobs = Jobs::sharing_from(0);
+    for number in 0..COMPONENTS {
+        let Ok(key) = registry.register::<u64>(&format!("counter {number}")) else { panic!("names are unique") };
+        for entity in &entities {
+            assert!(registry.add(&key, *entity, 0).is_ok());
+        }
+        let counted = entities.clone();
+        let _ = jobs.add(&mut registry, "count", Job::new(key.clone()), move |mut values: Write<u64>| {
+            for entity in &counted {
+                if let Some(value) = values.write(*entity) {
+                    *value += 1;
+                }
+            }
+        });
+        keys.push(key);
+    }
+    Game { registry, keys, entities, jobs, handlers: Handlers::new() }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_new(entity_count: usize) -> *mut Game {
+    Box::into_raw(Box::new(new_game(entity_count)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_tick(game: &mut Game, pool: &CPool) {
+    let _ = game.jobs.run_jobs(&mut game.registry, &mut game.handlers, pool);
+}
+
+/// The sum of every value.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_total(game: &Game) -> u64 {
+    let mut total = 0;
+    for key in &game.keys {
+        for entity in &game.entities {
+            total += game.registry.get(key, *entity).copied().unwrap_or(0);
+        }
+    }
+    total
+}
+
+/// Takes what `game_new` gave, once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_free(game: *mut Game) {
+    drop(unsafe { Box::from_raw(game) })
+}
