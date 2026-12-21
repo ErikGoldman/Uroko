@@ -5,7 +5,7 @@
 use std::alloc::Heap;
 
 use c_pool::CPool;
-use jobs::{Handler, Handlers, Jobs};
+use jobs::{Handler, Handlers, Job, Jobs};
 use registry::{ComponentEvent, Entry, Key, Registry, write};
 use storage::Entity;
 
@@ -45,7 +45,7 @@ fn new_game(entity_count: usize) -> Game {
         for entity in &entities {
             assert!(registry.add(&key, *entity, 0).is_ok());
         }
-        let _ = jobs.each(&mut registry, "count", (write(&key), ()), |_, Entry((value, ()))| {
+        let _ = jobs.each(&mut registry, Job::named("count"), (write(&key), ()), |_, Entry((value, ()))| {
             *value = value.wrapping_add(1);
         });
         keys.push(key);

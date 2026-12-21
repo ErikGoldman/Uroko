@@ -7,7 +7,7 @@ use registry::{ComponentEvent, Entry, Key, Registry, write};
 use storage::Entity;
 
 use crate::receipt::are_of;
-use crate::{Handler, Handlers, Jobs};
+use crate::{Handler, Handlers, Job, Jobs};
 
 #[derive(Drop)]
 struct Ignore;
@@ -61,7 +61,7 @@ fn four_counts() -> (Registry, Vec<Key<Count>>, Vec<Entity>)
 fn add_steps(jobs: &mut Jobs, registry: &mut Registry, key: &Key<Count>, step: u32)
     panics_only_if { ⊤ }
 {
-    let _ = jobs.each(registry, "step", (write(key), ()), move |_, Entry((count, ()))| {
+    let _ = jobs.each(registry, Job::named("step"), (write(key), ()), move |_, Entry((count, ()))| {
         count.n = count.n.wrapping_mul(3).wrapping_add(step);
     });
 }
@@ -78,7 +78,7 @@ fn counts_after_runs<P: Pool>(pool: &P) -> Vec<u32>
     add_steps(&mut jobs, &mut registry, second, 2);
     add_steps(&mut jobs, &mut registry, third, 3);
     add_steps(&mut jobs, &mut registry, last, 4);
-    let _ = jobs.each(&mut registry, "swap", (write(first), (write(last), ())), |_, Entry((one, (other, ())))| {
+    let _ = jobs.each(&mut registry, Job::named("swap"), (write(first), (write(last), ())), |_, Entry((one, (other, ())))| {
         let was = *one;
         *one = Count { n: other.n.wrapping_add(1) };
         *other = was;
@@ -119,7 +119,7 @@ fn a_stage_runs_its_jobs_at_once() {
     for key in &keys {
         let barrier = barrier.clone();
         let mut met = false;
-        let _ = jobs.each(&mut registry, "meet", (write(key), ()), move |_, _| {
+        let _ = jobs.each(&mut registry, Job::named("meet"), (write(key), ()), move |_, _| {
             if !met {
                 met = true;
                 let _ = barrier.wait();
@@ -140,7 +140,7 @@ fn a_job_refuses_another_registry() {
     let mut other = Registry::new();
     let _ = counted(&mut other, "a");
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.each(&mut own, "lost", (write(&key), ()), |_, _| {});
+    let _ = jobs.each(&mut own, Job::named("lost"), (write(&key), ()), |_, _| {});
     let mut handlers: Handlers<Ignore> = Handlers::new();
     let _ = jobs.run_jobs(&mut other, &mut handlers, &CallingThread);
 }

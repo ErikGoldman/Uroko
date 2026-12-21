@@ -5,6 +5,7 @@
 //! in either order gives.
 
 mod access;
+mod job;
 mod receipt;
 mod runner;
 mod stage;
@@ -12,5 +13,6 @@ mod stage;
 mod tests;
 
 pub use access::Access;
+pub use job::Job;
 pub use receipt::Receipt;
-pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_SHARED_VALUES, Ran, Stage, dispatch};
+pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_SHARED_VALUES, Ran, RunOptions, Stage, dispatch};

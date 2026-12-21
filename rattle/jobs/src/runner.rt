@@ -7,8 +7,8 @@ use schedule::{JobAccess, schedule};
 use storage::Entity;
 
 use crate::receipt::Receipt;
-use crate::stage::{Body, ForEach, run_stage};
-use crate::Access;
+use crate::stage::{Body, ForEach, Scope, run_stage};
+use crate::{Access, Job};
 
 ghost { from native.List use get_elem? };
 
@@ -147,13 +147,17 @@ pub struct Jobs {
     accesses: Vec<Access>,
     bodies: Vec<Body>,
     entities: Vec<Entity>,
+    /// Ascending, as `push` keeps them.
+    orders: Vec<i32>,
     min_shared_values: usize,
-    ghost aligned: { (length entities ≡ length accesses) × (length bodies ≡ length accesses) },
+    ghost aligned: {
+        (length entities ≡ length accesses) × (length bodies ≡ length accesses) × (length orders ≡ length accesses)
+    },
 }
 
 impl Model for Jobs {
     ghost Value = { List specs.Declared };
-    ghost Jobs = { λ accesses _ _ _. accesses };
+    ghost Jobs = { λ accesses _ _ _ _. accesses };
 }
 
 impl Jobs {
@@ -169,7 +173,7 @@ impl Jobs {
     pub fn sharing_from(min_shared_values: usize) -> Jobs
         ensures { result ≡ [] }
     {
-        Jobs { accesses: Vec::new(), bodies: Vec::new(), entities: Vec::new(), min_shared_values }
+        Jobs { accesses: Vec::new(), bodies: Vec::new(), entities: Vec::new(), orders: Vec::new(), min_shared_values }
     }
 
     /// Each job's entity, by its position.
@@ -183,42 +187,76 @@ impl Jobs {
     /// `job<...>().each(...)` does. Its access is what the request names, and its body is lent only that. Returns its
     /// entity, which the registry records it on.
     #[partial]
-    pub fn each<A, F>(&mut self, registry: &mut Registry, name: &str, ask: A, body: F) -> Entity
+    pub fn each<A, F>(&mut self, registry: &mut Registry, job: Job, ask: A, body: F) -> Entity
     where
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
-        ensures adds { (access : specs.Declared) × (access.structural ≡ false) × (self.new ≡ self.old ++ [ access ]) }
+        ensures adds {
+            (access : specs.Declared) × (access.structural ≡ false) × specs.Inserted self.old access self.new
+        }
         panics_only_if { ⊤ }
     {
         let access = Access::of(&ask);
-        self.push(registry, name, access, Body::Typed(Box::new(ForEach { ask, body })))
+        self.push(registry, job, access, Body::Typed(Box::new(ForEach { ask, body })))
     }
 
     /// A job that is given the registry itself, so that it may add, remove, create and destroy. Its access is
     /// structural, so nothing runs beside it.
+    #[partial]
     pub fn add_structural<F: FnMut(&mut Registry) + Unconditional + Drop + 'static>(
         &mut self,
         registry: &mut Registry,
-        name: &str,
+        job: Job,
         body: F,
     ) -> Entity
-        ensures adds { self.new ≡ self.old ++ [ specs.structural ] }
-        ensures records { specs.IsJob this-call.ends registry name.now (length self.old) specs.structural result }
-        panics_only_if { specs.IsFull registry.old.entities.entities }
+        ensures adds { specs.Inserted self.old specs.structural self.new }
+        ensures records { specs.IsJob this-call.ends registry job.name job.order specs.structural result }
+        panics_only_if { ⊤ }
     {
-        self.push(registry, name, Access::structural(), Body::Structural(Box::new(body)))
+        self.push(registry, job, Access::structural(), Body::Structural(Box::new(body)))
     }
 
-    fn push(&mut self, registry: &mut Registry, name: &str, access: Access, body: Body) -> Entity
-        ensures adds { self.new ≡ self.old ++ [ access ] }
-        ensures records { specs.IsJob this-call.ends registry name.now (length self.old) access result }
-        panics_only_if { specs.IsFull registry.old.entities.entities }
+    /// Adds the job after every job whose order isn't greater, so that the jobs stay in their orders.
+    #[partial]
+    fn push(&mut self, registry: &mut Registry, job: Job, access: Access, body: Body) -> Entity
+        ensures adds { specs.Inserted self.old access self.new }
+        ensures records { specs.IsJob this-call.ends registry job.name job.order access result }
+        panics_only_if { ⊤ }
     {
-        let entity = registry.create_job(access.record(name, self.accesses.len()));
-        self.accesses.push(access);
-        self.bodies.push(body);
-        self.entities.push(entity);
+        let entity = registry.create_job(access.record(&job.name, job.order));
+        let place = self.place_for(job.order);
+        self.accesses.insert(place, access);
+        self.bodies.insert(place, body);
+        self.entities.insert(place, entity);
+        self.orders.insert(place, job.order);
         entity
+    }
+
+    fn place_for(&self, order: i32) -> usize
+        ensures { result ≤ length self.now }
+    {
+        for place in 0..self.orders.len() {
+            if self.orders[place] > order {
+                return place;
+            }
+        }
+        self.orders.len()
+    }
+
+    /// The stages that `run_jobs` runs, each as its jobs' entities, as C++'s `Orchestrator::schedule` gives them.
+    pub fn schedule(&self) -> Vec<Vec<Entity>> {
+        let stages = schedule(&self.job_accesses());
+        let mut named = Vec::new();
+        for stage in stages {
+            let mut entities = Vec::new();
+            for job in stage {
+                if let Some(entity) = self.entities.get(job) {
+                    entities.push(*entity);
+                }
+            }
+            named.push(entities);
+        }
+        named
     }
 
     /// What the scheduler is told of each job.
@@ -252,19 +290,92 @@ impl Jobs {
         }
         panics_only_if { ⊤ }
     {
+        self.run_jobs_with(registry, handlers, pool, &RunOptions::default())
+    }
+
+    /// `run_jobs`, as the options say. A job that they exclude, or that has no entity they list, still has its turn
+    /// and its receipt, but its body isn't called. A structural job is given the registry even if they list
+    /// entities.
+    #[partial]
+    pub fn run_jobs_with<H: Handler + Drop, P: Pool>(
+        &mut self,
+        registry: &mut Registry,
+        handlers: &mut Handlers<H>,
+        pool: &P,
+        options: &RunOptions,
+    ) -> Ran
+        ensures jobs { self.new ≡ self.old }
+        ensures same { handlers.new ≡ handlers.old }
+        ensures runs { specs.Runs handlers.old self.old registry.old.events result }
+        ensures framed {
+            specs.NoneOf (λ job. job.structural) self.old → registry.old.events ≡ []
+              → specs.LentEach (λ old new. specs.NoneWrites self.old old.id.index → new ≡ old) registry.old registry.new
+        }
+        panics_only_if { ⊤ }
+    {
         let first = dispatch(registry, handlers);
+        let listed = options.listed();
+        let min_shared_values = if options.single_threaded { usize::MAX } else { self.min_shared_values };
         let accesses = self.job_accesses();
         let stages = schedule(&accesses);
         let mut ran = Vec::new();
         let mut stage = 0;
         while stage < stages.len() {
             let jobs = &stages[stage];
-            let receipts = run_stage(registry, &self.accesses, &mut self.bodies, jobs, pool, self.min_shared_values);
+            let scopes = self.scopes(registry, options, &listed);
+            let receipts = run_stage(registry, &self.accesses, &mut self.bodies, jobs, &scopes, pool, min_shared_values);
             let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };
             ran.push(Stage { jobs: receipts, handled });
             stage += 1;
         }
         Ran { first, stages: ran }
+    }
+
+    /// Which entities each job runs for, by position, as the options say now.
+    fn scopes<'a>(&self, registry: &Registry, options: &RunOptions, listed: &'a Option<Vec<Entity>>) -> Vec<Scope<'a>> {
+        let mut scopes = Vec::new();
+        for which in 0..self.entities.len() {
+            scopes.push(if options.excludes(registry, self.entities[which]) {
+                Scope::Skipped
+            } else {
+                match listed {
+                    Some(entities) => Scope::Listed(entities),
+                    None => Scope::All,
+                }
+            });
+        }
+        scopes
+    }
+}
+
+/// How `run_jobs_with` runs the jobs, as C++'s `RunJobsOptions` and `run_jobs_for_entities` say.
+#[derive(Clone, Debug, Default, Drop)]
+pub struct RunOptions {
+    /// Runs every stage on the calling thread.
+    pub single_threaded: bool,
+    /// Skips each job whose entity has one of these tags.
+    pub excluded_tags: Vec<Entity>,
+    /// Runs the jobs for these entities only.
+    pub entities: Option<Vec<Entity>>,
+}
+
+impl RunOptions {
+    fn excludes(&self, registry: &Registry, job: Entity) -> bool {
+        for which in 0..self.excluded_tags.len() {
+            let tag = self.excluded_tags[which];
+            if registry.is_tag(tag) && registry.contains(tag, job) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The listed entities, each once.
+    fn listed(&self) -> Option<Vec<Entity>> {
+        let mut listed = self.entities.clone()?;
+        listed.sort_unstable();
+        listed.dedup();
+        Some(listed)
     }
 }
 

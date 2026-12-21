@@ -6,7 +6,7 @@
 use registry::{JobRecord, Key, Registry};
 use storage::Entity;
 
-use crate::json::{write_bool, write_number, write_quoted, write_quoted_number};
+use crate::json::{write_bool, write_number, write_signed, write_quoted, write_quoted_number};
 use crate::names::{DebugName, display_names};
 use crate::respond::{Context, live_entities, write_entity};
 
@@ -114,7 +114,7 @@ fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, reco
     out.extend_from_bytes(b",\"name\":");
     write_quoted(out, record.name.as_bytes());
     out.extend_from_bytes(b",\"order\":");
-    write_number(out, record.order as u64);
+    write_signed(out, record.order as i64);
     out.extend_from_bytes(b",\"structural\":");
     write_bool(out, record.structural);
     out.extend_from_bytes(b",\"singleThread\":true,\"maxThreads\":1,\"minEntitiesPerThread\":1024");

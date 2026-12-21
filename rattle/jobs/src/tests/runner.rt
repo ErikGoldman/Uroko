@@ -5,7 +5,7 @@ use registry::{ComponentEvent, EntityKind, Entry, EventKind, JobRecord, Registry
 use storage::Entity;
 
 use crate::receipt::are_of;
-use crate::{Dispatch, Handler, Handlers, Jobs, dispatch};
+use crate::{Dispatch, Handler, Handlers, Job, Jobs, RunOptions, dispatch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
 struct Position {
@@ -56,12 +56,12 @@ fn structural_jobs_dispatch_matching_handlers() {
     let _ = handlers.add(disabled, Mark { seen: added });
     let _ = handlers.add(disabled, Mark { seen: removed });
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.add_structural(&mut registry, "job 1", move |registry: &mut Registry| panics_only_if { ⊤ } {
+    let _ = jobs.add_structural(&mut registry, Job::named("job 1"), move |registry: &mut Registry| panics_only_if { ⊤ } {
         if registry.is_tag(disabled) {
             assert!(registry.add_tag(disabled, entity));
         }
     });
-    let _ = jobs.add_structural(&mut registry, "job 2", move |registry: &mut Registry| panics_only_if { ⊤ } {
+    let _ = jobs.add_structural(&mut registry, Job::named("job 2"), move |registry: &mut Registry| panics_only_if { ⊤ } {
         if registry.is_tag(disabled) {
             assert!(registry.remove_by_id(disabled, entity));
         }
@@ -91,7 +91,7 @@ fn a_typed_job_is_lent_only_its_component_and_dispatches_nothing() {
     let mut handlers = Handlers::new();
     let _ = handlers.add(position.id(), Mark { seen });
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.each(&mut registry, "job 3", (write(&position), ()), |_, Entry((it, ()))| {
+    let _ = jobs.each(&mut registry, Job::named("job 3"), (write(&position), ()), |_, Entry((it, ()))| {
         it.x = it.x.wrapping_add(1);
     });
     let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
@@ -152,10 +152,10 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
 
     let mut handlers: Handlers<Mark> = Handlers::new();
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.each(&mut registry, "job 5", (write(&position), ()), |_, Entry((it, ()))| {
+    let _ = jobs.each(&mut registry, Job::named("job 5"), (write(&position), ()), |_, Entry((it, ()))| {
         it.x = it.x.wrapping_add(1);
     });
-    let _ = jobs.each(&mut registry, "job 6", (write(&velocity), ()), |_, Entry((it, ()))| {
+    let _ = jobs.each(&mut registry, Job::named("job 6"), (write(&velocity), ()), |_, Entry((it, ()))| {
         it.dx = it.dx.wrapping_add(1);
     });
     let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
@@ -179,18 +179,20 @@ fn jobs_that_read_one_component_share_a_stage_and_a_writer_waits() {
 
     let mut handlers: Handlers<Mark> = Handlers::new();
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.each(&mut registry, "aim", (read(&position), (write(&velocity), ())), |_, Entry((at, (it, ())))| {
+    let _ = jobs.each(&mut registry, Job::named("aim"), (read(&position), (write(&velocity), ())), |_, Entry((at, (it, ())))| {
         it.dx = at.x;
     });
-    let _ = jobs.each(&mut registry, "aim other", (read(&position), (write(&other), ())), |_, Entry((at, (it, ())))| {
+    let _ = jobs.each(&mut registry, Job::named("aim other"), (read(&position), (write(&other), ())), |_, Entry((at, (it, ())))| {
         it.dx = at.x.wrapping_add(1);
     });
-    let _ = jobs.each(&mut registry, "move", (write(&position), ()), |_, Entry((it, ()))| {
+    let _ = jobs.each(&mut registry, Job::named("move"), (write(&position), ()), |_, Entry((it, ()))| {
         it.x = it.x.wrapping_add(10);
     });
     let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
 
     assert!(ran.stages.len() == 2 && are_of(&ran.stages[0].jobs, &[0, 1]) && are_of(&ran.stages[1].jobs, &[2]));
+    let entities = jobs.entities();
+    assert!(entities.len() == 3 && jobs.schedule() == vec![vec![entities[0], entities[1]], vec![entities[2]]]);
     assert!(registry.owns(&velocity) && registry.get(&velocity, entity) == Some(&Velocity { dx: 1 }));
     assert!(registry.owns(&other) && registry.get(&other, entity) == Some(&Velocity { dx: 2 }));
     assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 11 }));
@@ -202,8 +204,8 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
     let mut registry = Registry::new();
     let Ok(position) = registry.register::<Position>("Position") else { panic!() };
     let mut jobs = Jobs::sharing_from(0);
-    let moves = jobs.each(&mut registry, "Move", (write(&position), ()), |_, _| {});
-    let rebuilds = jobs.add_structural(&mut registry, "Rebuild", |_: &mut Registry| panics_only_if { ⊤ } {});
+    let moves = jobs.each(&mut registry, Job::named("Move"), (write(&position), ()), |_, _| {});
+    let rebuilds = jobs.add_structural(&mut registry, Job::named("Rebuild"), |_: &mut Registry| panics_only_if { ⊤ } {});
 
     assert!(jobs.entities() == &[moves, rebuilds][..]);
     assert_eq!(registry.entity_kind(moves), EntityKind::Job);
@@ -218,7 +220,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
     );
     assert!(
         registry.job(rebuilds)
-            == Some(&JobRecord { name: String::from("Rebuild"), order: 1, reads: vec![], writes: vec![], structural: true })
+            == Some(&JobRecord { name: String::from("Rebuild"), order: 0, reads: vec![], writes: vec![], structural: true })
     );
     assert!(registry.job(user).is_none());
     assert!(registry.jobs().contains(moves.index()) && registry.jobs().contains(rebuilds.index()));
@@ -228,4 +230,56 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
     assert!(registry.is_alive(moves) && registry.job(moves).is_some());
     assert!(registry.destroy(user));
     assert_eq!(registry.entity_kind(user), EntityKind::Invalid);
+}
+
+#[test]
+#[partial]
+fn conflicting_jobs_run_by_order_and_then_as_added() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1 }).is_ok());
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let _ = jobs.each(&mut registry, Job::named("double").order(5), (write(&position), ()), |_, Entry((it, ()))| {
+        it.x = it.x.wrapping_mul(2);
+    });
+    let _ = jobs.each(&mut registry, Job::named("add").order(-1), (write(&position), ()), |_, Entry((it, ()))| {
+        it.x = it.x.wrapping_add(3);
+    });
+    let _ = jobs.each(&mut registry, Job::named("negate").order(5), (write(&position), ()), |_, Entry((it, ()))| {
+        it.x = it.x.wrapping_neg();
+    });
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
+    // (1 + 3) * 2, negated.
+    assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: -8 }));
+}
+
+#[test]
+#[partial]
+fn options_exclude_jobs_by_tag_and_limit_them_to_listed_entities() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let disabled = tag(&mut registry, "Disabled");
+    let first = registry.create();
+    let second = registry.create();
+    assert!(registry.add(&position, first, Position { x: 0 }).is_ok());
+    assert!(registry.add(&position, second, Position { x: 0 }).is_ok());
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let stepping = jobs.each(&mut registry, Job::named("step"), (write(&position), ()), |_, Entry((it, ()))| {
+        it.x = it.x.wrapping_add(1);
+    });
+    assert!(registry.is_tag(disabled) && registry.add_tag(disabled, stepping));
+    let excluded = RunOptions { excluded_tags: vec![disabled], ..RunOptions::default() };
+    let ran = jobs.run_jobs_with(&mut registry, &mut handlers, &Workers::new(2), &excluded);
+    assert!(ran.stages.len() == 1 && are_of(&ran.stages[0].jobs, &[0]));
+    assert!(registry.owns(&position) && registry.get(&position, first) == Some(&Position { x: 0 }));
+
+    let listed = RunOptions { entities: Some(vec![second, second]), single_threaded: true, ..RunOptions::default() };
+    let _ = jobs.run_jobs_with(&mut registry, &mut handlers, &Workers::new(2), &listed);
+    assert!(registry.owns(&position) && registry.get(&position, first) == Some(&Position { x: 0 }));
+    assert!(registry.get(&position, second) == Some(&Position { x: 1 }));
 }

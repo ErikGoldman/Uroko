@@ -73,7 +73,7 @@ impl Access {
     }
 
     /// What the registry records of the job, which has this name and is at this position among the jobs.
-    pub fn record(&self, name: &str, order: usize) -> JobRecord
+    pub fn record(&self, name: &str, order: i32) -> JobRecord
         ensures { result ≡ specs.record_of name.now order self.now }
     {
         JobRecord {

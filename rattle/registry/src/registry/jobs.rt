@@ -10,8 +10,8 @@ pub(super) const JOBS: &str = "uroko.Job";
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct JobRecord {
     pub name: String,
-    /// Its position among the jobs that were added, which C++ reports as `order`.
-    pub order: usize,
+    /// Jobs are scheduled in the order of this number, and those of one number in the order that they were added.
+    pub order: i32,
     /// The components that it reads and writes, by their entities' indices.
     pub reads: Vec<u32>,
     pub writes: Vec<u32>,

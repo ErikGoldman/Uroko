@@ -67,6 +67,10 @@ pub fn write_number(out: &mut Vec<u8>, value: u64) {
     out.extend_from_bytes(value.to_string().as_bytes());
 }
 
+pub fn write_signed(out: &mut Vec<u8>, value: i64) {
+    out.extend_from_bytes(value.to_string().as_bytes());
+}
+
 /// A number in quotes, as C++ writes entity ids and field values.
 pub fn write_quoted_number(out: &mut Vec<u8>, value: u64) {
     out.push(b'"');

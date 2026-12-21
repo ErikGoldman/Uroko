@@ -20,5 +20,5 @@ pub use registry::{
     Borrower, ComponentEvent, EntityKind, EventKind, JobRecord, Lent, NameTaken, Registry, RestoreError, Row, RowError,
     SameComponent, Shared,
 };
-pub use query::{Ask, Entry, View, each_of};
+pub use query::{Ask, Entry, View, each_listed, each_of};
 pub use view::{Read, Values, Write};

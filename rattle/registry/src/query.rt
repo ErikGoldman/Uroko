@@ -78,6 +78,26 @@ impl<'a, A: Ask> View<'a, A> {
     }
 }
 
+/// `View::each` for only these entities, in their order, as C++'s `run_jobs_for_entities` does.
+#[partial]
+pub fn each_listed<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(
+    entities: &'a EntityStore,
+    query: &mut A::Query<'a>,
+    listed: &[Entity],
+    mut body: F,
+)
+    panics_only_if { ⊤ }
+{
+    for which in 0..listed.len() {
+        let entity = listed[which];
+        if entities.is_alive(entity) {
+            if let Some(item) = A::fetch(query, entity) {
+                body(entity, Entry(item));
+            }
+        }
+    }
+}
+
 /// `View::each` on a query that is held apart from its view, as a job's is.
 #[partial]
 pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(

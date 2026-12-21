@@ -6,13 +6,23 @@
 use core::marker::Unconditional;
 
 use parallel::{Pool, Task, run_all};
-use registry::{Ask, Borrower, Entry, Lent, Registry, Shared, each_of};
+use registry::{Ask, Borrower, Entry, Lent, Registry, Shared, each_listed, each_of};
 use storage::{Entity, EntityStore};
 
 use crate::Access;
 use crate::receipt::{Receipt, are_of};
 
 ghost { from native.List use get_elem? };
+
+/// Which entities a job runs for, as `RunOptions` says.
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum Scope<'a> {
+    All,
+    /// Only these, in this order, each once.
+    Listed(&'a [Entity]),
+    /// None: its turn calls nothing, and its receipt says only that its turn came.
+    Skipped,
+}
 
 /// A job's body as `Jobs` holds it.
 pub(crate) enum Body {
@@ -49,7 +59,7 @@ pub(crate) trait Taker<'a> {
     fn show(&mut self, shared: Shared<'a>);
 
     /// None if a component that the request names was not lent, or was another registry's.
-    fn turn(&mut self, job: usize, entities: &'a EntityStore) -> Option<Turn<'a>>;
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Turn<'a>>;
 }
 
 /// A job that calls its body for each entity that its request keeps.
@@ -98,13 +108,13 @@ where
     }
 
     #[partial]
-    fn turn(&mut self, job: usize, entities: &'a EntityStore) -> Option<Turn<'a>> {
-        let mut query = self.query.take()?;
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Turn<'a>> {
+        let query = self.query.take()?;
         if !A::is_ready(&query) {
             return None;
         }
         let body = self.body.take()?;
-        Some(Box::new(EachTurn::<'a, A, F> { job, entities, query, body: Some(body) }))
+        Some(Box::new(EachTurn::<'a, A, F> { job, entities, scope, query, body: Some(body) }))
     }
 }
 
@@ -114,6 +124,7 @@ where
 struct EachTurn<'a, A: Ask, F> {
     job: usize,
     entities: &'a EntityStore,
+    scope: Scope<'a>,
     query: A::Query<'a>,
     body: Option<&'a mut F>,
 }
@@ -129,7 +140,13 @@ where
     {
         let body = self.body.take()?;
         let (entities, query) = (self.entities, &mut self.query);
-        Some(Receipt::of_call(self.job, || each_of::<A, &mut F>(entities, query, body)))
+        Some(match self.scope {
+            Scope::All => Receipt::of_call(self.job, || each_of::<A, &mut F>(entities, query, body)),
+            Scope::Listed(listed) => {
+                Receipt::of_call(self.job, || each_listed::<A, &mut F>(entities, query, listed, body))
+            }
+            Scope::Skipped => Receipt::of_call(self.job, || {}),
+        })
     }
 }
 
@@ -177,6 +194,7 @@ pub(crate) fn run_stage<P: Pool>(
     accesses: &[Access],
     bodies: &mut [Body],
     jobs: &[usize],
+    scopes: &[Scope],
     pool: &P,
     min_shared_values: usize,
 ) -> Vec<Receipt>
@@ -202,7 +220,10 @@ pub(crate) fn run_stage<P: Pool>(
         match body {
             Body::Structural(run) => {
                 assert!(accesses[job].is_structural(), "only a structural job is given the registry");
-                receipts.push(Receipt::of_call(job, || run(registry)));
+                match scope_of(scopes, job) {
+                    Scope::Skipped => receipts.push(Receipt::of_call(job, || {})),
+                    _ => receipts.push(Receipt::of_call(job, || run(registry))),
+                }
             }
             Body::Typed(typed) => takers.takers.push((job, &accesses[job], typed.taker())),
         }
@@ -211,7 +232,9 @@ pub(crate) fn run_stage<P: Pool>(
     let mut turns = Vec::new();
     let Takers { takers, values } = takers;
     for (job, _, mut taker) in takers {
-        let Some(turn) = taker.turn(job, entities) else { panic!("a job's request names the registry's components") };
+        let Some(turn) = taker.turn(job, entities, scope_of(scopes, job)) else {
+            panic!("a job's request names the registry's components")
+        };
         turns.push(turn);
     }
     if values >= min_shared_values {
@@ -224,6 +247,14 @@ pub(crate) fn run_stage<P: Pool>(
     }
     assert!(are_of(&receipts, jobs), "a stage runs each of its jobs once");
     receipts
+}
+
+/// A job runs for all entities unless the options say otherwise.
+fn scope_of<'a>(scopes: &[Scope<'a>], job: usize) -> Scope<'a> {
+    match scopes.get(job) {
+        Some(scope) => *scope,
+        None => Scope::All,
+    }
 }
 
 #[partial]

@@ -4,7 +4,7 @@
 
 use bit_buffer::BitBuffer;
 use codec::{Codec, DecodeError, Raw32};
-use jobs::{Handler, Handlers, Jobs};
+use jobs::{Handler, Handlers, Job, Jobs};
 use parallel::Workers;
 use persist::{read_body, write_body};
 use registry::{ComponentEvent, Entry, EventKind, Key, Reads, Registry, Tag, Writes, read, without, write};
@@ -103,7 +103,7 @@ fn main() {
     // each entity that has both components and isn't frozen, and is lent only the components that it names.
     let mut jobs = Jobs::new();
     let moving = (write(&position), (read(&velocity), (without(frozen), ())));
-    let _ = jobs.each(&mut world, "integrate", moving, |_, Entry((position, (velocity, ((), ()))))| {
+    let _ = jobs.each(&mut world, Job::named("integrate"), moving, |_, Entry((position, (velocity, ((), ()))))| {
         position.x = position.x.saturating_add(velocity.x);
         position.y = position.y.saturating_add(velocity.y);
     });

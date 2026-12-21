@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use debug_server::{DebugName, DebugServer, Fields, Inspect, Options, Shown, ShownSingleton, Value};
-use jobs::Jobs;
+use jobs::{Job, Jobs};
 use registry::{Key, Registry, write};
 use storage::Entity;
 
@@ -134,7 +134,7 @@ fn main() {
     let reused = registry.create();
     let _ = registry.add(&position, reused, Position { x: -1, y: 2147483647 });
     let mut jobs = Jobs::new();
-    let _ = jobs.each(&mut registry, "move", (write(&position), ()), |_, _| {});
+    let _ = jobs.each(&mut registry, Job::named("move"), (write(&position), ()), |_, _| {});
 
     let mut options = Options::new();
     options.max_request_bytes = 4096;

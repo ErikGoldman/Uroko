@@ -1,0 +1,19 @@
+/// What a job is called and when it runs, as C++'s `job<...>(order).name(...)` says.
+#[derive(Clone, Debug, Drop)]
+pub struct Job {
+    pub(crate) name: String,
+    pub(crate) order: i32,
+}
+
+impl Job {
+    /// A job of order 0.
+    pub fn named(name: &str) -> Job {
+        Job { name: String::from(name), order: 0 }
+    }
+
+    /// Jobs are scheduled in the order of this number, and those of one number in the order that they were added.
+    /// A job may run before an earlier one that it doesn't conflict with.
+    pub fn order(self, order: i32) -> Job {
+        Job { order, ..self }
+    }
+}

@@ -8,7 +8,7 @@
 #![targets("x86_64-linux")]
 
 use core::hint::black_box;
-use jobs::{Handler, Handlers, Jobs};
+use jobs::{Handler, Handlers, Job, Jobs};
 use parallel::{CallingThread, Pool, Workers};
 use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, write};
 use schedule::{JobAccess, schedule};
@@ -379,7 +379,7 @@ fn run_jobs_stage<P: Pool>(n: usize, name: &str, pool: &P) {
         for entity in entities.iter() {
             let _ = registry.add(key, *entity, 1);
         }
-        let _ = jobs.each(&mut registry, "step", (write(key), ()), |_, Entry((value, ()))| {
+        let _ = jobs.each(&mut registry, Job::named("step"), (write(key), ()), |_, Entry((value, ()))| {
             *value = value.wrapping_mul(3).wrapping_add(1);
         });
     }
