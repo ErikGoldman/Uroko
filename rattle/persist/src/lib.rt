@@ -1,6 +1,7 @@
 //! The frame around a snapshot's bits, byte for byte as the C++ library writes it.
 
 #![targets("x86_64-linux")]
+#![total]
 
 mod body;
 mod names;

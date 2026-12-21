@@ -10,6 +10,9 @@ pub enum NameError {
     NotUtf8,
 }
 
+/// A name's size and at least one byte, so that a table can refuse a count that the bits left couldn't hold.
+const FEWEST_NAME_BITS: usize = 40;
+
 /// A name, or the table, is longer than 32 bits can count.
 #[derive(Clone, Copy, PartialEq, Debug, Drop)]
 pub struct TooLong;
@@ -54,7 +57,10 @@ pub fn read_names(input: &mut BitBuffer) -> Result<Vec<String>, NameError>
         Ok(count) => count,
         Err(_) => return Err(NameError::Truncated),
     };
-    let mut names: Vec<String> = Vec::new();
+    if count as usize > input.remaining_bits() / FEWEST_NAME_BITS {
+        return Err(NameError::Truncated);
+    }
+    let mut names: Vec<String> = Vec::with_capacity(count as usize);
     for _ in 0..count {
         let name = read_name(input)?;
         if contains(&names, &name) {

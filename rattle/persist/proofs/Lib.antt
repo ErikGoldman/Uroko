@@ -9,7 +9,7 @@ pub mod Fields
 from RattleGenerated.Prelude use Err, List, Ok, Option, Result, Some, false, inl, inr, refl, true, ◌<◌, drop, length, take, ℕ, ◌++◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≡◌
 from Bytes use back_of, front_of, joined_again, length_of
 from Names use
-    all_names, append_nothing, append_twice, bounded, each_name_snoc, eq_itself, finished, name_failed, name_repeated,
+    all_names, append_nothing, append_twice, bounded, count_fits, each_name_snoc, eq_itself, finished, name_failed, name_repeated,
     next_name, same_when_eq, started
 from Names use ReadSoFar
 use Lists as L
@@ -272,7 +272,7 @@ names-read_name-returns-clause-checked known name is_ok =
 pub names-read_names-loop-input-init {𝓁} : needs.names-read_names-loop-input-init-goal {𝓁}
 names-read_names-loop-input-init known =
     subst (λ it. ReadSoFar known.args.input.old known.borrow-read_unsigned_bits.new it 0 known.in-Ok.field-0)
-      (sym known.new-names.ensures.value)
+      (sym known.with_capacity-names.ensures.value)
       (started known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result known.in-Ok.field-0
         known.read_unsigned_bits.ensures.reads known.in-Ok.is)
 
@@ -290,6 +290,14 @@ names-read_names-loop-input-preserved known =
         (next_name known.args.input.old known.loop-input.input known.borrow-read_name.new known.loop-input.names count
           known.in-Ok.field-0 known.read_name-name.result name known.loop-input.invariant known.loop-input-test.is
           known.read_name-name.ensures.reads_back known.read_name-name.ensures.checked known.in_ok-name.is fresh))
+
+pub names-read_names-returns-then-count-remaining_bits-clause-reads_back {𝓁} :
+    needs.names-read_names-returns-then-count-remaining_bits-clause-reads_back-goal {𝓁}
+names-read_names-returns-then-count-remaining_bits-clause-reads_back known names are next =
+    let fits = count_fits known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
+          known.in-Ok.field-0 known.remaining_bits.result known.read_unsigned_bits.ensures.reads known.in-Ok.is
+          known.remaining_bits.ensures.left names are next in
+    absurd (omega only (fits, known.if-count-remaining_bits.is))
 
 pub names-read_names-returns-in_err-name-clause-reads_back {𝓁} : needs.names-read_names-returns-in_err-name-clause-reads_back-goal {𝓁}
 names-read_names-returns-in_err-name-clause-reads_back known names are next =
@@ -361,7 +369,7 @@ wire-read_list-loop-input-init generics known =
     let Valid = generics.T-Wire.Valid in
     let context = known.args.context.now in
     subst (λ it. L.ListSoFar bits Valid context known.args.input.old known.borrow-read_unsigned_bits.new it 0 known.in-Ok.field-0)
-      (sym known.new-items.ensures.value)
+      (sym known.with_capacity-items.ensures.value)
       (L.started bits Valid context known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits.result
         known.in-Ok.field-0 known.read_unsigned_bits.ensures.reads known.in-Ok.is)
 
@@ -378,6 +386,15 @@ wire-read_list-loop-input-preserved generics known =
         (L.next_item bits Valid context known.args.input.old known.loop-input.input known.borrow-read.new known.loop-input.items count
           known.in-Ok.field-0 known.read.result known.in_ok-read.field-0 known.loop-input.invariant known.loop-input-test.is
           known.read.ensures.reads_back known.read.ensures.checked known.in_ok-read.is))
+
+pub wire-read_list-returns-then-count-remaining_bits-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → needs.wire-read_list-returns-then-count-remaining_bits-clause-reads_back-goal {𝓁}
+wire-read_list-returns-then-count-remaining_bits-clause-reads_back generics known items are next =
+    let fits = L.count_fits generics.T-Wire.bits generics.T-Wire.Valid known.args.context.now known.fewest_bits.result
+          known.fewest_bits.ensures.positive known.fewest_bits.ensures.fewest known.args.input.old known.borrow-read_unsigned_bits.new
+          known.read_unsigned_bits.result known.in-Ok.field-0 known.remaining_bits.result known.read_unsigned_bits.ensures.reads
+          known.in-Ok.is known.remaining_bits.ensures.left items are next in
+    absurd (omega only (fits, known.if-count-remaining_bits.is))
 
 pub wire-read_list-returns-in_err-read-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-read_list-returns-in_err-read-clause-reads_back-goal {𝓁}
 wire-read_list-returns-in_err-read-clause-reads_back generics known items are next =
