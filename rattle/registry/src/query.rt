@@ -22,8 +22,12 @@ pub trait Ask {
     /// Whether the query has an item at the place.
     ghost has_item: { Self-Query → Self-Place → Type 0 };
 
+    /// The indices of the components that it writes.
+    ghost written: { Self → List ℕ };
+
     /// Adds the indices of the components that it reads and that it writes.
-    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>);
+    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>)
+        ensures { writes.new ≡ writes.old ++ written self.now };
 
     /// The indices of the components that an entity has to have, and has not to have, to be kept, and of the singletons.
     ghost required: { Self → List ℕ };
@@ -47,6 +51,7 @@ pub trait Ask {
     fn offer<'a>(&self, query: &mut Self::Query<'a>, lent: Lent<'a>) -> Option<Lent<'a>>
         ensures kept { result ≡ None → specs.StaysLent lent.component.old lent.component.new }
         ensures given_back { (rest : _) → result ≡ Some rest → rest ≡ lent }
+        ensures takes { result ≡ None → specs.IsIn lent.component.old.id.index (written self.now) }
         ensures fills {
             (world : specs.World) → specs.IsOf world lent.alive lent.component.old
               → Filled self.now query.old world → Filled self.now query.new world

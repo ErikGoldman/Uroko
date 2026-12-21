@@ -1,9 +1,9 @@
 -- Owned groups: a layout of components' members that moves rows between positions but changes none.
 
-from RattleGenerated.Prelude use List, None, Option, Some, length, ℕ, ◌≡◌
+from RattleGenerated.Prelude use List, None, Option, Some, length, ℕ, ◌≡◌, ◌⊎◌
 from Rattle.registry.specs.Components use Component, IsSame, hidden_items
 from Rattle.registry.specs.Worlds use World
-from Rattle.storage.specs.Lists use place_of
+from Rattle.storage.specs.Lists use IsIn, place_of
 from Rattle.storage.types use sparse_set-Changes as Changes
 from native.List use get_elem?
 from RattleOwnership.Model use Model
@@ -40,3 +40,13 @@ pub record Regrouped (old new : World) : Type 0 where
   pub absent : (index : ℕ) → old.components index ≡ None → new.components index ≡ None
   pub rows : (index : ℕ) (component : Component) → old.components index ≡ Some component
       → (moved : Component) × (new.components index ≡ Some moved) × SameRows component moved
+
+-- Only the components with these indices may have changed. Any other has the same rows, though perhaps at other
+-- positions. No entity and no component comes or goes.
+pub record ChangesOnly (allowed : List ℕ) (old new : World) : Type 0 where
+  pub entities : new.entities ≡ old.entities
+  pub holder : new.holder ≡ old.holder
+  pub jobs : new.jobs ≡ old.jobs
+  pub absent : (index : ℕ) → old.components index ≡ None → new.components index ≡ None
+  pub present : (index : ℕ) (component : Component) → old.components index ≡ Some component
+      → (now : Component) × (new.components index ≡ Some now) × IsSame component now × (SameRows component now ⊎ IsIn index allowed)

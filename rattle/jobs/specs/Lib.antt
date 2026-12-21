@@ -2,10 +2,12 @@ pub mod Lemmas
 pub mod Effects
 pub mod Hooks
 pub mod Stages
+pub mod Structure
+pub from Structure use *
 pub from Hooks use *
 pub from Stages use *
 pub from Effects use *
-pub from Rattle.registry.specs use ChangesTwo, Changes, Component, IsEach, IsKeyOf, Keeps, IsTag, Kept, LentEach, StaysLent, is_structural, no_filter, with_terms
+pub from Rattle.registry.specs use ChangesOnly, ChangesTwo, Changes, Component, IsEach, IsIn, IsKeyOf, Keeps, IsTag, Kept, LentEach, StaysLent, indices_of, is_structural, no_filter, with_terms
 pub from Rattle.registry.types use Typed, Structural
 pub from Rattle.storage.specs.Handles use IsFull
 pub from Rattle.schedule.specs use EachOnce, Ordered, member

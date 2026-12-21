@@ -98,6 +98,7 @@ impl Access {
     /// declared components.
     pub fn structural_of<A: Ask>(ask: &A, filter: Filter, reach: Reach, declared: &[Entity]) -> Access
         ensures { result.kind ≡ specs.Structural reach }
+        ensures writes { result.writes ≡ specs.may_write (A-Ask.written ask.now) declared.now }
     {
         let mut reads = Vec::new();
         let mut writes = Vec::new();

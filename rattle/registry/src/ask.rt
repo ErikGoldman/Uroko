@@ -17,6 +17,7 @@ impl Ask for () {
     type Place<'a> = ();
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost written = { λ _. [] };
     ghost required = { λ _. [] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
@@ -65,6 +66,7 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     type Place<'a> = (A::Place<'a>, B::Place<'a>);
 
     ghost has_item = { λ query place. A-Ask.has_item query.0 place.0 × B-Ask.has_item query.1 place.1 };
+    ghost written = { λ pair. A-Ask.written pair.0 ++ B-Ask.written pair.1 };
     ghost required = { λ pair. A-Ask.required pair.0 ++ B-Ask.required pair.1 };
     ghost excluded = { λ pair. A-Ask.excluded pair.0 ++ B-Ask.excluded pair.1 };
     ghost singletons = { λ pair. A-Ask.singletons pair.0 ++ B-Ask.singletons pair.1 };
@@ -165,6 +167,7 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     type Place<'a> = &'a T;
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost written = { λ _. [] };
     ghost required = { λ term. [ term.field-0.id.index ] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
@@ -228,6 +231,7 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
     type Place<'a> = usize;
 
     ghost has_item = { specs.HasPosition };
+    ghost written = { λ term. [ term.field-0.id.index ] };
     ghost required = { λ term. [ term.field-0.id.index ] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
@@ -316,6 +320,7 @@ impl Ask for Tag {
     type Place<'a> = ();
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost written = { λ _. [] };
     ghost required = { λ tag. cond tag.has [ tag.id.index ] [] };
     ghost excluded = { λ tag. cond tag.has [] [ tag.id.index ] };
     ghost singletons = { λ _. [] };
@@ -391,6 +396,7 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     type Place<'a> = &'a T;
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost written = { λ _. [] };
     ghost required = { λ _. [] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ term. [ term.field-0.id.index ] };
@@ -460,6 +466,7 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
     type Place<'a> = ();
 
     ghost has_item = { λ query _. specs.HasPosition query 0 };
+    ghost written = { λ term. [ term.field-0.id.index ] };
     ghost required = { λ _. [] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ term. [ term.field-0.id.index ] };
@@ -535,6 +542,7 @@ impl<A: Ask> Ask for Maybe<A> {
     type Place<'a> = Option<A::Place<'a>>;
 
     ghost has_item = { λ query place. specs.IfSome (A-Ask.has_item query) place };
+    ghost written = { λ term. A-Ask.written term.field-0 };
     ghost required = { λ _. [] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
@@ -603,6 +611,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     type Place<'a> = Read<'a, T>;
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost written = { λ _. [] };
     ghost required = { λ _. [] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
@@ -659,6 +668,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     type Place<'a> = ();
 
     ghost has_item = { λ query _. query ≢ None };
+    ghost written = { λ term. [ term.field-0.field-0.id.index ] };
     ghost required = { λ _. [] };
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };

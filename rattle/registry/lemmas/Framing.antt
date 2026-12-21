@@ -1,0 +1,148 @@
+-- What changes only some components.
+
+mod Framing where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, refl, true, ℕ, ◌++◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.registry.specs.Components use Component, IsSame
+from Rattle.registry.specs.Groups use ChangesOnly, Regrouped, SameRows
+from Rattle.registry.specs.Lemmas.Lists use in_or_not
+from Rattle.registry.specs.Lemmas.Worlds use found_at
+from Rattle.registry.specs.Worlds use Changes, ChangedAt, Fires, IsRegistry, LeftBy, LentEach, World, alive
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.storage.specs.Lemmas.Lists use updated_other, updated_same
+from Rattle.storage.specs.Lists use IsIn
+from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.References use MutValue
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- A component
+
+pub same_itself : (component : Component) → IsSame component component
+same_itself component = record { id = refl; name = refl; kind = refl; role = refl; watched = refl }
+
+pub same_then : (a b c : Component) → IsSame a b → IsSame b c → IsSame a c
+same_then a b c first second = record {
+  id = second.id ∙ first.id;
+  name = second.name ∙ first.name;
+  kind = second.kind ∙ first.kind;
+  role = second.role ∙ first.role;
+  watched = second.watched ∙ first.watched;
+}
+
+pub same_rows_itself : (component : Component) → SameRows component component
+same_rows_itself component = record {
+    same = same_itself component;
+    removals = refl;
+    rows = λ _. refl;
+    count = refl;
+}
+
+pub same_rows_then : (a b c : Component) → SameRows a b → SameRows b c → SameRows a c
+same_rows_then a b c first second = record {
+    same = same_then a b c first.same second.same;
+    removals = second.removals ∙ first.removals;
+    rows = λ n. second.rows n ∙ first.rows n;
+    count = second.count ∙ first.count;
+}
+
+-- ---- The registry
+
+pub only_itself : (allowed : List ℕ) (world : World) → ChangesOnly allowed world world
+only_itself allowed world = record {
+  entities = refl;
+  holder = refl;
+  jobs = refl;
+  absent = λ _ none. none;
+  present = λ _ component found. (component, found, same_itself component, inl (same_rows_itself component));
+}
+
+pub only_then : (allowed : List ℕ) (old between new : World) → ChangesOnly allowed old between → ChangesOnly allowed between new
+    → ChangesOnly allowed old new
+only_then allowed old between new first second = record {
+  entities = second.entities ∙ first.entities;
+  holder = second.holder ∙ first.holder;
+  jobs = second.jobs ∙ first.jobs;
+  absent = λ index none. second.absent index (first.absent index none);
+  present = λ index component found.
+    let (middle, at_middle, same, rows) = first.present index component found in
+    let (last, at_last, same', rows') = second.present index middle at_middle in
+    (last, at_last, same_then component middle last same same', both index component middle last rows rows');
+}
+  where
+    both : (index : ℕ) (a b c : Component) → SameRows a b ⊎ IsIn index allowed → SameRows b c ⊎ IsIn index allowed → SameRows a c ⊎ IsIn index allowed
+    both index a b c (inl one) (inl two) = inl (same_rows_then a b c one two)
+    both index a b c (inr is_in) _ = inr is_in
+    both index a b c (inl _) (inr is_in) = inr is_in
+
+pub only_these : (some all : List ℕ) (old new : World) → ((index : ℕ) → IsIn index some → IsIn index all)
+    → ChangesOnly some old new → ChangesOnly all old new
+only_these some all old new within only = record {
+  entities = only.entities;
+  holder = only.holder;
+  jobs = only.jobs;
+  absent = only.absent;
+  present = λ index component found.
+    let (now, at_now, same, rows) = only.present index component found in
+    (now, at_now, same, elim rows [ inl kept ↦ inl kept | inr is_in ↦ inr (within index is_in) ]);
+}
+
+-- A change of one component, with the events that it fired.
+pub only_fired : (world : MutValue World) (id : Entity) (fired : List ComponentEvent) (Holds : (old new : Component) → Type 0)
+    → Fires world id fired Holds → ChangesOnly [ id.index ] world.old world.new
+only_fired world id fired Holds changes = record {
+  entities = ap (λ (it : World). it.entities) changes.world_is;
+  holder = ap (λ (it : World). it.holder) changes.world_is;
+  jobs = ap (λ (it : World). it.jobs) changes.world_is;
+  absent = λ index none. elim (same_or_not index id.index) [
+    | inl same ↦ absurd (grind only (sym none ∙ ap world.old.components same ∙ was_there))
+    | inr apart ↦ elsewhere index apart ∙ none
+  ];
+  present = λ index component found. elim (same_or_not index id.index) [
+    | inl same ↦
+        let is_old : component ≡ changes.old = grind only (sym found ∙ ap world.old.components same ∙ was_there) in
+        (changes.new,
+          ap world.new.components same ∙ (λ i. (changes.world_is i).components id.index) ∙ updated_same world.old.components id.index _,
+          subst (λ component. IsSame component changes.new) (sym is_old) changes.same,
+          inr (inl same))
+    | inr apart ↦ (component, elsewhere index apart ∙ found, same_itself component, inl (same_rows_itself component))
+  ];
+}
+  where
+    was_there : world.old.components id.index ≡ Some changes.old
+    was_there = (found_at (record world.old { events = world.old.events ++ fired }) id changes.old changes.found).0
+    elsewhere : (index : ℕ) → index ≢ id.index → world.new.components index ≡ world.old.components index
+    elsewhere index apart = (λ i. (changes.world_is i).components index) ∙ updated_other world.old.components id.index _ index apart
+
+-- A method that does nothing for an entity that isn't alive.
+pub only_for_live : (world : MutValue World) (id entity : Entity) (fired : List ComponentEvent) (Holds : (old new : Component) → Type 0)
+    → (alive world.old entity ≡ false → world.new ≡ world.old) → (alive world.old entity ≡ true → Fires world id fired Holds)
+    → ChangesOnly [ id.index ] world.old world.new
+only_for_live world id entity fired Holds when_dead when_alive = go (alive world.old entity) refl
+  where
+    go : (live : Bool) → alive world.old entity ≡ live → ChangesOnly [ id.index ] world.old world.new
+    go true live = only_fired world id fired Holds (when_alive live)
+    go false dead = subst (ChangesOnly [ id.index ] world.old) (sym (when_dead dead)) (only_itself [ id.index ] world.old)
+
+-- Moving rows, and then lending each component to one who changes only these.
+pub only_lent : (allowed : List ℕ) (old packed new : World) → Regrouped old packed → IsRegistry packed
+    → LentEach (λ old new. (IsIn old.id.index allowed → ⊥) → new ≡ old) packed new → ChangesOnly allowed old new
+only_lent allowed old packed new regrouped valid lent = record {
+  entities = lent.entities ∙ regrouped.entities;
+  holder = lent.holder ∙ regrouped.holder;
+  jobs = lent.jobs ∙ regrouped.jobs;
+  absent = λ index none. subst (λ at. Changed at (new.components index)) (regrouped.absent index none) (lent.each index);
+  present = λ index component found.
+    let (moved, at_moved, rows) = regrouped.rows index component found in
+    let (now, at_now, (stays, leaves)) = subst (λ at. Changed at (new.components index)) at_moved (lent.each index) in
+    (now, at_now, same_then component moved now rows.same stays.same,
+      elim (in_or_not index allowed) [
+        | inl is_in ↦ inr is_in
+        | inr not_in ↦
+            let unchanged = leaves (λ is_in. not_in (subst (λ index. IsIn index allowed) (valid.registered index moved at_moved).0 is_in)) in
+            inl (subst (SameRows component) (sym unchanged) rows)
+      ]);
+}
+  where
+    Changed : Option Component → Option Component → Type 0
+    Changed = ChangedAt (LeftBy (λ (old : Component) (new : Component). (IsIn old.id.index allowed → ⊥) → new ≡ old))

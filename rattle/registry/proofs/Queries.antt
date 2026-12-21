@@ -1,4 +1,4 @@
--- What the terms of a request add to its filter, and which entities their queries have a walk go through.
+-- What the terms of a request declare and add to its filter, and which entities their queries have a walk go through.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Queries ⦃this_target : ThisTarget⦄ where
@@ -6,7 +6,8 @@ mod Queries ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, not, refl, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌
 use Rattle.registry.crate.needs as needs
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
-from Rattle.registry.specs use Drives, Entity, IsIn, NoneTwice, is_some, part_has, part_lent, part_shown, place_of, tag_has, tag_walks, with_terms
+from Rattle.registry.specs use Drives, Entity, IsIn, IsOf, NoneTwice, StaysLent, is_some, part_has, part_lent, part_shown, place_of, tag_has, tag_walks, with_terms
+from Rattle.registry.specs.Lemmas.Lists use in_first, in_second
 from Rattle.registry.types use Every, Members, Once, ask-Tagged as Tagged, query-Walk as Walk, registry-jobs-Filter as Filter
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -169,3 +170,59 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
         subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value) (sym way.in-None.is)
           (subst (Drives false true (λ _. false)) (sym way.value-is) (refl, refl))
   ]
+
+-- ---- What is written
+
+pub ask-impl-Ask-for-declare-returns {𝓁} : needs.ask-impl-Ask-for-declare-returns-goal {𝓁}
+ask-impl-Ask-for-declare-returns known = known.end-value ∙ sym (append-nil known.args.parameter-2.old)
+
+pub ask-impl-Ask-for-Tag-declare-returns {𝓁} : needs.ask-impl-Ask-for-Tag-declare-returns-goal {𝓁}
+ask-impl-Ask-for-Tag-declare-returns known = known.end-value ∙ sym (append-nil known.args.parameter-2.old)
+
+mod _ {𝓁} ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-Reads-T-declare-returns : needs.ask-impl-Ask-for-Reads-T-declare-returns-goal {𝓁}
+  ask-impl-Ask-for-Reads-T-declare-returns generics known = known.end-value ∙ sym (append-nil known.args.parameter-2.old)
+
+  pub ask-impl-Ask-for-Singleton-T-declare-returns : needs.ask-impl-Ask-for-Singleton-T-declare-returns-goal {𝓁}
+  ask-impl-Ask-for-Singleton-T-declare-returns generics known = known.end-value ∙ sym (append-nil known.args.parameter-2.old)
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-A-B-declare-returns : needs.ask-impl-Ask-for-A-B-declare-returns-goal {𝓁}
+  ask-impl-Ask-for-A-B-declare-returns generics known =
+      let first = generics.A-Ask.written known.args.self.now.0 in
+      let second = generics.B-Ask.written known.args.self.now.1 in
+      known.declare-2.ensures.value ∙ ap (λ writes. writes ++ second) known.declare.ensures.value ∙ append_assoc known.args.writes.old first second
+
+  pub ask-impl-Ask-for-A-B-offer-returns-in_err-rest : needs.ask-impl-Ask-for-A-B-offer-returns-in_err-rest-goal {𝓁}
+  ask-impl-Ask-for-A-B-offer-returns-in_err-rest generics known =
+      let offered = known.offer-rest.ensures in
+      let query_is = known.end-query in
+      let index = known.args.lent.component.old.id.index in
+      let Second = generics.B-Ask.Filled known.args.self.now.1 in
+      record {
+        kept = λ _. offered.kept known.in_err-rest.is;
+        given_back = λ rest is. absurd (grind only is);
+        takes = λ _. in_first index (generics.A-Ask.written known.args.self.now.0) (generics.B-Ask.written known.args.self.now.1) (offered.takes known.in_err-rest.is);
+        fills = λ world is_of (first, second).
+          (subst (λ (it : _). generics.A-Ask.Filled known.args.self.now.0 it.0 world) (sym query_is) (offered.fills world is_of first),
+            subst (λ (it : _). Second it.1 world) (sym query_is) second);
+      }
+
+  pub ask-impl-Ask-for-A-B-offer-returns : needs.ask-impl-Ask-for-A-B-offer-returns-goal {𝓁}
+  ask-impl-Ask-for-A-B-offer-returns generics known =
+      let first_offered = known.offer-rest.ensures in
+      let offered = known.offer.ensures in
+      let same : known.in_ok-rest.field-0 ≡ known.args.lent = first_offered.given_back known.in_ok-rest.field-0 known.in_ok-rest.is in
+      let index = known.args.lent.component.old.id.index in
+      let query_is = known.end-query in
+      record {
+        kept = λ none. subst (λ (lent : _). StaysLent lent.component.old lent.component.new) same (offered.kept none);
+        given_back = λ rest is. offered.given_back rest is ∙ same;
+        takes = λ none. in_second index (generics.A-Ask.written known.args.self.now.0) (generics.B-Ask.written known.args.self.now.1)
+          (subst (λ (lent : _). IsIn lent.component.old.id.index (generics.B-Ask.written known.args.self.now.1)) same (offered.takes none));
+        fills = λ world is_of (first, second).
+          (subst (λ (it : _). generics.A-Ask.Filled known.args.self.now.0 it.0 world) (sym query_is) (first_offered.fills world is_of first),
+            subst (λ (it : _). generics.B-Ask.Filled known.args.self.now.1 it.1 world) (sym query_is)
+              (offered.fills world (subst (λ (lent : _). IsOf world lent.alive lent.component.old) (sym same) is_of) second));
+      }

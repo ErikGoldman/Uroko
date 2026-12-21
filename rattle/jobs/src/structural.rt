@@ -1,25 +1,99 @@
 //! Jobs that add and remove components as they go, as C++'s `structural<T...>()` and `structural_any<T...>()` jobs do.
 
 use core::marker::Unconditional;
+use std::marker::Model;
 
 use registry::{Ask, Entry, Key, Reach, Registry};
 
 use crate::stage::{Restructure, matching_of};
 use storage::Entity;
 
-/// An edit that is waiting. A tag's needs no allocation; a value's carries the value, so it is boxed.
+/// An add or a remove of a component, which is waiting to be made.
 #[derive(Drop)]
-enum Edit {
-    AddTag { tag: Entity, target: Entity },
-    RemoveTag { tag: Entity, target: Entity },
-    Typed(Box<dyn FnOnce(&mut Registry) + Unconditional + Drop>),
+struct Edit {
+    component: Entity,
+    target: Entity,
+    change: Change,
+}
+
+/// A tag's change needs no allocation; a value's carries the value, so it is boxed.
+#[derive(Drop)]
+enum Change {
+    AddTag,
+    RemoveTag,
+    OfValue(Box<dyn ChangesValue + Drop>),
+}
+
+impl Edit {
+    /// Makes it, unless the component is no longer the registry's.
+    #[partial]
+    fn make(self, registry: &mut Registry)
+        ensures { specs.ChangesOnly [ self.component.index ] registry.old registry.new }
+        panics_only_if { ⊤ }
+    {
+        let Edit { component, target, change } = self;
+        match change {
+            Change::AddTag => {
+                if registry.is_tag(component) {
+                    let _ = registry.add_tag(component, target);
+                }
+            }
+            Change::RemoveTag => {
+                if registry.is_tag(component) {
+                    let _ = registry.remove_by_id(component, target);
+                }
+            }
+            Change::OfValue(mut change) => change.make(registry, component, target),
+        }
+    }
+}
+
+/// A change of a component's value, of whatever type.
+trait ChangesValue {
+    /// Makes it. The component is what the job was let change, so a change of any other isn't made: what a box holds
+    /// can't promise which one it changes.
+    fn make(&mut self, registry: &mut Registry, component: Entity, target: Entity)
+        ensures { specs.ChangesOnly [ component.index ] registry.old registry.new };
+}
+
+#[derive_where(Drop)]
+struct Adds<T: Drop> {
+    key: Key<T>,
+    value: Option<T>,
+}
+
+impl<T: Drop> ChangesValue for Adds<T> {
+    #[partial]
+    fn make(&mut self, registry: &mut Registry, component: Entity, target: Entity)
+        panics_only_if { ⊤ }
+    {
+        if self.key.id() != component || !registry.owns(&self.key) {
+            return;
+        }
+        if let Some(value) = self.value.take() {
+            let _ = registry.add(&self.key, target, value);
+        }
+    }
+}
+
+#[derive_where(Drop)]
+struct Removes<T>(Key<T>);
+
+impl<T: Drop> ChangesValue for Removes<T> {
+    #[partial]
+    fn make(&mut self, registry: &mut Registry, component: Entity, target: Entity)
+        panics_only_if { ⊤ }
+    {
+        if self.0.id() == component && registry.owns(&self.0) {
+            let _ = registry.remove(&self.0, target);
+        }
+    }
 }
 
 /// The adds and removes that a structural job's body asks for. Each is made before the body is called for the next
 /// entity, so an entity that stops matching is skipped, as in C++. Each refuses a component that the job didn't
 /// declare, or another entity than the current one if the job's reach is `Current`, and returns whether it was
 /// taken.
-#[derive(Drop)]
 pub struct Edits {
     current: Entity,
     reach: Reach,
@@ -27,111 +101,134 @@ pub struct Edits {
     pending: Vec<Edit>,
 }
 
+impl Drop for Edits {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ };
+}
+
+impl Model for Edits {
+    ghost Value = { specs.Edits };
+    ghost reads_ends = { true };
+    ghost Edits = {
+        λ current reach declared pending. record {
+          current = current;
+          reach = reach;
+          declared = declared;
+          pending = specs.asked_of pending;
+        }
+    };
+}
+
 impl Edits {
-    pub(crate) fn new(reach: Reach, declared: Vec<Entity>) -> Edits {
+    fn new(reach: Reach, declared: Vec<Entity>) -> Edits {
         Edits { current: Entity::default(), reach, declared, pending: Vec::new() }
     }
 
     /// The entity that the body is being called for.
-    pub fn current(&self) -> Entity {
+    pub fn current(&self) -> Entity
+        ensures { result ≡ self.now.current }
+    {
+        let _ = &self.pending;
         self.current
     }
 
-    fn may_change(&self, component: Entity, target: Entity) -> bool {
+    fn may_change(&self, component: Entity, target: Entity) -> bool
+        ensures { result ≡ true ↔ specs.MayChange self.now component target }
+    {
+        let _ = &self.pending;
         (self.reach == Reach::Any || target == self.current) && self.declared.contains(&component)
     }
 
-    /// Adds the component to the current entity, or replaces its value.
-    pub fn add<T: Drop + 'static>(&mut self, key: &Key<T>, value: T) -> bool {
-        self.add_to(self.current, key, value)
+    /// Takes an edit that the job may make.
+    fn take(&mut self, component: Entity, target: Entity, change: Change)
+        requires { specs.MayChange self.old component target }
+        ensures { specs.Takes self.old component target self.new }
+    {
+        self.pending.push(Edit { component, target, change });
     }
 
-    pub fn add_to<T: Drop + 'static>(&mut self, target: Entity, key: &Key<T>, value: T) -> bool {
+    /// Adds the component to the current entity, or replaces its value.
+    pub fn add<T: Drop + 'static>(&mut self, key: &Key<T>, value: T) -> bool
+        ensures { specs.Asks self.old key.now.id self.old.current result self.new }
+    {
+        self.add_to(self.current(), key, value)
+    }
+
+    pub fn add_to<T: Drop + 'static>(&mut self, target: Entity, key: &Key<T>, value: T) -> bool
+        ensures { specs.Asks self.old key.now.id target result self.new }
+    {
         if !self.may_change(key.id(), target) {
             return false;
         }
-        let key = key.clone();
-        self.pending.push(Edit::Typed(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
-            if registry.owns(&key) {
-                let _ = registry.add(&key, target, value);
-            }
-        })));
+        self.take(key.id(), target, Change::OfValue(Box::new(Adds { key: key.clone(), value: Some(value) })));
         true
     }
 
     /// Removes the component from the current entity.
-    pub fn remove<T: Drop + 'static>(&mut self, key: &Key<T>) -> bool {
-        self.remove_from(self.current, key)
+    pub fn remove<T: Drop + 'static>(&mut self, key: &Key<T>) -> bool
+        ensures { specs.Asks self.old key.now.id self.old.current result self.new }
+    {
+        self.remove_from(self.current(), key)
     }
 
-    pub fn remove_from<T: Drop + 'static>(&mut self, target: Entity, key: &Key<T>) -> bool {
+    pub fn remove_from<T: Drop + 'static>(&mut self, target: Entity, key: &Key<T>) -> bool
+        ensures { specs.Asks self.old key.now.id target result self.new }
+    {
         if !self.may_change(key.id(), target) {
             return false;
         }
-        let key = key.clone();
-        self.pending.push(Edit::Typed(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
-            if registry.owns(&key) {
-                let _ = registry.remove(&key, target);
-            }
-        })));
+        self.take(key.id(), target, Change::OfValue(Box::new(Removes(key.clone()))));
         true
     }
 
     /// Adds the tag to the current entity.
-    pub fn add_tag(&mut self, tag: Entity) -> bool {
-        self.add_tag_to(self.current, tag)
+    pub fn add_tag(&mut self, tag: Entity) -> bool
+        ensures { specs.Asks self.old tag self.old.current result self.new }
+    {
+        self.add_tag_to(self.current(), tag)
     }
 
-    pub fn add_tag_to(&mut self, target: Entity, tag: Entity) -> bool {
+    pub fn add_tag_to(&mut self, target: Entity, tag: Entity) -> bool
+        ensures { specs.Asks self.old tag target result self.new }
+    {
         if !self.may_change(tag, target) {
             return false;
         }
-        self.pending.push(Edit::AddTag { tag, target });
+        self.take(tag, target, Change::AddTag);
         true
     }
 
     /// Removes the tag from the current entity.
-    #[partial]
     pub fn remove_tag(&mut self, tag: Entity) -> bool
-        panics_only_if { ⊤ }
+        ensures { specs.Asks self.old tag self.old.current result self.new }
     {
-        self.remove_tag_from(self.current, tag)
+        self.remove_tag_from(self.current(), tag)
     }
 
-    #[partial]
     pub fn remove_tag_from(&mut self, target: Entity, tag: Entity) -> bool
-        panics_only_if { ⊤ }
+        ensures { specs.Asks self.old tag target result self.new }
     {
         if !self.may_change(tag, target) {
             return false;
         }
-        self.pending.push(Edit::RemoveTag { tag, target });
+        self.take(tag, target, Change::RemoveTag);
         true
     }
 
     /// Makes the edits that are waiting, in the order that they were asked for, keeping the list's room for the
-    /// next ones. Returns whether there were any.
+    /// next ones. `declared` is the job's own list: a body can swap its `Edits` for another job's, which was let ask
+    /// for other components.
     #[partial]
-    fn apply(&mut self, registry: &mut Registry) -> bool
+    fn apply(&mut self, registry: &mut Registry, declared: &[Entity])
+        ensures { specs.ChangesOnly (specs.indices_of declared.now) registry.old registry.new }
         panics_only_if { ⊤ }
     {
-        let any = !self.pending.is_empty();
         for edit in self.pending.drain(..) {
-            match edit {
-                Edit::AddTag { tag, target } => {
-                    if registry.is_tag(tag) {
-                        let _ = registry.add_tag(tag, target);
-                    }
-                }
-                Edit::RemoveTag { tag, target } => {
-                    if registry.is_tag(tag) {
-                        let _ = registry.remove_by_id(tag, target);
-                    }
-                }
-                Edit::Typed(edit) => edit(registry),
+            if declared.contains(&edit.component) {
+                edit.make(registry);
             }
         }
-        any
     }
 }
 
@@ -179,9 +276,18 @@ where
 
 /// A structural job's request, body and edits, which `Jobs` holds as a structural body.
 pub(crate) struct Structural<A, F> {
-    pub(crate) ask: A,
-    pub(crate) body: F,
-    pub(crate) edits: Edits,
+    ask: A,
+    body: F,
+    declared: Vec<Entity>,
+    edits: Edits,
+}
+
+impl<A, F> Structural<A, F> {
+    pub(crate) fn new(ask: A, body: F, reach: Reach, declared: &[Entity]) -> Structural<A, F>
+        ensures { (result.ask ≡ ask) × (result.declared ≡ declared.now) }
+    {
+        Structural { ask, body, declared: declared.to_vec(), edits: Edits::new(reach, declared.to_vec()) }
+    }
 }
 
 impl<A: Drop, F: Drop> Drop for Structural<A, F> {
@@ -199,6 +305,11 @@ where
     /// still matches when its turn comes.
     #[partial]
     fn run_for(&mut self, registry: &mut Registry, listed: Option<&[Entity]>)
+        ensures changes {
+            specs.ChangesOnly (specs.may_write (A-Ask.written self.old.ask) self.old.declared) registry.old registry.new
+        }
+        ensures asks { self.new.ask ≡ self.old.ask }
+        ensures declares { self.new.declared ≡ self.old.declared }
         panics_only_if { ⊤ }
     {
         let targets = match listed {
@@ -214,13 +325,18 @@ where
                 return;
             }
             next = self.run_until_edited(registry, &targets, next);
-            let _ = self.edits.apply(registry);
+            self.edits.apply(registry, &self.declared);
         }
     }
 
     /// Calls the body for the targets from `from` on, until it asks for an edit. Returns where to go on from.
     #[partial]
     fn run_until_edited(&mut self, registry: &mut Registry, targets: &[Entity], from: usize) -> usize
+        ensures changes {
+            specs.ChangesOnly (specs.may_write (A-Ask.written self.old.ask) self.old.declared) registry.old registry.new
+        }
+        ensures asks { self.new.ask ≡ self.old.ask }
+        ensures declares { self.new.declared ≡ self.old.declared }
         panics_only_if { ⊤ }
     {
         let Some(mut view) = registry.view(&self.ask) else { return targets.len() };

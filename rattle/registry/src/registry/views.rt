@@ -187,6 +187,7 @@ impl Registry {
     #[partial]
     pub fn view<'a, A: Ask>(&'a mut self, ask: &A) -> Option<View<'a, A>>
         ensures keys { specs.Kept self.old self.new }
+        ensures frames { specs.ChangesOnly (A-Ask.written ask.now) self.old self.new }
         ensures keeps {
             (view : _) → result ≡ Some view
             → (view.entities.now.entities ≡ self.old.entities.entities)
@@ -219,7 +220,9 @@ struct Asking<'k, 'a, A: Ask> {
 }
 
 impl<'k, 'a, A: Ask> Borrower<'a> for Asking<'k, 'a, A> {
-    ghost leaves = { λ _ _ _. ⊤ };
+    ghost leaves = {
+        λ asking old new. (specs.IsIn old.id.index (A-Ask.written asking.ask.now) → ⊥) → new ≡ old
+    };
     ghost holds = { λ first asking world. (asking.ask ≡ first.ask) × A-Ask.Filled first.ask.now asking.query world };
 
     #[partial]

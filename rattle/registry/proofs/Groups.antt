@@ -9,6 +9,7 @@ from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
 from Rattle.erased.specs.Raw use Contents
 from Rattle.registry.specs.Components use Component, IsPaired, hidden_items, kind_of, swapped_contents, with_swapped_rows
+from Rattle.registry.specs.Lemmas.Framing use same_rows_itself, same_rows_then
 from Rattle.registry.specs.Groups use Regrouped, Row, SameRows, row_at, row_of
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.specs.Worlds use IsRegistry, Kept, KeyValue, Kind, World, alive, component_at, if_is, is_entity, kind_at, kind_if_some
@@ -105,28 +106,6 @@ some_same {A = A} a b same = ap (or_else a) same
     or_else : A → Option A → A
     or_else fallback None = fallback
     or_else _ (Some it) = it
-
-pub same_rows_itself : (component : Component) → SameRows component component
-same_rows_itself component = record {
-    same = record { id = refl; name = refl; kind = refl; role = refl; watched = refl };
-    removals = refl;
-    rows = λ _. refl;
-    count = refl;
-}
-
-pub same_rows_then : (a b c : Component) → SameRows a b → SameRows b c → SameRows a c
-same_rows_then a b c first second = record {
-    same = record {
-      id = second.same.id ∙ first.same.id;
-      name = second.same.name ∙ first.same.name;
-      kind = second.same.kind ∙ first.same.kind;
-      role = second.same.role ∙ first.same.role;
-      watched = second.same.watched ∙ first.same.watched;
-    };
-    removals = second.removals ∙ first.removals;
-    rows = λ n. second.rows n ∙ first.rows n;
-    count = second.count ∙ first.count;
-}
 
 -- A member of one of two components with the same rows is a member of the other.
 pub member_of_same : (a b : Component) (n : ℕ) → row_of b n ≡ row_of a n → IsIn n b.entities.members → IsIn n a.entities.members

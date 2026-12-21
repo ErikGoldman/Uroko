@@ -1,0 +1,33 @@
+-- What a list of indices has.
+
+mod Lists where
+
+from RattleGenerated.Prelude use List, [], inl, inr, refl, ℕ, ◌++◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.registry.specs.Views use indices_of
+from Rattle.storage.specs.Lists use IsIn
+from Rattle.storage.types use entity-Entity as Entity
+from std.Path use ap
+
+pub in_first : (index : ℕ) (first second : List ℕ) → IsIn index first → IsIn index (first ++ second)
+in_first index [] second never = absurd never
+in_first index (_ ∷ first) second (inl is) = inl is
+in_first index (_ ∷ first) second (inr later) = inr (in_first index first second later)
+
+pub in_second : (index : ℕ) (first second : List ℕ) → IsIn index second → IsIn index (first ++ second)
+in_second index [] second is_in = is_in
+in_second index (_ ∷ first) second is_in = inr (in_second index first second is_in)
+
+pub in_or_not : (index : ℕ) (list : List ℕ) → IsIn index list ⊎ (IsIn index list → ⊥)
+in_or_not index [] = inr (λ never. never)
+in_or_not index (first ∷ rest) = go (same_or_not index first) (in_or_not index rest)
+  where
+    go : (index ≡ first) ⊎ (index ≢ first) → IsIn index rest ⊎ (IsIn index rest → ⊥)
+        → IsIn index (first ∷ rest) ⊎ (IsIn index (first ∷ rest) → ⊥)
+    go (inl same) _ = inl (inl same)
+    go (inr _) (inl later) = inl (inr later)
+    go (inr apart) (inr none) = inr (λ is_in. elim is_in [ inl same ↦ apart same | inr later ↦ none later ])
+
+pub indices_pushed : (found : List Entity) (entity : Entity) → indices_of (found ++ [ entity ]) ≡ indices_of found ++ [ entity.index ]
+indices_pushed [] _ = refl
+indices_pushed (first ∷ rest) entity = ap (λ it. first.index ∷ it) (indices_pushed rest entity)

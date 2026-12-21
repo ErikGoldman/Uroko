@@ -290,8 +290,7 @@ impl Jobs {
         panics_only_if { ⊤ }
     {
         let access = Access::structural_of(&ask, filter_of(&ask), reach, declared);
-        let structural = Structural { ask, body, edits: Edits::new(reach, declared.to_vec()) };
-        self.push(registry, job, access, Body::Structural(Box::new(structural)))
+        self.push(registry, job, access, Body::Structural(Box::new(Structural::new(ask, body, reach, declared))))
     }
 
     /// Adds the job after every job whose order isn't greater, so that the jobs stay in their orders.

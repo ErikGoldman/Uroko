@@ -8,6 +8,7 @@ from RattleGenerated.Prelude use
 from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
 from Rattle.registry.specs use Entity, Matches, NoneTwice, World, alive, contains, indices_of, members_at
+from Rattle.registry.specs.Lemmas.Lists use indices_pushed
 from Rattle.registry.specs.Lemmas.Worlds use one_alive
 from Rattle.storage.specs.Sets use Set
 from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
@@ -82,10 +83,6 @@ skipped Keeps at which found visited none = record {
     ];
   once = visited.once;
 }
-
-indices_pushed : (found : List Entity) (entity : Entity) → indices_of (found ++ [ entity ]) ≡ indices_of found ++ [ entity.index ]
-indices_pushed [] _ = refl
-indices_pushed (first ∷ rest) entity = ap (λ it. first.index ∷ it) (indices_pushed rest entity)
 
 index_at : (found : List Entity) (index : ℕ) → IsIn index (indices_of found)
     → (place : ℕ) × (entity : Entity) × (get_elem? found place ≡ Some entity) × (entity.index ≡ index)
