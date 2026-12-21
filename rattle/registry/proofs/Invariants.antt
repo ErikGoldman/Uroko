@@ -104,7 +104,13 @@ registry-restore-restored_set = record {
       × ((index : ℕ) → now.set.removals index ≡ None);
   loop-which-measure = λ now. length now.rows - now.which;
   loop-next = λ now. RowsSoFar now.rows.now (length now.rows.now) now.set × AllLive now.entities.now now.set.members
-      × RemovalsSoFar now.removals.now now.next now.set;
+      × RemovalsSoFar now.removals.now now.next now.set
+      -- Each removal so far had a fresh index, and the set keeps each by its own index.
+      × ((place : ℕ) (removal : Removal) → place < now.next → get_elem? now.removals.now place ≡ Some removal
+          → (removal.entity.index ≢ NO_INDEX)
+            × ((earlier : ℕ) (other : Removal) → earlier < place → get_elem? now.removals.now earlier ≡ Some other
+                → other.entity.index ≢ removal.entity.index))
+      × ((index : ℕ) (removal : Removal) → now.set.removals index ≡ Some removal → removal.entity.index ≡ index);
   loop-next-measure = λ now. length now.removals - now.next;
 }
 

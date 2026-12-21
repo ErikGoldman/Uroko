@@ -73,6 +73,14 @@ impl Registry {
         -> Result<(), (RowError, Vec<T>)>
         requires { specs.IsKeyOf self.old key.now }
         ensures refused { (error : _) → result ≡ Err error → (self.new ≡ self.old) × (error.1 ≡ values) }
+        ensures accepts {
+            (done : _) → result ≡ Ok done
+              → (length values ≡ length rows.now) × specs.RestoreFits self.old rows.now removals.now
+        }
+        ensures rejects {
+            (error : _) → result ≡ Err error
+              → ¬ ((length values ≡ length rows.now) × specs.RestoreFits self.old rows.now removals.now)
+        }
         ensures restores {
             (done : _) → result ≡ Ok done → specs.Kept self.old self.new
               × specs.Changes self key.now.id λ old new.
@@ -95,6 +103,8 @@ impl Registry {
     pub fn restore_tag_rows(&mut self, tag: Entity, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
         requires { specs.IsTag self.old tag }
         ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures accepts { (done : _) → result ≡ Ok done → specs.RestoreFits self.old rows.now removals.now }
+        ensures rejects { (error : _) → result ≡ Err error → ¬ specs.RestoreFits self.old rows.now removals.now }
         ensures restores {
             (done : _) → result ≡ Ok done → specs.Kept self.old self.new
               × specs.Changes self tag λ old new.
@@ -127,6 +137,13 @@ fn restored_set(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> R
     ensures built {
         (set : _) → result ≡ Ok set → specs.Restored rows.now removals.now set
           × specs.AllLive entities.now set.members × specs.NoneTwice set.members
+    }
+    ensures accepts {
+        (set : _) → result ≡ Ok set → specs.RowsFresh entities.now.entities rows.now × specs.RemovalsFresh removals.now
+    }
+    ensures rejects {
+        (error : _) → result ≡ Err error
+          → ¬ (specs.RowsFresh entities.now.entities rows.now × specs.RemovalsFresh removals.now)
     }
 {
     let mut set = SparseSet::new();

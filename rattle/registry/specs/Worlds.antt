@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
 from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, IsSame, has, kind_of, typed, without_row
 from Rattle.storage.specs.Columns use Values, no_values
-from Rattle.storage.specs.Handles use Creates, Store, empty_store, is_alive, without_live
+from Rattle.storage.specs.Handles use Creates, Entities, Store, empty_store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
 from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, with_changes_at
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Removal as Removal
@@ -356,6 +356,22 @@ pub record Restored (rows : List Row) (removals : List Removal) (set : Set) : Ty
       → set.removals removal.entity.index ≡ Some removal
   pub only : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal
       → (place : ℕ) × (get_elem? removals place ≡ Some removal)
+
+-- What `restore_rows` accepts: each row's index has a live entity, and no earlier row has it.
+abbrev pub RowsFresh : Entities → List Row → Type 0
+RowsFresh entities rows = (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row
+    → (is_some (entity_at entities row.index) ≡ true)
+      × ((earlier : ℕ) (other : Row) → earlier < place → get_elem? rows earlier ≡ Some other → other.index ≢ row.index)
+
+-- And each removal has an index that an entity can have, and that no earlier removal has.
+abbrev pub RemovalsFresh : List Removal → Type 0
+RemovalsFresh removals = (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
+    → (removal.entity.index ≢ NO_INDEX)
+      × ((earlier : ℕ) (other : Removal) → earlier < place → get_elem? removals earlier ≡ Some other
+          → other.entity.index ≢ removal.entity.index)
+
+abbrev pub RestoreFits : World → List Row → List Removal → Type 0
+RestoreFits world rows removals = RowsFresh world.entities.entities rows × RemovalsFresh removals
 
 -- A member's value and changes, as a snapshot gives them: the member stays where it was, and `replaced` is the
 -- value that it had.

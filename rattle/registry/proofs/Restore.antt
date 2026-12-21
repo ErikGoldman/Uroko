@@ -5,16 +5,17 @@ mod Restore ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, false, inl, inr, length, refl, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
-from Rattle.storage.specs.Lemmas.Lists use is_in_at, place_of_in
+from Rattle.storage.specs.Lemmas.Lists use is_in_at, is_in_if_placed, place_of_at, place_of_in
 use Rattle.registry.crate.needs as needs
 from native.List use get_elem?, set
 from Rattle.registry.specs use
     AllCleared, AllLive, AreChanged, ClearedAt, Component, IsCleared, IsRegistry, IsSame, NoneTwice, Restored, Survive, World,
     empty_set
 from Rattle.registry.crate.proofs.Worlds use place_of_value
+from Rattle.registry.types use registry-restore-Row as Row
 from Rattle.registry.crate.proofs.Rebuilds use
     RemovalsSoFar, RowsSoFar, live_of, live_pushed, not_held, restored, row_pushed, some_of
-from Rattle.storage.specs.Sets use with_restored
+from Rattle.storage.specs.Sets use Set, with_restored
 from Rattle.storage.specs.Columns use AreValuesOf, Values, value_at
 from Rattle.storage.specs.Handles use Store, is_alive
 from Rattle.storage.specs.Lemmas.Lists use past_the_end
@@ -256,7 +257,7 @@ registry-restore-restored_set-loop-which-preserved known =
 
 pub registry-restore-restored_set-returns-clause-built {𝓁} : needs.registry-restore-restored_set-returns-clause-built-goal {𝓁}
 registry-restore-restored_set-returns-clause-built known set is =
-    let (built, live, recorded) = known.loop-next.invariant in
+    let (built, live, recorded, _, _) = known.loop-next.invariant in
     let same : known.loop-next.set ≡ set = grind only is in
     let all : known.loop-next.next ≡ length known.args.removals.now =
       omega only (recorded.bound, known.loop-next-test.is, known.len-2.ensures.value) in
@@ -272,3 +273,44 @@ registry-restore-all_live-returns-then-is_none-clause-refuses known _ all =
     let member = known.element-members.value in
     let live = all member (is_in_at known.args.members.now known.loop-which.which known.element-members.is) in
     absurd (grind only (known.at.ensures.value, known.is_none.ensures.value, known.if-is_none.is, live))
+
+-- ---- When `restored_set` refuses
+
+-- A row's index that the set has is that of an earlier row.
+held_earlier : (rows : List Row) (which : ℕ) (set : Set) → RowsSoFar rows which set → (index : ℕ) → IsIn index set.members
+    → (earlier : ℕ) × (other : Row) × (earlier < which) × (get_elem? rows earlier ≡ Some other) × (other.index ≡ index)
+held_earlier rows which set built index is_in =
+    let (earlier, at) = place_of_in set.members index is_in in
+    let below : earlier < which = omega only (at_bound set.members earlier at, built.lengths) in
+    let (other, found) = has_some rows earlier (omega only (below, built.bound)) in
+    let member = built.members earlier other below found in
+    (earlier, other, below, found, grind only (sym member ∙ at))
+
+pub registry-restore-restored_set-returns-then-contains-clause-rejects {𝓁} :
+    needs.registry-restore-restored_set-returns-then-contains-clause-rejects-goal {𝓁}
+registry-restore-restored_set-returns-then-contains-clause-rejects known _ _ (fresh, _) =
+    let row = known.element-rows.value in
+    let (built, _, _) = known.loop-which.invariant in
+    let held = is_in_if_placed known.loop-which.set.members row.index (sym known.contains.ensures.value ∙ known.if-contains.is) in
+    let (earlier, other, below, at, same) = held_earlier known.args.rows.now known.loop-which.which known.loop-which.set built row.index held in
+    (fresh known.loop-which.which row known.element-rows.is).1 earlier other below at same
+
+pub registry-restore-restored_set-returns-clause-accepts {𝓁} :
+    needs.registry-restore-restored_set-returns-clause-accepts-goal {𝓁}
+registry-restore-restored_set-returns-clause-accepts known _ _ =
+    let (built, live, recorded, fresh, _) = known.loop-next.invariant in
+    let rows = known.args.rows.now in
+    let set = known.loop-next.set in
+    let all : known.loop-next.next ≡ length known.args.removals.now =
+      omega only (recorded.bound, known.loop-next-test.is, known.len-2.ensures.value) in
+    (λ place row at.
+      let inside : place < length rows = at_bound rows place at in
+      let member = built.members place row inside at in
+      let is_live = live row.index (is_in_at set.members place member) in
+      (grind only is_live, λ earlier other below at' same.
+        let member' = built.members earlier other (omega only (below, inside)) at' in
+        let placed = place_of_at set.members row.index place built.distinct member in
+        let placed' = place_of_at set.members row.index earlier built.distinct (subst (λ it. get_elem? set.members earlier ≡ Some it) same member') in
+        let same_place : place ≡ earlier = grind only (sym placed ∙ placed') in
+        absurd (omega only (below, same_place))),
+      λ place removal at. fresh place removal (omega only (at_bound known.args.removals.now place at, all)) at)
