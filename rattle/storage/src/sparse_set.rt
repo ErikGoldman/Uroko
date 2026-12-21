@@ -157,8 +157,8 @@ impl SparseSet {
         panics_only_if { specs.IsIn entity.index self.old.members ⊎ entity.index ≡ types.NO_INDEX }
     {
         let index = entity.index();
-        assert!(index != NO_INDEX, "ashiato entity index is reserved");
-        assert!(!self.contains(index), "ashiato entity already has this component");
+        assert!(index != NO_INDEX, "entity index is reserved");
+        assert!(!self.contains(index), "entity already has this component");
         if let Some(removal) = self.removal(index) {
             if removal.entity == entity {
                 self.forget_removal(index);

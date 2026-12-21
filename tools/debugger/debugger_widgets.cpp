@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 namespace {
 
 const ComponentInstance* selected_entity_component(const DebuggerAppState& app, const ComponentRef& ref) {
@@ -315,4 +315,4 @@ void draw_job_detail(DebuggerAppState& app, const JobSummary& job) {
     }
 }
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

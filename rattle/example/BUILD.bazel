@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The usage example of the README. Unproved, so that it reads as an application would be written.
+rattle_binary(
+    name = "example",
+    proved = False,
+    deps = [
+        "//bit_buffer",
+        "//codec",
+        "//jobs",
+        "//persist",
+        "//registry",
+        "//snapshot",
+        "//storage",
+        "@rattle//library/std",
+    ],
+)

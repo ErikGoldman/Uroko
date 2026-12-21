@@ -7,7 +7,7 @@
 
 #include <imgui.h>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 namespace {
 
 constexpr double auto_refresh_seconds = 1.5;
@@ -82,7 +82,7 @@ void draw_app(DebuggerAppState& app) {
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin(
-        "Ashiato Debugger",
+        "Uroko Debugger",
         nullptr,
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoSavedSettings);
@@ -170,4 +170,4 @@ void apply_debugger_style() {
     colors[ImGuiCol_CheckMark] = ImVec4(0.330f, 0.680f, 0.820f, 1.0f);
 }
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

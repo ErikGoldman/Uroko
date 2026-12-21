@@ -9,8 +9,8 @@ Rattle's lacks, so ids differ. Ids are replaced by names before answers are comp
 entities are dropped from its lists. Headers are compared byte for byte, but for the body's length, and bodies as JSON with
 their keys in order.
 
-To run it, from the repository's root, with OUT any scratch folder. The C++ library was deleted after commit d5cca47,
-which has the fixes that `main` lacks, so it is built from that commit:
+To run it, from the repository's root, with OUT any scratch folder. The C++ reference library is at commit d5cca47 of
+this repository's history, so it is built from that commit:
 
     git worktree add OUT/cpp-source d5cca47
     cmake -S OUT/cpp-source -B OUT/cpp -DASHIATO_ENABLE_DEBUG_SERVER=ON -DASHIATO_BUILD_TESTING=OFF
@@ -50,7 +50,7 @@ KNOWN = {"rename with escapes", "entities after escapes", "set a float that need
 # Each registry's internal components, which the other doesn't have: C++'s bookkeeping tags and field types, and the
 # component that Rattle's registry keeps its jobs in.
 INTERNAL = {"ashiato.system", "ashiato.job", "bool", "u8", "i32", "u32", "i64", "u64", "f32", "f64", "string",
-            "ashiato.Job"}
+            "uroko.Job"}
 
 
 def post(body, headers="Content-Type: application/json\r\n"):

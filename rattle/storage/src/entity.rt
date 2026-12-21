@@ -94,7 +94,7 @@ impl EntityStore {
     {
         let index = self.first_free;
         if index == NO_INDEX {
-            assert!(self.slots.len() < NO_INDEX as usize, "ashiato entity index space exhausted");
+            assert!(self.slots.len() < NO_INDEX as usize, "entity index space exhausted");
             let entity = Entity { version: 1, index: self.slots.len() as u32 };
             self.slots.push(entity);
             return entity;

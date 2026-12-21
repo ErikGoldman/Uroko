@@ -138,7 +138,7 @@ fn lists_entities_but_the_holder_and_numbers_shared_names() {
     let mut world = world();
     let answer = ask(&mut world, b"{\"query\":\"query Entities { entities { id } }\"}");
     let expected: &[u8] = b"{\"data\":{\"entities\":[\
-{\"id\":\"4294967297\",\"index\":1,\"version\":1,\"kind\":\"Component\",\"displayName\":\"ashiato.Job\"},\
+{\"id\":\"4294967297\",\"index\":1,\"version\":1,\"kind\":\"Component\",\"displayName\":\"uroko.Job\"},\
 {\"id\":\"4294967298\",\"index\":2,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Position\"},\
 {\"id\":\"4294967299\",\"index\":3,\"version\":1,\"kind\":\"Component\",\"displayName\":\"DebugName\"},\
 {\"id\":\"4294967300\",\"index\":4,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Clock\"},\

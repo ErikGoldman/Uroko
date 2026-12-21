@@ -2,13 +2,13 @@ cmake_minimum_required(VERSION 3.16)
 
 # The ECS library itself is in rattle/, built with Bazel. What CMake builds is the Dear ImGui debugger, a standalone
 # client of the debug server in rattle/debug_server.
-project(AshiatoDebugger
+project(UrokoDebugger
     VERSION 0.1.0
-    DESCRIPTION "Dear ImGui debugger for the Ashiato ECS"
+    DESCRIPTION "Dear ImGui debugger for the Uroko ECS"
     LANGUAGES CXX
 )
 
-option(ASHIATO_BUILD_TESTING "Build the debugger's tests" ON)
+option(UROKO_BUILD_TESTING "Build the debugger's tests" ON)
 
 include(FetchContent)
 
@@ -39,7 +39,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-if(ASHIATO_BUILD_TESTING)
+if(UROKO_BUILD_TESTING)
     enable_testing()
     FetchContent_Declare(
         Catch2

@@ -1,6 +1,10 @@
-# Ashiato in Rattle
+# Uroko's crates
 
-A port of the C++ Ashiato library to [Rattle](https://github.com/anthropics/rattle); the C++ is on `main` and, with fixes that `main` lacks, at commit `d5cca47`. Building a crate proves that it is memory safe and that it does what its contracts say. To see what that is, read the contracts in its `src/` and the definitions in its `specs/`.
+Each crate's full contracts, and how to build and prove them. The [repository's README](../README.md) has an
+overview, a usage example and the architecture. Building a crate proves that it is memory safe and that it does what
+its contracts say; to see exactly what that is, read the contracts in its `src/` and the definitions in its `specs/`.
+"C++" below is the reference implementation that the differential test, the snapshot fixtures and the debug server
+comparison check against; its snapshot format and debugger protocol are Uroko's too.
 
 | Crate | Contents | What is proved, in short |
 |---|---|---|

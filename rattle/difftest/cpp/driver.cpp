@@ -1,5 +1,5 @@
 // The C++ side of the differential test: the same steps as `src/main.rt`, printed the same way.
-// The C++ library was deleted after commit d5cca47, which has the fixes that `main` lacks, so build against it, from
+// The C++ reference library is at commit d5cca47 of this repository's history, so build against it, from
 // the repository's root:
 //     git worktree add ../ashiato-cpp d5cca47 && cmake -S ../ashiato-cpp -B ../ashiato-cpp/build && cmake --build ../ashiato-cpp/build --target ashiato
 //     c++ -std=c++17 -I../ashiato-cpp/include rattle/difftest/cpp/driver.cpp ../ashiato-cpp/build/libashiato.a -lpthread

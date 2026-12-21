@@ -10,7 +10,7 @@
 
 #include <imgui.h>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 
 struct RefreshResult {
     std::vector<DiscoveredServer> servers;
@@ -59,4 +59,4 @@ void debugger_input_text(const char* label, std::string& value);
 void draw_component_card(DebuggerAppState& app, const std::string& entity_id, const ComponentInstance& component);
 void draw_job_detail(DebuggerAppState& app, const JobSummary& job);
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

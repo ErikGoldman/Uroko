@@ -25,7 +25,7 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #endif
 
-    GLFWwindow* window = glfwCreateWindow(1420, 860, "Ashiato Debugger", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1420, 860, "Uroko Debugger", nullptr, nullptr);
     if (window == nullptr) {
         glfwTerminate();
         std::fprintf(stderr, "failed to create window\n");
@@ -38,12 +38,12 @@ int main() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ashiato::debugger::apply_debugger_style();
+    uroko::debugger::apply_debugger_style();
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
-    ashiato::debugger::DebuggerApp app;
+    uroko::debugger::DebuggerApp app;
     while (glfwWindowShouldClose(window) == 0) {
         glfwPollEvents();
         ImGui_ImplOpenGL3_NewFrame();

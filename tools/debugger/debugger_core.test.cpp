@@ -2,7 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-using namespace ashiato::debugger;
+using namespace uroko::debugger;
 
 namespace {
 

@@ -8,14 +8,14 @@
 #include <string>
 #include <vector>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 namespace {
 
 std::string display_server_name(const DiscoveredServer& server) {
     if (!server.snapshot.name.empty()) {
         return server.snapshot.name + " :" + std::to_string(server.port);
     }
-    return "Ashiato :" + std::to_string(server.port);
+    return "Uroko :" + std::to_string(server.port);
 }
 
 std::string lower_copy(std::string value) {
@@ -512,10 +512,10 @@ void draw_jobs(DebuggerAppState& app, const ServerSnapshot& snapshot, const ImVe
 void draw_empty(DebuggerAppState& app) {
     const ImVec2 size = ImGui::GetContentRegionAvail();
     if (begin_debugger_pane(app, "empty", size)) {
-        ImGui::Text("No Ashiato debug server is reachable.");
-        ImGui::TextDisabled("Start an Unreal session with the Ashiato debug server enabled, then refresh.");
+        ImGui::Text("No Uroko debug server is reachable.");
+        ImGui::TextDisabled("Start an Unreal session with the Uroko debug server enabled, then refresh.");
     }
     end_debugger_pane(app, "empty");
 }
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

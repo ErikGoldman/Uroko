@@ -4,7 +4,7 @@
 #include <exception>
 #include <utility>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 namespace {
 
 RefreshResult refresh_data(const DebuggerState& previous, int base_port) {
@@ -81,4 +81,4 @@ void poll_refresh(DebuggerAppState& app) {
     }
 }
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

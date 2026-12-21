@@ -12,9 +12,9 @@ C++ Dear ImGui debugger, built with CMake from the repository's root.
   structural.
 - Never run two Bazel builds against the same output base at once.
 
-## Parity with C++
+## Parity with the C++ reference
 
-The C++ library is on `main`, and with fixes at commit `d5cca47`. The differential test (`rattle/difftest`), the
+The C++ reference library is at commit `d5cca47` of this repository's history. The differential test (`rattle/difftest`), the
 debug server comparison (`rattle/debug_server/cpp`) and the snapshot fixtures (`rattle/persist/cpp`) build it from
 `d5cca47`, as their first lines say. Run the differential test in all three modes after changing registry or
 snapshot behaviour.

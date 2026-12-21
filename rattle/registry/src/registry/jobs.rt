@@ -4,7 +4,7 @@ ghost { from Rattle.storage.types use NO_INDEX };
 use super::{Registry, component_mut};
 
 /// The name of the component that has each job's record. No other component may have it.
-pub(super) const JOBS: &str = "ashiato.Job";
+pub(super) const JOBS: &str = "uroko.Job";
 
 /// What the registry knows of a job, which is an entity of its own, as in C++.
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]

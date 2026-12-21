@@ -1,0 +1,140 @@
+//! Uroko in one file: components, a job, an event handler, and a snapshot sent to a second registry.
+
+#![targets("x86_64-linux")]
+
+use bit_buffer::BitBuffer;
+use codec::{Codec, DecodeError, Raw32};
+use jobs::{Handler, Handlers, Job, Jobs};
+use persist::{read_body, write_body};
+use registry::{ComponentEvent, EventKind, Key, Registry, Write};
+use snapshot::{Typed, capture, restore};
+use storage::Entity;
+
+/// A point or a step on a grid. `Position` and `Velocity` are both `Vec2`s: their keys keep them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Vec2 {
+    x: u32,
+    y: u32,
+}
+
+/// Saves a `Vec2` as its two coordinates' 32 bits each. Its laws are what a proved codec states; `codec/example`
+/// is one that rounds and sends differences from a baseline.
+#[derive(Drop)]
+struct Vec2Codec;
+
+impl Codec for Vec2Codec {
+    type Value = Vec2;
+    type Quantized = Vec2;
+
+    ghost quantized = { λ _ value. value };
+    ghost restored = { λ _ value. value };
+    ghost Fits = { λ _ value. (value.x < 2 ^ 32) × (value.y < 2 ^ 32) };
+    ghost rounds_once = { λ _ _ _. refl };
+    ghost encoded = { λ _ _ value. specs.low_bits 32 value.x ++ specs.low_bits 32 value.y };
+
+    fn quantize(&self, value: &Vec2) -> Vec2 {
+        *value
+    }
+
+    fn dequantize(&self, value: &Vec2) -> Vec2 {
+        *value
+    }
+
+    fn serialize(&self, _baseline: Option<&Vec2>, value: &Vec2, out: &mut BitBuffer) {
+        out.write_unsigned_bits(value.x as u64, 32);
+        out.write_unsigned_bits(value.y as u64, 32);
+    }
+
+    fn deserialize(&self, _baseline: Option<&Vec2>, input: &mut BitBuffer) -> Result<Vec2, DecodeError> {
+        let x = input.read_unsigned_bits(32)? as u32;
+        let y = input.read_unsigned_bits(32)? as u32;
+        Ok(Vec2 { x, y })
+    }
+}
+
+/// Tags each entity that loses its `Health` as `Dead`. A handler runs after the change, with the whole registry.
+#[derive(Drop)]
+struct Mourner {
+    dead: Entity,
+}
+
+impl Handler for Mourner {
+    #[partial]
+    fn handle(&mut self, registry: &mut Registry, event: ComponentEvent)
+        panics_only_if { ⊤ }
+    {
+        if event.kind == EventKind::Removed && registry.is_tag(self.dead) && registry.is_alive(event.entity) {
+            registry.add_tag(self.dead, event.entity);
+        }
+    }
+}
+
+/// Moves each entity that has both components by its velocity. The job is lent only these two columns.
+fn integrate(mut positions: Write<Vec2>, velocities: Write<Vec2>) {
+    for place in 0..positions.len() {
+        let index = positions.index_at(place);
+        if let Some(found) = velocities.position_of(index) {
+            let velocity = *velocities.value_at(found);
+            let position = positions.write_at(place);
+            position.x = position.x.saturating_add(velocity.x);
+            position.y = position.y.saturating_add(velocity.y);
+        }
+    }
+}
+
+#[unconfined]
+fn main() {
+    // Component types are registered before the first tick. A key reads and writes its column at one type.
+    let mut world = Registry::new();
+    let position: Key<Vec2> = world.register("Position").unwrap();
+    let velocity: Key<Vec2> = world.register("Velocity").unwrap();
+    let health: Key<u32> = world.register("Health").unwrap();
+    let frozen = world.register_tag("Frozen").unwrap();
+    let dead = world.register_tag("Dead").unwrap();
+
+    let ball = world.create();
+    let rock = world.create();
+    let _ = world.add(&position, ball, Vec2 { x: 0, y: 10 });
+    let _ = world.add(&velocity, ball, Vec2 { x: 2, y: 1 });
+    let _ = world.add(&health, ball, 3);
+    let _ = world.add(&position, rock, Vec2 { x: 5, y: 5 });
+    let _ = world.add(&health, rock, 1);
+    world.add_tag(frozen, rock);
+
+    // A job's access is derived from its keys, so the schedule knows which jobs may run together.
+    let mut jobs = Jobs::new();
+    if jobs.add_pair(&mut world, "integrate", Job::new((position.clone(), velocity.clone())), integrate).is_err() {
+        panic!("position and velocity are different components");
+    }
+
+    // Lifecycle hooks are a queue of events that handlers drain after each stage, with the whole registry.
+    world.watch(health.id());
+    let mut handlers = Handlers::new();
+    let _ = handlers.add(health.id(), Mourner { dead });
+
+    for _tick in 0..3 {
+        let _ = jobs.run_jobs(&mut world, &mut handlers);
+    }
+    let _ = world.remove(&health, rock);
+    let _ = jobs.run_jobs(&mut world, &mut handlers);
+    println!("ball is at {:?}", world.get(&position, ball));
+
+    // A snapshot goes through bytes into a registry with the same schema, here a fresh one.
+    // Each component that holds values needs a serializer; a tag needs none.
+    let serializers = (
+        Typed { key: position.clone(), codec: Vec2Codec },
+        (Typed { key: velocity.clone(), codec: Vec2Codec }, (Typed { key: health.clone(), codec: Raw32 }, ())),
+    );
+    let mut bits = BitBuffer::new();
+    write_body(&capture(&world, &serializers, 1).unwrap(), &mut bits).unwrap();
+
+    let mut schema = Registry::new();
+    let _ = schema.register_like("Position", &position).unwrap();
+    let _ = schema.register_like("Velocity", &velocity).unwrap();
+    let _ = schema.register_like("Health", &health).unwrap();
+    let _ = schema.register_tag("Frozen").unwrap();
+    let _ = schema.register_tag("Dead").unwrap();
+    let copy = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
+    println!("the copy's ball is at {:?} with health {:?}", copy.get(&position, ball), copy.get(&health, ball));
+    println!("the copy's rock is frozen: {}, dead: {}", copy.contains(frozen, rock), copy.contains(dead, rock));
+}

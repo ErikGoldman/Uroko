@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 
 struct EntitySummary {
     std::string id;
@@ -156,4 +156,4 @@ bool matches_singleton(const SingletonInstance& singleton, const std::string& qu
 bool matches_job(const JobSummary& job, const std::string& query);
 std::string field_edit_key(const std::string& entity_id, const std::string& component_id, const std::string& field_name);
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

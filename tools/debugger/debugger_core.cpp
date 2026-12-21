@@ -24,7 +24,7 @@
 #include <unistd.h>
 #endif
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 namespace {
 
 using Json = nlohmann::json;
@@ -769,4 +769,4 @@ std::string field_edit_key(const std::string& entity_id, const std::string& comp
     return entity_id + "/" + component_id + "/" + field_name;
 }
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger

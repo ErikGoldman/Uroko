@@ -1,7 +1,7 @@
 find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
 
-function(ashiato_debugger_use_cxx17 target_name)
+function(uroko_debugger_use_cxx17 target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /std:c++17)
     else()
@@ -9,7 +9,7 @@ function(ashiato_debugger_use_cxx17 target_name)
     endif()
 endfunction()
 
-add_library(ashiato_debugger_imgui STATIC
+add_library(uroko_debugger_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
@@ -18,45 +18,45 @@ add_library(ashiato_debugger_imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
 )
 
-target_include_directories(ashiato_debugger_imgui
+target_include_directories(uroko_debugger_imgui
     PUBLIC
         ${imgui_SOURCE_DIR}
         ${imgui_SOURCE_DIR}/backends
 )
 
-target_link_libraries(ashiato_debugger_imgui
+target_link_libraries(uroko_debugger_imgui
     PUBLIC
         glfw
         OpenGL::GL
 )
 
-ashiato_debugger_use_cxx17(ashiato_debugger_imgui)
+uroko_debugger_use_cxx17(uroko_debugger_imgui)
 
-add_library(ashiato_debugger_core STATIC
+add_library(uroko_debugger_core STATIC
     debugger_core.cpp
     debugger_core.hpp
 )
 
-target_include_directories(ashiato_debugger_core
+target_include_directories(uroko_debugger_core
     PRIVATE
         ${nlohmann_json_SOURCE_DIR}/include
 )
 
-target_link_libraries(ashiato_debugger_core
+target_link_libraries(uroko_debugger_core
     PUBLIC
         Threads::Threads
 )
 
 if(WIN32)
-    target_link_libraries(ashiato_debugger_core
+    target_link_libraries(uroko_debugger_core
         PUBLIC
             ws2_32
     )
 endif()
 
-ashiato_debugger_use_cxx17(ashiato_debugger_core)
+uroko_debugger_use_cxx17(uroko_debugger_core)
 
-add_executable(ashiato_debugger
+add_executable(uroko_debugger
     debugger_app.cpp
     debugger_app.hpp
     debugger_app_internal.hpp
@@ -66,29 +66,29 @@ add_executable(ashiato_debugger
     main.cpp
 )
 
-target_link_libraries(ashiato_debugger
+target_link_libraries(uroko_debugger
     PRIVATE
-        ashiato_debugger_core
-        ashiato_debugger_imgui
+        uroko_debugger_core
+        uroko_debugger_imgui
 )
 
-ashiato_debugger_use_cxx17(ashiato_debugger)
+uroko_debugger_use_cxx17(uroko_debugger)
 
 if(TARGET Catch2::Catch2WithMain)
-    add_executable(ashiato_debugger_core_tests
+    add_executable(uroko_debugger_core_tests
         debugger_core.test.cpp
     )
 
-    target_link_libraries(ashiato_debugger_core_tests
+    target_link_libraries(uroko_debugger_core_tests
         PRIVATE
-            ashiato_debugger_core
+            uroko_debugger_core
             Catch2::Catch2WithMain
     )
 
-    ashiato_debugger_use_cxx17(ashiato_debugger_core_tests)
+    uroko_debugger_use_cxx17(uroko_debugger_core_tests)
 
-    add_test(NAME ashiato_debugger_core_tests COMMAND ashiato_debugger_core_tests)
+    add_test(NAME uroko_debugger_core_tests COMMAND uroko_debugger_core_tests)
     if(TARGET tests)
-        add_dependencies(tests ashiato_debugger_core_tests)
+        add_dependencies(tests uroko_debugger_core_tests)
     endif()
 endif()

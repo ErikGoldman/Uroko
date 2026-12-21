@@ -2,7 +2,7 @@
 
 #include <memory>
 
-namespace ashiato::debugger {
+namespace uroko::debugger {
 
 struct DebuggerAppState;
 
@@ -24,4 +24,4 @@ private:
 
 void apply_debugger_style();
 
-}  // namespace ashiato::debugger
+}  // namespace uroko::debugger
