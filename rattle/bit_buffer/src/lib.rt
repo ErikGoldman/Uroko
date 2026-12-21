@@ -9,6 +9,7 @@
 mod error;
 mod packed;
 mod scalars;
+mod trace;
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +17,7 @@ use core::marker::Model;
 use std::alloc::out_of_memory;
 
 pub use error::BitBufferError;
+pub use trace::{Trace, TraceScope};
 
 const MAX_BITS_PER_CALL: usize = 64;
 
@@ -24,6 +26,8 @@ pub struct BitBuffer {
     bytes: Vec<u8>,
     bit_size: usize,
     read_bit: usize,
+    /// Kept only while tracing. It isn't part of the bits, so it is neither cloned nor compared.
+    trace: Option<Trace>,
     ghost exact_length: { length bytes ≡ specs.bytes_for bit_size },
     ghost zero_padding: { specs.ZeroFrom bit_size bytes },
     ghost cursor_within: { read_bit ≤ bit_size },
@@ -31,7 +35,7 @@ pub struct BitBuffer {
 
 impl Model for BitBuffer {
     ghost Value = { specs.Buffer };
-    ghost BitBuffer = { λ bytes bit_size read_bit. record { bits = take bit_size (specs.bits_of bytes); cursor = read_bit } };
+    ghost BitBuffer = { λ bytes bit_size read_bit _. record { bits = take bit_size (specs.bits_of bytes); cursor = read_bit } };
 }
 
 impl Default for BitBuffer {
@@ -46,7 +50,7 @@ impl Clone for BitBuffer {
     ghost is_clone = { λ it clone. clone ≡ it };
 
     fn clone(&self) -> BitBuffer {
-        BitBuffer { bytes: self.bytes.clone(), bit_size: self.bit_size, read_bit: self.read_bit }
+        BitBuffer { bytes: self.bytes.clone(), bit_size: self.bit_size, read_bit: self.read_bit, trace: None }
     }
 }
 
@@ -63,7 +67,7 @@ impl BitBuffer {
     pub fn new() -> BitBuffer
         ensures { result ≡ specs.empty }
     {
-        BitBuffer { bytes: Vec::new(), bit_size: 0, read_bit: 0 }
+        BitBuffer { bytes: Vec::new(), bit_size: 0, read_bit: 0, trace: None }
     }
 
     /// Takes the first `bit_size` bits.
@@ -74,7 +78,7 @@ impl BitBuffer {
             return Err(BitBufferError::BitSizeExceedsPayload);
         }
         packed::cut(&mut bytes, bit_size);
-        Ok(BitBuffer { bytes, bit_size, read_bit: 0 })
+        Ok(BitBuffer { bytes, bit_size, read_bit: 0, trace: None })
     }
 
     pub fn clear(&mut self)
@@ -83,6 +87,9 @@ impl BitBuffer {
         self.bytes.truncate(0);
         self.bit_size = 0;
         self.read_bit = 0;
+        if let Some(trace) = &mut self.trace {
+            trace.truncate(0);
+        }
     }
 
     pub fn reserve_bytes(&mut self, additional: usize)
@@ -102,6 +109,46 @@ impl BitBuffer {
         packed::cut(&mut self.bytes, bit_size);
         self.bit_size = bit_size;
         self.read_bit = self.read_bit.min(bit_size);
+        if let Some(trace) = &mut self.trace {
+            trace.truncate(bit_size);
+        }
+    }
+
+    /// Starts recording which bits each scope takes, from here, in a root scope with this name. A trace that was
+    /// being recorded is dropped.
+    pub fn start_trace(&mut self, root: &str)
+        ensures { self.new ≡ self.old }
+    {
+        let mut trace = Trace::default();
+        trace.open(root, self.bit_size);
+        self.trace = Some(trace);
+    }
+
+    /// While tracing, opens a scope inside the one opened last, as C++'s `ASHIATO_SERIALIZATION_TRACE_SCOPE`.
+    pub fn open_scope(&mut self, name: &str)
+        ensures { self.new ≡ self.old }
+    {
+        if let Some(trace) = &mut self.trace {
+            trace.open(name, self.bit_size);
+        }
+    }
+
+    /// While tracing, ends the scope opened last.
+    pub fn close_scope(&mut self)
+        ensures { self.new ≡ self.old }
+    {
+        if let Some(trace) = &mut self.trace {
+            trace.close(self.bit_size);
+        }
+    }
+
+    /// Stops tracing, ending the scopes still open here.
+    pub fn take_trace(&mut self) -> Option<Trace>
+        ensures { self.new ≡ self.old }
+    {
+        let mut trace = self.trace.take()?;
+        trace.close_all(self.bit_size);
+        Some(trace)
     }
 
     pub fn is_empty(&self) -> bool

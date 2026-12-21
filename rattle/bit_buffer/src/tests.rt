@@ -1,4 +1,4 @@
-use crate::{BitBuffer, BitBufferError};
+use crate::{BitBuffer, BitBufferError, TraceScope};
 
 #[test]
 #[partial]
@@ -385,4 +385,70 @@ fn reads_a_mixed_sequence_back()
     let read = writes_then_reads(&mut buffer, true, 100, -300, 0.1);
     assert!(read == (Ok(true), Ok(100), Ok(-300), Ok(0.1)));
     assert!(buffer.remaining_bits() == 0);
+}
+
+fn scope(parent: Option<usize>, name: &str, begin_bits: usize, end_bits: usize) -> TraceScope {
+    TraceScope { parent, name: String::from(name), begin_bits, end_bits }
+}
+
+#[test]
+#[partial]
+fn a_trace_records_nested_bit_ranges_as_cpp_does()
+    panics_only_if { ⊤ }
+{
+    let mut payload = BitBuffer::new();
+    payload.write_bool(true);
+    payload.start_trace("packet");
+    payload.open_scope("header");
+    payload.write_bits(0xab, 8);
+    payload.close_scope();
+    payload.open_scope("body");
+    payload.open_scope("x");
+    payload.write_bits(0xcd, 8);
+    payload.close_scope();
+    payload.write_bits(0xef, 8);
+    let Some(trace) = payload.take_trace() else { panic!() };
+
+    assert!(trace.payload_bits() == 24);
+    assert!(trace.scopes() == &[
+        scope(None, "packet", 1, 25),
+        scope(Some(0), "header", 1, 9),
+        scope(Some(0), "body", 9, 25),
+        scope(Some(2), "x", 9, 17),
+    ][..]);
+    assert!(trace.scopes().get(3).is_some_and(|x| x.payload_bits() == 8));
+    assert!(payload.take_trace().is_none());
+}
+
+#[test]
+#[partial]
+fn a_trace_forgets_the_scopes_that_a_truncation_rolls_back()
+    panics_only_if { ⊤ }
+{
+    let mut payload = BitBuffer::new();
+    payload.start_trace("packet");
+    payload.open_scope("kept");
+    payload.write_bits(0xab, 8);
+    payload.close_scope();
+    let rollback = payload.bit_size();
+    payload.open_scope("rolled_back");
+    payload.write_bits(0xcdef, 16);
+    payload.truncate_bits(rollback);
+    payload.close_scope();
+    let Some(trace) = payload.take_trace() else { panic!() };
+
+    assert!(trace.payload_bits() == 8);
+    assert!(trace.scopes() == &[scope(None, "packet", 0, 8), scope(Some(0), "kept", 0, 8)][..]);
+}
+
+#[test]
+#[partial]
+fn an_untraced_buffer_ignores_scopes()
+    panics_only_if { ⊤ }
+{
+    let mut payload = BitBuffer::new();
+    payload.open_scope("field");
+    payload.write_bits(0xab, 8);
+    payload.close_scope();
+    assert!(payload.take_trace().is_none() && payload.bit_size() == 8);
 }

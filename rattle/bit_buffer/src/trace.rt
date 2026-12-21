@@ -1,0 +1,93 @@
+//! Which bits of a buffer each named part of a payload took, as C++'s `SerializationTraceCapture` records.
+
+use std::string::String;
+use std::vec::Vec;
+
+/// A named run of bits, inside its parent's if it has one.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct TraceScope {
+    /// The position in `Trace::scopes` of the scope that was open when this one was opened.
+    pub parent: Option<usize>,
+    pub name: String,
+    pub begin_bits: usize,
+    pub end_bits: usize,
+}
+
+impl TraceScope {
+    pub fn payload_bits(&self) -> usize {
+        self.end_bits.saturating_sub(self.begin_bits)
+    }
+}
+
+/// The scopes opened on a buffer, in the order that they were opened. A scope that is still open ends where the
+/// buffer does when the trace is taken.
+#[derive(Clone, Debug, Default, Drop)]
+pub struct Trace {
+    scopes: Vec<TraceScope>,
+    open: Vec<usize>,
+}
+
+impl Trace {
+    pub fn scopes(&self) -> &[TraceScope] {
+        &self.scopes
+    }
+
+    /// The bits of the first scope, which is the trace's root.
+    pub fn payload_bits(&self) -> usize {
+        match self.scopes.first() {
+            Some(root) => root.payload_bits(),
+            None => 0,
+        }
+    }
+
+    pub(crate) fn open(&mut self, name: &str, at: usize) {
+        let parent = self.open.last().copied();
+        self.open.push(self.scopes.len());
+        self.scopes.push(TraceScope { parent, name: String::from(name), begin_bits: at, end_bits: at });
+    }
+
+    /// Ends the scope opened last. Does nothing if none is open.
+    pub(crate) fn close(&mut self, at: usize) {
+        if let Some(which) = self.open.pop() {
+            self.end(which, at);
+        }
+    }
+
+    pub(crate) fn close_all(&mut self, at: usize) {
+        while let Some(which) = self.open.pop() {
+            self.end(which, at);
+        }
+    }
+
+    /// Forgets the scopes that begin at or past `at`, and ends the others there at the latest. Scopes are opened in
+    /// the order of their beginnings, and the open ones are listed in that order too, so those forgotten come last in
+    /// both, and no kept scope's parent is among them.
+    pub(crate) fn truncate(&mut self, at: usize) {
+        let mut kept = self.scopes.len();
+        while kept > 0 && self.scopes[kept - 1].begin_bits >= at {
+            kept -= 1;
+        }
+        self.scopes.truncate(kept);
+        while let Some(&last) = self.open.last() {
+            if last < kept {
+                break;
+            }
+            self.open.pop();
+        }
+        let mut which = 0;
+        while which < self.scopes.len() {
+            if self.scopes[which].end_bits > at {
+                self.scopes[which].end_bits = at;
+            }
+            which += 1;
+        }
+    }
+
+    fn end(&mut self, which: usize, at: usize)
+        ensures { self.new.open ≡ self.old.open }
+    {
+        if let Some(scope) = self.scopes.get_mut(which) {
+            scope.end_bits = at;
+        }
+    }
+}
