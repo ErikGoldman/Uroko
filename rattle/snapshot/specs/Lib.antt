@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    eqb, take, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
+    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
 from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, body-Row as Row, body-Body as Body
@@ -15,7 +15,7 @@ from native.List use get_elem?
 pub from Rattle.bit_buffer.specs use append
 pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
 pub from Rattle.registry.specs use value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
-    AllPruned, AllCleared, HasName, Changes, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, is_entity, value_of
+    AllPruned, AllCleared, HasName, Changes, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, internal_at, is_entity, value_of
 pub from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
 pub from Rattle.persist.types use body-Storage as Storage
 pub from Rattle.registry.specs.Components use Component
@@ -42,18 +42,30 @@ mod _ {T C Q : Type 0} where
       → row.payload ≡ Some (record { bits = encoded codec (previous row.index) quantized; cursor = 0 })
       → value ≡ restored codec quantized
 
--- The component at an index as a snapshot lists it: not at all if the registry keeps it for itself, as it keeps its jobs.
-abbrev pub listed : Option Component → List Component
-listed None = []
-listed (Some component) = cond component.internal [] [ component ]
-
--- The registry's components whose entities' indices are below the count, in the order of those indices.
-abbrev pub components_below : World → ℕ → List Component
-components_below world zero = []
-components_below world (suc count) = components_below world count ++ listed (world.components count)
-
 abbrev pub bits_of : Entity → ℕ
 bits_of entity = entity.version * 2 ^ 32 + entity.index
+
+-- Whether the entity is in the list.
+abbrev pub lists : List Entity → Entity → Bool
+lists [] _ = false
+lists (first ∷ rest) entity = eqb (bits_of first) (bits_of entity) || lists rest entity
+
+-- Whether a snapshot saves the component, as C++'s `SnapshotComponentOptions` say: it is included, or none are, and
+-- it isn't excluded.
+abbrev pub selects : (include exclude : List Entity) → Entity → Bool
+selects include exclude id = (eqb (length include) 0 || lists include id) && not (lists exclude id)
+
+-- The component at an index as a snapshot lists it: not at all if it isn't selected, or if the registry keeps it for
+-- itself, as it keeps its jobs.
+abbrev pub listed : (Entity → Bool) → Option Component → List Component
+listed selected None = []
+listed selected (Some component) = cond (not component.internal && selected component.id) [ component ] []
+
+-- The registry's selected components whose entities' indices are below the count, in the order of those indices.
+abbrev pub components_below : (Entity → Bool) → World → ℕ → List Component
+components_below selected world zero = []
+components_below selected world (suc count) =
+    components_below selected world count ++ listed selected (world.components count)
 
 -- Every removal since the changes were cleared is a dirty one, as C++'s flags have it.
 abbrev pub persisted : Removal → Saved
@@ -212,7 +224,8 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
 
   -- A delta snapshot of the world against the previous body, at this state: the entities if they changed, and each
   -- component that has dirty rows or removals, with just those.
-  pub record IsDeltaOf (serializers : List S) (previous : Body) (state_token : ℕ) (body : Body) : Type 0 where
+  pub record IsDeltaOf (serializers : List S) (selected : Entity → Bool) (previous : Body) (state_token : ℕ) (body : Body)
+      : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
     pub baseline_token : body.baseline_token ≡ previous.state_token
     pub slots : List Entity
@@ -220,21 +233,21 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
     pub slot_bits : Pairwise IsSlot slots bits
     pub store : store_in slots (first_or NO_INDEX world.entities.free) ≡ world.entities
     pub entities : SendsEntities previous bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
-    pub changes : IsDeltaSoFar serializers (components_below world (length bits)) body.names body.storages
+    pub changes : IsDeltaSoFar serializers (components_below selected world (length bits)) body.names body.storages
 
   abbrev pub IsStored : (serializers : List S) → ℕ → Component → Storage → Type 0
   IsStored serializers place component storage = IsStorageOf serializers component place storage
 
   -- A full snapshot of the world, at this state.
-  pub record IsCaptureOf (serializers : List S) (state_token : ℕ) (body : Body) : Type 0 where
+  pub record IsCaptureOf (serializers : List S) (selected : Entity → Bool) (state_token : ℕ) (body : Body) : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
     pub baseline_token : body.baseline_token ≡ 0
     pub has_entities : body.has_entities ≡ true
     pub free_head : body.free_head ≡ first_or NO_INDEX world.entities.free
     pub slots : (slots : List Entity) × (store_in slots body.free_head ≡ world.entities)
         × Pairwise IsSlot slots body.entities
-    pub names : Pairwise IsNamed (components_below world (length body.entities)) body.names
-    pub storages : Pairwise (IsStored serializers) (components_below world (length body.entities)) body.storages
+    pub names : Pairwise IsNamed (components_below selected world (length body.entities)) body.names
+    pub storages : Pairwise (IsStored serializers) (components_below selected world (length body.entities)) body.storages
 
 -- What restoring a storage makes of its component: the saved removals, and either a tag's rows or what the
 -- serializer installs.

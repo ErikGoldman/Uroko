@@ -7,7 +7,7 @@ from Rattle.snapshot.crate.proofs.Serializers use found_here, passed
 from Rattle.snapshot.crate.proofs.Pairs use
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
-from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
+from Rattle.snapshot.crate.needs use capture_selected-loop-index-preserved-goal, capture_selected-returns-goal
 from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use

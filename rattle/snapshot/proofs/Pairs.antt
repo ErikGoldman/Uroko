@@ -3,7 +3,7 @@
 mod Pairs where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use
+from RattleGenerated.Prelude use not, ◌&&◌,
     Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
 from Rattle.registry.specs use World, alive, component_at, id_if_some, is_entity
 from Rattle.registry.specs.Components use Component
@@ -136,23 +136,25 @@ pub own_component : (world : World) (index : ℕ) (component : Component) → wo
     → component.id.index ≡ index → component_at world component.id ≡ Some component
 own_component world index component found at = grind only (found, at)
 
-pub listed_count : (found : Option Component) → length (listed found) ≤ 1
-listed_count None = omega
-listed_count (Some component) = grind
+pub listed_count : (selected : Entity → Bool) (found : Option Component) → length (listed selected found) ≤ 1
+listed_count selected None = omega
+listed_count selected (Some component) = grind
 
--- A component that the registry doesn't keep for itself is listed.
-pub listed_kept : (component : Component) → component.internal ≡ false → listed (Some component) ≡ [ component ]
-listed_kept component ordinary = grind only ordinary
+-- A selected component that the registry doesn't keep for itself is listed.
+pub listed_saved : (selected : Entity → Bool) (component : Component)
+    → (not component.internal && selected component.id) ≡ true → listed selected (Some component) ≡ [ component ]
+listed_saved selected component saved = grind only saved
 
--- One that it keeps for itself isn't.
-pub listed_internal : (component : Component) → component.internal ≡ true → listed (Some component) ≡ []
-listed_internal component internal = grind only internal
+-- Any other isn't.
+pub listed_skipped : (selected : Entity → Bool) (component : Component)
+    → (not component.internal && selected component.id) ≡ false → listed selected (Some component) ≡ []
+listed_skipped selected component skipped = grind only skipped
 
-pub below_count : (world : World) (count : ℕ) → length (components_below world count) ≤ count
-below_count world zero = omega
-below_count world (suc count) =
-    omega only (length-append (components_below world count) (listed (world.components count)),
-      below_count world count, listed_count (world.components count))
+pub below_count : (selected : Entity → Bool) (world : World) (count : ℕ) → length (components_below selected world count) ≤ count
+below_count selected world zero = omega
+below_count selected world (suc count) =
+    omega only (length-append (components_below selected world count) (listed selected (world.components count)),
+      below_count selected world count, listed_count selected (world.components count))
 
 -- Keeping rows a row at a time: the next row is kept after the others if `keeps` wants it.
 pub kept_pushed : (keeps : Bool → Bool) (every : List Row) (row : Row)

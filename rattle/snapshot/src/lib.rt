@@ -303,7 +303,23 @@ pub fn capture<T: Serializers>(registry: &Registry, serializers: &T, state_token
     ensures {
         (body : _) → result ≡ Ok body
         → specs.IsCaptureOf specs.entry_id (specs.entry_payload None) this-call.ends registry.now (T-Serializers.entries serializers.now)
-            state_token body
+            (λ _. true) state_token body
+    }
+{
+    capture_selected(registry, serializers, &Selection::every(), state_token)
+}
+
+/// The registry's selected components, as a full snapshot's body.
+pub fn capture_selected<T: Serializers>(
+    registry: &Registry,
+    serializers: &T,
+    selection: &Selection,
+    state_token: u64,
+) -> Result<Body, SerializerError>
+    ensures {
+        (body : _) → result ≡ Ok body
+        → specs.IsCaptureOf specs.entry_id (specs.entry_payload None) this-call.ends registry.now (T-Serializers.entries serializers.now)
+            (specs.selects selection.now.include selection.now.exclude) state_token body
     }
 {
     let slots = registry.entity_slots();
@@ -313,7 +329,7 @@ pub fn capture<T: Serializers>(registry: &Registry, serializers: &T, state_token
     for index in 0..slots.len() {
         entities.push(slots[index].to_bits());
         if let Some(id) = registry.component_at_index(index as u32) {
-            if !registry.is_internal(id) {
+            if is_saved(registry, selection, id) {
                 let storage = capture_component(registry, None, serializers, &EveryRow, id, names.len() as u32)?;
                 names.push(String::from(registry.name_of(id)));
                 storages.push(storage);
@@ -346,7 +362,26 @@ pub fn capture_delta<T: Serializers>(
     ensures {
         (body : _) → result ≡ Ok body
         → specs.IsDeltaOf specs.entry_id (specs.entry_payload (Some baseline.now)) this-call.ends registry.now
-            (T-Serializers.entries serializers.now) previous.now state_token body
+            (T-Serializers.entries serializers.now) (λ _. true) previous.now state_token body
+    }
+{
+    capture_delta_selected(registry, serializers, &Selection::every(), baseline, previous, state_token)
+}
+
+/// `capture_delta` of the selected components.
+pub fn capture_delta_selected<T: Serializers>(
+    registry: &Registry,
+    serializers: &T,
+    selection: &Selection,
+    baseline: &Registry,
+    previous: &Body,
+    state_token: u64,
+) -> Result<Body, SerializerError>
+    ensures {
+        (body : _) → result ≡ Ok body
+        → specs.IsDeltaOf specs.entry_id (specs.entry_payload (Some baseline.now)) this-call.ends registry.now
+            (T-Serializers.entries serializers.now) (specs.selects selection.now.include selection.now.exclude) previous.now
+            state_token body
     }
 {
     let slots = registry.entity_slots();
@@ -356,7 +391,7 @@ pub fn capture_delta<T: Serializers>(
     for index in 0..slots.len() {
         entities.push(slots[index].to_bits());
         if let Some(id) = registry.component_at_index(index as u32) {
-            if !registry.is_internal(id) {
+            if is_saved(registry, selection, id) {
                 let storage = capture_component(registry, Some(baseline), serializers, &DirtyRows, id, names.len() as u32)?;
                 if is_changed(&storage) {
                     names.push(String::from(registry.name_of(id)));
@@ -367,6 +402,48 @@ pub fn capture_delta<T: Serializers>(
     }
     let (has_entities, free_head, entities) = sent_entities(previous, entities, registry.first_free());
     Ok(Body { state_token, baseline_token: previous.state_token, has_entities, free_head, entities, names, storages })
+}
+
+/// Which components a snapshot saves, as C++'s `SnapshotComponentOptions`: those included, or every one if none is,
+/// but not those excluded.
+#[derive(Clone, Debug, Default, Drop)]
+pub struct Selection {
+    pub include: Vec<Entity>,
+    pub exclude: Vec<Entity>,
+}
+
+impl Selection {
+    pub fn every() -> Selection
+        ensures { (result.include ≡ []) × (result.exclude ≡ []) }
+    {
+        Selection { include: Vec::new(), exclude: Vec::new() }
+    }
+
+    pub fn selects(&self, id: Entity) -> bool
+        ensures { result ≡ specs.selects self.now.include self.now.exclude id }
+    {
+        (self.include.is_empty() || lists(&self.include, id)) && !lists(&self.exclude, id)
+    }
+}
+
+fn lists(entities: &[Entity], entity: Entity) -> bool
+    ensures { result ≡ specs.lists entities.now entity }
+{
+    let bits = entity.to_bits();
+    for which in 0..entities.len() {
+        if entities[which].to_bits() == bits {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a snapshot saves the component: it is selected, and not the registry's own.
+fn is_saved(registry: &Registry, selection: &Selection, id: Entity) -> bool
+    requires { specs.IsComponent registry.now id }
+    ensures { result ≡ (not (specs.internal_at registry.now id) && specs.selects selection.now.include selection.now.exclude id) }
+{
+    !registry.is_internal(id) && selection.selects(id)
 }
 
 /// Whether a delta has the entities, the free list's head it has, and the slots' bits it has: none if the previous

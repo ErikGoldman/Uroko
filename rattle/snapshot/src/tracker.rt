@@ -6,7 +6,7 @@ use core::marker::Unconditional;
 use persist::Body;
 use registry::{DirtyFrameListener, Registry};
 
-use crate::{RestoreError, SerializerError, Serializers, capture, capture_delta, restore};
+use crate::{RestoreError, Selection, SerializerError, Serializers, capture_delta_selected, capture_selected, restore};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub enum FrameKind {
@@ -37,6 +37,7 @@ struct Tracked {
 #[derive(Drop)]
 pub struct DirtySnapshotTracker<T, S, W> {
     serializers: T,
+    selection: Selection,
     schema: S,
     write: W,
     full_every: u64,
@@ -51,9 +52,9 @@ where
     W: FnMut(Result<(FrameKind, &Body), TrackerError>) + Unconditional,
 {
     /// A full snapshot is every `full_every` frames, and every frame if it is 0, as C++'s
-    /// `full_snapshot_interval_dirty_frames`.
-    pub fn new(serializers: T, schema: S, full_every: u64, write: W) -> DirtySnapshotTracker<T, S, W> {
-        DirtySnapshotTracker { serializers, schema, write, full_every, frames: 0, tracked: None }
+    /// `full_snapshot_interval_dirty_frames`. Each saves the selected components.
+    pub fn new(serializers: T, selection: Selection, schema: S, full_every: u64, write: W) -> DirtySnapshotTracker<T, S, W> {
+        DirtySnapshotTracker { serializers, selection, schema, write, full_every, frames: 0, tracked: None }
     }
 
     fn is_full_frame(&self) -> bool {
@@ -65,7 +66,7 @@ where
         panics_only_if { ⊤ }
     {
         self.tracked = None;
-        let body = match capture(registry, &self.serializers, self.frames) {
+        let body = match capture_selected(registry, &self.serializers, &self.selection, self.frames) {
             Ok(body) => body,
             Err(error) => return (self.write)(Err(TrackerError::Serializer(error))),
         };
@@ -81,7 +82,14 @@ where
         panics_only_if { ⊤ }
     {
         let Some(tracked) = &mut self.tracked else { return self.write_full(registry) };
-        match capture_delta(registry, &self.serializers, &tracked.baseline, &tracked.previous, self.frames) {
+        match capture_delta_selected(
+            registry,
+            &self.serializers,
+            &self.selection,
+            &tracked.baseline,
+            &tracked.previous,
+            self.frames,
+        ) {
             Ok(body) => {
                 (self.write)(Ok((FrameKind::Delta, &body)));
                 tracked.previous = body;

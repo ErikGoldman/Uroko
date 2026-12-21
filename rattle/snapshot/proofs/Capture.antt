@@ -1,19 +1,19 @@
 -- The proofs that a capture is exactly the registry: its rows, removals, names and storages.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Capture ⦃this_target : ThisTarget⦄ where
 
 from Rattle.snapshot.crate.proofs.Serializers use found_here, passed
-from Rattle.snapshot.crate.proofs.Pairs use listed_internal, listed_kept,
+from Rattle.snapshot.crate.proofs.Pairs use listed_saved, listed_skipped,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
-from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
+from Rattle.snapshot.crate.needs use capture_selected-loop-index-preserved-goal, capture_selected-returns-goal
 from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
     restore-rows_of-loop-place-preserved-goal, restore-rows_of-returns-goal, restore-removals_of-loop-place-preserved-goal,
     restore-removals_of-returns-goal
-from Rattle.snapshot.specs use IsLoaded, IsRowOf, bits_of
+from Rattle.snapshot.specs use selects, IsLoaded, IsRowOf, bits_of
 from Rattle.codec.specs use IsNext
 from Rattle.snapshot.crate.needs use restore-restore-loop-place-init-goal, restore-restore-loop-place-preserved-goal,
     restore-restore-returns-clause-installs-goal
@@ -157,26 +157,27 @@ full_storage id_of payload ends world serializers component name storage kept na
   removals = kept.removals;
 }
 
-pub capture-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture-loop-index-preserved-goal {𝓁}
-capture-loop-index-preserved generics known =
+pub capture_selected-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_selected-loop-index-preserved-goal {𝓁}
+capture_selected-loop-index-preserved generics known =
     let world = known.args.registry.now in
+    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let slots = known.entity_slots-slots.result.now in
     let index = known.loop-index.index in
     let so_far = known.loop-index.invariant in
     let after = known.after-match-component_at_index in
     let Stored = IsStored entry_id (entry_payload None) known.this-call.ends world (generics.T-Serializers.entries known.args.serializers.now) in
-    let below = components_below world index in
+    let below = components_below selected world index in
     let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
     let one_more : index + 1 ≡ suc index = omega in
-    let next_below : components_below world (index + 1) ≡ below ++ listed (world.components index) =
-        ap (λ k. components_below world k) one_more in
+    let next_below : components_below selected world (index + 1) ≡ below ++ listed selected (world.components index) =
+        ap (λ k. components_below selected world k) one_more in
     let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
         subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
           (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
             known.element-slots.is so_far.1 known.to_bits.ensures.value) in
-    let rest : Pairwise IsNamed (components_below world (index + 1)) after.names
-          × Pairwise Stored (components_below world (index + 1)) after.storages =
+    let rest : Pairwise IsNamed (components_below selected world (index + 1)) after.names
+          × Pairwise Stored (components_below selected world (index + 1)) after.storages =
         elim after.branch [
           | inl way ↦
               let id = way.in-Some.field-0 in
@@ -187,31 +188,32 @@ capture-loop-index-preserved generics known =
                   ap (λ e. e.index) found.2 ∙ (known.component_at_index.ensures.component id way.in-Some.is).1 in
               let own : component_at world id ≡ Some component =
                   subst (λ e. component_at world e ≡ Some component) found.2 (own_component world index component found.1 at_index) in
-              let internal_is : way.is_internal.result ≡ component.internal = grind only (way.is_internal.ensures.value, own) in
-              elim way.if-not-is_internal.branch [
+              let saved_is : way.is_saved.result ≡ (not component.internal && selected component.id) =
+                  grind only (way.is_saved.ensures.value, own, found.2) in
+              elim way.if-is_saved.branch [
                 | inl inner ↦
-                    let ordinary : component.internal ≡ false = sym internal_is ∙ inner.if-not-is_internal.is in
-                    let grown : components_below world (index + 1) ≡ below ++ [ component ] =
-                        next_below ∙ ap (λ it. below ++ listed it) found.1 ∙ ap (λ it. below ++ it) (listed_kept component ordinary) in
+                    let saved : (not component.internal && selected component.id) ≡ true = sym saved_is ∙ inner.if-is_saved.is in
+                    let grown : components_below selected world (index + 1) ≡ below ++ [ component ] =
+                        next_below ∙ ap (λ it. below ++ listed selected it) found.1 ∙ ap (λ it. below ++ it) (listed_saved selected component saved) in
                     let named : IsNamed (length below) component inner.from.result =
                         grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
                     let storage = inner.in_ok-storage.field-0 in
                     let kept = inner.capture_component-storage.ensures.value storage component inner.in_ok-storage.is own in
                     let stored : Stored (length below) component storage =
                         full_storage entry_id (entry_payload None) known.this-call.ends world (generics.T-Serializers.entries known.args.serializers.now) component (length below) storage
-                          kept.0 (kept.1 ∙ inner.len-then-not-is_internal.ensures.value ∙ so_far.2.count) in
+                          kept.0 (kept.1 ∙ inner.len-then-is_saved.ensures.value ∙ so_far.2.count) in
                     (subst (λ them. Pairwise IsNamed them after.names) (sym grown)
                        (subst (λ it. Pairwise IsNamed (below ++ [ component ]) it)
-                         (sym (way.names-is ∙ inner.names-is ∙ inner.push-then-not-is_internal.ensures.value))
+                         (sym (way.names-is ∙ inner.names-is ∙ inner.push-then-is_saved.ensures.value))
                          (paired_next IsNamed below known.loop-index.names component inner.from.result so_far.2 named)),
                      subst (λ them. Pairwise Stored them after.storages) (sym grown)
                        (subst (λ it. Pairwise Stored (below ++ [ component ]) it)
-                         (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-not-is_internal-2.ensures.value))
+                         (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-is_saved-2.ensures.value))
                          (paired_next Stored below known.loop-index.storages component storage so_far.3 stored)))
                 | inr inner ↦
-                    let internal : component.internal ≡ true = sym internal_is ∙ inner.if-not-is_internal.is in
-                    let same : components_below world (index + 1) ≡ below =
-                        next_below ∙ ap (λ it. below ++ listed it) found.1 ∙ ap (λ it. below ++ it) (listed_internal component internal)
+                    let left_out : (not component.internal && selected component.id) ≡ false = sym saved_is ∙ inner.if-is_saved.is in
+                    let same : components_below selected world (index + 1) ≡ below =
+                        next_below ∙ ap (λ it. below ++ listed selected it) found.1 ∙ ap (λ it. below ++ it) (listed_skipped selected component left_out)
                         ∙ append-nil below in
                     (subst (λ them. Pairwise IsNamed them after.names) (sym same)
                        (subst (λ it. Pairwise IsNamed below it) (sym (way.names-is ∙ inner.names-is)) so_far.2),
@@ -221,22 +223,23 @@ capture-loop-index-preserved generics known =
           | inr way ↦
               let none : world.components index ≡ None =
                   no_component (world.components index) (sym known.component_at_index.ensures.value ∙ way.in-None.is) in
-              let same : components_below world (index + 1) ≡ below =
-                  next_below ∙ ap (λ it. below ++ listed it) none ∙ append-nil below in
+              let same : components_below selected world (index + 1) ≡ below =
+                  next_below ∙ ap (λ it. below ++ listed selected it) none ∙ append-nil below in
               (subst (λ them. Pairwise IsNamed them after.names) (sym same)
                  (subst (λ it. Pairwise IsNamed below it) (sym way.names-is) so_far.2),
                subst (λ them. Pairwise Stored them after.storages) (sym same)
                  (subst (λ it. Pairwise Stored below it) (sym way.storages-is) so_far.3))
         ] in
-    let few : length after.names ≤ index + 1 = omega only (rest.0.count, below_count world (index + 1)) in
+    let few : length after.names ≤ index + 1 = omega only (rest.0.count, below_count selected world (index + 1)) in
     subst (λ k. (length after.names ≤ k) × Pairwise IsSlot (take k slots) known.borrow-push.new
-          × Pairwise IsNamed (components_below world k) after.names × Pairwise Stored (components_below world k) after.storages)
+          × Pairwise IsNamed (components_below selected world k) after.names × Pairwise Stored (components_below selected world k) after.storages)
       (sym wraps) (few, entities, rest.0, rest.1)
 
-pub capture-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture-returns-goal {𝓁}
-capture-returns generics known body is_ok =
+pub capture_selected-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_selected-returns-goal {𝓁}
+capture_selected-returns generics known body is_ok =
     let world = known.args.registry.now in
+    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let ends = known.this-call.ends in
     let serializers = generics.T-Serializers.entries known.args.serializers.now in
     let slots = known.entity_slots-slots.result.now in
@@ -256,7 +259,7 @@ capture-returns generics known body is_ok =
       names = known.loop-index.names;
       storages = known.loop-index.storages;
     } in
-    let built : IsCaptureOf entry_id (entry_payload None) ends world serializers known.args.state_token literal = record {
+    let built : IsCaptureOf entry_id (entry_payload None) ends world serializers selected known.args.state_token literal = record {
       state_token_is = refl;
       baseline_token = refl;
       has_entities = refl;
@@ -265,11 +268,11 @@ capture-returns generics known body is_ok =
         subst (λ head. store_in slots head ≡ world.entities) (sym known.first_free.ensures.value)
           known.entity_slots-slots.ensures.image,
         all_slots);
-      names = subst (λ k. Pairwise IsNamed (components_below world k) known.loop-index.names) counted so_far.2;
+      names = subst (λ k. Pairwise IsNamed (components_below selected world k) known.loop-index.names) counted so_far.2;
       storages = subst (λ k. Pairwise (IsStored entry_id (entry_payload None) ends world serializers)
-          (components_below world k) known.loop-index.storages) counted so_far.3;
+          (components_below selected world k) known.loop-index.storages) counted so_far.3;
     } in
-    subst (λ it. IsCaptureOf entry_id (entry_payload None) ends world serializers known.args.state_token it)
+    subst (λ it. IsCaptureOf entry_id (entry_payload None) ends world serializers selected known.args.state_token it)
       (grind only is_ok) built
 
 -- A member's row, kept or not: what `IsRow` says it is.

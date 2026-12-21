@@ -4,8 +4,8 @@ use persist::{read_body, write_body};
 use registry::{DirtyFrames, Registry};
 
 use crate::{
-    DirtySnapshotTracker, FrameKind, RestoreError, SerializerError, Singleton, TrackerError, Typed, apply_delta, capture,
-    capture_delta, restore,
+    DirtySnapshotTracker, FrameKind, RestoreError, Selection, SerializerError, Singleton, TrackerError, Typed, apply_delta,
+    capture, capture_delta, capture_selected, restore,
 };
 
 #[test]
@@ -423,7 +423,7 @@ fn a_tracker_writes_a_full_snapshot_every_so_many_frames_and_deltas_between() {
         Err(error) => seen.lock().push(Err(error)),
     };
     let mut frames = DirtyFrames::new();
-    let _ = frames.subscribe(Box::new(DirtySnapshotTracker::new((heights, ()), schema, 4, write)));
+    let _ = frames.subscribe(Box::new(DirtySnapshotTracker::new((heights, ()), Selection::every(), schema, 4, write)));
 
     frames.broadcast(&mut source);
     assert!(source.is_component(key.id()) && source.dirty_entities(key.id()).is_empty());
@@ -444,4 +444,24 @@ fn a_tracker_writes_a_full_snapshot_every_so_many_frames_and_deltas_between() {
                 Ok((FrameKind::Full, 4, 2)),
             ]
     );
+}
+
+#[test]
+#[partial]
+fn a_snapshot_saves_the_components_that_it_selects() {
+    let mut source = Registry::new();
+    let heights = sample_world(&mut source);
+    let frozen = source.find("Frozen").unwrap();
+    let serializers = (heights, ());
+
+    let without_tags = Selection { include: Vec::new(), exclude: vec![frozen] };
+    let body = capture_selected(&source, &serializers, &without_tags, 1).unwrap();
+    assert!(body.names == vec![String::from("Height")] && body.storages.len() == 1);
+
+    let only_tags = Selection { include: vec![frozen], exclude: Vec::new() };
+    let body = capture_selected(&source, &serializers, &only_tags, 2).unwrap();
+    assert!(body.names == vec![String::from("Frozen")] && body.storages.len() == 1);
+
+    let none = Selection { include: vec![frozen], exclude: vec![frozen] };
+    assert!(capture_selected(&source, &serializers, &none, 3).unwrap().storages.is_empty());
 }
