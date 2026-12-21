@@ -1,0 +1,70 @@
+-- Where a `JsonWriter` is in the grammar, and what each of its steps requires and does.
+
+from RattleGenerated.Prelude use Bool, List, Some, [], false, length, true, ℕ, ⊤, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.debug_server.specs.Grammar use Scan, after, in_array, in_object, init, opened, value
+from Rattle.debug_server.types use json-JsonWriter as JsonWriter, json-Next as Next
+from native.List use get_elem?
+
+-- The scanner's state where the writer is.
+abbrev pub position : List ℕ → Next → Scan
+position closers Next.Value = value closers
+position closers Next.Opened = opened closers
+position closers Next.After = after closers
+
+abbrev pub separator : Next → List ℕ
+separator Next.After = [ 44 ]
+separator _ = []
+
+abbrev pub Brackets : ℕ → ℕ → Type 0
+Brackets opener closer = ((opener ≡ 123) × (closer ≡ 125)) ⊎ ((opener ≡ 91) × (closer ≡ 93))
+
+abbrev pub AreBrackets : List ℕ → Type 0
+AreBrackets closers = (place closer : ℕ) → get_elem? closers place ≡ Some closer → (closer ≡ 125) ⊎ (closer ≡ 93)
+
+-- A value may come: after a key, at the start, or as an array's item.
+abbrev pub wants_value : List ℕ → Next → Bool
+wants_value _ Next.Value = true
+wants_value closers _ = in_array closers
+
+abbrev pub IsEmpty : JsonWriter → Type 0
+IsEmpty writer = (writer.closers ≡ []) × (writer.next ≡ Next.Value)
+
+abbrev pub WantsValue : JsonWriter → Type 0
+WantsValue writer = wants_value writer.closers writer.next ≡ true
+
+-- A value was written, or an open object's members.
+abbrev pub Wrote : JsonWriter → JsonWriter → Type 0
+Wrote old new = (new.closers ≡ old.closers) × (new.next ≡ Next.After)
+
+abbrev pub Opens : ℕ → JsonWriter → JsonWriter → Type 0
+Opens closer old new = (new.closers ≡ old.closers ++ [ closer ]) × (new.next ≡ Next.Opened)
+
+-- The innermost open value is an object, which may take another member.
+abbrev pub TakesMember : JsonWriter → Type 0
+TakesMember writer = (in_object writer.closers ≡ true) × (writer.next ≢ Next.Value)
+
+abbrev pub Keyed : JsonWriter → JsonWriter → Type 0
+Keyed old new = (new.closers ≡ old.closers) × (new.next ≡ Next.Value)
+
+abbrev pub CanClose : JsonWriter → Type 0
+CanClose writer = (0 < length writer.closers) × (writer.next ≢ Next.Value)
+
+abbrev pub Closes : JsonWriter → JsonWriter → Type 0
+Closes old new = (new.closers ≡ init old.closers) × (new.next ≡ Next.After)
+
+abbrev pub IsWhole : JsonWriter → Type 0
+IsWhole writer = (writer.closers ≡ []) × (writer.next ≡ Next.After)
+
+-- ---- The answers to GraphQL's queries
+
+-- Just after `{"data":{"<field>":`.
+abbrev pub StartsAnswer : JsonWriter → Type 0
+StartsAnswer writer = (writer.closers ≡ [ 125, 125 ]) × (writer.next ≡ Next.Value)
+
+-- Just after the answer's value.
+abbrev pub EndsAnswer : JsonWriter → Type 0
+EndsAnswer writer = (writer.closers ≡ [ 125, 125 ]) × (writer.next ≡ Next.After)
+
+-- Inside the object or array whose closing brackets these are, where a member or an item may come, or the end.
+abbrev pub Within : List ℕ → JsonWriter → Type 0
+Within closers writer = (writer.closers ≡ closers) × (writer.next ≢ Next.Value)

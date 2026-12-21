@@ -1,0 +1,157 @@
+-- JSON's grammar, from RFC 8259, as a scanner that reads a text a byte at a time. It reads bytes, so it doesn't check
+-- that those of a string above 0x7f are UTF-8.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, leb, ltb, take, true, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌||◌,
+    ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from Rattle.debug_server.specs.Json use Reading, escape, escape_value, hex, hex_value, plain
+
+-- Where a number is, by the parts of `-? (0 | [1-9][0-9]*) (\.[0-9]+)? ([eE][+-]?[0-9]+)?`.
+pub data Number : Type 0 where
+  minus : Number
+  zero : Number
+  whole : Number
+  point : Number
+  fraction : Number
+  exponent : Number
+  exponent_sign : Number
+  exponent_digits : Number
+
+-- Whether a number may end in that part.
+abbrev pub may_end : Number → Bool
+may_end zero = true
+may_end whole = true
+may_end fraction = true
+may_end exponent_digits = true
+may_end _ = false
+
+-- What the scanner expects next. Each state keeps the brackets that close the objects and arrays that are open, the
+-- innermost last.
+pub data Scan : Type 0 where
+  -- A value.
+  value : List ℕ → Scan
+  -- Just after `{` or `[`: the first member or item, or the end.
+  opened : List ℕ → Scan
+  -- After an object's comma: a member's key.
+  key : List ℕ → Scan
+  -- After a key: its colon.
+  colon : List ℕ → Scan
+  -- After a value: a comma or the end of what holds it, or the end of the text if nothing does.
+  after : List ℕ → Scan
+  -- In a string, which is a member's key if the flag says so.
+  text : Bool → Reading → List ℕ → Scan
+  number : Number → List ℕ → Scan
+  -- The letters still to come of `true`, `false` or `null`.
+  word : List ℕ → List ℕ → Scan
+  failed : Scan
+
+abbrev pub is_space : ℕ → Bool
+is_space b = eqb b 32 || eqb b 9 || eqb b 10 || eqb b 13
+
+abbrev pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+abbrev pub is_exponent : ℕ → Bool
+is_exponent b = eqb b 101 || eqb b 69
+
+abbrev pub is_found : Option ℕ → Bool
+is_found None = false
+is_found (Some _) = true
+
+-- The innermost of the closing brackets.
+abbrev pub last : List ℕ → Option ℕ
+last closers = get_elem? closers (length closers - 1)
+
+-- The brackets once the innermost is closed.
+abbrev pub init : List ℕ → List ℕ
+init closers = take (length closers - 1) closers
+
+abbrev pub closes_with : Option ℕ → ℕ → Bool
+closes_with None _ = false
+closes_with (Some closer) b = eqb closer b
+
+abbrev pub closes : List ℕ → ℕ → Bool
+closes closers b = closes_with (last closers) b
+
+abbrev pub in_object : List ℕ → Bool
+in_object closers = closes closers 125
+
+abbrev pub in_array : List ℕ → Bool
+in_array closers = closes closers 93
+
+-- The first byte of a value.
+abbrev pub starts : List ℕ → ℕ → Scan
+starts s b =
+  cond (eqb b 123) (opened (s ++ [ 125 ]))
+  (cond (eqb b 91) (opened (s ++ [ 93 ]))
+  (cond (eqb b 34) (text false plain s)
+  (cond (eqb b 116) (word [ 114, 117, 101 ] s)
+  (cond (eqb b 102) (word [ 97, 108, 115, 101 ] s)
+  (cond (eqb b 110) (word [ 117, 108, 108 ] s)
+  (cond (eqb b 45) (number minus s)
+  (cond (eqb b 48) (number zero s)
+  (cond (leb 49 b && leb b 57) (number whole s) failed))))))))
+
+-- A byte after a value.
+abbrev pub follows : List ℕ → ℕ → Scan
+follows s b =
+  cond (is_space b) (after s)
+  (cond (eqb b 44) (cond (in_object s) (key s) (cond (in_array s) (value s) failed))
+  (cond (closes s b) (after (init s)) failed))
+
+abbrev pub step_text : Bool → Reading → List ℕ → ℕ → Scan
+step_text is_key plain s b =
+  cond (eqb b 34) (cond is_key (colon s) (after s))
+  (cond (eqb b 92) (text is_key escape s)
+  (cond (ltb b 32) failed (text is_key plain s)))
+step_text is_key escape s b =
+  cond (eqb b 117) (text is_key (hex 3 0) s) (cond (is_found (escape_value b)) (text is_key plain s) failed)
+step_text is_key (hex left _) s b =
+  cond (is_found (hex_value b)) (cond (eqb left 0) (text is_key plain s) (text is_key (hex (left - 1) 0) s)) failed
+
+abbrev pub step_number : Number → List ℕ → ℕ → Scan
+step_number minus s b = cond (eqb b 48) (number zero s) (cond (leb 49 b && leb b 57) (number whole s) failed)
+step_number zero s b = cond (eqb b 46) (number point s) (cond (is_exponent b) (number exponent s) (follows s b))
+step_number whole s b =
+  cond (is_digit b) (number whole s)
+  (cond (eqb b 46) (number point s) (cond (is_exponent b) (number exponent s) (follows s b)))
+step_number point s b = cond (is_digit b) (number fraction s) failed
+step_number fraction s b =
+  cond (is_digit b) (number fraction s) (cond (is_exponent b) (number exponent s) (follows s b))
+step_number exponent s b =
+  cond (eqb b 43 || eqb b 45) (number exponent_sign s) (cond (is_digit b) (number exponent_digits s) failed)
+step_number exponent_sign s b = cond (is_digit b) (number exponent_digits s) failed
+step_number exponent_digits s b = cond (is_digit b) (number exponent_digits s) (follows s b)
+
+abbrev pub step : Scan → ℕ → Scan
+step (value s) b = cond (is_space b) (value s) (starts s b)
+step (opened s) b =
+  cond (is_space b) (opened s)
+  (cond (closes s b) (after (init s))
+  (cond (in_object s) (cond (eqb b 34) (text true plain s) failed) (starts s b)))
+step (key s) b = cond (is_space b) (key s) (cond (eqb b 34) (text true plain s) failed)
+step (colon s) b = cond (is_space b) (colon s) (cond (eqb b 58) (value s) failed)
+step (after s) b = follows s b
+step (text is_key reading s) b = step_text is_key reading s b
+step (number part s) b = step_number part s b
+step (word [] s) b = follows s b
+step (word (c ∷ []) s) b = cond (eqb b c) (after s) failed
+step (word (c ∷ d ∷ rest) s) b = cond (eqb b c) (word (d ∷ rest) s) failed
+step failed _ = failed
+
+abbrev pub run : Scan → List ℕ → Scan
+run state [] = state
+run state (b ∷ rest) = run (step state b) rest
+
+abbrev pub scan : List ℕ → Scan
+scan bytes = run (value []) bytes
+
+-- The state once a number that may end there has ended, as it does before any byte that isn't part of it.
+abbrev pub settled : Scan → Scan
+settled (number part s) = cond (may_end part) (after s) failed
+settled state = state
+
+-- The bytes are one JSON text.
+abbrev pub IsJson : List ℕ → Type 0
+IsJson bytes = settled (scan bytes) ≡ after []

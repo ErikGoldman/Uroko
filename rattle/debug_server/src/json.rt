@@ -63,17 +63,164 @@ pub fn write_bool(out: &mut Vec<u8>, value: bool)
     }
 }
 
-pub fn write_number(out: &mut Vec<u8>, value: u64) {
+fn write_number(out: &mut Vec<u8>, value: u64)
+    ensures { out.new ≡ out.old ++ specs.decimal.of_natural value }
+{
     out.extend_from_bytes(value.to_string().as_bytes());
 }
 
-pub fn write_signed(out: &mut Vec<u8>, value: i64) {
+fn write_signed(out: &mut Vec<u8>, value: i64)
+    ensures { out.new ≡ out.old ++ specs.decimal.of_integer value }
+{
     out.extend_from_bytes(value.to_string().as_bytes());
 }
 
-/// A number in quotes, as C++ writes entity ids and field values.
-pub fn write_quoted_number(out: &mut Vec<u8>, value: u64) {
-    out.push(b'"');
-    write_number(out, value);
-    out.push(b'"');
+/// What may come next in a `JsonWriter`.
+#[derive(Clone, Copy, PartialEq, Drop)]
+enum Next {
+    /// A value: at the start, or after a key.
+    Value,
+    /// Just after `{` or `[`: the first member or item, or the end.
+    Opened,
+    /// After a value: another member or item, or the end.
+    After,
+}
+
+/// JSON text, written from its start to its end without spaces, as C++'s server writes it. Each step requires a
+/// place where JSON allows it, so the text that `finish` gives is always one JSON value.
+#[derive(Drop)]
+pub struct JsonWriter {
+    bytes: Vec<u8>,
+    /// The brackets that close the objects and arrays that are open, the innermost last.
+    closers: Vec<u8>,
+    next: Next,
+    ghost scans: { specs.settled (specs.scan bytes) ≡ specs.position closers next },
+    ghost brackets: { specs.AreBrackets closers },
+}
+
+impl JsonWriter {
+    pub fn new() -> JsonWriter
+        ensures { specs.IsEmpty result }
+    {
+        JsonWriter { bytes: Vec::new(), closers: Vec::new(), next: Next::Value }
+    }
+
+    /// `{`, and then members, each of which `key` starts, until `close`.
+    pub fn open_object(&mut self)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Opens 125 self.old self.new }
+    {
+        self.open(b'{', b'}');
+    }
+
+    /// `[`, and then items until `close`.
+    pub fn open_array(&mut self)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Opens 93 self.old self.new }
+    {
+        self.open(b'[', b']');
+    }
+
+    fn open(&mut self, opener: u8, closer: u8)
+        requires { specs.WantsValue self.old }
+        requires { specs.Brackets opener closer }
+        ensures { specs.Opens closer self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        self.bytes.push(opener);
+        self.closers.push(closer);
+        self.next = Next::Opened;
+    }
+
+    /// The key of the object's next member, whose value comes next.
+    pub fn key(&mut self, name: &[u8])
+        requires { specs.TakesMember self.old }
+        ensures { specs.Keyed self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        write_quoted(&mut self.bytes, name);
+        self.bytes.push(b':');
+        self.next = Next::Value;
+    }
+
+    /// Ends the innermost object or array.
+    pub fn close(&mut self)
+        requires { specs.CanClose self.old }
+        ensures { specs.Closes self.old self.new }
+    {
+        let Some(closer) = self.closers.pop() else { unreachable!() };
+        self.bytes.push(closer);
+        self.next = Next::After;
+    }
+
+    /// The text, once each object and array is closed.
+    pub fn finish(self) -> Vec<u8>
+        requires { specs.IsWhole self }
+        ensures { specs.IsJson result }
+    {
+        let JsonWriter { bytes, closers: _, next: _ } = self;
+        bytes
+    }
+
+    pub fn string(&mut self, text: &[u8])
+        requires { specs.WantsValue self.old }
+        ensures { specs.Wrote self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        write_quoted(&mut self.bytes, text);
+        self.next = Next::After;
+    }
+
+    /// A number as a string of its digits, as C++ writes entity ids.
+    pub fn quoted_number(&mut self, value: u64)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Wrote self.old self.new }
+    {
+        self.string(value.to_string().as_bytes());
+    }
+
+    pub fn number(&mut self, value: u64)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Wrote self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        write_number(&mut self.bytes, value);
+        self.next = Next::After;
+    }
+
+    pub fn signed(&mut self, value: i64)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Wrote self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        write_signed(&mut self.bytes, value);
+        self.next = Next::After;
+    }
+
+    pub fn bool(&mut self, value: bool)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Wrote self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        write_bool(&mut self.bytes, value);
+        self.next = Next::After;
+    }
+
+    pub fn null(&mut self)
+        requires { specs.WantsValue self.old }
+        ensures { specs.Wrote self.old self.new }
+    {
+        write_separator(&mut self.bytes, self.next);
+        self.bytes.extend_from_bytes(b"null");
+        self.next = Next::After;
+    }
+}
+
+/// The comma between two members or items.
+fn write_separator(out: &mut Vec<u8>, next: Next)
+    ensures { out.new ≡ out.old ++ specs.separator next }
+{
+    if next == Next::After {
+        out.push(b',');
+    }
 }

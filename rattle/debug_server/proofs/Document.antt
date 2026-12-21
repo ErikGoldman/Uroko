@@ -1,0 +1,22 @@
+-- A document's nodes stay a tree as they are parsed.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Document ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, length, ◌-◌, ◌≡◌
+from native.List use get_elem?
+from std.Path use subst
+from Rattle.debug_server.crate.needs use document-impl-Tree-close-invariant_of-self-goal
+from Rattle.debug_server.crate.proofs.Lists use taken_at
+
+-- The objects that stay open were open before.
+pub document-impl-Tree-close-invariant_of-self {𝓁} : document-impl-Tree-close-invariant_of-self-goal {𝓁}
+document-impl-Tree-close-invariant_of-self known =
+  let old = known.args.self.old in
+  record {
+    tree = known.ranges.self-invariant.tree;
+    objects = λ k place at.
+      known.ranges.self-invariant.objects k place
+        (taken_at old.unclosed (length old.unclosed - 1) k place
+          (subst (λ list. get_elem? list k ≡ Some place) known.pop-_closed.ensures.rest at));
+  }

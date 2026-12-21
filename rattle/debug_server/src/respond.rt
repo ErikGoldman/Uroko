@@ -10,7 +10,7 @@ use crate::bytes::{contains, digit_value, find};
 use crate::document::Document;
 use crate::inspect::{Fields, Inspectors, SetError, shown_fields};
 use crate::jobs::{job_detail, jobs, write_matching_jobs};
-use crate::json::{write_bool, write_number, write_quoted, write_quoted_number};
+use crate::json::JsonWriter;
 use crate::names::{DebugName, display_name, display_names};
 
 ghost { from native.List use get_elem? };
@@ -26,13 +26,14 @@ pub struct Context {
 #[partial]
 pub fn respond<I: Inspectors>(registry: &mut Registry, inspectors: &I, context: &Context, body: &[u8]) -> Vec<u8>
     panics_only_if { ⊤ }
+    ensures { specs.IsJson result }
 {
     let document = Document::parse(body);
     let query = query_of(&document, body);
     let query = query.as_slice();
     let operation = Operation { document: &document, query };
     if contains(query, b"__schema") || contains(query, b"__type") {
-        return SCHEMA.to_vec();
+        return schema();
     }
     if contains(query, b"removeComponent") {
         return remove_component(registry, &operation);
@@ -50,11 +51,9 @@ pub fn respond<I: Inspectors>(registry: &mut Registry, inspectors: &I, context: 
         return registered_tags(registry);
     }
     if contains(query, b"serverName") {
-        let mut out: Vec<u8> = Vec::new();
-        out.extend_from_bytes(b"{\"data\":{\"serverName\":");
-        write_quoted(&mut out, context.server_name.as_slice());
-        out.extend_from_bytes(b"}}");
-        return out;
+        let mut json = start_answer(b"serverName");
+        json.string(context.server_name.as_slice());
+        return end_answer(json);
     }
     if contains(query, b"singletons") {
         return singletons(registry, inspectors);
@@ -68,18 +67,87 @@ pub fn respond<I: Inspectors>(registry: &mut Registry, inspectors: &I, context: 
     error(b"unsupported GraphQL operation")
 }
 
-const SCHEMA: &[u8] = b"{\"data\":{\"__schema\":{\"queryType\":{\"name\":\"Query\"},\"mutationType\":{\"name\":\"Mutation\"},\
-\"types\":[{\"name\":\"Query\"},{\"name\":\"Mutation\"},{\"name\":\"Entity\"},{\"name\":\"Job\"},\
-{\"name\":\"EntityDetail\"},{\"name\":\"JobDetail\"},{\"name\":\"ComponentInstance\"},\
-{\"name\":\"SingletonInstance\"},\
-{\"name\":\"ComponentFieldValue\"},{\"name\":\"RegisteredTag\"}]}}}";
+/// `{"data":{"<field>":`, before an answer's value.
+pub fn start_answer(field: &[u8]) -> JsonWriter
+    ensures { specs.StartsAnswer result }
+{
+    let mut json = JsonWriter::new();
+    json.open_object();
+    json.key(b"data");
+    json.open_object();
+    json.key(field);
+    json
+}
 
-fn error(message: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"errors\":[{\"message\":");
-    write_quoted(&mut out, message);
-    out.extend_from_bytes(b"}]}");
-    out
+/// `}}`, after an answer's value.
+pub fn end_answer(json: JsonWriter) -> Vec<u8>
+    requires { specs.EndsAnswer json }
+    ensures { specs.IsJson result }
+{
+    let mut json = json;
+    json.close();
+    json.close();
+    json.finish()
+}
+
+/// The types that C++'s schema lists.
+const SCHEMA_TYPES: [&[u8]; 10] = [
+    b"Query",
+    b"Mutation",
+    b"Entity",
+    b"Job",
+    b"EntityDetail",
+    b"JobDetail",
+    b"ComponentInstance",
+    b"SingletonInstance",
+    b"ComponentFieldValue",
+    b"RegisteredTag",
+];
+
+fn schema() -> Vec<u8>
+    ensures { specs.IsJson result }
+{
+    let mut json = start_answer(b"__schema");
+    json.open_object();
+    json.key(b"queryType");
+    write_named(&mut json, b"Query");
+    json.key(b"mutationType");
+    write_named(&mut json, b"Mutation");
+    json.key(b"types");
+    json.open_array();
+    for place in 0..SCHEMA_TYPES.len() {
+        write_named(&mut json, SCHEMA_TYPES[place]);
+    }
+    json.close();
+    json.close();
+    end_answer(json)
+}
+
+/// `{"name":..}`.
+fn write_named(json: &mut JsonWriter, name: &[u8])
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.open_object();
+    json.key(b"name");
+    json.string(name);
+    json.close();
+}
+
+fn error(message: &[u8]) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
+    let mut json = JsonWriter::new();
+    json.open_object();
+    json.key(b"errors");
+    json.open_array();
+    json.open_object();
+    json.key(b"message");
+    json.string(message);
+    json.close();
+    json.close();
+    json.close();
+    json.finish()
 }
 
 // ---- The request
@@ -255,138 +323,146 @@ fn kind_name(kind: EntityKind) -> &'static [u8] {
 }
 
 /// `{"id":..,"index":..,"version":..,"kind":..}`, with `displayName` if the name isn't empty.
-pub fn write_entity(out: &mut Vec<u8>, registry: &Registry, entity: Entity, display_name: &[u8]) {
-    out.push(b'{');
-    write_entity_fields(out, registry, entity, display_name);
-    out.push(b'}');
+pub fn write_entity(json: &mut JsonWriter, registry: &Registry, entity: Entity, display_name: &[u8])
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.open_object();
+    write_entity_fields(json, registry, entity, display_name);
+    json.close();
 }
 
-fn write_entity_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, display_name: &[u8]) {
-    out.extend_from_bytes(b"\"id\":");
-    write_quoted_number(out, entity.to_bits());
-    out.extend_from_bytes(b",\"index\":");
-    write_number(out, entity.index() as u64);
-    out.extend_from_bytes(b",\"version\":");
-    write_number(out, entity.version() as u64);
-    out.extend_from_bytes(b",\"kind\":");
-    write_quoted(out, kind_name(registry.entity_kind(entity)));
+fn write_entity_fields(json: &mut JsonWriter, registry: &Registry, entity: Entity, display_name: &[u8])
+    requires { specs.TakesMember json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.key(b"id");
+    json.quoted_number(entity.to_bits());
+    json.key(b"index");
+    json.number(entity.index() as u64);
+    json.key(b"version");
+    json.number(entity.version() as u64);
+    json.key(b"kind");
+    json.string(kind_name(registry.entity_kind(entity)));
     if !display_name.is_empty() {
-        out.extend_from_bytes(b",\"displayName\":");
-        write_quoted(out, display_name);
+        json.key(b"displayName");
+        json.string(display_name);
     }
 }
 
-fn entities(registry: &Registry, context: &Context) -> Vec<u8> {
+fn entities(registry: &Registry, context: &Context) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
     let live = live_entities(registry);
     let shown = display_names(registry, &context.names, live.as_slice());
     let holder = registry.holder();
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"entities\":[");
-    let mut first = true;
+    let mut json = start_answer(b"entities");
+    json.open_array();
     for place in 0..live.len() {
         if live[place] == holder {
             continue;
         }
-        if !first {
-            out.push(b',');
-        }
-        first = false;
         let name: &[u8] = match shown.get(place) {
             Some(name) => name.as_slice(),
             None => &[],
         };
-        write_entity(&mut out, registry, live[place], name);
+        write_entity(&mut json, registry, live[place], name);
     }
-    out.extend_from_bytes(b"]}}");
-    out
+    json.close();
+    end_answer(json)
 }
 
 // ---- Components
 
 /// `{"component":..,"name":..,"tag":..,"singleton":..,"dirty":..,"debugValue":..,"fields":[..]}`, where the
 /// entity is the holder for a singleton.
-fn write_component<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspectors: &I, id: Entity, entity: Entity)
+fn write_component<I: Inspectors>(json: &mut JsonWriter, registry: &Registry, inspectors: &I, id: Entity, entity: Entity)
     requires { specs.IsComponent registry.now id }
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
 {
     let name = registry.name_of(id).as_bytes();
     let is_tag = registry.is_tag(id);
     let fields = shown_fields(registry, inspectors, id, entity);
-    out.extend_from_bytes(b"{\"component\":");
-    write_quoted_number(out, id.to_bits());
-    out.extend_from_bytes(b",\"name\":");
-    write_quoted(out, name);
-    out.extend_from_bytes(b",\"tag\":");
-    write_bool(out, is_tag);
-    out.extend_from_bytes(b",\"singleton\":");
-    write_bool(out, registry.is_singleton(id));
-    out.extend_from_bytes(b",\"dirty\":");
-    write_bool(out, registry.is_dirty(id, entity));
-    out.extend_from_bytes(b",\"debugValue\":");
-    write_quoted(out, fields.debug_text(name).as_slice());
-    out.extend_from_bytes(b",\"fields\":");
-    fields.write_json(out);
-    out.push(b'}');
+    json.open_object();
+    json.key(b"component");
+    json.quoted_number(id.to_bits());
+    json.key(b"name");
+    json.string(name);
+    json.key(b"tag");
+    json.bool(is_tag);
+    json.key(b"singleton");
+    json.bool(registry.is_singleton(id));
+    json.key(b"dirty");
+    json.bool(registry.is_dirty(id, entity));
+    json.key(b"debugValue");
+    json.string(fields.debug_text(name).as_slice());
+    json.key(b"fields");
+    fields.write_json(json);
+    json.close();
 }
 
-fn singletons<I: Inspectors>(registry: &Registry, inspectors: &I) -> Vec<u8> {
+fn singletons<I: Inspectors>(registry: &Registry, inspectors: &I) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
     let holder = registry.holder();
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"singletons\":[");
+    let mut json = start_answer(b"singletons");
+    json.open_array();
     let ids = registry.singleton_components();
     for place in 0..ids.len() {
-        if place != 0 {
-            out.push(b',');
-        }
-        out.extend_from_bytes(b"{\"entity\":");
-        write_entity(&mut out, registry, holder, &[]);
-        out.extend_from_bytes(b",\"component\":");
-        write_component(&mut out, registry, inspectors, ids[place], holder);
-        out.push(b'}');
+        json.open_object();
+        json.key(b"entity");
+        write_entity(&mut json, registry, holder, &[]);
+        json.key(b"component");
+        write_component(&mut json, registry, inspectors, ids[place], holder);
+        json.close();
     }
-    out.extend_from_bytes(b"]}}");
-    out
+    json.close();
+    end_answer(json)
 }
 
-fn registered_tags(registry: &Registry) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"registeredTags\":[");
+fn registered_tags(registry: &Registry) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
+    let mut json = start_answer(b"registeredTags");
+    json.open_array();
     let ids = registry.tags();
     for place in 0..ids.len() {
         let id = ids[place];
-        if place != 0 {
-            out.push(b',');
-        }
-        out.extend_from_bytes(b"{\"component\":");
-        write_quoted_number(&mut out, id.to_bits());
-        out.extend_from_bytes(b",\"name\":");
-        write_quoted(&mut out, registry.name_of(id).as_bytes());
-        out.push(b'}');
+        json.open_object();
+        json.key(b"component");
+        json.quoted_number(id.to_bits());
+        json.key(b"name");
+        json.string(registry.name_of(id).as_bytes());
+        json.close();
     }
-    out.extend_from_bytes(b"]}}");
-    out
+    json.close();
+    end_answer(json)
 }
 
-fn entity_detail<I: Inspectors>(registry: &Registry, inspectors: &I, context: &Context, entity: Entity) -> Vec<u8> {
+fn entity_detail<I: Inspectors>(registry: &Registry, inspectors: &I, context: &Context, entity: Entity) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
+    let mut json = start_answer(b"entity");
     if !registry.is_alive(entity) {
-        return b"{\"data\":{\"entity\":null}}".to_vec();
+        json.null();
+        return end_answer(json);
     }
     let live = live_entities(registry);
     let name = display_name(registry, &context.names, live.as_slice(), entity);
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"entity\":{");
-    write_entity_fields(&mut out, registry, entity, name.as_slice());
-    out.extend_from_bytes(b",\"components\":[");
+    json.open_object();
+    write_entity_fields(&mut json, registry, entity, name.as_slice());
+    json.key(b"components");
+    json.open_array();
     let ids = registry.components(entity);
     for place in 0..ids.len() {
-        if place != 0 {
-            out.push(b',');
-        }
-        write_component(&mut out, registry, inspectors, ids[place], entity);
+        write_component(&mut json, registry, inspectors, ids[place], entity);
     }
-    out.extend_from_bytes(b"],\"matchingJobs\":[");
-    write_matching_jobs(&mut out, registry, entity);
-    out.extend_from_bytes(b"]}}}");
-    out
+    json.close();
+    json.key(b"matchingJobs");
+    write_matching_jobs(&mut json, registry, entity);
+    json.close();
+    end_answer(json)
 }
 
 // ---- Mutations
@@ -394,6 +470,7 @@ fn entity_detail<I: Inspectors>(registry: &Registry, inspectors: &I, context: &C
 #[partial]
 fn remove_component(registry: &mut Registry, operation: &Operation) -> Vec<u8>
     panics_only_if { ⊤ }
+    ensures { specs.IsJson result }
 {
     let entity = operation.entity(b"entity");
     let id = operation.entity(b"component");
@@ -401,14 +478,17 @@ fn remove_component(registry: &mut Registry, operation: &Operation) -> Vec<u8>
         return error(b"component is not registered");
     }
     let removed = !registry.is_singleton(id) && !registry.is_internal(id) && registry.remove_by_id(id, entity);
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"removeComponent\":{\"ok\":");
-    write_bool(&mut out, removed);
-    out.extend_from_bytes(b"}}}");
-    out
+    let mut json = start_answer(b"removeComponent");
+    json.open_object();
+    json.key(b"ok");
+    json.bool(removed);
+    json.close();
+    end_answer(json)
 }
 
-fn set_component<I: Inspectors>(registry: &mut Registry, inspectors: &I, operation: &Operation) -> Vec<u8> {
+fn set_component<I: Inspectors>(registry: &mut Registry, inspectors: &I, operation: &Operation) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
     let entity = operation.entity(b"entity");
     let id = operation.entity(b"component");
     if !registry.is_component(id) {
@@ -429,22 +509,23 @@ fn set_component<I: Inspectors>(registry: &mut Registry, inspectors: &I, operati
             Err(SetError::Dead) => return error(b"failed to set component"),
         }
     }
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"setComponent\":");
-    write_instance(&mut out, registry, inspectors, id, entity);
-    out.extend_from_bytes(b"}}");
-    out
+    let mut json = start_answer(b"setComponent");
+    write_instance(&mut json, registry, inspectors, id, entity);
+    end_answer(json)
 }
 
 /// The component as the holder's if it is a singleton, as the entity's if it has it, or else `null`.
-fn write_instance<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspectors: &I, id: Entity, entity: Entity) {
+fn write_instance<I: Inspectors>(json: &mut JsonWriter, registry: &Registry, inspectors: &I, id: Entity, entity: Entity)
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
     if !registry.is_component(id) {
-        out.extend_from_bytes(b"null");
+        json.null();
     } else if registry.is_singleton(id) {
-        write_component(out, registry, inspectors, id, registry.holder());
+        write_component(json, registry, inspectors, id, registry.holder());
     } else if registry.contains(id, entity) {
-        write_component(out, registry, inspectors, id, entity);
+        write_component(json, registry, inspectors, id, entity);
     } else {
-        out.extend_from_bytes(b"null");
+        json.null();
     }
 }

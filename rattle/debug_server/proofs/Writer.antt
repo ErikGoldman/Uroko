@@ -1,0 +1,126 @@
+-- Each step of a `JsonWriter` keeps its text where the scanner expects what the writer says comes next.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Writer ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, take, ℕ, ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use get_elem?
+from Rattle.core.specs.Numbers.Decimal use of_integer, of_natural
+from Rattle.debug_server.crate.needs use
+    json-impl-JsonWriter-bool-invariant_of-self-goal, json-impl-JsonWriter-close-invariant_of-self-goal,
+    json-impl-JsonWriter-key-invariant_of-self-goal, json-impl-JsonWriter-null-invariant_of-self-goal,
+    json-impl-JsonWriter-number-invariant_of-self-goal, json-impl-JsonWriter-open-invariant_of-self-goal,
+    json-impl-JsonWriter-signed-invariant_of-self-goal, json-impl-JsonWriter-string-invariant_of-self-goal
+from Rattle.debug_server.crate.proofs.Grammar use
+    closes_at, reads_integer, reads_natural, reads_string, scan_append, value_starts, writes_bool, writes_key,
+    writes_value
+from Rattle.debug_server.crate.proofs.Lists use each_snoc, taken_at
+from Rattle.debug_server.specs.Grammar use after, init, last, opened, scan, settled
+from Rattle.debug_server.specs.Json use escaped
+from Rattle.debug_server.specs.Writer use separator
+
+pub json-impl-JsonWriter-string-invariant_of-self {𝓁} : json-impl-JsonWriter-string-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-string-invariant_of-self known =
+  let old = known.args.self.old in
+  let reads = writes_value old.bytes old.closers old.next 34 (escaped known.args.text.now ++ [ 34 ]) (after old.closers)
+        known.ranges.self-invariant.scans known.requires refl (λ is. absurd (omega only is))
+        (reads_string old.closers known.args.text.now) in
+  record {
+    scans = grind_qf only (reads, known.write_separator.ensures.value, known.write_quoted.ensures.value);
+    brackets = known.ranges.self-invariant.brackets;
+  }
+
+pub json-impl-JsonWriter-number-invariant_of-self {𝓁} : json-impl-JsonWriter-number-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-number-invariant_of-self known =
+  let old = known.args.self.old in
+  let start = old.bytes ++ separator old.next in
+  let reads = reads_natural (scan start) old.closers
+        (value_starts old.bytes old.closers old.next known.ranges.self-invariant.scans known.requires) known.args.value in
+  record {
+    scans = grind_qf only (reads, scan_append start (of_natural known.args.value), known.write_separator.ensures.value,
+      known.write_number.ensures.value);
+    brackets = known.ranges.self-invariant.brackets;
+  }
+
+pub json-impl-JsonWriter-signed-invariant_of-self {𝓁} : json-impl-JsonWriter-signed-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-signed-invariant_of-self known =
+  let old = known.args.self.old in
+  let start = old.bytes ++ separator old.next in
+  let reads = reads_integer (scan start) old.closers
+        (value_starts old.bytes old.closers old.next known.ranges.self-invariant.scans known.requires) known.args.value in
+  record {
+    scans = grind_qf only (reads, scan_append start (of_integer known.args.value), known.write_separator.ensures.value,
+      known.write_signed.ensures.value);
+    brackets = known.ranges.self-invariant.brackets;
+  }
+
+pub json-impl-JsonWriter-bool-invariant_of-self {𝓁} : json-impl-JsonWriter-bool-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-bool-invariant_of-self known =
+  let old = known.args.self.old in
+  let reads = writes_bool old.bytes old.closers old.next known.ranges.self-invariant.scans known.requires
+        known.args.value in
+  record {
+    scans = grind_qf only (reads, known.write_separator.ensures.value, known.write_bool.ensures.value);
+    brackets = known.ranges.self-invariant.brackets;
+  }
+
+pub json-impl-JsonWriter-null-invariant_of-self {𝓁} : json-impl-JsonWriter-null-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-null-invariant_of-self known =
+  let old = known.args.self.old in
+  let reads = writes_value old.bytes old.closers old.next 110 [ 117, 108, 108 ] (after old.closers)
+        known.ranges.self-invariant.scans known.requires refl (λ is. absurd (omega only is)) refl in
+  record {
+    scans = grind_qf only (reads, known.write_separator.ensures.value, known.extend_from_bytes.ensures.value);
+    brackets = known.ranges.self-invariant.brackets;
+  }
+
+pub json-impl-JsonWriter-open-invariant_of-self {𝓁} : json-impl-JsonWriter-open-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-open-invariant_of-self known =
+  let old = known.args.self.old in
+  let opener = known.args.opener in
+  let closer = known.args.closer in
+  let opens = opened (old.closers ++ [ closer ]) in
+  let reads : scan ((old.bytes ++ separator old.next) ++ [ opener ]) ≡ opens = elim known.requires.unnamed-2 [
+      inl object ↦ writes_value old.bytes old.closers old.next opener [] opens known.ranges.self-invariant.scans
+        known.requires.unnamed-1 (grind_qf only object) (λ is. absurd (omega only (is, object))) (grind_qf only object)
+    | inr array ↦ writes_value old.bytes old.closers old.next opener [] opens known.ranges.self-invariant.scans
+        known.requires.unnamed-1 (grind_qf only array) (λ is. absurd (omega only (is, array))) (grind_qf only array)
+    ] in
+  let bracket : (closer ≡ 125) ⊎ (closer ≡ 93) =
+        elim known.requires.unnamed-2 [ inl object ↦ inl object.1 | inr array ↦ inr array.1 ] in
+  record {
+    scans = grind_qf only (reads, known.write_separator.ensures.value, known.push.ensures.value,
+      known.push-2.ensures.value);
+    brackets = λ place found at.
+      each_snoc (λ c. (c ≡ 125) ⊎ (c ≡ 93)) old.closers closer known.ranges.self-invariant.brackets bracket place found
+        (subst (λ list. get_elem? list place ≡ Some found) known.push-2.ensures.value at);
+  }
+
+pub json-impl-JsonWriter-key-invariant_of-self {𝓁} : json-impl-JsonWriter-key-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-key-invariant_of-self known =
+  let old = known.args.self.old in
+  let reads = writes_key old.bytes old.closers old.next known.args.name.now known.ranges.self-invariant.scans
+        known.requires.0 known.requires.1 in
+  record {
+    scans = grind_qf only (reads, known.write_separator.ensures.value, known.write_quoted.ensures.value,
+      known.push.ensures.value);
+    brackets = known.ranges.self-invariant.brackets;
+  }
+
+pub json-impl-JsonWriter-close-invariant_of-self {𝓁} : json-impl-JsonWriter-close-invariant_of-self-goal {𝓁}
+json-impl-JsonWriter-close-invariant_of-self known =
+  let old = known.args.self.old in
+  let closer = known.in-Some.field-0 in
+  let top : last old.closers ≡ Some closer = sym (sym known.in-Some.is ∙ known.pop-closer.ensures.last) in
+  let bracket = known.ranges.self-invariant.brackets (length old.closers - 1) closer top in
+  let reads = closes_at old.bytes old.closers old.next closer known.ranges.self-invariant.scans known.requires.1 top
+        bracket in
+  record {
+    scans = grind_qf only (reads, scan_append old.bytes [ closer ], known.push.ensures.value,
+      known.pop-closer.ensures.rest);
+    brackets = λ place found at.
+      known.ranges.self-invariant.brackets place found
+        (taken_at old.closers (length old.closers - 1) place found
+          (subst (λ list. get_elem? list place ≡ Some found) known.pop-closer.ensures.rest at));
+  }
