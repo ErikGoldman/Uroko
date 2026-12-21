@@ -5,7 +5,7 @@ use registry::{ComponentEvent, EntityKind, Entry, EventKind, JobRecord, Registry
 use storage::Entity;
 
 use crate::receipt::are_of;
-use crate::{Dispatch, Handler, Handlers, Job, Jobs, RunOptions, dispatch};
+use crate::{Dispatch, Handler, Handlers, Job, Jobs, Reach, RunOptions, dispatch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
 struct Position {
@@ -282,4 +282,74 @@ fn options_exclude_jobs_by_tag_and_limit_them_to_listed_entities() {
     let _ = jobs.run_jobs_with(&mut registry, &mut handlers, &Workers::new(2), &listed);
     assert!(registry.owns(&position) && registry.get(&position, first) == Some(&Position { x: 0 }));
     assert!(registry.get(&position, second) == Some(&Position { x: 1 }));
+}
+
+#[test]
+#[partial]
+fn a_structural_job_adds_and_removes_declared_components_on_the_current_entity() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let disabled = tag(&mut registry, "Disabled");
+    let other = tag(&mut registry, "Other");
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1 }).is_ok());
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let _ = jobs.each_structural(
+        &mut registry,
+        Job::named("disable"),
+        Reach::Current,
+        &[disabled],
+        (read(&position), ()),
+        move |edits, current, _| {
+            // Neither another entity nor an undeclared tag may be changed.
+            assert!(!edits.add_tag_to(Entity::default(), disabled) || current == Entity::default());
+            assert!(!edits.add_tag(other));
+            assert!(edits.add_tag(disabled));
+        },
+    );
+    let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
+    assert!(ran.stages.len() == 1 && ran.stages[0].handled.is_some());
+    assert!(registry.is_tag(disabled) && registry.contains(disabled, entity));
+    assert!(registry.is_tag(other) && !registry.contains(other, entity));
+}
+
+#[test]
+#[partial]
+fn a_structural_any_job_skips_entities_that_stop_matching() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let Ok(velocity) = registry.register::<Velocity>("Velocity") else { panic!() };
+    let mut entities = Vec::new();
+    for x in 0..4 {
+        let entity = registry.create();
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x }).is_ok());
+        assert!(registry.owns(&velocity) && registry.add(&velocity, entity, Velocity { dx: 0 }).is_ok());
+        entities.push(entity);
+    }
+    let Some(&third) = entities.get(2) else { panic!() };
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let visited = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = visited.clone();
+    let removed = velocity.clone();
+    let _ = jobs.each_structural(
+        &mut registry,
+        Job::named("prune"),
+        Reach::Any,
+        &[velocity.id()],
+        (read(&position), (read(&velocity), ())),
+        move |edits, current, Entry((at, _))| {
+            seen.lock().push(current);
+            if at.x == 0 {
+                assert!(edits.remove_from(third, &removed));
+            }
+        },
+    );
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
+    let visited = visited.lock();
+    assert!(visited.len() == 3 && !visited.contains(&third));
+    assert!(registry.owns(&velocity) && registry.get(&velocity, third).is_none());
 }

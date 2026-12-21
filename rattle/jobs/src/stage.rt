@@ -27,7 +27,8 @@ pub(crate) enum Scope<'a> {
 /// A job's body as `Jobs` holds it.
 pub(crate) enum Body {
     Typed(Box<dyn Typed + Drop>),
-    Structural(Box<dyn FnMut(&mut Registry) + Unconditional + Drop>),
+    /// Given the registry, and the entities that the options list, if they list any.
+    Structural(Box<dyn FnMut(&mut Registry, Option<&[Entity]>) + Unconditional + Drop>),
 }
 
 impl Drop for Body {
@@ -222,7 +223,8 @@ pub(crate) fn run_stage<P: Pool>(
                 assert!(accesses[job].is_structural(), "only a structural job is given the registry");
                 match scope_of(scopes, job) {
                     Scope::Skipped => receipts.push(Receipt::of_call(job, || {})),
-                    _ => receipts.push(Receipt::of_call(job, || run(registry))),
+                    Scope::Listed(listed) => receipts.push(Receipt::of_call(job, || run(registry, Some(listed)))),
+                    Scope::All => receipts.push(Receipt::of_call(job, || run(registry, None))),
                 }
             }
             Body::Typed(typed) => takers.takers.push((job, &accesses[job], typed.taker())),

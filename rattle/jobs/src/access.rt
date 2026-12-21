@@ -1,6 +1,7 @@
 use std::marker::Model;
 
 use registry::{Ask, JobRecord, Key};
+use storage::Entity;
 use schedule::JobAccess;
 
 /// The components that a job reads and writes, named by keys, so that each entry is a registered component's.
@@ -70,6 +71,19 @@ impl Access {
         let mut writes = Vec::new();
         ask.declare(&mut reads, &mut writes);
         Access { reads, writes, structural: false }
+    }
+
+    /// The access of a structural job that the request filters, and that adds and removes the declared components.
+    pub fn structural_of<A: Ask>(ask: &A, declared: &[Entity]) -> Access
+        ensures { result.structural ≡ true }
+    {
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        ask.declare(&mut reads, &mut writes);
+        for which in 0..declared.len() {
+            writes.push(declared[which].index());
+        }
+        Access { reads, writes, structural: true }
     }
 
     /// What the registry records of the job, which has this name and is at this position among the jobs.

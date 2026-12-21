@@ -8,6 +8,7 @@ use storage::Entity;
 
 use crate::receipt::Receipt;
 use crate::stage::{Body, ForEach, Scope, run_stage};
+use crate::structural::{Edits, Reach, Structural};
 use crate::{Access, Job};
 
 ghost { from native.List use get_elem? };
@@ -201,7 +202,7 @@ impl Jobs {
     }
 
     /// A job that is given the registry itself, so that it may add, remove, create and destroy. Its access is
-    /// structural, so nothing runs beside it.
+    /// structural, so nothing runs beside it. It is given the whole registry even when the options list entities.
     #[partial]
     pub fn add_structural<F: FnMut(&mut Registry) + Unconditional + Drop + 'static>(
         &mut self,
@@ -213,7 +214,39 @@ impl Jobs {
         ensures records { specs.IsJob this-call.ends registry job.name job.order specs.structural result }
         panics_only_if { ⊤ }
     {
-        self.push(registry, job, Access::structural(), Body::Structural(Box::new(body)))
+        let mut body = body;
+        let run = move |registry: &mut Registry, _: Option<&[Entity]>| panics_only_if { ⊤ } { body(registry) };
+        self.push(registry, job, Access::structural(), Body::Structural(Box::new(run)))
+    }
+
+    /// A job that calls its body for each entity that the request keeps, as `each` does, and that may add and
+    /// remove the declared components (or tags) through its `Edits`, on the entity that it is called for or, with
+    /// `Reach::Any`, on any. It is structural, so nothing runs beside it, as C++'s `structural<T...>()` and
+    /// `structural_any<T...>()` jobs.
+    #[partial]
+    pub fn each_structural<A, F>(
+        &mut self,
+        registry: &mut Registry,
+        job: Job,
+        reach: Reach,
+        declared: &[Entity],
+        ask: A,
+        body: F,
+    ) -> Entity
+    where
+        A: Ask + Drop + 'static,
+        F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional + Drop + 'static,
+        ensures adds {
+            (access : specs.Declared) × (access.structural ≡ true) × specs.Inserted self.old access self.new
+        }
+        panics_only_if { ⊤ }
+    {
+        let access = Access::structural_of(&ask, declared);
+        let mut structural = Structural { ask, body, edits: Edits::new(reach, declared.to_vec()) };
+        let run = move |registry: &mut Registry, listed: Option<&[Entity]>| panics_only_if { ⊤ } {
+            structural.run(registry, listed)
+        };
+        self.push(registry, job, access, Body::Structural(Box::new(run)))
     }
 
     /// Adds the job after every job whose order isn't greater, so that the jobs stay in their orders.

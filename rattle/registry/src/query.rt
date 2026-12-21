@@ -69,6 +69,21 @@ impl<'a, A: Ask> View<'a, A> {
         each_of::<A, F>(self.entities, &mut self.query, body);
     }
 
+    /// The live entities that the request's filters keep, in the order that `each` walks them. With no filtering
+    /// term, none.
+    pub fn entities(&mut self) -> Vec<Entity> {
+        let mut found = Vec::new();
+        let Some(members) = A::driver(&self.query) else { return found };
+        for which in 0..members.len() {
+            if let Some(entity) = self.entities.at(members[which]) {
+                if A::fetch(&mut self.query, entity).is_some() {
+                    found.push(entity);
+                }
+            }
+        }
+        found
+    }
+
     /// The entity's item, if it is alive and passes the request's filters.
     pub fn get<'r>(&'r mut self, entity: Entity) -> Option<A::Item<'r>> {
         if !self.entities.is_alive(entity) {
