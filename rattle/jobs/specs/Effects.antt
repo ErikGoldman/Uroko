@@ -3,16 +3,14 @@
 from RattleGenerated.Prelude use Bool, List, Option, [], false, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
 from Rattle.registry.specs.Components use Component
 from Rattle.schedule.specs use member
-from Rattle.registry.types use registry-jobs-Filter as Filter
+from Rattle.registry.types use registry-jobs-Filter as Filter, registry-jobs-JobKind as JobKind
 
 pub record Declared : Type 0 where
   pub reads : List ℕ
   pub writes : List ℕ
-  pub structural : Bool
   -- Which entities the job runs for.
   pub filter : Filter
-  -- Whether a structural job may edit entities other than the one that it is called for.
-  pub reaches_any : Bool
+  pub kind : JobKind
 
 -- A filter that keeps the entities that have each of these components.
 abbrev pub requiring : List ℕ → Filter

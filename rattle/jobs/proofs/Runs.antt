@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use
 use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.crate.proofs.Hooks use
     append_assoc, append_nothing, map_pushed, rounds_pushed, take_all
-from Rattle.jobs.specs use After, Declared, Framed, Handles, as_jobs, dispatched, dispatched_rounds, has_structural, LentEach, NoneOf, NoneWrites
+from Rattle.jobs.specs use After, Declared, Framed, Handles, as_jobs, is_structural, dispatched, dispatched_rounds, has_structural, LentEach, NoneOf, NoneWrites
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.registry.specs use Regrouped, World
 from Rattle.registry.specs.Lemmas.Worlds use lent_nothing, lent_twice
@@ -98,7 +98,7 @@ runner-has_structural-returns known =
       ∙ known.loop-which.invariant)
 
 abbrev as_job : Declared → JobAccess
-as_job job = record { reads = job.reads; writes = job.writes; structural = job.structural }
+as_job job = record { reads = job.reads; writes = job.writes; structural = is_structural job.kind }
 
 pub mapped_more : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) (x : A) → get_elem? list place ≡ Some x
     → map f (take (suc place) list) ≡ map f (take place list) ++ (f x ∷ [])
@@ -188,7 +188,7 @@ length_as_jobs (_ ∷ rest) = ap suc (length_as_jobs rest)
 
 -- ---- `run_jobs`
 
-none_structural : (jobs : List Declared) (stage : List ℕ) → NoneOf (λ job. job.structural) jobs
+none_structural : (jobs : List Declared) (stage : List ℕ) → NoneOf (λ job. is_structural job.kind) jobs
     → has_structural (as_jobs jobs) stage ≡ false
 none_structural jobs [] _ = refl
 none_structural jobs (job ∷ rest) none =
@@ -198,9 +198,9 @@ none_structural jobs (job ∷ rest) none =
     not_true true never = absurd (never refl)
     not_true false _ = refl
 
-    at_place : (jobs : List Declared) (job : ℕ) → NoneOf (λ job. job.structural) jobs → (get_or (as_jobs jobs) job idle).structural ≡ false
+    at_place : (jobs : List Declared) (job : ℕ) → NoneOf (λ job. is_structural job.kind) jobs → (get_or (as_jobs jobs) job idle).structural ≡ false
     at_place [] _ _ = refl
-    at_place (first ∷ _) zero none = not_true first.structural (none zero first refl)
+    at_place (first ∷ _) zero none = not_true (is_structural first.kind) (none zero first refl)
     at_place (_ ∷ rest) (suc job) none = at_place rest job (λ place. none (suc place))
 
 -- What no job of a list writes stays as it was over two runs, and what may stay over one may stay over both.

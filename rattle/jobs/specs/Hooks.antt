@@ -4,7 +4,8 @@ from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ℤ, ◌≤◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≢◌
 from Rattle.jobs.specs.Effects use Declared, requiring
 from Rattle.jobs.types use job-Job as Job, runner-Dispatch as Dispatch, runner-Dispatched as Dispatched, runner-Ran as Ran, runner-Stage as Stage
-from Rattle.registry.specs use Kept, KeyValue, World as Registry, is_entity, job_of
+from Rattle.registry.specs use Kept, KeyValue, World as Registry, is_entity, is_structural, job_of
+from Rattle.registry.types use Any, Typed, Structural
 from Rattle.storage.specs.Handles use Creates
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent, registry-jobs-JobRecord as JobRecord
 from Rattle.schedule.specs use EachOnce, Ordered, idle
@@ -50,12 +51,12 @@ pub record Dispatches (handlers : List Entity) (first : List ComponentEvent) (do
 -- ---- Jobs
 
 abbrev pub declared_of : {T : Type 0} → KeyValue T → Declared
-declared_of key = record { reads = []; writes = key.id.index ∷ []; structural = false; filter = requiring (key.id.index ∷ []); reaches_any = false }
+declared_of key = record { reads = []; writes = key.id.index ∷ []; filter = requiring (key.id.index ∷ []); kind = Typed }
 
 abbrev pub declared_of_pair : {A B : Type 0} → KeyValue A × KeyValue B → Declared
 declared_of_pair keys = record {
-    reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ []; structural = false;
-    filter = requiring (keys.0.id.index ∷ keys.1.id.index ∷ []); reaches_any = false;
+    reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ [];
+    filter = requiring (keys.0.id.index ∷ keys.1.id.index ∷ []); kind = Typed;
 }
 
 abbrev pub record_of : Job → Declared → JobRecord
@@ -64,15 +65,14 @@ record_of job declared = record {
     order = job.order;
     reads = declared.reads;
     writes = declared.writes;
-    structural = declared.structural;
+    kind = declared.kind;
     max_threads = job.max_threads;
     min_entities_per_thread = job.min_entities_per_thread;
     filter = declared.filter;
-    reaches_any = declared.reaches_any;
 }
 
 abbrev pub structural : Declared
-structural = record { reads = []; writes = []; structural = true; filter = requiring []; reaches_any = true }
+structural = record { reads = []; writes = []; filter = requiring []; kind = Structural Any }
 
 -- The registry has a new entity, which is a job with this record, and keeps every key and user entity.
 abbrev pub IsJob : Ends → MutValue Registry → Job → Declared → Entity → Type 0
@@ -86,7 +86,7 @@ abbrev pub Inserted : List Declared → Declared → List Declared → Type 0
 Inserted old job new = (place : ℕ) × (place ≤ length old) × (new ≡ take place old ++ job ∷ drop place old)
 
 abbrev pub as_jobs : List Declared → List JobAccess
-as_jobs jobs = map (λ job. record { reads = job.reads; writes = job.writes; structural = job.structural }) jobs
+as_jobs jobs = map (λ job. record { reads = job.reads; writes = job.writes; structural = is_structural job.kind }) jobs
 
 abbrev pub has_structural : List JobAccess → List ℕ → Bool
 has_structural _ [] = false

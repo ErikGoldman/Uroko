@@ -9,7 +9,8 @@ use storage::Entity;
 use crate::receipt::Receipt;
 use crate::stage::{Body, ForEach, run_stage};
 use crate::split::ForEachSplit;
-use crate::structural::{Edits, Reach, Structural, WholeRegistry};
+use crate::structural::{Edits, Structural, WholeRegistry};
+use registry::Reach;
 use crate::{Access, Job};
 
 ghost { from native.List use get_elem? };
@@ -222,7 +223,7 @@ impl Jobs {
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
         ensures adds {
-            (access : specs.Declared) × (access.structural ≡ false) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × specs.Inserted self.old access self.new
         }
         panics_only_if { ⊤ }
     {
@@ -241,7 +242,7 @@ impl Jobs {
         B: Shareable + Drop + 'static,
         F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
         ensures adds {
-            (access : specs.Declared) × (access.structural ≡ false) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × specs.Inserted self.old access self.new
         }
         panics_only_if { ⊤ }
     {
@@ -284,7 +285,7 @@ impl Jobs {
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional + Drop + 'static,
         ensures adds {
-            (access : specs.Declared) × (access.structural ≡ true) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (specs.is_structural access.kind ≡ true) × specs.Inserted self.old access self.new
         }
         panics_only_if { ⊤ }
     {
@@ -389,7 +390,7 @@ impl Jobs {
         ensures same { handlers.new ≡ handlers.old }
         ensures runs { specs.Runs handlers.old self.old registry.old.events result }
         ensures framed {
-            specs.NoneOf (λ job. job.structural) self.old → registry.old.events ≡ []
+            specs.NoneOf (λ job. specs.is_structural job.kind) self.old → registry.old.events ≡ []
               → specs.Framed self.old registry.old registry.new
         }
         panics_only_if { ⊤ }
@@ -412,7 +413,7 @@ impl Jobs {
         ensures same { handlers.new ≡ handlers.old }
         ensures runs { specs.Runs handlers.old self.old registry.old.events result }
         ensures framed {
-            specs.NoneOf (λ job. job.structural) self.old → registry.old.events ≡ []
+            specs.NoneOf (λ job. specs.is_structural job.kind) self.old → registry.old.events ≡ []
               → specs.Framed self.old registry.old registry.new
         }
         panics_only_if { ⊤ }

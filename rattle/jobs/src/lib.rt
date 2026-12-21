@@ -17,5 +17,6 @@ mod tests;
 pub use access::Access;
 pub use job::{Job, MIN_ENTITIES_PER_THREAD};
 pub use receipt::Receipt;
-pub use structural::{Edits, Reach};
+pub use registry::Reach;
+pub use structural::Edits;
 pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_SHARED_VALUES, Ran, RunOptions, Stage, dispatch};

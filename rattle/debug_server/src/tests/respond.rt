@@ -3,7 +3,7 @@
 
 use std::any::Any;
 
-use registry::{Filter, JobRecord, Key, Registry};
+use registry::{Filter, JobKind, JobRecord, Key, Registry};
 use storage::Entity;
 
 use crate::bytes::contains;
@@ -101,11 +101,10 @@ fn world() -> World
         order: 0,
         reads: vec![clock.id().index()],
         writes: vec![position.id().index()],
-        structural: false,
+        kind: JobKind::Typed,
         max_threads: 1,
         min_entities_per_thread: 1024,
         filter: Filter { required: vec![position.id().index()], excluded: Vec::new(), singletons: vec![clock.id().index()] },
-        reaches_any: false,
     });
     if !registry.owns(&position) || !registry.owns(&names) || !registry.is_tag(marked) {
         panic!();
@@ -232,11 +231,10 @@ fn a_job_matches_only_the_entities_that_its_filter_keeps() {
         order: 0,
         reads: vec![marked.index(), names.index()],
         writes: vec![position.index()],
-        structural: false,
+        kind: JobKind::Typed,
         max_threads: 1,
         min_entities_per_thread: 1024,
         filter: Filter { required: vec![position.index()], excluded: vec![marked.index()], singletons: Vec::new() },
-        reaches_any: false,
     });
     let mut query: Vec<u8> = Vec::new();
     query.extend_from_bytes(b"{\"query\":\"{ job(id: ");
@@ -328,11 +326,10 @@ fn a_job_that_keeps_every_entity_matches_each_live_one_its_filter_keeps() {
         order: 0,
         reads: vec![marked.index()],
         writes: Vec::new(),
-        structural: false,
+        kind: JobKind::Typed,
         max_threads: 1,
         min_entities_per_thread: 1024,
         filter: Filter { required: Vec::new(), excluded: vec![marked.index()], singletons: Vec::new() },
-        reaches_any: false,
     });
     let mut query: Vec<u8> = Vec::new();
     query.extend_from_bytes(b"{\"query\":\"{ job(id: ");

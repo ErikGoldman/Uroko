@@ -7,7 +7,7 @@ from Rattle.jobs.crate.given use
     access-lists-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
     runner-impl-Jobs-run_jobs_with-given, runner-job_accesses-given, runner-impl-Jobs-positions_of-given, runner-impl-Jobs-schedule_of-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
-from Rattle.jobs.specs use After, Framed, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
+from Rattle.jobs.specs use After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.jobs.types use runner-Stage as Stage
@@ -71,7 +71,7 @@ runner-impl-Jobs-run_jobs_with generics = record {
           → (get_elem? now.fields_of-self.stages place ≡ Some stage.jobs)
             × After now.args.handlers.old (has_structural (as_jobs now.args.self.old) stage.jobs) stage.handled)
       × (length now.fields_of-self.bodies ≡ length now.fields_of-self.accesses)
-      × (NoneOf (λ job. job.structural) now.args.self.old → now.args.registry.old.events ≡ []
+      × (NoneOf (λ job. is_structural job.kind) now.args.self.old → now.args.registry.old.events ≡ []
           → Framed now.args.self.old now.args.registry.old now.registry.old);
 }
 

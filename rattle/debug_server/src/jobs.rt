@@ -103,7 +103,7 @@ fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, reco
     out.extend_from_bytes(b",\"order\":");
     write_signed(out, record.order as i64);
     out.extend_from_bytes(b",\"structural\":");
-    write_bool(out, record.structural);
+    write_bool(out, record.kind.is_structural());
     out.extend_from_bytes(b",\"singleThread\":");
     write_bool(out, record.max_threads <= 1);
     out.extend_from_bytes(b",\"maxThreads\":");

@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use Bool, List, None, Some, [], eqb, false, length, not, true, ℕ, ◌≡◌, ◌∷◌, ◌||◌
 from Rattle.registry.specs.Worlds use IsComponent, World, alive, contains, id_at
-from Rattle.registry.types use registry-jobs-Filter as Filter
+from Rattle.registry.types use Typed, Structural, registry-jobs-Filter as Filter, registry-jobs-JobKind as JobKind
 from Rattle.storage.types use entity-Entity as Entity
 from native.List use get_elem?
 
@@ -39,3 +39,7 @@ pub record Keeps (world : World) (filter : Filter) (entity : Entity) : Type 0 wh
   pub walks : walks_entities filter ≡ true
   pub required : HasEach world filter.required entity
   pub excluded : HasNone world filter.excluded entity
+
+abbrev pub is_structural : JobKind → Bool
+is_structural Typed = false
+is_structural (Structural _) = true

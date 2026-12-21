@@ -15,16 +15,40 @@ pub struct JobRecord {
     /// The components that it reads and writes, by their entities' indices.
     pub reads: Vec<u32>,
     pub writes: Vec<u32>,
-    /// Whether it may add, remove, create and destroy, so that nothing runs beside it.
-    pub structural: bool,
+    pub kind: JobKind,
     /// How many threads it may walk its entities on at once, and the least number of entities that each is given.
     pub max_threads: usize,
     pub min_entities_per_thread: usize,
     /// Which entities it runs for.
     pub filter: Filter,
-    /// Whether a structural job may edit entities other than the one that it is called for, as C++'s
-    /// `structural_any`. A job that is given the whole registry may.
-    pub reaches_any: bool,
+}
+
+/// Whether a job is lent only the components that it names, or may add, remove, create and destroy, so that nothing
+/// runs beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum JobKind {
+    Typed,
+    Structural(Reach),
+}
+
+impl JobKind {
+    pub fn is_structural(&self) -> bool
+        ensures { result ≡ specs.is_structural self.now }
+    {
+        match self {
+            JobKind::Typed => false,
+            JobKind::Structural(_) => true,
+        }
+    }
+}
+
+/// Which entities a structural job may edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Reach {
+    /// Only the one that it is called for, as C++'s `structural`.
+    Current,
+    /// Any, as C++'s `structural_any`. A job that is given the whole registry may.
+    Any,
 }
 
 /// Which entities a request keeps, by its terms' components' indices: the live ones that have every component that

@@ -1,9 +1,9 @@
 use std::marker::Model;
 
-use registry::{Ask, Filter, JobRecord, Key};
+use registry::{Ask, Filter, JobKind, JobRecord, Key, Reach};
 use storage::Entity;
 
-use crate::{Job, Reach};
+use crate::Job;
 use schedule::JobAccess;
 
 /// The components that a job reads and writes, named by keys, so that each entry is a registered component's.
@@ -11,31 +11,29 @@ use schedule::JobAccess;
 pub struct Access {
     reads: Vec<u32>,
     writes: Vec<u32>,
-    structural: bool,
     filter: Filter,
-    reaches_any: bool,
+    kind: JobKind,
 }
 
 impl Model for Access {
     ghost Value = { specs.Declared };
     ghost Access = {
-        λ reads writes structural filter reaches_any.
-            record { reads = reads; writes = writes; structural = structural; filter = filter; reaches_any = reaches_any }
+        λ reads writes filter kind. record { reads = reads; writes = writes; filter = filter; kind = kind }
     };
 }
 
 impl Access {
     pub fn new() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = false; filter = specs.requiring []; reaches_any = false } }
+        ensures { result ≡ record { reads = []; writes = []; filter = specs.requiring []; kind = specs.Typed } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: false, filter: Filter::default(), reaches_any: false }
+        Access { reads: Vec::new(), writes: Vec::new(), filter: Filter::default(), kind: JobKind::Typed }
     }
 
     /// For a job that is given the registry itself, so that nothing may run beside it, and that may edit any entity.
     pub fn structural() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = true; filter = specs.requiring []; reaches_any = true } }
+        ensures { result ≡ specs.structural }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: true, filter: Filter::default(), reaches_any: true }
+        Access { reads: Vec::new(), writes: Vec::new(), filter: Filter::default(), kind: JobKind::Structural(Reach::Any) }
     }
 
     /// Reads the component, and requires it, as `read` in a request does: the job runs only for entities that have
@@ -69,9 +67,9 @@ impl Access {
     }
 
     pub(crate) fn is_structural(&self) -> bool
-        ensures { result ≡ self.now.structural }
+        ensures { result ≡ specs.is_structural self.now.kind }
     {
-        self.structural
+        self.kind.is_structural()
     }
 
     pub(crate) fn has_write(&self, component: u32) -> bool
@@ -88,18 +86,18 @@ impl Access {
 
     /// The access that the request declares, for a job that runs for the entities that the filter keeps.
     pub fn of<A: Ask>(ask: &A, filter: Filter) -> Access
-        ensures { result.structural ≡ false }
+        ensures { result.kind ≡ specs.Typed }
     {
         let mut reads = Vec::new();
         let mut writes = Vec::new();
         ask.declare(&mut reads, &mut writes);
-        Access { reads, writes, structural: false, filter, reaches_any: false }
+        Access { reads, writes, filter, kind: JobKind::Typed }
     }
 
     /// The access of a structural job that runs for the entities that the filter keeps, and that adds and removes the
     /// declared components.
     pub fn structural_of<A: Ask>(ask: &A, filter: Filter, reach: Reach, declared: &[Entity]) -> Access
-        ensures { result.structural ≡ true }
+        ensures { result.kind ≡ specs.Structural reach }
     {
         let mut reads = Vec::new();
         let mut writes = Vec::new();
@@ -107,7 +105,7 @@ impl Access {
         for which in 0..declared.len() {
             writes.push(declared[which].index());
         }
-        Access { reads, writes, structural: true, filter, reaches_any: reach == Reach::Any }
+        Access { reads, writes, filter, kind: JobKind::Structural(reach) }
     }
 
     /// What the registry records of the job.
@@ -119,19 +117,18 @@ impl Access {
             order: job.order,
             reads: self.reads.clone(),
             writes: self.writes.clone(),
-            structural: self.structural,
+            kind: self.kind,
             max_threads: job.max_threads,
             min_entities_per_thread: job.min_entities_per_thread,
             filter: self.filter.clone(),
-            reaches_any: self.reaches_any,
         }
     }
 
     /// What the scheduler is told.
     pub fn job_access(&self) -> JobAccess
-        ensures { result ≡ record { reads = self.now.reads; writes = self.now.writes; structural = self.now.structural } }
+        ensures { result ≡ record { reads = self.now.reads; writes = self.now.writes; structural = specs.is_structural self.now.kind } }
     {
-        JobAccess { reads: self.reads.clone(), writes: self.writes.clone(), structural: self.structural }
+        JobAccess { reads: self.reads.clone(), writes: self.writes.clone(), structural: self.kind.is_structural() }
     }
 }
 

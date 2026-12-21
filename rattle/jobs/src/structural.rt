@@ -2,19 +2,10 @@
 
 use core::marker::Unconditional;
 
-use registry::{Ask, Entry, Key, Registry};
+use registry::{Ask, Entry, Key, Reach, Registry};
 
 use crate::stage::{Restructure, matching_of};
 use storage::Entity;
-
-/// Which entities a structural job may change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
-pub enum Reach {
-    /// Only the one that it is called for, as C++'s `structural`.
-    Current,
-    /// Any, as C++'s `structural_any`.
-    Any,
-}
 
 /// An edit that is waiting. A tag's needs no allocation; a value's carries the value, so it is boxed.
 #[derive(Drop)]

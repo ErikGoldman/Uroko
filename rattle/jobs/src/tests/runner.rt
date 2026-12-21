@@ -1,7 +1,7 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
 use parallel::Workers;
-use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobRecord, Registry, read, without, write};
+use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobKind, JobRecord, Registry, read, without, write};
 use storage::Entity;
 
 use crate::receipt::are_of;
@@ -221,11 +221,10 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 order: 0,
                 reads: vec![],
                 writes: vec![index],
-                structural: false,
+                kind: JobKind::Typed,
                 max_threads: 1,
                 min_entities_per_thread: 1024,
                 filter: Filter { required: vec![index], excluded: vec![], singletons: Vec::new() },
-                reaches_any: false,
             })
     );
     assert!(
@@ -235,11 +234,10 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 order: 0,
                 reads: vec![],
                 writes: vec![],
-                structural: true,
+                kind: JobKind::Structural(Reach::Any),
                 max_threads: 1,
                 min_entities_per_thread: 1024,
                 filter: Filter { required: vec![], excluded: vec![], singletons: Vec::new() },
-                reaches_any: true,
             })
     );
     assert!(registry.job(user).is_none());
@@ -401,7 +399,7 @@ fn a_structural_any_job_skips_entities_that_stop_matching() {
     let visited = visited.lock();
     assert!(visited.len() == 3 && !visited.contains(&third));
     assert!(registry.owns(&velocity) && registry.get(&velocity, third).is_none());
-    assert!(registry.job(prune).is_some_and(|record| record.reaches_any));
+    assert!(registry.job(prune).is_some_and(|record| record.kind == JobKind::Structural(Reach::Any)));
 }
 
 #[test]
