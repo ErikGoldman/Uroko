@@ -50,6 +50,13 @@ pub trait Ask {
     }
 }
 
+/// Which entities the request keeps, as its terms say.
+pub fn filter_of<A: Ask>(ask: &A) -> Filter {
+    let mut filter = Filter::default();
+    ask.filter(&mut filter);
+    filter
+}
+
 /// What a body is given of each entity: the request's item.
 pub struct Entry<'r, A: Ask>(pub A::Item<'r>);
 
@@ -148,14 +155,6 @@ impl<'a, A: Ask> View<'a, A> {
             }
         }
         found
-    }
-
-    /// Whether it walks every live entity, as a request whose terms require nothing does.
-    pub fn walks_every(&self) -> bool {
-        match A::driver(&self.query) {
-            Walk::Every => true,
-            Walk::Members(_) | Walk::Once => false,
-        }
     }
 
     /// The entity's item, if it is alive and passes the request's filters.

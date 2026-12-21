@@ -43,6 +43,22 @@ registry-views-impl-Registry-has_all-returns known =
         (omega only (at_bound known.args.ids.now place at, known.loop-which-test.is, known.len.ensures.value)) at,
      λ _. refl)
 
+-- ---- `has_each` and `has_none`
+
+pub registry-views-impl-Registry-has_each-returns {𝓁} : needs.registry-views-impl-Registry-has_each-returns-goal {𝓁}
+registry-views-impl-Registry-has_each-returns known =
+    (λ _ place index at.
+      known.loop-which.invariant place index
+        (omega only (at_bound known.args.indices.now place at, known.loop-which-test.is, known.len.ensures.value)) at,
+     λ _. refl)
+
+pub registry-views-impl-Registry-has_none-returns {𝓁} : needs.registry-views-impl-Registry-has_none-returns-goal {𝓁}
+registry-views-impl-Registry-has_none-returns known =
+    (λ _ place index at.
+      known.loop-which.invariant place index
+        (omega only (at_bound known.args.indices.now place at, known.loop-which-test.is, known.len.ensures.value)) at,
+     λ _. refl)
+
 -- ---- `matching`
 
 pub registry-views-impl-Registry-matching-loop-which-preserved {𝓁} :

@@ -99,7 +99,7 @@ fn record(name: &str) -> JobRecord {
         structural: true,
         max_threads: 1,
         min_entities_per_thread: 1024,
-        filter: Filter { required: Vec::new(), excluded: Vec::new(), keeps_every: false },
+        filter: Filter { required: Vec::new(), excluded: Vec::new(), singletons: Vec::new() },
         reaches_any: true,
     }
 }

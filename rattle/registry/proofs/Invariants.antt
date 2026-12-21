@@ -4,6 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use None, Some, true, length, min, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
+    registry-views-impl-Registry-has_each-given, registry-views-impl-Registry-has_none-given,
     registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, view-Run-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
@@ -15,7 +16,7 @@ from Rattle.registry.crate.given use
     registry-listing-impl-Registry-clear_every_change-given, registry-groups-impl-Registry-pack-given,
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
 from Rattle.registry.specs use
-    AllAlive, IsComponent, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    AllAlive, IsComponent, has_at, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lists use is_some
@@ -58,6 +59,20 @@ registry-views-impl-Registry-has_all = record {
   loop-which = λ now. (place : ℕ) (id : Entity) → place < now.which
       → get_elem? now.ids.now place ≡ Some id → contains now.self.now id now.entity ≡ true;
   loop-which-measure = λ now. length now.ids - now.which;
+}
+
+abbrev pub registry-views-impl-Registry-has_each {𝓁} : registry-views-impl-Registry-has_each-given {𝓁, _}
+registry-views-impl-Registry-has_each = record {
+  loop-which = λ now. (place index : ℕ) → place < now.which
+      → get_elem? now.indices.now place ≡ Some index → has_at now.self.now index now.entity ≡ true;
+  loop-which-measure = λ now. length now.indices - now.which;
+}
+
+abbrev pub registry-views-impl-Registry-has_none {𝓁} : registry-views-impl-Registry-has_none-given {𝓁, _}
+registry-views-impl-Registry-has_none = record {
+  loop-which = λ now. (place index : ℕ) → place < now.which
+      → get_elem? now.indices.now place ≡ Some index → has_at now.self.now index now.entity ≡ false;
+  loop-which-measure = λ now. length now.indices - now.which;
 }
 
 abbrev pub registry-views-impl-Registry-matching {𝓁} : registry-views-impl-Registry-matching-given {𝓁, _}

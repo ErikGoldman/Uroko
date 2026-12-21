@@ -27,13 +27,23 @@ pub struct JobRecord {
     pub reaches_any: bool,
 }
 
-/// Which entities a job runs for: those that have every component that it requires and none that it excludes, or,
-/// if it keeps every one, every live entity that it doesn't exclude, as a request that requires nothing walks.
+/// Which entities a request keeps, by its terms' components' indices: the live ones that have every component that
+/// it requires and none that it excludes. A request that requires nothing but reads a singleton keeps none, since its
+/// body is called once, for no entity, as C++ does for a view of singletons only. `Registry::keeps` decides it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
 pub struct Filter {
     pub required: Vec<u32>,
     pub excluded: Vec<u32>,
-    pub keeps_every: bool,
+    pub singletons: Vec<u32>,
+}
+
+impl Filter {
+    /// Whether its request walks entities, rather than being called once for none.
+    pub fn walks_entities(&self) -> bool
+        ensures { result ≡ specs.walks_entities self.now }
+    {
+        !self.required.as_slice().is_empty() || self.singletons.as_slice().is_empty()
+    }
 }
 
 /// What an entity is to the registry. `System` is the holder of singletons, as C++ has its own.

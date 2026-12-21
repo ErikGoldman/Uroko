@@ -1,7 +1,8 @@
 -- Which entities a view visits.
 
-from RattleGenerated.Prelude use List, Some, [], true, ℕ, ◌≡◌, ◌∷◌
-from Rattle.registry.specs.Worlds use IsComponent, World, contains
+from RattleGenerated.Prelude use Bool, List, None, Some, [], eqb, false, length, not, true, ℕ, ◌≡◌, ◌∷◌, ◌||◌
+from Rattle.registry.specs.Worlds use IsComponent, World, alive, contains, id_at
+from Rattle.registry.types use registry-jobs-Filter as Filter
 from Rattle.storage.types use entity-Entity as Entity
 from native.List use get_elem?
 
@@ -15,3 +16,26 @@ Matches world ids entity = (place : ℕ) (id : Entity) → get_elem? ids place �
 abbrev pub indices_of : List Entity → List ℕ
 indices_of [] = []
 indices_of (first ∷ rest) = first.index ∷ indices_of rest
+
+-- ---- Which entities a job's filter keeps
+
+-- The component at the index has the entity, which is alive.
+abbrev pub has_at : World → (index : ℕ) → Entity → Bool
+has_at world index entity = elim (id_at world index) [ None ↦ false | Some id ↦ contains world id entity ]
+
+abbrev pub HasEach : World → List ℕ → Entity → Type 0
+HasEach world indices entity = (place index : ℕ) → get_elem? indices place ≡ Some index → has_at world index entity ≡ true
+
+abbrev pub HasNone : World → List ℕ → Entity → Type 0
+HasNone world indices entity = (place index : ℕ) → get_elem? indices place ≡ Some index → has_at world index entity ≡ false
+
+-- Whether a request walks entities, rather than being called once for none, as one that requires nothing but reads a
+-- singleton is.
+abbrev pub walks_entities : Filter → Bool
+walks_entities filter = not (eqb (length filter.required) 0) || eqb (length filter.singletons) 0
+
+pub record Keeps (world : World) (filter : Filter) (entity : Entity) : Type 0 where
+  pub alive : alive world entity ≡ true
+  pub walks : walks_entities filter ≡ true
+  pub required : HasEach world filter.required entity
+  pub excluded : HasNone world filter.excluded entity

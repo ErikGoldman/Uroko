@@ -224,7 +224,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 structural: false,
                 max_threads: 1,
                 min_entities_per_thread: 1024,
-                filter: Filter { required: vec![index], excluded: vec![], keeps_every: false },
+                filter: Filter { required: vec![index], excluded: vec![], singletons: Vec::new() },
                 reaches_any: false,
             })
     );
@@ -238,7 +238,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 structural: true,
                 max_threads: 1,
                 min_entities_per_thread: 1024,
-                filter: Filter { required: vec![], excluded: vec![], keeps_every: false },
+                filter: Filter { required: vec![], excluded: vec![], singletons: Vec::new() },
                 reaches_any: true,
             })
     );
@@ -506,5 +506,5 @@ fn a_job_of_only_without_terms_runs_for_each_live_entity_that_they_keep() {
     let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
     let visited = visited.lock();
     assert!(visited.contains(&kept) && !visited.contains(&skipped) && visited.contains(&seen));
-    assert!(registry.job(job).is_some_and(|record| record.filter.keeps_every && record.filter.excluded == vec![disabled.index()]));
+    assert!(registry.job(job).is_some_and(|record| record.filter.walks_entities() && record.filter.excluded == vec![disabled.index()]));
 }

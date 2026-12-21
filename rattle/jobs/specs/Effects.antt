@@ -16,7 +16,7 @@ pub record Declared : Type 0 where
 
 -- A filter that keeps the entities that have each of these components.
 abbrev pub requiring : List ℕ → Filter
-requiring required = record { required = required; excluded = []; keeps_every = false }
+requiring required = record { required = required; excluded = []; singletons = [] }
 
 -- The components, by their entities' indices.
 abbrev pub Components : Type 0

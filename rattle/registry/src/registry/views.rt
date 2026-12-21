@@ -51,6 +51,52 @@ impl Registry {
         best
     }
 
+    /// Whether a job with the filter runs for the entity, as its request's view would keep it.
+    pub fn keeps(&self, filter: &Filter, entity: Entity) -> bool
+        ensures { result ≡ true ↔ specs.Keeps self.now filter.now entity }
+    {
+        self.entities.is_alive(entity)
+            && filter.walks_entities()
+            && self.has_each(filter.required.as_slice(), entity)
+            && self.has_none(filter.excluded.as_slice(), entity)
+    }
+
+    fn has_each(&self, indices: &[u32], entity: Entity) -> bool
+        ensures { result ≡ true ↔ specs.HasEach self.now indices.now entity }
+    {
+        let mut which = 0;
+        while which < indices.len() {
+            if !self.has_at(indices[which], entity) {
+                return false;
+            }
+            which += 1;
+        }
+        true
+    }
+
+    fn has_none(&self, indices: &[u32], entity: Entity) -> bool
+        ensures { result ≡ true ↔ specs.HasNone self.now indices.now entity }
+    {
+        let mut which = 0;
+        while which < indices.len() {
+            if self.has_at(indices[which], entity) {
+                return false;
+            }
+            which += 1;
+        }
+        true
+    }
+
+    /// Whether the component at the index has the entity, which is alive.
+    fn has_at(&self, index: u32, entity: Entity) -> bool
+        ensures { result ≡ specs.has_at self.now index entity }
+    {
+        match self.component_at_index(index) {
+            Some(id) => self.contains(id, entity),
+            None => false,
+        }
+    }
+
     fn has_all(&self, ids: &[Entity], entity: Entity) -> bool
         requires { specs.AreComponents self.now ids.now }
         ensures { result ≡ true ↔ specs.Matches self.now ids.now entity }
@@ -136,20 +182,6 @@ pub struct SameComponent {
 }
 
 impl Registry {
-    /// Which entities a job of the request runs for: whether it keeps every one comes from how its view walks.
-    #[partial]
-    pub fn filter_of<A: Ask>(&mut self, ask: &A) -> Filter
-        panics_only_if { ⊤ }
-    {
-        let mut filter = Filter::default();
-        ask.filter(&mut filter);
-        filter.keeps_every = match self.view(ask) {
-            Some(view) => view.walks_every(),
-            None => false,
-        };
-        filter
-    }
-
     /// Lends what the request asks for, as a view. None if it names a component twice, one that the registry doesn't
     /// have, or one at another type.
     #[partial]
