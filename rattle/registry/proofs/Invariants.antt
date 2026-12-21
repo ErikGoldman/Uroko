@@ -6,7 +6,7 @@ from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, component-impl-Component-3-clear-given,
-    registry-restore-all_live-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
+    registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
     registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
     registry-delta-prune-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
     registry-delta-remove_tags-given, registry-delta-insert_tags-given
@@ -25,7 +25,7 @@ from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
 from Rattle.registry.crate.proofs.Visits use Visited
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
 from RattleGenerated.Prelude use ◌++◌
-from Rattle.registry.specs use AllLive, Component, Entity, IsCleared, IsWithout, contains, is_alive, removals_from
+from Rattle.registry.specs use AllKept, AllLive, Component, Entity, IsCleared, IsWithout, contains, is_alive, removals_from
 from native.List use get_elem?, length-map, take
 
 abbrev pub registry-impl-Registry-2-find {𝓁} : registry-impl-Registry-2-find-given {𝓁, _}
@@ -82,12 +82,20 @@ registry-restore-all_live = record {
   loop-which-measure = λ now. length now.members - now.which;
 }
 
+abbrev pub registry-restore-all_kept {𝓁} : registry-restore-all_kept-given {𝓁, _}
+registry-restore-all_kept = record {
+  loop-which = λ now. (place member : ℕ) (entity : Entity) → place < now.which → get_elem? now.members.now place ≡ Some member
+      → entity_at now.old.now.entities member ≡ Some entity → is_alive now.new.now.entities entity ≡ true;
+  loop-which-measure = λ now. length now.members - now.which;
+}
+
 abbrev pub registry-restore-survive {𝓁} : registry-restore-survive-given {𝓁, _}
 registry-restore-survive = record {
   loop-which = λ now. (is_alive now.entities.now.entities now.holder ≡ true)
       × ((place : ℕ) (component : Component) → place < now.which → get_elem? now.components.now place ≡ Some component
         → (is_alive now.entities.now.entities component.id ≡ true)
-          × (component.singleton ≡ true → AllLive now.entities.now component.entities.members));
+          × (component.singleton ≡ true → AllLive now.entities.now component.entities.members)
+          × (component.internal ≡ true → AllKept now.old.now now.entities.now component.entities.members));
   loop-which-measure = λ now. length now.components - now.which;
 }
 

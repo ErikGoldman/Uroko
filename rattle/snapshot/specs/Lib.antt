@@ -42,9 +42,10 @@ mod _ {T C Q : Type 0} where
       → row.payload ≡ Some (record { bits = encoded codec (previous row.index) quantized; cursor = 0 })
       → value ≡ restored codec quantized
 
+-- The component at an index as a snapshot lists it: not at all if the registry keeps it for itself, as it keeps its jobs.
 abbrev pub listed : Option Component → List Component
 listed None = []
-listed (Some component) = [ component ]
+listed (Some component) = cond component.internal [] [ component ]
 
 -- The registry's components whose entities' indices are below the count, in the order of those indices.
 abbrev pub components_below : World → ℕ → List Component

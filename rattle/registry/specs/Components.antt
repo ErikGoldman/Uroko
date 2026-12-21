@@ -20,6 +20,8 @@ pub record Component : Type 0 where
   pub singleton : Bool
   -- Whether the registry records when an entity gets it or loses it.
   pub watched : Bool
+  -- Whether only the registry itself may change it, as it does the component of its jobs.
+  pub internal : Bool
 
 abbrev pub kind_of : Option Contents → Option Concrete
 kind_of None = None
@@ -40,6 +42,7 @@ pub record IsSame (old new : Component) : Type 0 where
   pub kind : kind_of new.values ≡ kind_of old.values
   pub singleton : new.singleton ≡ old.singleton
   pub watched : new.watched ≡ old.watched
+  pub internal : new.internal ≡ old.internal
 
 abbrev pub has : Component → (index : ℕ) → Bool
 has component index = is_some (place_of component.entities.members index)

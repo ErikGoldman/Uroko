@@ -1,6 +1,6 @@
 use std::marker::Model;
 
-use registry::Key;
+use registry::{JobRecord, Key};
 use schedule::JobAccess;
 
 /// The components that a job reads and writes, named by keys, so that each entry is a registered component's.
@@ -42,6 +42,19 @@ impl Access {
     {
         self.writes.push(key.id().index());
         self
+    }
+
+    /// What the registry records of the job, which has this name and is at this position among the jobs.
+    pub fn record(&self, name: &str, order: usize) -> JobRecord
+        ensures { result ≡ specs.record_of name.now order self.now }
+    {
+        JobRecord {
+            name: String::from(name),
+            order,
+            reads: self.reads.clone(),
+            writes: self.writes.clone(),
+            structural: self.structural,
+        }
     }
 
     /// What the scheduler is told.

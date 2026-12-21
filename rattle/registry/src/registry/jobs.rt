@@ -1,0 +1,105 @@
+use storage::{Entity, SparseSet};
+ghost { from Rattle.storage.types use NO_INDEX };
+
+use super::{Registry, component_mut};
+
+/// The name of the component that has each job's record. No other component may have it.
+pub(super) const JOBS: &str = "ashiato.Job";
+
+/// What the registry knows of a job, which is an entity of its own, as in C++.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct JobRecord {
+    pub name: String,
+    /// Its position among the jobs that were added, which C++ reports as `order`.
+    pub order: usize,
+    /// The components that it reads and writes, by their entities' indices.
+    pub reads: Vec<u32>,
+    pub writes: Vec<u32>,
+    /// Whether it may add, remove, create and destroy, so that nothing runs beside it.
+    pub structural: bool,
+}
+
+/// What an entity is to the registry. `System` is the holder of singletons, as C++ has its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityKind {
+    Invalid,
+    User,
+    Component,
+    Job,
+    System,
+}
+
+impl Registry {
+    /// A new entity that is a job, with this record. It can't be destroyed.
+    pub fn create_job(&mut self, job: JobRecord) -> Entity
+        ensures creates { specs.Creates self.old.entities result self.new.entities }
+        ensures keys { specs.Kept self.old self.new }
+        ensures records { specs.job_of this-call.ends self.new result ≡ Some job }
+        ensures jobs { self.new.jobs ≡ self.old.jobs }
+        ensures events { self.new.events ≡ self.old.events }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        let entity = self.create();
+        self.put_job(entity, job);
+        entity
+    }
+
+    fn put_job(&mut self, entity: Entity, job: JobRecord)
+        requires alive { specs.alive self.old entity ≡ true }
+        requires in_range { entity.index < NO_INDEX }
+        ensures records { specs.job_of this-call.ends self.new entity ≡ Some job }
+        ensures entities { self.new.entities ≡ self.old.entities }
+        ensures keys { specs.Kept self.old self.new }
+        ensures jobs { self.new.jobs ≡ self.old.jobs }
+        ensures events { self.new.events ≡ self.old.events }
+    {
+        drop(component_mut(&mut self.components, self.jobs.id).insert(&self.jobs.type_key, entity, job));
+    }
+
+    /// The record of the job, if the entity is one.
+    pub fn job(&self, entity: Entity) -> Option<&JobRecord>
+        ensures { specs.now_of result ≡ specs.job_of this-call.ends self.now entity }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        match self.component_at(self.jobs.id) {
+            Some(component) => component.get(&self.jobs.type_key, entity.index()),
+            None => unreachable!(),
+        }
+    }
+
+    /// The indices of the entities that are jobs.
+    pub fn jobs(&self) -> &SparseSet
+        ensures { Some result.now ≡ specs.members_at self.now self.now.jobs.id }
+    {
+        self.entities_with(self.jobs.id)
+    }
+
+    /// Whether only the registry may change the component, so that a snapshot leaves it out.
+    pub fn is_internal(&self, id: Entity) -> bool
+        requires { specs.IsComponent self.now id }
+        ensures { result ≡ specs.internal_at self.now id }
+    {
+        match self.component_at(id) {
+            Some(component) => component.is_internal(),
+            None => unreachable!(),
+        }
+    }
+
+    pub fn entity_kind(&self, entity: Entity) -> EntityKind
+        ensures { result ≡ specs.kind_of_entity self.now entity }
+    {
+        if !self.entities.is_alive(entity) {
+            EntityKind::Invalid
+        } else if self.component_at(entity).is_some() {
+            EntityKind::Component
+        } else if entity == self.holder {
+            EntityKind::System
+        } else if self.contains(self.jobs.id, entity) {
+            EntityKind::Job
+        } else {
+            EntityKind::User
+        }
+    }
+}

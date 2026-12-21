@@ -4,4 +4,5 @@ pub mod Hooks
 pub from Hooks use *
 pub from Effects use *
 pub from Rattle.registry.specs use ChangesTwo, Changes, IsKeyOf, IsTag, Kept
+pub from Rattle.storage.specs.Handles use IsFull
 pub from Rattle.storage.types use entity-Entity as Entity

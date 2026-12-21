@@ -42,18 +42,19 @@ same_trans first second = record {
   kind = second.kind ∙ first.kind;
   singleton = second.singleton ∙ first.singleton;
   watched = second.watched ∙ first.watched;
+  internal = second.internal ∙ first.internal;
 }
 
 pub same_self : (a : Component) → IsSame a a
-same_self a = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl }
+same_self a = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl }
 
 row_gone_same : (component : Component) (entity : _) (destroyed : Bool) → IsSame component (without_row component entity destroyed)
 row_gone_same component entity destroyed = record {
-  id = refl; name = refl; kind = same_kind component.values; singleton = refl; watched = refl;
+  id = refl; name = refl; kind = same_kind component.values; singleton = refl; watched = refl; internal = refl;
 }
 
 tagged_same : (component : Component) (entity : _) → IsSame component (with_tagged component entity)
-tagged_same component entity = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl }
+tagged_same component entity = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl }
 
 tag_removed : (component : Component) (removal : _) → removal.entity_destroyed ≡ false
     → tag_removal component removal ≡ without_row component removal.entity false
@@ -586,19 +587,51 @@ was_of Holds old new index component changed found = go (old index) refl
 
 -- ---- `apply_entities`
 
+kinds_alike : (id : Entity) (was component : Component) → IsSame was component
+    → kind_if_some (if_is id (Some component)) ≡ kind_if_some (if_is id (Some was))
+kinds_alike id was component same =
+    ap (λ i. kind_if_some (cond (is_entity i id) (Some component) None)) same.id ∙ go (is_entity was.id id)
+  where
+    go : (is : Bool) → kind_if_some (cond is (Some component) None) ≡ kind_if_some (cond is (Some was) None)
+    go true = ap (λ k. Some (record { values = k; singleton = component.singleton; internal = component.internal })) same.kind
+        ∙ ap (λ single. Some (record { values = kind_of was.values; singleton = single; internal = component.internal })) same.singleton
+        ∙ ap (λ it. Some (record { values = kind_of was.values; singleton = was.singleton; internal = it })) same.internal
+    go false = refl
+
+-- Pruning keeps each kind.
+kind_pruned : (old new : ℕ → Option Component) (before after : Store)
+    → ((index : ℕ) → ChangedAt (IsPrunedLive before after) (old index) (new index))
+    → (id : Entity) → kind_if_some (if_is id (new id.index)) ≡ kind_if_some (if_is id (old id.index))
+kind_pruned old new before after changed id = by_change (old id.index) refl
+  where
+    by_change : (at : Option Component) → old id.index ≡ at → kind_if_some (if_is id (new id.index)) ≡ kind_if_some (if_is id (old id.index))
+    by_change None none =
+        ap (λ it. kind_if_some (if_is id it)) (subst (λ it. ChangedAt (IsPrunedLive before after) it (new id.index)) none (changed id.index) ∙ sym none)
+    by_change (Some was) some =
+        let (component, at, (is, _)) = subst (λ it. ChangedAt (IsPrunedLive before after) it (new id.index)) some (changed id.index) in
+        ap (λ it. kind_if_some (if_is id it)) (at ∙ ap Some is)
+        ∙ kinds_alike id was (pruned before.entities after.entities was) (pruned_same before.entities after.entities was was.entities.members)
+        ∙ ap (λ it. kind_if_some (if_is id it)) (sym some)
+
 pub pruned_valid : (old : World) (column : Values Component) (store : Store) (new : ℕ → Option Component)
     (list : List Component) → IsRegistry old → old.components ≡ column.value → AreValuesOf column list
-    → Survive store old.holder list
+    → Survive old.entities store old.holder list
     → ((index : ℕ) → ChangedAt (IsPrunedLive old.entities store) (old.components index) (new index))
-    → IsRegistry (record { entities = store; components = new; holder = old.holder; events = old.events })
+    → IsRegistry (record { entities = store; components = new; holder = old.holder; events = old.events; jobs = old.jobs })
 pruned_valid old column store new list valid is_column are survive changed = record {
   registered = λ index component at.
     let (was, old_at, (is, _)) = was_of _ old.components new index component changed at in
     let same_id : component.id ≡ was.id = ap (λ it. it.id) is ∙ (pruned_same old.entities.entities store.entities was was.entities.members).id in
     let (place, in_list) = place_of_value column list are index was (sym (ap (λ it. it index) is_column) ∙ old_at) in
-    let (alive_now, _) = survive.1 place was in_list in
+    let (alive_now, _, _) = survive.1 place was in_list in
     (ap (λ it. it.index) same_id ∙ (valid.registered index was old_at).0,
       subst (λ it. is_alive store.entities it ≡ true) (sym same_id) alive_now);
+  jobs_only = λ index component at internal.
+    let (was, old_at, (is, _)) = was_of _ old.components new index component changed at in
+    let same = pruned_same old.entities.entities store.entities was was.entities.members in
+    ap (λ it. it.id) is ∙ same.id
+    ∙ valid.jobs_only index was old_at (sym same.internal ∙ sym (ap (λ it. it.internal) is) ∙ internal);
+  jobs_kind = kind_pruned old.components new old.entities store changed old.jobs.id ∙ valid.jobs_kind;
   members_live = λ index member component at is_in.
     let (_, _, (_, live)) = was_of _ old.components new index component changed at in
     live member is_in;
@@ -633,6 +666,7 @@ mod _ {𝓁} (known : needs.registry-delta-impl-Registry-apply_entities-known-10
     components = known.fields_of-self.components.value;
     holder = known.fields_of-self.holder;
     events = known.fields_of-self.events;
+    jobs = known.fields_of-self.jobs;
   }
 
   changed : (index : ℕ) → ChangedAt (IsPrunedLive known.fields_of-self.entities known.in-Some.field-0)
@@ -644,7 +678,7 @@ mod _ {𝓁} (known : needs.registry-delta-impl-Registry-apply_entities-known-10
 
   pub valid : IsRegistry (record {
       entities = known.in-Some.field-0; components = known.borrow-values_mut.new.value;
-      holder = known.fields_of-self.holder; events = known.fields_of-self.events })
+      holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs })
   valid = pruned_valid world known.fields_of-self.components known.in-Some.field-0 known.borrow-values_mut.new.value
       known.values.result.now known.invariant_of-self.valid refl known.values.ensures.value
       (known.survive.ensures.value known.if-not-survive.is) changed
@@ -664,15 +698,6 @@ mod _ {𝓁} (known : needs.registry-delta-impl-Registry-apply_entities-known-10
                 (known.borrow-values_mut.new.value index)) some (changed index) in
           at ∙ ap Some is ∙ ap (pruned_if_some known.fields_of-self.entities.entities known.in-Some.field-0.entities) (sym some)
 
-kinds_alike : (id : Entity) (was component : Component) → IsSame was component
-    → kind_if_some (if_is id (Some component)) ≡ kind_if_some (if_is id (Some was))
-kinds_alike id was component same =
-    ap (λ i. kind_if_some (cond (is_entity i id) (Some component) None)) same.id ∙ go (is_entity was.id id)
-  where
-    go : (is : Bool) → kind_if_some (cond is (Some component) None) ≡ kind_if_some (cond is (Some was) None)
-    go true = ap (λ k. Some (record { values = k; singleton = component.singleton })) same.kind
-        ∙ ap (λ single. Some (record { values = kind_of was.values; singleton = single })) same.singleton
-    go false = refl
 
 mod _ {𝓁} (known : needs.registry-delta-impl-Registry-apply_entities-known-10 {𝓁}) where
   pub keys_kept : (id : Entity) (kind : Kind) → kind_at (world known) id ≡ Some kind
@@ -723,14 +748,14 @@ registry-delta-impl-Registry-apply_entities-returns-clause-applies known _ _ =
 -- ---- When `apply_entities` refuses: `Survive`, over the column's list, is `Survives`, over its map
 
 pub survives_of_list : (it_world : World) (column : Values Component) (list : List Component) (store : Store)
-    → it_world.components ≡ column.value → AreValuesOf column list → Survive store it_world.holder list → Survives store it_world
+    → it_world.components ≡ column.value → AreValuesOf column list → Survive it_world.entities store it_world.holder list → Survives store it_world
 survives_of_list it_world column list store is_column are (holder, each) =
     (holder, λ index component at.
       let (place, in_list) = place_of_value column list are index component (sym (ap (λ it. it index) is_column) ∙ at) in
       each place component in_list)
 
 pub list_of_survives : (it_world : World) (column : Values Component) (list : List Component) (store : Store)
-    → it_world.components ≡ column.value → AreValuesOf column list → Survives store it_world → Survive store it_world.holder list
+    → it_world.components ≡ column.value → AreValuesOf column list → Survives store it_world → Survive it_world.entities store it_world.holder list
 list_of_survives it_world column list store is_column are (holder, each) =
     (holder, λ place component at.
       let (index, found) = value_at_place column list are place component at in
@@ -742,7 +767,7 @@ registry-delta-impl-Registry-apply_entities-returns-then-not-survive-clause-reje
     let store_is = known.from_slots-entities.ensures.builds known.in-Some.field-0 known.in-Some.is in
     let in_store = subst (λ it. Survives it known.args.self.old) (sym store_is) survives in
     known.survive.ensures.refuses known.if-not-survive.is
-      (list_of_survives (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events }) known.fields_of-self.components known.values.result.now
+      (list_of_survives (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs }) known.fields_of-self.components known.values.result.now
         known.in-Some.field-0 refl known.values.ensures.value
         (subst (Survives known.in-Some.field-0) known.fields_of-self.is in_store))
 
@@ -753,7 +778,7 @@ registry-delta-impl-Registry-apply_entities-returns-clause-accepts known _ _ =
     (known.from_slots-entities.ensures.accepts known.in-Some.field-0 known.in-Some.is,
       subst (λ it. Survives it known.args.self.old) store_is
         (subst (Survives known.in-Some.field-0) (sym known.fields_of-self.is)
-          (survives_of_list (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events }) known.fields_of-self.components known.values.result.now
+          (survives_of_list (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs }) known.fields_of-self.components known.values.result.now
             known.in-Some.field-0 refl known.values.ensures.value
             (known.survive.ensures.value known.if-not-survive.is))))
 
@@ -765,7 +790,7 @@ registry-restore-impl-Registry-restore_entities-returns-then-not-survive-clause-
     let store_is = known.from_slots-entities.ensures.builds known.in-Some.field-0 known.in-Some.is in
     let in_store = subst (λ it. Survives it known.args.self.old) (sym store_is) survives in
     known.survive.ensures.refuses known.if-not-survive.is
-      (list_of_survives (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events }) known.fields_of-self.components known.values.result.now
+      (list_of_survives (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs }) known.fields_of-self.components known.values.result.now
         known.in-Some.field-0 refl known.values.ensures.value
         (subst (Survives known.in-Some.field-0) known.fields_of-self.is in_store))
 
@@ -776,6 +801,6 @@ registry-restore-impl-Registry-restore_entities-returns-clause-accepts known _ _
     (known.from_slots-entities.ensures.accepts known.in-Some.field-0 known.in-Some.is,
       subst (λ it. Survives it known.args.self.old) store_is
         (subst (Survives known.in-Some.field-0) (sym known.fields_of-self.is)
-          (survives_of_list (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events }) known.fields_of-self.components known.values.result.now
+          (survives_of_list (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs }) known.fields_of-self.components known.values.result.now
             known.in-Some.field-0 refl known.values.ensures.value
             (known.survive.ensures.value known.if-not-survive.is))))

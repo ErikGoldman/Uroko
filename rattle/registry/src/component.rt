@@ -15,14 +15,17 @@ pub(crate) struct Component {
     singleton: bool,
     /// Whether the registry records when an entity gets it or loses it.
     watched: bool,
+    /// Whether only the registry itself may change it, as it does the component of its jobs.
+    internal: bool,
     ghost paired: { specs.IsPaired entities values },
 }
 
 impl Model for Component {
     ghost Value = { specs.Component };
     ghost Component = {
-        λ id name entities values singleton watched. record {
-            id = id; name = name; entities = entities; values = values; singleton = singleton; watched = watched
+        λ id name entities values singleton watched internal. record {
+            id = id; name = name; entities = entities; values = values; singleton = singleton; watched = watched;
+            internal = internal
         }
     };
 }
@@ -34,15 +37,16 @@ impl Drop for Component {
 }
 
 impl Component {
-    pub(crate) fn new(id: Entity, name: &str, values: Option<ErasedColumn>) -> Component
+    pub(crate) fn new(id: Entity, name: &str, values: Option<ErasedColumn>, internal: bool) -> Component
         requires { specs.hidden_items values ≡ [] }
         ensures {
             result ≡ record {
-              id = id; name = name.now; entities = specs.empty_set; values = values; singleton = false; watched = false
+              id = id; name = name.now; entities = specs.empty_set; values = values; singleton = false; watched = false;
+              internal = internal
             }
         }
     {
-        Component { id, name: String::from(name), entities: SparseSet::new(), values, singleton: false, watched: false }
+        Component { id, name: String::from(name), entities: SparseSet::new(), values, singleton: false, watched: false, internal }
     }
 
     /// A singleton, which `holder` has.
@@ -50,7 +54,9 @@ impl Component {
         requires { holder.index < NO_INDEX }
         total_if { ⊤ }
         panics_only_if { ⊥ }
-        ensures is { result.id ≡ id × result.name ≡ name.now × result.singleton ≡ true × result.watched ≡ false }
+        ensures is {
+            result.id ≡ id × result.name ≡ name.now × result.singleton ≡ true × result.watched ≡ false × result.internal ≡ false
+        }
         ensures kind { specs.kind_of result.values ≡ Some key.now.component }
         ensures members { result.entities.members ≡ [ holder.index ] }
         ensures holds {
@@ -60,7 +66,7 @@ impl Component {
         let mut values = ErasedColumn::new(key);
         let mut entities = SparseSet::new();
         rows::insert(&mut entities, values.values_mut(key), holder, value);
-        Component { id, name: String::from(name), entities, values: Some(values), singleton: true, watched: false }
+        Component { id, name: String::from(name), entities, values: Some(values), singleton: true, watched: false, internal: false }
     }
 
     pub(crate) fn id(&self) -> Entity
@@ -92,6 +98,19 @@ impl Component {
         ensures { result ≡ specs.has self.now index }
     {
         self.entities.contains(index)
+    }
+
+    /// Whether restoring a snapshot keeps it as it is: a singleton, or the registry's own component of jobs.
+    pub(crate) fn is_kept(&self) -> bool
+        ensures { result ≡ specs.keeps self.now }
+    {
+        self.singleton || self.internal
+    }
+
+    pub(crate) fn is_internal(&self) -> bool
+        ensures { result ≡ self.now.internal }
+    {
+        self.internal
     }
 
     pub(crate) fn is_singleton(&self) -> bool

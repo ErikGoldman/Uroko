@@ -1,6 +1,6 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
-use registry::{ComponentEvent, EventKind, Registry, Write};
+use registry::{ComponentEvent, EntityKind, EventKind, JobRecord, Registry, Write};
 use storage::Entity;
 
 use crate::{Dispatch, Handler, Handlers, Job, Jobs, dispatch};
@@ -54,12 +54,12 @@ fn structural_jobs_dispatch_matching_handlers() {
     let _ = handlers.add(disabled, Mark { seen: added });
     let _ = handlers.add(disabled, Mark { seen: removed });
     let mut jobs = Jobs::new();
-    let _ = jobs.add_structural(move |registry: &mut Registry| panics_only_if { ⊤ } {
+    let _ = jobs.add_structural(&mut registry, "job 1", move |registry: &mut Registry| panics_only_if { ⊤ } {
         if registry.is_tag(disabled) {
             assert!(registry.add_tag(disabled, entity));
         }
     });
-    let _ = jobs.add_structural(move |registry: &mut Registry| panics_only_if { ⊤ } {
+    let _ = jobs.add_structural(&mut registry, "job 2", move |registry: &mut Registry| panics_only_if { ⊤ } {
         if registry.is_tag(disabled) {
             assert!(registry.remove_by_id(disabled, entity));
         }
@@ -89,7 +89,7 @@ fn a_typed_job_is_lent_only_its_component_and_dispatches_nothing() {
     let mut handlers = Handlers::new();
     let _ = handlers.add(position.id(), Mark { seen });
     let mut jobs = Jobs::new();
-    let _ = jobs.add(Job::new(position.clone()), move |mut positions: Write<Position>| {
+    let _ = jobs.add(&mut registry, "job 3", Job::new(position.clone()), move |mut positions: Write<Position>| {
         if let Some(it) = positions.write(entity) {
             it.x = it.x.wrapping_add(1);
         }
@@ -108,7 +108,7 @@ fn a_pair_of_one_component_is_refused() {
     let Ok(position) = registry.register::<Position>("Position") else { panic!() };
     let mut jobs = Jobs::new();
     let twice = Job::new((position.clone(), position.clone()));
-    assert!(jobs.add_pair(twice, |_: Write<Position>, _: Write<Position>| {}).is_err());
+    assert!(jobs.add_pair(&mut registry, "job 4", twice, |_: Write<Position>, _: Write<Position>| {}).is_err());
 }
 
 #[test]
@@ -162,12 +162,12 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
 
     let mut handlers: Handlers<Mark> = Handlers::new();
     let mut jobs = Jobs::new();
-    let _ = jobs.add(Job::new(position.clone()), move |mut positions: Write<Position>| {
+    let _ = jobs.add(&mut registry, "job 5", Job::new(position.clone()), move |mut positions: Write<Position>| {
         if let Some(it) = positions.write(entity) {
             it.x = it.x.wrapping_add(1);
         }
     });
-    let _ = jobs.add(Job::new(velocity.clone()), move |mut velocities: Write<Velocity>| {
+    let _ = jobs.add(&mut registry, "job 6", Job::new(velocity.clone()), move |mut velocities: Write<Velocity>| {
         if let Some(it) = velocities.write(entity) {
             it.dx = it.dx.wrapping_add(1);
         }
@@ -177,4 +177,38 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
     assert!(ran.stages.len() == 1 && ran.stages[0].jobs == vec![0, 1]);
     assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 2 }));
     assert!(registry.owns(&velocity) && registry.get(&velocity, entity) == Some(&Velocity { dx: 11 }));
+}
+
+#[test]
+#[partial]
+fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let mut jobs = Jobs::new();
+    let moves = jobs.add(&mut registry, "Move", Job::new(position.clone()), |_: Write<Position>| {});
+    let rebuilds = jobs.add_structural(&mut registry, "Rebuild", |_: &mut Registry| panics_only_if { ⊤ } {});
+
+    assert!(jobs.entities() == &[moves, rebuilds][..]);
+    assert_eq!(registry.entity_kind(moves), EntityKind::Job);
+    assert_eq!(registry.entity_kind(position.id()), EntityKind::Component);
+    assert_eq!(registry.entity_kind(registry.holder()), EntityKind::System);
+    let user = registry.create();
+    assert_eq!(registry.entity_kind(user), EntityKind::User);
+    let index = position.id().index();
+    assert!(
+        registry.job(moves)
+            == Some(&JobRecord { name: String::from("Move"), order: 0, reads: vec![], writes: vec![index], structural: false })
+    );
+    assert!(
+        registry.job(rebuilds)
+            == Some(&JobRecord { name: String::from("Rebuild"), order: 1, reads: vec![], writes: vec![], structural: true })
+    );
+    assert!(registry.job(user).is_none());
+    assert!(registry.jobs().contains(moves.index()) && registry.jobs().contains(rebuilds.index()));
+
+    // A job can't be destroyed, as the holder of singletons can't.
+    assert!(!registry.destroy(moves));
+    assert!(registry.is_alive(moves) && registry.job(moves).is_some());
+    assert!(registry.destroy(user));
+    assert_eq!(registry.entity_kind(user), EntityKind::Invalid);
 }

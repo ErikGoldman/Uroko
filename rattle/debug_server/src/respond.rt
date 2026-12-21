@@ -1,14 +1,15 @@
 //! Answers to the subset of GraphQL that the debugger asks, as C++'s `handle_graphql` gives them.
 //!
 //! Like C++, it picks the operation by the words that the query has, not by parsing GraphQL, and its answers
-//! have every field whatever the query selects. Rattle has no registry of jobs, so it lists none.
+//! have every field whatever the query selects.
 
-use registry::{Key, Registry};
+use registry::{EntityKind, Key, Registry};
 use storage::Entity;
 
 use crate::bytes::{contains, digit_value, find};
 use crate::document::Document;
 use crate::inspect::{Fields, Inspectors, SetError};
+use crate::jobs::{job_detail, jobs, write_matching_jobs};
 use crate::json::{write_bool, write_number, write_quoted, write_quoted_number};
 use crate::names::{DebugName, display_name, display_names};
 
@@ -43,7 +44,7 @@ pub fn respond<I: Inspectors>(registry: &mut Registry, inspectors: &I, context: 
         return entity_detail(registry, inspectors, context, operation.entity(b"id"));
     }
     if contains(query, b"job(") {
-        return b"{\"data\":{\"job\":null}}".to_vec();
+        return job_detail(registry, context, operation.entity(b"id"));
     }
     if contains(query, b"registeredTags") {
         return registered_tags(registry);
@@ -59,7 +60,7 @@ pub fn respond<I: Inspectors>(registry: &mut Registry, inspectors: &I, context: 
         return singletons(registry, inspectors);
     }
     if contains(query, b"jobs") {
-        return b"{\"data\":{\"jobs\":[]}}".to_vec();
+        return jobs(registry);
     }
     if contains(query, b"entities") {
         return entities(registry, context);
@@ -225,7 +226,7 @@ fn parse_entity(text: &[u8]) -> Entity {
 // ---- The registry's entities
 
 /// The live entities, in the order of their indices.
-fn live_entities(registry: &Registry) -> Vec<Entity>
+pub fn live_entities(registry: &Registry) -> Vec<Entity>
     ensures alive {
         (place : ℕ) (entity : _) → get_elem? result place ≡ Some entity → specs.alive registry.now entity ≡ true
     }
@@ -257,43 +258,18 @@ fn components(registry: &Registry) -> Vec<Entity>
     found
 }
 
-/// C++ also has `Job` and `System` entities, which Rattle's registry doesn't keep. C++ calls the holder of
-/// singletons a user entity too.
-#[derive(Clone, Copy, PartialEq, Drop)]
-enum Kind {
-    Invalid,
-    User,
-    Component,
-}
-
-impl Kind {
-    fn name(self) -> &'static [u8] {
-        match self {
-            Kind::Invalid => b"Invalid",
-            Kind::User => b"User",
-            Kind::Component => b"Component",
-        }
-    }
-}
-
-fn kind_of(registry: &Registry, entity: Entity) -> Kind
-    ensures dead { result ≡ types.Invalid → specs.alive registry.now entity ≡ false }
-    ensures user { result ≡ types.User → (specs.alive registry.now entity ≡ true) × ¬ specs.IsComponent registry.now entity }
-    ensures component {
-        result ≡ types.Component → (specs.alive registry.now entity ≡ true) × specs.IsComponent registry.now entity
-    }
-{
-    if !registry.is_alive(entity) {
-        Kind::Invalid
-    } else if registry.is_component(entity) {
-        Kind::Component
-    } else {
-        Kind::User
+fn kind_name(kind: EntityKind) -> &'static [u8] {
+    match kind {
+        EntityKind::Invalid => b"Invalid",
+        EntityKind::User => b"User",
+        EntityKind::Component => b"Component",
+        EntityKind::Job => b"Job",
+        EntityKind::System => b"System",
     }
 }
 
 /// `{"id":..,"index":..,"version":..,"kind":..}`, with `displayName` if the name isn't empty.
-fn write_entity(out: &mut Vec<u8>, registry: &Registry, entity: Entity, display_name: &[u8]) {
+pub fn write_entity(out: &mut Vec<u8>, registry: &Registry, entity: Entity, display_name: &[u8]) {
     out.push(b'{');
     write_entity_fields(out, registry, entity, display_name);
     out.push(b'}');
@@ -307,7 +283,7 @@ fn write_entity_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, d
     out.extend_from_bytes(b",\"version\":");
     write_number(out, entity.version() as u64);
     out.extend_from_bytes(b",\"kind\":");
-    write_quoted(out, kind_of(registry, entity).name());
+    write_quoted(out, kind_name(registry.entity_kind(entity)));
     if !display_name.is_empty() {
         out.extend_from_bytes(b",\"displayName\":");
         write_quoted(out, display_name);
@@ -493,7 +469,9 @@ fn entity_detail<I: Inspectors>(registry: &Registry, inspectors: &I, context: &C
         }
         write_component(&mut out, registry, inspectors, ids[place], entity);
     }
-    out.extend_from_bytes(b"],\"matchingJobs\":[]}}}");
+    out.extend_from_bytes(b"],\"matchingJobs\":[");
+    write_matching_jobs(&mut out, registry, entity);
+    out.extend_from_bytes(b"]}}}");
     out
 }
 
@@ -508,7 +486,7 @@ fn remove_component(registry: &mut Registry, operation: &Operation) -> Vec<u8>
     if !registry.is_component(id) {
         return error(b"component is not registered");
     }
-    let removed = !registry.is_singleton(id) && registry.remove_by_id(id, entity);
+    let removed = !registry.is_singleton(id) && !registry.is_internal(id) && registry.remove_by_id(id, entity);
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_bytes(b"{\"data\":{\"removeComponent\":{\"ok\":");
     write_bool(&mut out, removed);

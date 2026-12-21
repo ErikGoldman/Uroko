@@ -3,5 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 # The Rattle side of `cpp/compare.py`: the same registry as `cpp/compare_server.cpp`, served on the port it prints.
 rattle_binary(
     name = "compare_server",
-    deps = ["//debug_server", "//registry", "//storage", "@rattle//library/std"],
+    deps = ["//debug_server", "//jobs", "//registry", "//storage", "@rattle//library/std"],
 )

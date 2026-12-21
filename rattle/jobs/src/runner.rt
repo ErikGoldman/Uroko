@@ -131,60 +131,84 @@ pub struct Ran {
     pub stages: Vec<Stage>,
 }
 
-/// Jobs, each declared by what it may reach, run by stage in the order that the schedule gives. Dropping one
-/// drops its bodies, which may not end.
+/// Jobs, each declared by what it may reach, run by stage in the order that the schedule gives. Each is an
+/// entity of the registry that it was added for, as in C++, whose record has its position as `order`. Dropping
+/// one drops its bodies, which may not end.
 #[partial]
 #[derive(Drop)]
 pub struct Jobs {
     /// By position, each job's access, which `add` derives from its keys or makes structural, and its body.
     tasks: Vec<(Access, Body)>,
+    /// By position, each job's entity.
+    entities: Vec<Entity>,
+    ghost aligned: { length entities ≡ length tasks },
 }
 
 impl Model for Jobs {
     ghost Value = { List specs.Declared };
-    ghost Jobs = { λ tasks. specs.accesses_of tasks };
+    ghost Jobs = { λ tasks entities. specs.accesses_of tasks };
 }
 
 impl Jobs {
     pub fn new() -> Jobs
         ensures { result ≡ [] }
     {
-        Jobs { tasks: Vec::new() }
+        Jobs { tasks: Vec::new(), entities: Vec::new() }
+    }
+
+    /// Each job's entity, by its position.
+    pub fn entities(&self) -> &[Entity]
+        ensures { length result.now ≡ length self.now }
+    {
+        &self.entities
     }
 
     /// A job of one key, whose body is lent only that component. Its access is what its key declares. Returns
-    /// its position, which the schedule names it by.
-    pub fn add<T: 'static, F: for<'a> FnMut(Write<'a, T>) + Unconditional + Drop + 'static>(&mut self, job: Job<Key<T>>, body: F)
-        -> usize
+    /// its entity, which the registry records it on.
+    pub fn add<T: 'static, F: for<'a> FnMut(Write<'a, T>) + Unconditional + Drop + 'static>(
+        &mut self,
+        registry: &mut Registry,
+        name: &str,
+        job: Job<Key<T>>,
+        body: F,
+    ) -> Entity
         ensures adds { self.new ≡ self.old ++ [ specs.declared_of job.keys ] }
-        ensures position { result ≡ length self.old }
+        ensures records { specs.IsJob this-call.ends registry name.now (length self.old) (specs.declared_of job.keys) result }
+        panics_only_if { specs.IsFull registry.old.entities.entities }
     {
         let access = job.access();
         let mut body = body;
-        self.push(access, Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
+        self.push(registry, name, access, Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
             assert!(job.owned_by(registry), "a job's key is the registry's");
             job.run(registry, |values| body(values));
         }))
     }
 
-    /// A job of two keys, whose body is lent only those two components. Refuses two keys of one component.
+    /// A job of two keys, whose body is lent only those two components. Refuses two keys of one component, and
+    /// gives the body back.
     pub fn add_pair<A: 'static, B: 'static, F: for<'a> FnMut(Write<'a, A>, Write<'a, B>) + Unconditional + Drop + 'static>(
         &mut self,
+        registry: &mut Registry,
+        name: &str,
         job: Job<(Key<A>, Key<B>)>,
         body: F,
-    ) -> Result<usize, SameComponent>
-        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
-        ensures adds {
-            (position : _) → result ≡ Ok position
-              → (self.new ≡ self.old ++ [ specs.declared_of_pair job.keys ]) × (position ≡ length self.old)
+    ) -> Result<Entity, (SameComponent, F)>
+        ensures refused {
+            (error : _) → result ≡ Err error → (self.new ≡ self.old) × (registry.new ≡ registry.old) × (error.1 ≡ body)
         }
+        ensures adds {
+            (entity : _) → result ≡ Ok entity
+              → (self.new ≡ self.old ++ [ specs.declared_of_pair job.keys ])
+                × specs.IsJob this-call.ends registry name.now (length self.old) (specs.declared_of_pair job.keys) entity
+        }
+        panics_only_if { specs.IsFull registry.old.entities.entities }
     {
         if job.is_one_component() {
-            return Err(SameComponent { component: job.first_id() });
+            return Err((SameComponent { component: job.first_id() }, body));
         }
         let access = job.access();
         let mut body = body;
-        Ok(self.push(access, Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
+        Ok(self.push(registry, name, access, Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
             assert!(job.owned_by(registry), "a job's keys are the registry's");
             assert!(job.run(registry, |first, second| body(first, second)).is_ok(), "two components");
         })))
@@ -192,20 +216,28 @@ impl Jobs {
 
     /// A job that is given the registry itself, so that it may add, remove, create and destroy. Its access is
     /// structural, so nothing runs beside it.
-    pub fn add_structural<F: FnMut(&mut Registry) + Unconditional + Drop + 'static>(&mut self, body: F) -> usize
-        ensures adds { self.new ≡ self.old ++ [ record { reads = []; writes = []; structural = true } ] }
-        ensures position { result ≡ length self.old }
+    pub fn add_structural<F: FnMut(&mut Registry) + Unconditional + Drop + 'static>(
+        &mut self,
+        registry: &mut Registry,
+        name: &str,
+        body: F,
+    ) -> Entity
+        ensures adds { self.new ≡ self.old ++ [ specs.structural ] }
+        ensures records { specs.IsJob this-call.ends registry name.now (length self.old) specs.structural result }
+        panics_only_if { specs.IsFull registry.old.entities.entities }
     {
-        self.push(Access::structural(), Box::new(body))
+        self.push(registry, name, Access::structural(), Box::new(body))
     }
 
-    fn push(&mut self, access: Access, body: Body) -> usize
+    fn push(&mut self, registry: &mut Registry, name: &str, access: Access, body: Body) -> Entity
         ensures adds { self.new ≡ self.old ++ [ access ] }
-        ensures position { result ≡ length self.old }
+        ensures records { specs.IsJob this-call.ends registry name.now (length self.old) access result }
+        panics_only_if { specs.IsFull registry.old.entities.entities }
     {
-        let position = self.tasks.len();
+        let entity = registry.create_job(access.record(name, self.tasks.len()));
         self.tasks.push((access, body));
-        position
+        self.entities.push(entity);
+        entity
     }
 
     /// What the scheduler is told of each job.

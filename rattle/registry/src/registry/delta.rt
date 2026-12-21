@@ -37,7 +37,7 @@ impl Registry {
         let Some(entities) = EntityStore::from_slots(slots, first_free) else {
             return Err(RestoreError::NotAStore);
         };
-        if !survive(&entities, self.holder, self.components.values()) {
+        if !survive(&self.entities, &entities, self.holder, self.components.values()) {
             return Err(RestoreError::Kills);
         }
         prune_all(self.components.values_mut(), &self.entities, &entities);

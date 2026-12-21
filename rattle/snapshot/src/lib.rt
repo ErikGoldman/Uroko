@@ -311,9 +311,11 @@ pub fn capture<T: Serializers>(registry: &Registry, serializers: &T, state_token
     for index in 0..slots.len() {
         entities.push(slots[index].to_bits());
         if let Some(id) = registry.component_at_index(index as u32) {
-            let storage = capture_component(registry, None, serializers, &EveryRow, id, names.len() as u32)?;
-            names.push(String::from(registry.name_of(id)));
-            storages.push(storage);
+            if !registry.is_internal(id) {
+                let storage = capture_component(registry, None, serializers, &EveryRow, id, names.len() as u32)?;
+                names.push(String::from(registry.name_of(id)));
+                storages.push(storage);
+            }
         }
     }
     Ok(Body {
@@ -352,10 +354,12 @@ pub fn capture_delta<T: Serializers>(
     for index in 0..slots.len() {
         entities.push(slots[index].to_bits());
         if let Some(id) = registry.component_at_index(index as u32) {
-            let storage = capture_component(registry, Some(baseline), serializers, &DirtyRows, id, names.len() as u32)?;
-            if is_changed(&storage) {
-                names.push(String::from(registry.name_of(id)));
-                storages.push(storage);
+            if !registry.is_internal(id) {
+                let storage = capture_component(registry, Some(baseline), serializers, &DirtyRows, id, names.len() as u32)?;
+                if is_changed(&storage) {
+                    names.push(String::from(registry.name_of(id)));
+                    storages.push(storage);
+                }
             }
         }
     }

@@ -5,8 +5,8 @@
 
 Each server is a program that prints its port and serves until it is killed: `compare_server.cpp` and
 `../example`. Their registries hold the same components and entities, but C++'s has internal entities that
-Rattle's lacks, so ids differ. Ids are replaced by names before answers are compared, and C++'s internal entities
-are dropped from its lists. Headers are compared byte for byte, but for the body's length, and bodies as JSON with
+Rattle's lacks, so ids differ. Ids are replaced by names before answers are compared, and each side's internal
+entities are dropped from its lists. Headers are compared byte for byte, but for the body's length, and bodies as JSON with
 their keys in order.
 
 To run it, from the repository's root, with OUT any scratch folder. The C++ library was deleted after commit d5cca47,
@@ -47,8 +47,10 @@ SET = ("mutation SetComponent($entity: ID!, $component: ID!, $value: JSON) { set
 # where Rattle shows the shortest text that reads back as the value.
 KNOWN = {"rename with escapes", "entities after escapes", "set a float that needs seven digits"}
 
-# C++'s components that Rattle's registry doesn't have.
-CPP_ONLY = {"ashiato.system", "ashiato.job", "bool", "u8", "i32", "u32", "i64", "u64", "f32", "f64", "string"}
+# Each registry's internal components, which the other doesn't have: C++'s bookkeeping tags and field types, and the
+# component that Rattle's registry keeps its jobs in.
+INTERNAL = {"ashiato.system", "ashiato.job", "bool", "u8", "i32", "u32", "i64", "u64", "f32", "f64", "string",
+            "ashiato.Job"}
 
 
 def post(body, headers="Content-Type: application/json\r\n"):
@@ -121,6 +123,10 @@ def normalized(server, value, key=None):
         if "id" in value and "index" in value:
             bits = int(value["id"])
             assert value["index"] == bits % 2**32 and value["version"] == bits // 2**32, value
+            # C++ calls the holder of singletons a user entity, though the debugger takes it for a system one, as
+            # Rattle says it is, and lists it only among all entities.
+            if server.labels.get(value["id"]) == "holder" and value.get("kind") == "User":
+                value = {**value, "kind": "System"}
         return {k: ("<index>" if k == "index" else normalized(server, v, k)) for k, v in value.items()}
     if isinstance(value, list):
         kept = [item for item in value if not is_internal(server, item)]
@@ -134,7 +140,7 @@ def is_internal(server, item):
     if not isinstance(item, dict):
         return False
     label = item.get("displayName") or item.get("name")
-    return label in CPP_ONLY and server.labels.get(item.get("id", item.get("component"))) in CPP_ONLY
+    return label in INTERNAL and server.labels.get(item.get("id", item.get("component"))) in INTERNAL
 
 
 def requests(server):
@@ -160,7 +166,9 @@ def requests(server):
         ("entity id as a JSON number", graphql(ENTITY, {"id": int(ids["ball 1"])})),
         ("entity inline quoted", graphql('query { entity(id: "%s") { id } }' % ids["ball 1"])),
         ("entity inline bare", graphql("query { entity(id: %s) { id } }" % ids["ball 1"])),
-        ("job", graphql(JOB, {"id": ids["ball 1"]})),
+        ("job that isn't one", graphql(JOB, {"id": ids["ball 1"]})),
+        ("job", graphql(JOB, {"id": ids["move"]})),
+        ("entity of a job", entity("move")),
         ("schema", graphql("query { __schema { types { name } } }")),
         ("unsupported", graphql("query { nothing }")),
         ("body that isn't JSON", post("query { serverName }")),

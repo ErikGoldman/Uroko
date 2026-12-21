@@ -85,8 +85,8 @@ pub one_type : {T U : Type 0} (world : World) (key : KeyValue T) (other : KeyVal
     → IsKeyOf world key → IsKeyOf world other → key.id ≡ other.id
     → key.reading.component ≡ other.reading.component
 one_type world key other is is_other same =
-    let both : Some (record { values = Some key.reading.component; singleton = false })
-          ≡ Some (record { values = Some other.reading.component; singleton = false }) =
+    let both : Some (record { values = Some key.reading.component; singleton = false; internal = false })
+          ≡ Some (record { values = Some other.reading.component; singleton = false; internal = false }) =
       sym is ∙ ap (kind_at world) same ∙ is_other in
     grind only both
 

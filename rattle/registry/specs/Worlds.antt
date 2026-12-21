@@ -1,7 +1,7 @@
 -- What a registry knows, and what each of its methods does to that.
 
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
 from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, IsSame, has, kind_of, typed, without_row
 from Rattle.storage.specs.Columns use Values, no_values
@@ -10,12 +10,17 @@ from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
 from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, with_changes_at
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Removal as Removal
 from Rattle.registry.types use
-    Added, Removed, registry-events-ComponentEvent as ComponentEvent, registry-events-EventKind as EventKind,
+    Added, Invalid, Job, Removed, System, User, Component as ComponentEntity, registry-jobs-EntityKind as EntityKind,
+    registry-jobs-JobRecord as JobRecord, registry-events-ComponentEvent as ComponentEvent, registry-events-EventKind as EventKind,
     registry-restore-Row as Row
 from native.List use get_elem?, set
 from RattleLanguage.Types use Concrete
 from RattleOwnership.Ends use Ends
 from RattleOwnership.References use MutValue
+
+pub record KeyValue (T : Type 0) : Type 0 where
+  pub id : Entity
+  pub reading : Reading T
 
 pub record World : Type 0 where
   pub entities : Store
@@ -25,6 +30,8 @@ pub record World : Type 0 where
   pub holder : Entity
   -- What happened to watched components, oldest first.
   pub events : List ComponentEvent
+  -- The registry's own key of the component that has each job's record, which code can't name.
+  pub jobs : KeyValue JobRecord
 
 abbrev pub is_entity : (left right : Entity) → Bool
 is_entity left right = eqb left.version right.version && eqb left.index right.index
@@ -39,37 +46,36 @@ component_at world id = if_is id (world.components id.index)
 abbrev pub alive : World → Entity → Bool
 alive world entity = is_alive world.entities.entities entity
 
-pub record KeyValue (T : Type 0) : Type 0 where
-  pub id : Entity
-  pub reading : Reading T
-
 pub record Kind : Type 0 where
   -- `None` for a tag.
   pub values : Option Concrete
   pub singleton : Bool
+  -- The registry's own, which no key or id lets code change.
+  pub internal : Bool
 
 abbrev pub kind_if_some : Option Component → Option Kind
 kind_if_some None = None
-kind_if_some (Some component) = Some (record { values = kind_of component.values; singleton = component.singleton })
+kind_if_some (Some component) =
+    Some (record { values = kind_of component.values; singleton = component.singleton; internal = component.internal })
 
 abbrev pub kind_at : World → (id : Entity) → Option Kind
 kind_at world id = kind_if_some (component_at world id)
 
 abbrev pub IsKeyOf : {T : Type 0} → World → KeyValue T → Type 0
-IsKeyOf world key = kind_at world key.id ≡ Some (record { values = Some key.reading.component; singleton = false })
+IsKeyOf world key = kind_at world key.id ≡ Some (record { values = Some key.reading.component; singleton = false; internal = false })
 
 abbrev pub IsSingletonOf : {T : Type 0} → World → KeyValue T → Type 0
-IsSingletonOf world key = kind_at world key.id ≡ Some (record { values = Some key.reading.component; singleton = true })
+IsSingletonOf world key = kind_at world key.id ≡ Some (record { values = Some key.reading.component; singleton = true; internal = false })
 
 abbrev pub IsTag : World → Entity → Type 0
-IsTag world id = kind_at world id ≡ Some (record { values = None; singleton = false })
+IsTag world id = kind_at world id ≡ Some (record { values = None; singleton = false; internal = false })
 
 abbrev pub IsComponent : World → Entity → Type 0
 IsComponent world id = kind_at world id ≢ None
 
 -- A tag, or a component with a value per member.
 abbrev pub IsOrdinary : World → Entity → Type 0
-IsOrdinary world id = (values : Option Concrete) × (kind_at world id ≡ Some (record { values = values; singleton = false }))
+IsOrdinary world id = (values : Option Concrete) × (kind_at world id ≡ Some (record { values = values; singleton = false; internal = false }))
 
 -- So a key of the old registry is one of the new one, and a tag stays a tag.
 abbrev pub KeysKept : (old new : World) → Type 0
@@ -107,6 +113,10 @@ pub record IsRegistry (world : World) : Type 0 where
   pub holder_no_component : world.components world.holder.index ≡ None
   pub singletons_held : (index : ℕ) (component : Component) → world.components index ≡ Some component
       → component.singleton ≡ true → IsIn world.holder.index component.entities.members
+  pub jobs_only : (index : ℕ) (component : Component) → world.components index ≡ Some component
+      → component.internal ≡ true → component.id ≡ world.jobs.id
+  -- The registry's own key of it is one.
+  pub jobs_kind : kind_at world world.jobs.id ≡ Some (record { values = Some world.jobs.reading.component; singleton = false; internal = true })
   pub names_differ : (index index' : ℕ) (component component' : Component)
       → world.components index ≡ Some component → world.components index' ≡ Some component'
       → component.name ≢ [] → component.name ≡ component'.name → index ≡ index'
@@ -268,11 +278,16 @@ without_everything world entity = record {
   components = updated (λ index. row_gone entity (world.components index)) entity.index None;
   holder = world.holder;
   events = world.events;
+  jobs = world.jobs;
 }
 
--- Any entity that is alive but the holder of singletons.
+-- Any entity that is alive but the holder of singletons, the component of jobs and a job.
+-- The component of jobs, or a job.
+abbrev pub is_of_jobs : World → Entity → Bool
+is_of_jobs world entity = is_entity entity world.jobs.id || contains world world.jobs.id entity
+
 abbrev pub destroys : World → Entity → Bool
-destroys world entity = alive world entity && not (is_entity entity world.holder)
+destroys world entity = alive world entity && not (is_entity entity world.holder) && not (is_of_jobs world entity)
 
 -- If the entity is a component's own, that is unregistered.
 abbrev pub destroyed : World → Entity → World
@@ -308,7 +323,8 @@ no_values_of (Some kind) = Some (record { component = kind; items = [] })
 
 abbrev pub new_component : Entity → (name : List ℕ) → Option Concrete → Component
 new_component id name kind = record {
-  id = id; name = name; entities = empty_set; values = no_values_of kind; singleton = false; watched = false
+  id = id; name = name; entities = empty_set; values = no_values_of kind; singleton = false; watched = false;
+  internal = false
 }
 
 -- Each component of the new list is what `Holds` says of the one that was there.
@@ -322,11 +338,15 @@ IsWithout entity old new = (new ≡ without_row old entity true) × ¬ IsIn enti
 
 -- ---- Restoring a snapshot
 
--- What `restore_entities` leaves of a component: a singleton as it was, any other one registered as before but
--- empty.
+-- Whether `restore_entities` keeps a component as it is: a singleton, or the registry's own component of jobs.
+abbrev pub keeps : Component → Bool
+keeps component = component.singleton || component.internal
+
+-- What `restore_entities` leaves of a component: one that it keeps as it was, any other one registered as before
+-- but empty.
 abbrev pub IsCleared : (old new : Component) → Type 0
 IsCleared old new =
-    (old.singleton ≡ true → new ≡ old) × (old.singleton ≡ false → IsSame old new × (new.entities ≡ empty_set))
+    (keeps old ≡ true → new ≡ old) × (keeps old ≡ false → IsSame old new × (new.entities ≡ empty_set))
 
 abbrev pub ClearedAt : Option Component → Option Component → Type 0
 ClearedAt None new = new ≡ None
@@ -338,12 +358,19 @@ AllCleared old new = (index : ℕ) → ClearedAt (old index) (new index)
 abbrev pub AllLive : Store → List ℕ → Type 0
 AllLive store members = (member : ℕ) → IsIn member members → (store.entities member).is_live ≡ true
 
--- What must still be alive in a snapshot's store.
-abbrev pub Survive : Store → Entity → List Component → Type 0
-Survive store holder components =
+-- Each member's entity in the old store is alive in the new one, with the same version.
+abbrev pub AllKept : (old new : Store) → List ℕ → Type 0
+AllKept old new members = (member : ℕ) (entity : Entity) → IsIn member members → entity_at old.entities member ≡ Some entity
+    → is_alive new.entities entity ≡ true
+
+-- What must still be alive in a snapshot's store: the holder, each component's entity, each entity that a singleton
+-- is on, and each job, as it was.
+abbrev pub Survive : (old store : Store) → Entity → List Component → Type 0
+Survive old store holder components =
     (is_alive store.entities holder ≡ true)
     × ((place : ℕ) (component : Component) → get_elem? components place ≡ Some component
-        → (is_alive store.entities component.id ≡ true) × (component.singleton ≡ true → AllLive store component.entities.members))
+        → (is_alive store.entities component.id ≡ true) × (component.singleton ≡ true → AllLive store component.entities.members)
+          × (component.internal ≡ true → AllKept old store component.entities.members))
 
 -- The set that a snapshot's rows and removals give: its members are the rows' indices in their order, none of
 -- them added, and its removals are the given ones, whose indices differ.
@@ -382,3 +409,24 @@ RestoresMember items old new index value dirty replaced =
     × (get_elem? (items old.values) place ≡ Some replaced)
     × (new.entities ≡ with_changes_at old.entities place (λ _. record { dirty = dirty; added = false }))
     × (items new.values ≡ set (items old.values) place value)
+
+-- ---- Jobs
+
+abbrev pub internal_if_some : Option Component → Bool
+internal_if_some None = false
+internal_if_some (Some component) = component.internal
+
+abbrev pub internal_at : World → (id : Entity) → Bool
+internal_at world id = internal_if_some (component_at world id)
+
+-- The record of the job, if the entity is one.
+abbrev pub job_of : Ends → World → Entity → Option JobRecord
+job_of ends world entity = value_of world.jobs ends world entity
+
+abbrev pub kind_of_entity : World → Entity → EntityKind
+kind_of_entity world entity =
+    cond (alive world entity)
+      (cond (is_some (component_at world entity)) ComponentEntity
+        (cond (is_entity entity world.holder) System
+          (cond (contains world world.jobs.id entity) Job User)))
+      Invalid

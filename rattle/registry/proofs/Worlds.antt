@@ -57,6 +57,28 @@ pub same_kind : {f : List Model → List Model} (values : Option Contents) → k
 same_kind None = refl
 same_kind (Some _) = refl
 
+-- A component that changes only as `IsSame` lets it keeps every kind.
+pub kind_with_same : (world : World) (id other : Entity) (old new : Component) → component_at world id ≡ Some old
+    → IsSame old new → kind_at (with_component world id new) other ≡ kind_at world other
+kind_with_same world id other old new found same = elim (same_or_not other.index id.index) [
+  | inl here ↦
+      let (at, is_id) = found_at world id old found in
+      let new_at : (with_component world id new).components other.index ≡ Some new =
+        ap (updated world.components id.index (Some new)) here ∙ updated_same world.components id.index (Some new) in
+      let old_at : world.components other.index ≡ Some old = ap world.components here ∙ at in
+      ap (λ it. kind_if_some (if_is other it)) new_at
+      ∙ ap (λ i. kind_if_some (cond (is_entity i other) (Some new) None)) (same.id)
+      ∙ by_test (is_entity old.id other)
+      ∙ sym (ap (λ it. kind_if_some (if_is other it)) old_at)
+  | inr apart ↦ ap (λ it. kind_if_some (if_is other it)) (updated_other world.components id.index (Some new) other.index apart)
+]
+  where
+    by_test : (is : Bool) → kind_if_some (cond is (Some new) None) ≡ kind_if_some (cond is (Some old) None)
+    by_test true = ap (λ k. Some (record { values = k; singleton = new.singleton; internal = new.internal })) same.kind
+        ∙ ap (λ single. Some (record { values = kind_of old.values; singleton = single; internal = new.internal })) same.singleton
+        ∙ ap (λ it. Some (record { values = kind_of old.values; singleton = old.singleton; internal = it })) same.internal
+    by_test false = refl
+
 pub changed_valid : (world : World) (id : Entity) (old new : Component)
     → IsRegistry world
     → component_at world id ≡ Some old
@@ -66,6 +88,13 @@ pub changed_valid : (world : World) (id : Entity) (old new : Component)
     → (new.singleton ≡ true → IsIn world.holder.index new.entities.members)
     → IsRegistry (with_component world id new)
 changed_valid world id old new valid found same members held = record {
+      jobs_kind = kind_with_same world id world.jobs.id old new found same ∙ valid.jobs_kind;
+      jobs_only = λ index component at internal. elim (was index component at) [
+        | inl (here, is) ↦
+            let old_internal : old.internal ≡ true = sym same.internal ∙ ap (λ it. it.internal) is ∙ internal in
+            sym (ap (λ it. it.id) is) ∙ same.id ∙ valid.jobs_only id.index old at_index old_internal
+        | inr before ↦ valid.jobs_only index component before internal
+      ];
       holder_alive = valid.holder_alive;
       holder_in_range = valid.holder_in_range;
       holder_no_component =
@@ -237,11 +266,50 @@ mod _ {world : World} (entity : Entity) where
           is_same : index ≡ entity.index → eqb index entity.index ≡ true
           is_same = (eqb-eq-true_iff index entity.index).1
 
+  pub others_kept : (id : Entity) → id ≢ entity → IsRegistry world → alive world entity ≡ true
+      → kind_at (without_everything world entity) id ≡ kind_at world id
+  others_kept id other valid was_alive = elim (same_or_not id.index entity.index) [
+        | inl same ↦
+            ap kind_if_some
+              (ap (if_is id) (ap (without_everything world entity).components same
+                  ∙ updated_same (λ i. row_gone entity (world.components i)) entity.index None))
+            ∙ sym (ap kind_if_some (none_there same (component_at world id) refl))
+        | inr apart ↦
+            ap (λ at. kind_if_some (if_is id at))
+              (updated_other (λ i. row_gone entity (world.components i)) entity.index None id.index apart)
+            ∙ kind_stays (world.components id.index)
+      ]
+    where
+      none_there : id.index ≡ entity.index → (at : Option Component) → component_at world id ≡ at → at ≡ None
+      none_there same None _ = refl
+      none_there same (Some component) found =
+          let (at, is) = found_at world id component found in
+          let live = subst (λ it. alive world it ≡ true) is (valid.registered id.index component at).1 in
+          absurd (other (one_alive world.entities.entities id entity same live was_alive))
+
+      kind_stays : (at : Option Component) → kind_if_some (if_is id (row_gone entity at)) ≡ kind_if_some (if_is id at)
+      kind_stays None = refl
+      kind_stays (Some component) = go (is_entity component.id id)
+        where
+          go : (is : Bool) → kind_if_some (cond is (Some (without_row component entity true)) None)
+              ≡ kind_if_some (cond is (Some component) None)
+          go true = λ i. Some (record {
+            values = same_kind {f = without_item (place_of component.entities.members entity.index)} component.values i;
+            singleton = component.singleton;
+            internal = component.internal;
+          })
+          go false = refl
+
   without_valid : IsRegistry world → alive world entity ≡ true → entity ≢ world.holder
+      → kind_at (without_everything world entity) world.jobs.id ≡ kind_at world world.jobs.id
       → ((index : ℕ) (component : Component) → (without_everything world entity).components index ≡ Some component
           → ¬ IsIn entity.index component.entities.members)
       → IsRegistry (without_everything world entity)
-  without_valid valid live not_holder is_gone = record {
+  without_valid valid live not_holder jobs_kept is_gone = record {
+        jobs_kind = jobs_kept ∙ valid.jobs_kind;
+        jobs_only = λ index component at internal.
+          let (before, was, _, is) = kept index component at in
+          subst (λ it. it.id ≡ world.jobs.id) is (valid.jobs_only index before was (ap (λ it. it.internal) is ∙ internal));
         holder_alive =
           ap (λ at. at.is_live && eqb at.version world.holder.version)
               (updated_other world.entities.entities entity.index freed world.holder.index holder_apart)
@@ -315,15 +383,18 @@ mod _ {world : World} (entity : Entity) where
   pub destroyed_is : IsRegistry world → {does : Bool} → does ≡ destroys world entity → does ≡ true
       → {entities : Store} → entities ≡ without_entity world.entities entity
       → {new : Values Component} → Steps world entity new
-      → (record { entities = entities; components = new.value; holder = world.holder; events = world.events } ≡ without_everything world entity)
+      → (record { entities = entities; components = new.value; holder = world.holder; events = world.events; jobs = world.jobs } ≡ without_everything world entity)
           × IsRegistry (without_everything world entity)
   destroyed_is valid is_does does {entities} is_without {new} steps =
       let components = all_without new steps in
-      let (is_live, not_holder) = parts (alive world entity) (is_entity entity world.holder) (sym is_does ∙ does) in
+      let is_live : alive world entity ≡ true = grind only (sym is_does ∙ does) in
+      let not_holder : is_entity entity world.holder ≢ true = λ holder. grind only (sym is_does ∙ does, holder) in
+      let not_jobs : is_entity entity world.jobs.id ≢ true = λ jobs. grind only (sym is_does ∙ does, jobs) in
       let freed = is_without
             ∙ ap (λ is. cond is (without_live world.entities entity) world.entities) is_live in
-      ((λ i. record { entities = freed i; components = components i; holder = world.holder; events = world.events }),
+      ((λ i. record { entities = freed i; components = components i; holder = world.holder; events = world.events; jobs = world.jobs }),
         without_valid valid is_live (λ same. not_holder (ap (is_entity entity) (sym same) ∙ is_itself entity))
+          (others_kept world.jobs.id (λ same. not_jobs (ap (is_entity entity) same ∙ is_itself entity)) valid is_live)
           λ index component found. none_has_it new steps index component (ap (λ all. all index) components ∙ found))
     where
       parts : (live other : Bool) → (live && not other) ≡ true → (live ≡ true) × (other ≢ true)
@@ -332,35 +403,3 @@ mod _ {world : World} (entity : Entity) where
       parts false _ never = absurd (grind only never)
 
   -- Destroying an entity leaves every other component as registered as it was.
-  pub others_kept : (id : Entity) → id ≢ entity → IsRegistry world → alive world entity ≡ true
-      → kind_at (without_everything world entity) id ≡ kind_at world id
-  others_kept id other valid was_alive = elim (same_or_not id.index entity.index) [
-        | inl same ↦
-            ap kind_if_some
-              (ap (if_is id) (ap (without_everything world entity).components same
-                  ∙ updated_same (λ i. row_gone entity (world.components i)) entity.index None))
-            ∙ sym (ap kind_if_some (none_there same (component_at world id) refl))
-        | inr apart ↦
-            ap (λ at. kind_if_some (if_is id at))
-              (updated_other (λ i. row_gone entity (world.components i)) entity.index None id.index apart)
-            ∙ kind_stays (world.components id.index)
-      ]
-    where
-      none_there : id.index ≡ entity.index → (at : Option Component) → component_at world id ≡ at → at ≡ None
-      none_there same None _ = refl
-      none_there same (Some component) found =
-          let (at, is) = found_at world id component found in
-          let live = subst (λ it. alive world it ≡ true) is (valid.registered id.index component at).1 in
-          absurd (other (one_alive world.entities.entities id entity same live was_alive))
-
-      kind_stays : (at : Option Component) → kind_if_some (if_is id (row_gone entity at)) ≡ kind_if_some (if_is id at)
-      kind_stays None = refl
-      kind_stays (Some component) = go (is_entity component.id id)
-        where
-          go : (is : Bool) → kind_if_some (cond is (Some (without_row component entity true)) None)
-              ≡ kind_if_some (cond is (Some component) None)
-          go true = λ i. Some (record {
-            values = same_kind {f = without_item (place_of component.entities.members entity.index)} component.values i;
-            singleton = component.singleton;
-          })
-          go false = refl

@@ -9,7 +9,7 @@ from Rattle.snapshot.crate.needs use same_bits-loop-place-preserved-goal, same_b
 from Rattle.snapshot.crate.proofs.Pairs use paired_all
 from Rattle.snapshot.specs use HasSent, IsDeltaOf, SendsEntities
 from Rattle.persist.types use body-Body as Body
-from Rattle.snapshot.crate.proofs.Pairs use below_count, no_component, own_component, paired_taken, some_component
+from Rattle.snapshot.crate.proofs.Pairs use listed_internal, listed_kept, below_count, no_component, own_component, paired_taken, some_component
 from Rattle.snapshot.specs use IsSlot, component_at, components_below, entry_id, entry_payload, listed
 from Rattle.registry.specs use id_if_some
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
@@ -139,83 +139,6 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
             (sym (components_pushed components so_far.every component storage lengths ∙ grind only unchanged)) so_far.names_are;
       }
 
--- The slot's bits are pushed, and the component at the index, if any, has its delta kept if it changed.
-pub capture_delta-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-loop-index-preserved-goal {𝓁}
-capture_delta-loop-index-preserved generics known =
-    let world = known.args.registry.now in
-    let ends = known.this-call.ends in
-    let payload = entry_payload (Some known.args.baseline.now) in
-    let serializers = generics.T-Serializers.entries known.args.serializers.now in
-    let slots = known.entity_slots-slots.result.now in
-    let index = known.loop-index.index in
-    let so_far = known.loop-index.invariant in
-    let after = known.after-match-component_at_index in
-    let below = components_below world index in
-    let SoFar = IsDeltaSoFar entry_id payload ends world serializers in
-    let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
-    let one_more : index + 1 ≡ suc index = omega in
-    let next_below : components_below world (index + 1) ≡ below ++ listed (world.components index) =
-        ap (λ k. components_below world k) one_more in
-    let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
-        subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
-          (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
-            known.element-slots.is so_far.1 known.to_bits.ensures.value) in
-    let rest : SoFar (components_below world (index + 1)) after.names after.storages =
-        elim after.branch [
-          | inl way ↦
-              let id = way.in-Some.field-0 in
-              let at : id_if_some (world.components index) ≡ Some id = sym known.component_at_index.ensures.value ∙ way.in-Some.is in
-              let found = some_component (world.components index) id at in
-              let component = found.0 in
-              let at_index : component.id.index ≡ index =
-                  ap (λ e. e.index) found.2 ∙ (known.component_at_index.ensures.component id way.in-Some.is).1 in
-              let own : component_at world id ≡ Some component =
-                  subst (λ e. component_at world e ≡ Some component) found.2 (own_component world index component found.1 at_index) in
-              let grown : components_below world (index + 1) ≡ below ++ [ component ] =
-                  next_below ∙ ap (λ it. below ++ listed it) found.1 in
-              let storage = way.in_ok-storage.field-0 in
-              let kept = way.capture_component-storage.ensures.value storage component way.in_ok-storage.is own in
-              let stored : IsDeltaStored entry_id payload ends world serializers (length below) component storage = kept.0 in
-              let grown_so_far : SoFar (below ++ [ component ]) after.names after.storages =
-                  elim way.if-is_changed.branch [
-                    | inl inner ↦
-                        let changed : is_changed storage ≡ true = sym way.is_changed.ensures.value ∙ inner.if-is_changed.is in
-                        let named : IsNamed (length known.loop-index.names) component inner.from.result =
-                            grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
-                        let pushed = so_far_changed entry_id payload ends world serializers below known.loop-index.names
-                            known.loop-index.storages component storage inner.from.result so_far.2 stored changed
-                            (kept.1 ∙ way.len-in-Some.ensures.value) named in
-                        subst (λ names. SoFar (below ++ [ component ]) names after.storages)
-                          (sym (way.names-is ∙ inner.names-is ∙ inner.push-then-is_changed.ensures.value))
-                          (subst (λ storages. SoFar (below ++ [ component ]) (known.loop-index.names ++ [ inner.from.result ]) storages)
-                            (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-is_changed-2.ensures.value)) pushed)
-                    | inr inner ↦
-                        let unchanged : is_changed storage ≡ false = sym way.is_changed.ensures.value ∙ inner.if-is_changed.is in
-                        let kept_so_far = so_far_unchanged entry_id payload ends world serializers below known.loop-index.names
-                            known.loop-index.storages component storage so_far.2 stored unchanged in
-                        subst (λ names. SoFar (below ++ [ component ]) names after.storages) (sym (way.names-is ∙ inner.names-is))
-                          (subst (λ storages. SoFar (below ++ [ component ]) known.loop-index.names storages)
-                            (sym (way.storages-is ∙ inner.storages-is)) kept_so_far)
-                  ] in
-              subst (λ them. SoFar them after.names after.storages) (sym grown) grown_so_far
-          | inr way ↦
-              let none : world.components index ≡ None =
-                  no_component (world.components index) (sym known.component_at_index.ensures.value ∙ way.in-None.is) in
-              let same : components_below world (index + 1) ≡ below =
-                  next_below ∙ ap (λ it. below ++ listed it) none ∙ append-nil below in
-              subst (λ them. SoFar them after.names after.storages) (sym same)
-                (subst (λ names. SoFar below names after.storages) (sym way.names-is)
-                  (subst (λ storages. SoFar below known.loop-index.names storages) (sym way.storages-is) so_far.2))
-        ] in
-    let counted : length after.names ≤ length (components_below world (index + 1)) =
-        grind only (rest.names_are.count, rest.each.count, changed_lengths (components_below world (index + 1)) rest.every (sym rest.each.count),
-          changed_at_most rest.every) in
-    let few : length after.names ≤ index + 1 = omega only (counted, below_count world (index + 1)) in
-    subst (λ k. (length after.names ≤ k) × Pairwise IsSlot (take k slots) known.borrow-push.new
-          × SoFar (components_below world k) after.names after.storages)
-      (sym wraps) (few, entities, rest)
-
 -- The slots and the changed components so far are all of them, and sent_entities says what the delta has of the
 -- entities.
 pub capture_delta-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
@@ -257,3 +180,96 @@ capture_delta-returns generics known body is_ok =
     } in
     subst (λ it. IsDeltaOf entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
         (generics.T-Serializers.entries known.args.serializers.now) previous known.args.state_token it) (grind only is_ok) built
+
+-- The slot's bits are pushed, and the component at the index, if any, has its delta kept if it changed.
+pub capture_delta-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-loop-index-preserved-goal {𝓁}
+capture_delta-loop-index-preserved generics known =
+    let world = known.args.registry.now in
+    let ends = known.this-call.ends in
+    let payload = entry_payload (Some known.args.baseline.now) in
+    let serializers = generics.T-Serializers.entries known.args.serializers.now in
+    let slots = known.entity_slots-slots.result.now in
+    let index = known.loop-index.index in
+    let so_far = known.loop-index.invariant in
+    let after = known.after-match-component_at_index in
+    let below = components_below world index in
+    let SoFar = IsDeltaSoFar entry_id payload ends world serializers in
+    let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
+    let one_more : index + 1 ≡ suc index = omega in
+    let next_below : components_below world (index + 1) ≡ below ++ listed (world.components index) =
+        ap (λ k. components_below world k) one_more in
+    let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
+        subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
+          (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
+            known.element-slots.is so_far.1 known.to_bits.ensures.value) in
+    let rest : SoFar (components_below world (index + 1)) after.names after.storages =
+        elim after.branch [
+          | inl way ↦
+              let id = way.in-Some.field-0 in
+              let at : id_if_some (world.components index) ≡ Some id = sym known.component_at_index.ensures.value ∙ way.in-Some.is in
+              let found = some_component (world.components index) id at in
+              let component = found.0 in
+              let at_index : component.id.index ≡ index =
+                  ap (λ e. e.index) found.2 ∙ (known.component_at_index.ensures.component id way.in-Some.is).1 in
+              let own : component_at world id ≡ Some component =
+                  subst (λ e. component_at world e ≡ Some component) found.2 (own_component world index component found.1 at_index) in
+              let internal_is : way.is_internal.result ≡ component.internal = grind only (way.is_internal.ensures.value, own) in
+              elim way.if-not-is_internal.branch [
+                | inl kept_one ↦
+                    let ordinary : component.internal ≡ false = sym internal_is ∙ kept_one.if-not-is_internal.is in
+                    let grown : components_below world (index + 1) ≡ below ++ [ component ] =
+                        next_below ∙ ap (λ it. below ++ listed it) found.1 ∙ ap (λ it. below ++ it) (listed_kept component ordinary) in
+                    let storage = kept_one.in_ok-storage.field-0 in
+                    let kept = kept_one.capture_component-storage.ensures.value storage component kept_one.in_ok-storage.is own in
+                    let stored : IsDeltaStored entry_id payload ends world serializers (length below) component storage = kept.0 in
+                    let grown_so_far : SoFar (below ++ [ component ]) after.names after.storages =
+                        elim kept_one.if-is_changed.branch [
+                          | inl inner ↦
+                              let changed : is_changed storage ≡ true = sym kept_one.is_changed.ensures.value ∙ inner.if-is_changed.is in
+                              let named : IsNamed (length known.loop-index.names) component inner.from.result =
+                                  grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
+                              let pushed = so_far_changed entry_id payload ends world serializers below known.loop-index.names
+                                  known.loop-index.storages component storage inner.from.result so_far.2 stored changed
+                                  (kept.1 ∙ kept_one.len-then-not-is_internal.ensures.value) named in
+                              subst (λ names. SoFar (below ++ [ component ]) names after.storages)
+                                (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is ∙ inner.push-then-is_changed.ensures.value))
+                                (subst (λ storages. SoFar (below ++ [ component ]) (known.loop-index.names ++ [ inner.from.result ]) storages)
+                                  (sym (way.storages-is ∙ kept_one.storages-is ∙ inner.storages-is ∙ inner.push-then-is_changed-2.ensures.value))
+                                  pushed)
+                          | inr inner ↦
+                              let unchanged : is_changed storage ≡ false = sym kept_one.is_changed.ensures.value ∙ inner.if-is_changed.is in
+                              let kept_so_far = so_far_unchanged entry_id payload ends world serializers below known.loop-index.names
+                                  known.loop-index.storages component storage so_far.2 stored unchanged in
+                              subst (λ names. SoFar (below ++ [ component ]) names after.storages)
+                                (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is))
+                                (subst (λ storages. SoFar (below ++ [ component ]) known.loop-index.names storages)
+                                  (sym (way.storages-is ∙ kept_one.storages-is ∙ inner.storages-is)) kept_so_far)
+                        ] in
+                    subst (λ them. SoFar them after.names after.storages) (sym grown) grown_so_far
+                | inr skipped ↦
+                    let internal : component.internal ≡ true = sym internal_is ∙ skipped.if-not-is_internal.is in
+                    let same : components_below world (index + 1) ≡ below =
+                        next_below ∙ ap (λ it. below ++ listed it) found.1 ∙ ap (λ it. below ++ it) (listed_internal component internal)
+                        ∙ append-nil below in
+                    subst (λ them. SoFar them after.names after.storages) (sym same)
+                      (subst (λ names. SoFar below names after.storages) (sym (way.names-is ∙ skipped.names-is))
+                        (subst (λ storages. SoFar below known.loop-index.names storages) (sym (way.storages-is ∙ skipped.storages-is)) so_far.2))
+              ]
+          | inr way ↦
+              let none : world.components index ≡ None =
+                  no_component (world.components index) (sym known.component_at_index.ensures.value ∙ way.in-None.is) in
+              let same : components_below world (index + 1) ≡ below =
+                  next_below ∙ ap (λ it. below ++ listed it) none ∙ append-nil below in
+              subst (λ them. SoFar them after.names after.storages) (sym same)
+                (subst (λ names. SoFar below names after.storages) (sym way.names-is)
+                  (subst (λ storages. SoFar below known.loop-index.names storages) (sym way.storages-is) so_far.2))
+        ] in
+    let counted : length after.names ≤ length (components_below world (index + 1)) =
+        grind only (rest.names_are.count, rest.each.count, changed_lengths (components_below world (index + 1)) rest.every (sym rest.each.count),
+          changed_at_most rest.every) in
+    let few : length after.names ≤ index + 1 = omega only (counted, below_count world (index + 1)) in
+    subst (λ k. (length after.names ≤ k) × Pairwise IsSlot (take k slots) known.borrow-push.new
+          × SoFar (components_below world k) after.names after.storages)
+      (sym wraps) (few, entities, rest)
+

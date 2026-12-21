@@ -9,6 +9,7 @@ mod bytes;
 mod document;
 mod http;
 mod inspect;
+mod jobs;
 mod json;
 mod names;
 mod respond;

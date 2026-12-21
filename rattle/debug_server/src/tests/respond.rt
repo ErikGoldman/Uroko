@@ -3,7 +3,7 @@
 
 use std::any::Any;
 
-use registry::{Key, Registry};
+use registry::{JobRecord, Key, Registry};
 use storage::Entity;
 
 use crate::bytes::contains;
@@ -72,8 +72,8 @@ fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
     }
 }
 
-/// The holder is 0, `Position` 1, `DebugName` 2, `Clock` 3, `Marked` 4, and the entities `ball` 5, `other` 6
-/// and `plain` 7.
+/// The holder is 0, the registry's jobs 1, `Position` 2, `DebugName` 3, `Clock` 4, `Marked` 5, the entities
+/// `ball` 6, `other` 7 and `plain` 8, and the job `move` 9, which reads `Clock` and writes `Position`.
 type Inspected = (Shown<DebugName>, (Shown<Position>, (ShownSingleton<Clock>, ())));
 
 #[derive(Drop)]
@@ -96,6 +96,13 @@ fn world() -> World
     let ball = registry.create();
     let other = registry.create();
     let _plain = registry.create();
+    let _move = registry.create_job(JobRecord {
+        name: String::from("move"),
+        order: 0,
+        reads: vec![clock.id().index()],
+        writes: vec![position.id().index()],
+        structural: false,
+    });
     if !registry.owns(&position) || !registry.owns(&names) || !registry.is_tag(marked) {
         panic!();
     }
@@ -131,13 +138,15 @@ fn lists_entities_but_the_holder_and_numbers_shared_names() {
     let mut world = world();
     let answer = ask(&mut world, b"{\"query\":\"query Entities { entities { id } }\"}");
     let expected: &[u8] = b"{\"data\":{\"entities\":[\
-{\"id\":\"4294967297\",\"index\":1,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Position\"},\
-{\"id\":\"4294967298\",\"index\":2,\"version\":1,\"kind\":\"Component\",\"displayName\":\"DebugName\"},\
-{\"id\":\"4294967299\",\"index\":3,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Clock\"},\
-{\"id\":\"4294967300\",\"index\":4,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Marked\"},\
-{\"id\":\"4294967301\",\"index\":5,\"version\":1,\"kind\":\"User\",\"displayName\":\"ball 1\"},\
-{\"id\":\"4294967302\",\"index\":6,\"version\":1,\"kind\":\"User\",\"displayName\":\"ball 2\"},\
-{\"id\":\"4294967303\",\"index\":7,\"version\":1,\"kind\":\"User\"}]}}";
+{\"id\":\"4294967297\",\"index\":1,\"version\":1,\"kind\":\"Component\",\"displayName\":\"ashiato.Job\"},\
+{\"id\":\"4294967298\",\"index\":2,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Position\"},\
+{\"id\":\"4294967299\",\"index\":3,\"version\":1,\"kind\":\"Component\",\"displayName\":\"DebugName\"},\
+{\"id\":\"4294967300\",\"index\":4,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Clock\"},\
+{\"id\":\"4294967301\",\"index\":5,\"version\":1,\"kind\":\"Component\",\"displayName\":\"Marked\"},\
+{\"id\":\"4294967302\",\"index\":6,\"version\":1,\"kind\":\"User\",\"displayName\":\"ball 1\"},\
+{\"id\":\"4294967303\",\"index\":7,\"version\":1,\"kind\":\"User\",\"displayName\":\"ball 2\"},\
+{\"id\":\"4294967304\",\"index\":8,\"version\":1,\"kind\":\"User\"},\
+{\"id\":\"4294967305\",\"index\":9,\"version\":1,\"kind\":\"Job\",\"displayName\":\"move\"}]}}";
     assert!(answer.as_slice() == expected);
 }
 
@@ -145,16 +154,20 @@ fn lists_entities_but_the_holder_and_numbers_shared_names() {
 #[partial]
 fn details_an_entity_with_its_fields() {
     let mut world = world();
-    let answer = ask(&mut world, b"{\"query\":\"query($id: ID!) { entity(id: $id) { id } }\",\"variables\":{\"id\":\"4294967301\"}}");
-    let expected: &[u8] = b"{\"data\":{\"entity\":{\"id\":\"4294967301\",\"index\":5,\"version\":1,\"kind\":\"User\",\
+    let answer = ask(&mut world, b"{\"query\":\"query($id: ID!) { entity(id: $id) { id } }\",\"variables\":{\"id\":\"4294967302\"}}");
+    let expected: &[u8] = b"{\"data\":{\"entity\":{\"id\":\"4294967302\",\"index\":6,\"version\":1,\"kind\":\"User\",\
 \"displayName\":\"ball 1\",\"components\":[\
-{\"component\":\"4294967297\",\"name\":\"Position\",\"tag\":false,\"singleton\":false,\"dirty\":false,\
+{\"component\":\"4294967298\",\"name\":\"Position\",\"tag\":false,\"singleton\":false,\"dirty\":false,\
 \"debugValue\":\"Position{x=5, y=6}\",\"fields\":[{\"name\":\"x\",\"type\":\"i32\",\"value\":\"5\"},\
 {\"name\":\"y\",\"type\":\"i32\",\"value\":\"6\"}]},\
-{\"component\":\"4294967298\",\"name\":\"DebugName\",\"tag\":false,\"singleton\":false,\"dirty\":true,\
+{\"component\":\"4294967299\",\"name\":\"DebugName\",\"tag\":false,\"singleton\":false,\"dirty\":true,\
 \"debugValue\":\"DebugName{name=\\\"ball\\\"}\",\"fields\":[{\"name\":\"name\",\"type\":\"string\",\"value\":\"ball\"}]},\
-{\"component\":\"4294967300\",\"name\":\"Marked\",\"tag\":true,\"singleton\":false,\"dirty\":true,\
-\"debugValue\":\"Marked{}\",\"fields\":[]}],\"matchingJobs\":[]}}}";
+{\"component\":\"4294967301\",\"name\":\"Marked\",\"tag\":true,\"singleton\":false,\"dirty\":true,\
+\"debugValue\":\"Marked{}\",\"fields\":[]}],\"matchingJobs\":[\
+{\"id\":\"4294967305\",\"name\":\"move\",\"order\":0,\"structural\":false,\"singleThread\":true,\
+\"maxThreads\":1,\"minEntitiesPerThread\":1024,\"matchingEntityCount\":1,\
+\"reads\":[{\"component\":\"4294967300\",\"name\":\"Clock\",\"singleton\":true}],\
+\"writes\":[{\"component\":\"4294967298\",\"name\":\"Position\",\"singleton\":false}],\"accesses\":[],\"without\":[]}]}}}";
     assert!(answer.as_slice() == expected);
 }
 
@@ -162,29 +175,40 @@ fn details_an_entity_with_its_fields() {
 #[partial]
 fn reads_an_inline_id_and_gives_null_for_the_dead() {
     let mut world = world();
-    let inline = ask(&mut world, b"{\"query\":\"{ entity(id: \\\"4294967303\\\") { id } }\"}");
-    assert!(contains(inline.as_slice(), b"\"index\":7"));
-    let bare = ask(&mut world, b"query { entity(id: 4294967303) { id } }");
-    assert!(contains(bare.as_slice(), b"\"index\":7"));
+    let inline = ask(&mut world, b"{\"query\":\"{ entity(id: \\\"4294967304\\\") { id } }\"}");
+    assert!(contains(inline.as_slice(), b"\"index\":8"));
+    let bare = ask(&mut world, b"query { entity(id: 4294967304) { id } }");
+    assert!(contains(bare.as_slice(), b"\"index\":8"));
     let dead = ask(&mut world, b"{\"query\":\"{ entity(id: $id) { id } }\",\"variables\":{\"id\":\"8589934597\"}}");
     assert!(dead.as_slice() == b"{\"data\":{\"entity\":null}}");
 }
 
 #[test]
 #[partial]
-fn lists_singletons_tags_and_no_jobs() {
+fn lists_singletons_tags_and_jobs() {
     let mut world = world();
     let singletons = ask(&mut world, b"{\"query\":\"{ singletons { entity { id } } }\"}");
-    let expected: &[u8] = b"{\"data\":{\"singletons\":[{\"entity\":{\"id\":\"4294967296\",\"index\":0,\"version\":1,\"kind\":\"User\"},\
-\"component\":{\"component\":\"4294967299\",\"name\":\"Clock\",\"tag\":false,\"singleton\":true,\"dirty\":true,\
+    let expected: &[u8] = b"{\"data\":{\"singletons\":[{\"entity\":{\"id\":\"4294967296\",\"index\":0,\"version\":1,\"kind\":\"System\"},\
+\"component\":{\"component\":\"4294967300\",\"name\":\"Clock\",\"tag\":false,\"singleton\":true,\"dirty\":true,\
 \"debugValue\":\"Clock{tick=9}\",\"fields\":[{\"name\":\"tick\",\"type\":\"u64\",\"value\":\"9\"}]}}]}}";
     assert!(singletons.as_slice() == expected);
     let tags = ask(&mut world, b"{\"query\":\"{ registeredTags { name } }\"}");
-    assert!(tags.as_slice() == b"{\"data\":{\"registeredTags\":[{\"component\":\"4294967300\",\"name\":\"Marked\"}]}}");
+    assert!(tags.as_slice() == b"{\"data\":{\"registeredTags\":[{\"component\":\"4294967301\",\"name\":\"Marked\"}]}}");
     let jobs = ask(&mut world, b"{\"query\":\"{ jobs { id } }\"}");
-    assert!(jobs.as_slice() == b"{\"data\":{\"jobs\":[]}}");
-    let job = ask(&mut world, b"{\"query\":\"{ job(id: 1) { id } }\"}");
-    assert!(job.as_slice() == b"{\"data\":{\"job\":null}}");
+    let listed: &[u8] = b"{\"data\":{\"jobs\":[{\"id\":\"4294967305\",\"name\":\"move\",\"order\":0,\"structural\":false,\"singleThread\":true,\
+\"maxThreads\":1,\"minEntitiesPerThread\":1024,\"matchingEntityCount\":1,\
+\"reads\":[{\"component\":\"4294967300\",\"name\":\"Clock\",\"singleton\":true}],\
+\"writes\":[{\"component\":\"4294967298\",\"name\":\"Position\",\"singleton\":false}],\"accesses\":[],\"without\":[]}]}}";
+    assert!(jobs.as_slice() == listed);
+    let job = ask(&mut world, b"{\"query\":\"{ job(id: 4294967305) { id } }\"}");
+    let detailed: &[u8] = b"{\"data\":{\"job\":{\"id\":\"4294967305\",\"name\":\"move\",\"order\":0,\"structural\":false,\"singleThread\":true,\
+\"maxThreads\":1,\"minEntitiesPerThread\":1024,\"matchingEntityCount\":1,\
+\"reads\":[{\"component\":\"4294967300\",\"name\":\"Clock\",\"singleton\":true}],\
+\"writes\":[{\"component\":\"4294967298\",\"name\":\"Position\",\"singleton\":false}],\"accesses\":[],\"without\":[],\
+\"matchingEntities\":[{\"id\":\"4294967302\",\"index\":6,\"version\":1,\"kind\":\"User\",\"displayName\":\"ball 1\"}]}}}";
+    assert!(job.as_slice() == detailed);
+    let user = ask(&mut world, b"{\"query\":\"{ job(id: 4294967302) { id } }\"}");
+    assert!(user.as_slice() == b"{\"data\":{\"job\":null}}");
     let schema = ask(&mut world, b"{\"query\":\"{ __schema { types { name } } }\"}");
     assert!(contains(schema.as_slice(), b"{\"name\":\"RegisteredTag\"}]}}}"));
     let unknown = ask(&mut world, b"{\"query\":\"{ nothing }\"}");
@@ -195,14 +219,14 @@ fn lists_singletons_tags_and_no_jobs() {
 #[partial]
 fn sets_all_fields_or_none() {
     let mut world = world();
-    let set: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967301\",\"component\":\"4294967297\",\"value\":{\"x\":-7}}}";
+    let set: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967302\",\"component\":\"4294967298\",\"value\":{\"x\":-7}}}";
     let answer = ask(&mut world, set);
     assert!(contains(answer.as_slice(), b"\"debugValue\":\"Position{x=-7, y=6}\""));
     assert!(contains(answer.as_slice(), b"\"dirty\":true"));
-    let half: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967301\",\"component\":\"4294967297\",\"value\":{\"x\":1,\"y\":1.5}}}";
+    let half: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967302\",\"component\":\"4294967298\",\"value\":{\"x\":1,\"y\":1.5}}}";
     let refused = ask(&mut world, half);
     assert!(refused.as_slice() == b"{\"errors\":[{\"message\":\"invalid component field value\"}]}");
-    let detail = ask(&mut world, b"{\"query\":\"{ entity(id: 4294967301) { id } }\"}");
+    let detail = ask(&mut world, b"{\"query\":\"{ entity(id: 4294967302) { id } }\"}");
     assert!(contains(detail.as_slice(), b"Position{x=-7, y=6}"));
 }
 
@@ -210,17 +234,19 @@ fn sets_all_fields_or_none() {
 #[partial]
 fn adds_values_tags_and_singletons_and_removes_them() {
     let mut world = world();
-    let added: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967303\",\"component\":\"4294967297\",\"value\":{\"y\":2}}}";
+    let added: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967304\",\"component\":\"4294967298\",\"value\":{\"y\":2}}}";
     assert!(contains(ask(&mut world, added).as_slice(), b"Position{x=0, y=2}"));
-    let tagged: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967303\",\"component\":\"4294967300\"}}";
+    let tagged: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967304\",\"component\":\"4294967301\"}}";
     assert!(contains(ask(&mut world, tagged).as_slice(), b"\"name\":\"Marked\",\"tag\":true"));
-    let ticked: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967303\",\"component\":\"4294967299\",\"value\":{\"tick\":10}}}";
+    let ticked: &[u8] = b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967304\",\"component\":\"4294967300\",\"value\":{\"tick\":10}}}";
     assert!(contains(ask(&mut world, ticked).as_slice(), b"Clock{tick=10}"));
-    let removed: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967303\",\"component\":\"4294967297\"}}";
+    let removed: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967304\",\"component\":\"4294967298\"}}";
     assert!(ask(&mut world, removed).as_slice() == b"{\"data\":{\"removeComponent\":{\"ok\":true}}}");
     assert!(ask(&mut world, removed).as_slice() == b"{\"data\":{\"removeComponent\":{\"ok\":false}}}");
-    let singleton: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967296\",\"component\":\"4294967299\"}}";
+    let singleton: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967296\",\"component\":\"4294967300\"}}";
     assert!(ask(&mut world, singleton).as_slice() == b"{\"data\":{\"removeComponent\":{\"ok\":false}}}");
+    let job: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967305\",\"component\":\"4294967297\"}}";
+    assert!(ask(&mut world, job).as_slice() == b"{\"data\":{\"removeComponent\":{\"ok\":false}}}");
 }
 
 #[test]
@@ -228,14 +254,14 @@ fn adds_values_tags_and_singletons_and_removes_them() {
 fn refuses_what_it_cannot_set() {
     let mut world = world();
     let cases: [(&[u8], &[u8]); 4] = [
-        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967301\",\"component\":\"4294967301\",\"value\":{}}}", b"component is not registered"),
-        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967301\",\"component\":\"4294967297\",\"value\":3}}", b"setComponent value must be an object"),
-        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"9\",\"component\":\"4294967297\",\"value\":{}}}", b"failed to set component"),
-        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"9\",\"component\":\"4294967300\"}}", b"failed to add tag"),
+        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967302\",\"component\":\"4294967302\",\"value\":{}}}", b"component is not registered"),
+        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"4294967302\",\"component\":\"4294967298\",\"value\":3}}", b"setComponent value must be an object"),
+        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"9\",\"component\":\"4294967298\",\"value\":{}}}", b"failed to set component"),
+        (b"{\"query\":\"mutation { setComponent }\",\"variables\":{\"entity\":\"9\",\"component\":\"4294967301\"}}", b"failed to add tag"),
     ];
     for &(body, message) in cases.as_slice() {
         assert!(contains(ask(&mut world, body).as_slice(), message));
     }
-    let removed: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967301\",\"component\":\"5\"}}";
+    let removed: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967302\",\"component\":\"5\"}}";
     assert!(contains(ask(&mut world, removed).as_slice(), b"component is not registered"));
 }

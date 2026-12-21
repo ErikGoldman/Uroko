@@ -81,6 +81,7 @@ int main() {
     registry.destroy(gone);
     const ashiato::Entity reused = registry.create();
     registry.add<Position>(reused, Position{-1, 2147483647});
+    registry.job<Position>(0).name("move").each([](ashiato::Entity, Position&) {});
 
     ashiato::DebugServerOptions options;
     options.enabled = true;

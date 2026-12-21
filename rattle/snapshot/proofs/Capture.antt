@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Capture ⦃this_target : ThisTarget⦄ where
 
 from Rattle.snapshot.crate.proofs.Serializers use found_here, passed
-from Rattle.snapshot.crate.proofs.Pairs use
+from Rattle.snapshot.crate.proofs.Pairs use listed_internal, listed_kept,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
 from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
@@ -187,21 +187,37 @@ capture-loop-index-preserved generics known =
                   ap (λ e. e.index) found.2 ∙ (known.component_at_index.ensures.component id way.in-Some.is).1 in
               let own : component_at world id ≡ Some component =
                   subst (λ e. component_at world e ≡ Some component) found.2 (own_component world index component found.1 at_index) in
-              let grown : components_below world (index + 1) ≡ below ++ [ component ] =
-                  next_below ∙ ap (λ it. below ++ listed it) found.1 in
-              let named : IsNamed (length below) component way.from.result =
-                  grind only (way.from.ensures.value, way.name_of.ensures.value, own) in
-              let storage = way.in_ok-storage.field-0 in
-              let kept = way.capture_component-storage.ensures.value storage component way.in_ok-storage.is own in
-              let stored : Stored (length below) component storage =
-                  full_storage entry_id (entry_payload None) known.this-call.ends world (generics.T-Serializers.entries known.args.serializers.now) component (length below) storage
-                    kept.0 (kept.1 ∙ way.len-in-Some.ensures.value ∙ so_far.2.count) in
-              (subst (λ them. Pairwise IsNamed them after.names) (sym grown)
-                 (subst (λ it. Pairwise IsNamed (below ++ [ component ]) it) (sym (way.names-is ∙ way.push-in-Some.ensures.value))
-                   (paired_next IsNamed below known.loop-index.names component way.from.result so_far.2 named)),
-               subst (λ them. Pairwise Stored them after.storages) (sym grown)
-                 (subst (λ it. Pairwise Stored (below ++ [ component ]) it) (sym (way.storages-is ∙ way.push-in-Some-2.ensures.value))
-                   (paired_next Stored below known.loop-index.storages component storage so_far.3 stored)))
+              let internal_is : way.is_internal.result ≡ component.internal = grind only (way.is_internal.ensures.value, own) in
+              elim way.if-not-is_internal.branch [
+                | inl inner ↦
+                    let ordinary : component.internal ≡ false = sym internal_is ∙ inner.if-not-is_internal.is in
+                    let grown : components_below world (index + 1) ≡ below ++ [ component ] =
+                        next_below ∙ ap (λ it. below ++ listed it) found.1 ∙ ap (λ it. below ++ it) (listed_kept component ordinary) in
+                    let named : IsNamed (length below) component inner.from.result =
+                        grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
+                    let storage = inner.in_ok-storage.field-0 in
+                    let kept = inner.capture_component-storage.ensures.value storage component inner.in_ok-storage.is own in
+                    let stored : Stored (length below) component storage =
+                        full_storage entry_id (entry_payload None) known.this-call.ends world (generics.T-Serializers.entries known.args.serializers.now) component (length below) storage
+                          kept.0 (kept.1 ∙ inner.len-then-not-is_internal.ensures.value ∙ so_far.2.count) in
+                    (subst (λ them. Pairwise IsNamed them after.names) (sym grown)
+                       (subst (λ it. Pairwise IsNamed (below ++ [ component ]) it)
+                         (sym (way.names-is ∙ inner.names-is ∙ inner.push-then-not-is_internal.ensures.value))
+                         (paired_next IsNamed below known.loop-index.names component inner.from.result so_far.2 named)),
+                     subst (λ them. Pairwise Stored them after.storages) (sym grown)
+                       (subst (λ it. Pairwise Stored (below ++ [ component ]) it)
+                         (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-not-is_internal-2.ensures.value))
+                         (paired_next Stored below known.loop-index.storages component storage so_far.3 stored)))
+                | inr inner ↦
+                    let internal : component.internal ≡ true = sym internal_is ∙ inner.if-not-is_internal.is in
+                    let same : components_below world (index + 1) ≡ below =
+                        next_below ∙ ap (λ it. below ++ listed it) found.1 ∙ ap (λ it. below ++ it) (listed_internal component internal)
+                        ∙ append-nil below in
+                    (subst (λ them. Pairwise IsNamed them after.names) (sym same)
+                       (subst (λ it. Pairwise IsNamed below it) (sym (way.names-is ∙ inner.names-is)) so_far.2),
+                     subst (λ them. Pairwise Stored them after.storages) (sym same)
+                       (subst (λ it. Pairwise Stored below it) (sym (way.storages-is ∙ inner.storages-is)) so_far.3))
+              ]
           | inr way ↦
               let none : world.components index ≡ None =
                   no_component (world.components index) (sym known.component_at_index.ensures.value ∙ way.in-None.is) in

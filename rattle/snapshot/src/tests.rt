@@ -368,7 +368,7 @@ fn a_delta_brings_a_restored_registry_up_to_date() {
     let frozen = source.find("Frozen").unwrap();
     let second = *source.entities_with(frozen).members().first().unwrap();
     let thawed = *source.entity_slots().get(second as usize).unwrap();
-    assert!(source.is_component(frozen) && !source.is_singleton(frozen));
+    assert!(source.is_component(frozen) && !source.is_singleton(frozen) && !source.is_internal(frozen));
     let _ = source.remove_by_id(frozen, thawed);
     let born = source.create();
     let serializers = (heights, ());

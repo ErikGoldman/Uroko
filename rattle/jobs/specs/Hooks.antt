@@ -4,11 +4,14 @@ from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≢◌
 from Rattle.jobs.specs.Effects use Declared
 from Rattle.jobs.types use runner-Dispatch as Dispatch, runner-Dispatched as Dispatched, runner-Ran as Ran, runner-Stage as Stage
-from Rattle.registry.specs use KeyValue, is_entity
-from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.registry.specs use Kept, KeyValue, World as Registry, is_entity, job_of
+from Rattle.storage.specs.Handles use Creates
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent, registry-jobs-JobRecord as JobRecord
 from Rattle.schedule.specs use EachOnce, Ordered, idle
 from Rattle.schedule.types use JobAccess
 from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use MutValue
 from native.List use get_elem?, get_or
 from std.List use map
 
@@ -54,6 +57,20 @@ declared_of_pair keys = record { reads = []; writes = keys.0.id.index ∷ keys.1
 
 abbrev pub accesses_of : {B : Type 0} → List (Declared × B) → List Declared
 accesses_of tasks = map (λ task. task.0) tasks
+
+abbrev pub record_of : (name : List ℕ) (order : ℕ) → Declared → JobRecord
+record_of name order declared =
+    record { name = name; order = order; reads = declared.reads; writes = declared.writes; structural = declared.structural }
+
+abbrev pub structural : Declared
+structural = record { reads = []; writes = []; structural = true }
+
+-- The registry has a new entity, which is a job with this record, and keeps every key and user entity.
+abbrev pub IsJob : Ends → MutValue Registry → (name : List ℕ) (order : ℕ) → Declared → Entity → Type 0
+IsJob ends registry name order declared entity =
+    Creates registry.old.entities entity registry.new.entities
+    × Kept registry.old registry.new
+    × (job_of ends registry.new entity ≡ Some (record_of name order declared))
 
 abbrev pub as_jobs : List Declared → List JobAccess
 as_jobs jobs = map (λ job. record { reads = job.reads; writes = job.writes; structural = job.structural }) jobs

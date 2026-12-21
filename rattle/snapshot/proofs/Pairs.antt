@@ -4,7 +4,7 @@ mod Pairs where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
 from Rattle.registry.specs use World, alive, component_at, id_if_some, is_entity
 from Rattle.registry.specs.Components use Component
 from Rattle.snapshot.specs use Entity, Pairwise, components_below, kept_rows, listed
@@ -138,7 +138,15 @@ own_component world index component found at = grind only (found, at)
 
 pub listed_count : (found : Option Component) → length (listed found) ≤ 1
 listed_count None = omega
-listed_count (Some _) = omega
+listed_count (Some component) = grind
+
+-- A component that the registry doesn't keep for itself is listed.
+pub listed_kept : (component : Component) → component.internal ≡ false → listed (Some component) ≡ [ component ]
+listed_kept component ordinary = grind only ordinary
+
+-- One that it keeps for itself isn't.
+pub listed_internal : (component : Component) → component.internal ≡ true → listed (Some component) ≡ []
+listed_internal component internal = grind only internal
 
 pub below_count : (world : World) (count : ℕ) → length (components_below world count) ≤ count
 below_count world zero = omega

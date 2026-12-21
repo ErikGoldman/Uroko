@@ -113,7 +113,7 @@ impl Inspect for DebugName {
     }
 }
 
-/// Its `DebugName` if that isn't empty, or else a component's name.
+/// Its `DebugName` if that isn't empty, or else a component's or a job's name.
 pub fn debug_name(registry: &Registry, names: &Key<DebugName>, entity: Entity) -> Vec<u8> {
     if registry.owns(names) {
         if let Some(name) = registry.get(names, entity) {
@@ -125,6 +125,8 @@ pub fn debug_name(registry: &Registry, names: &Key<DebugName>, entity: Entity) -
     let mut name: Vec<u8> = Vec::new();
     if registry.is_component(entity) {
         name.extend_from_bytes(registry.name_of(entity).as_bytes());
+    } else if let Some(job) = registry.job(entity) {
+        name.extend_from_bytes(job.name.as_bytes());
     }
     name
 }

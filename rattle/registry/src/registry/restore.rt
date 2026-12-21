@@ -59,7 +59,7 @@ impl Registry {
         let Some(entities) = EntityStore::from_slots(slots, first_free) else {
             return Err(RestoreError::NotAStore);
         };
-        if !survive(&entities, self.holder, self.components.values()) {
+        if !survive(&self.entities, &entities, self.holder, self.components.values()) {
             return Err(RestoreError::Kills);
         }
         clear_ordinary(self.components.values_mut());
@@ -173,10 +173,11 @@ fn restored_set(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> R
     Ok(set)
 }
 
-/// Whether the holder, each component's entity and each entity that a singleton is on is alive in the store.
-pub(super) fn survive(entities: &EntityStore, holder: Entity, components: &[Component]) -> bool
-    ensures { result ≡ true → specs.Survive entities.now holder components.now }
-    ensures refuses { result ≡ false → ¬ specs.Survive entities.now holder components.now }
+/// Whether the holder, each component's entity and each entity that a singleton is on is alive in the store, and each
+/// job is, with the version that it has in `old`.
+pub(super) fn survive(old: &EntityStore, entities: &EntityStore, holder: Entity, components: &[Component]) -> bool
+    ensures { result ≡ true → specs.Survive old.now entities.now holder components.now }
+    ensures refuses { result ≡ false → ¬ specs.Survive old.now entities.now holder components.now }
 {
     if !entities.is_alive(holder) {
         return false;
@@ -188,6 +189,9 @@ pub(super) fn survive(entities: &EntityStore, holder: Entity, components: &[Comp
             return false;
         }
         if component.is_singleton() && !all_live(entities, component.entities().members()) {
+            return false;
+        }
+        if component.is_internal() && !all_kept(old, entities, component.entities().members()) {
             return false;
         }
         which += 1;
@@ -209,6 +213,23 @@ fn all_live(entities: &EntityStore, members: &[u32]) -> bool
     true
 }
 
+/// Whether each member's entity in `old` is alive in `new`.
+fn all_kept(old: &EntityStore, new: &EntityStore, members: &[u32]) -> bool
+    ensures { result ≡ true → specs.AllKept old.now new.now members.now }
+    ensures refuses { result ≡ false → ¬ specs.AllKept old.now new.now members.now }
+{
+    let mut which = 0;
+    while which < members.len() {
+        if let Some(entity) = old.at(members[which]) {
+            if !new.is_alive(entity) {
+                return false;
+            }
+        }
+        which += 1;
+    }
+    true
+}
+
 #[partial]
 fn clear_ordinary(components: &mut [Component])
     ensures { specs.AreChanged specs.IsCleared components.old components.new }
@@ -216,7 +237,7 @@ fn clear_ordinary(components: &mut [Component])
 {
     let mut which = 0;
     while which < components.len() {
-        if !components[which].is_singleton() {
+        if !components[which].is_kept() {
             components[which].clear();
         }
         which += 1;

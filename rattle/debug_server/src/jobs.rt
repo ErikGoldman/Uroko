@@ -1,0 +1,158 @@
+//! The registry's jobs, as C++'s `jobs`, `job(id)` and `matchingJobs` answer them.
+//!
+//! Rattle runs jobs one at a time, so every job is single-threaded, with one thread and C++'s default least
+//! number of entities for one, and none has accesses besides its reads and writes, or excluded components.
+
+use registry::{JobRecord, Key, Registry};
+use storage::Entity;
+
+use crate::json::{write_bool, write_number, write_quoted, write_quoted_number};
+use crate::names::{DebugName, display_names};
+use crate::respond::{Context, live_entities, write_entity};
+
+/// The job entities, in the order that they were added.
+pub fn job_entities(registry: &Registry) -> Vec<Entity> {
+    let slots = registry.entity_slots();
+    let mut found: Vec<Entity> = Vec::new();
+    for &index in registry.jobs().members() {
+        if let Some(&entity) = slots.get(index as usize) {
+            found.push(entity);
+        }
+    }
+    found
+}
+
+pub fn jobs(registry: &Registry) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"jobs\":[");
+    let mut first = true;
+    for &entity in job_entities(registry).as_slice() {
+        if let Some(record) = registry.job(entity) {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            write_job(&mut out, registry, entity, record);
+        }
+    }
+    out.extend_from_bytes(b"]}}");
+    out
+}
+
+pub fn job_detail(registry: &Registry, context: &Context, entity: Entity) -> Vec<u8> {
+    let Some(record) = registry.job(entity) else { return b"{\"data\":{\"job\":null}}".to_vec() };
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"job\":{");
+    write_job_fields(&mut out, registry, entity, record);
+    out.extend_from_bytes(b",\"matchingEntities\":[");
+    write_matching_entities(&mut out, registry, &context.names, record);
+    out.extend_from_bytes(b"]}}}");
+    out
+}
+
+/// The jobs that would run on the entity, each as `jobs` lists it.
+pub fn write_matching_jobs(out: &mut Vec<u8>, registry: &Registry, entity: Entity) {
+    let mut first = true;
+    for &job in job_entities(registry).as_slice() {
+        if let Some(record) = registry.job(job) {
+            if matches(registry, record, entity) {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                write_job(out, registry, job, record);
+            }
+        }
+    }
+}
+
+/// Whether the job's view has the entity: it has each component that the job reads or writes, and the job
+/// reads or writes at least one that isn't a singleton, which is all that a singleton's holder has.
+fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
+    let mut constrained = false;
+    for &index in record.reads.as_slice().iter().chain(record.writes.as_slice().iter()) {
+        if let Some(id) = registry.component_at_index(index) {
+            if !registry.is_singleton(id) {
+                if !registry.contains(id, entity) {
+                    return false;
+                }
+                constrained = true;
+            }
+        }
+    }
+    constrained
+}
+
+fn write_matching_entities(out: &mut Vec<u8>, registry: &Registry, names: &Key<DebugName>, record: &JobRecord) {
+    let live = live_entities(registry);
+    let shown = display_names(registry, names, live.as_slice());
+    let mut first = true;
+    for place in 0..live.len() {
+        if matches(registry, record, live[place]) {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            let name: &[u8] = match shown.get(place) {
+                Some(name) => name.as_slice(),
+                None => &[],
+            };
+            write_entity(out, registry, live[place], name);
+        }
+    }
+}
+
+fn write_job(out: &mut Vec<u8>, registry: &Registry, entity: Entity, record: &JobRecord) {
+    out.push(b'{');
+    write_job_fields(out, registry, entity, record);
+    out.push(b'}');
+}
+
+fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, record: &JobRecord) {
+    out.extend_from_bytes(b"\"id\":");
+    write_quoted_number(out, entity.to_bits());
+    out.extend_from_bytes(b",\"name\":");
+    write_quoted(out, record.name.as_bytes());
+    out.extend_from_bytes(b",\"order\":");
+    write_number(out, record.order as u64);
+    out.extend_from_bytes(b",\"structural\":");
+    write_bool(out, record.structural);
+    out.extend_from_bytes(b",\"singleThread\":true,\"maxThreads\":1,\"minEntitiesPerThread\":1024");
+    out.extend_from_bytes(b",\"matchingEntityCount\":");
+    write_number(out, matching_count(registry, record) as u64);
+    out.extend_from_bytes(b",\"reads\":[");
+    write_component_refs(out, registry, record.reads.as_slice());
+    out.extend_from_bytes(b"],\"writes\":[");
+    write_component_refs(out, registry, record.writes.as_slice());
+    out.extend_from_bytes(b"],\"accesses\":[],\"without\":[]");
+}
+
+fn matching_count(registry: &Registry, record: &JobRecord) -> usize {
+    let mut count: usize = 0;
+    for &entity in live_entities(registry).as_slice() {
+        if matches(registry, record, entity) {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// `{"component":..,"name":..,"singleton":..}` for each component that is still registered.
+fn write_component_refs(out: &mut Vec<u8>, registry: &Registry, indices: &[u32]) {
+    let mut first = true;
+    for &index in indices {
+        if let Some(id) = registry.component_at_index(index) {
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            out.extend_from_bytes(b"{\"component\":");
+            write_quoted_number(out, id.to_bits());
+            out.extend_from_bytes(b",\"name\":");
+            write_quoted(out, registry.name_of(id).as_bytes());
+            out.extend_from_bytes(b",\"singleton\":");
+            write_bool(out, registry.is_singleton(id));
+            out.push(b'}');
+        }
+    }
+}

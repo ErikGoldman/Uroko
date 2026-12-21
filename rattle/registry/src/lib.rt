@@ -11,5 +11,5 @@ mod view;
 mod tests;
 
 pub use key::{Key, SingletonKey};
-pub use registry::{ComponentEvent, EventKind, NameTaken, Registry, RestoreError, Row, RowError, SameComponent};
+pub use registry::{ComponentEvent, EntityKind, EventKind, JobRecord, NameTaken, Registry, RestoreError, Row, RowError, SameComponent};
 pub use view::{Read, Write};

@@ -160,6 +160,7 @@ component-impl-Component-3-remove_untyped-returns-clause-unnamed-2 known =
         values = (values ∙ ap (λ at. changed_items (without_item at) self.values) (sym placed)) i;
         singleton = self.singleton;
         watched = self.watched;
+        internal = self.internal;
       })
     ∙ ap (λ old. without_row old entity known.args.entity_destroyed) (sym self.is)
 

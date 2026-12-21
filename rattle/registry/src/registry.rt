@@ -11,10 +11,13 @@ use crate::component::Component;
 
 mod delta;
 mod events;
+mod jobs;
 mod restore;
 mod views;
 
 pub use events::{ComponentEvent, EventKind};
+pub use jobs::{EntityKind, JobRecord};
+use jobs::JOBS;
 pub use restore::{RestoreError, Row, RowError};
 pub use views::SameComponent;
 
@@ -35,16 +38,20 @@ pub struct Registry {
     holder: Entity,
     /// What happened to watched components, oldest first.
     events: Vec<ComponentEvent>,
+    /// The component that has each job's record.
+    jobs: Key<JobRecord>,
     ghost valid: {
-        specs.IsRegistry (record { entities = entities; components = components.value; holder = holder; events = events })
+        specs.IsRegistry (record {
+          entities = entities; components = components.value; holder = holder; events = events; jobs = jobs
+        })
     },
 }
 
 impl Model for Registry {
     ghost Value = { specs.World };
     ghost Registry = {
-        λ entities components holder events. record {
-            entities = entities; components = components.value; holder = holder; events = events
+        λ entities components holder events jobs. record {
+            entities = entities; components = components.value; holder = holder; events = events; jobs = jobs
         }
     };
 }
@@ -58,15 +65,24 @@ impl Drop for Registry {
 // ---- Entities
 
 impl Registry {
-    /// Its first entity holds the singletons.
+    /// Its first entity holds the singletons, and its second is the component of its jobs, which has none yet.
     pub fn new() -> Registry
-        ensures holder { specs.Creates specs.empty_store result.holder result.entities }
-        ensures components { result.components ≡ specs.no_components }
+        ensures holder { specs.alive result result.holder ≡ true }
+        ensures components {
+            (index : ℕ) (component : specs.Component) → result.components index ≡ Some component → component.id ≡ result.jobs.id
+        }
+        ensures jobs { specs.members_at result result.jobs.id ≡ Some specs.empty_set }
         ensures events { result.events ≡ [] }
     {
         let mut entities = EntityStore::new();
         let holder = entities.create();
-        Registry { entities, components: Column::new(), holder, events: Vec::new() }
+        let id = entities.create();
+        let type_key = TypeKey::new();
+        let mut components = Column::new();
+        match components.insert(id, Component::new(id, JOBS, Some(ErasedColumn::new(&type_key)), true)) {
+            None => Registry { entities, components, holder, events: Vec::new(), jobs: Key { id, type_key } },
+            Some(_) => unreachable!(),
+        }
     }
 
     /// Reuses the index that was freed last. Panics once 2^32 - 1 entities are alive.
@@ -75,6 +91,8 @@ impl Registry {
         ensures components { self.new.components ≡ self.old.components }
         ensures user { specs.IsUser self.new result }
         ensures keys { specs.Kept self.old self.new }
+        ensures jobs { self.new.jobs ≡ self.old.jobs }
+        ensures events { self.new.events ≡ self.old.events }
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
         self.entities.create()
@@ -144,7 +162,13 @@ impl Registry {
         ensures { result ≡ specs.destroys self.now entity }
         ensures in_range { result ≡ true → entity.index < NO_INDEX }
     {
-        self.entities.is_alive(entity) && entity != self.holder
+        self.entities.is_alive(entity) && entity != self.holder && !self.is_of_jobs(entity)
+    }
+
+    fn is_of_jobs(&self, entity: Entity) -> bool
+        ensures { result ≡ specs.is_of_jobs self.now entity }
+    {
+        entity == self.jobs.id || self.contains(self.jobs.id, entity)
     }
 }
 
@@ -287,7 +311,7 @@ impl Registry {
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
         let id = self.entities.create();
-        match self.components.insert(id, Component::new(id, name, values)) {
+        match self.components.insert(id, Component::new(id, name, values, false)) {
             None => id,
             Some(_) => unreachable!(),
         }
@@ -318,7 +342,7 @@ impl Registry {
         ensures { result ≡ true → specs.IsKeyOf self.now key.now }
     {
         match self.component_at(key.id) {
-            Some(component) => component.is_of(&key.type_key) && !component.is_singleton(),
+            Some(component) => component.is_of(&key.type_key) && !component.is_singleton() && !component.is_internal(),
             None => false,
         }
     }
@@ -327,7 +351,7 @@ impl Registry {
         ensures { result ≡ true → specs.IsSingletonOf self.now key.now }
     {
         match self.component_at(key.0.id) {
-            Some(component) => component.is_of(&key.0.type_key) && component.is_singleton(),
+            Some(component) => component.is_of(&key.0.type_key) && component.is_singleton() && !component.is_internal(),
             None => false,
         }
     }
@@ -342,7 +366,7 @@ impl Registry {
         ensures { result ≡ true ↔ specs.IsTag self.now id }
     {
         match self.component_at(id) {
-            Some(component) => component.is_tag(),
+            Some(component) => component.is_tag() && !component.is_internal(),
             None => false,
         }
     }
