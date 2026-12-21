@@ -20,6 +20,11 @@ pub trait Wire: Drop {
     fn is_valid(&self, context: &Self::Context) -> bool
         ensures { specs.Decides (Valid context.now self.now) result };
 
+    /// No value's bits are fewer, so a list can refuse a count that the bits left couldn't hold before it allocates.
+    fn fewest_bits(context: &Self::Context) -> usize
+        ensures positive { 0 < result }
+        ensures fewest { (item : Self) → Valid context.now item → result ≤ length (bits context.now item) };
+
     fn write(&self, context: &Self::Context, out: &mut BitBuffer)
         requires { Valid context.now self.now }
         ensures { out.new ≡ specs.append out.old (bits context.now self.now) };
@@ -70,7 +75,10 @@ pub fn read_list<T: Wire>(context: &T::Context, input: &mut BitBuffer) -> Result
         Ok(count) => count,
         Err(_) => return Err(WireError::Truncated),
     };
-    let mut items: Vec<T> = Vec::new();
+    if count as usize > input.remaining_bits() / T::fewest_bits(context) {
+        return Err(WireError::Truncated);
+    }
+    let mut items: Vec<T> = Vec::with_capacity(count as usize);
     for _ in 0..count {
         items.push(T::read(context, input)?);
     }

@@ -3,14 +3,17 @@
 mod Names where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, Err, List, Ok, Result, Some, [], drop, inl, inr, min, ◌≤◌, ◌≢◌, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Result, Some, [], drop, inl, inr, min, ◌≤◌, ◌≢◌, length, refl, take, true, ℕ, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
 from Rattle.bit_buffer.specs use Buffer, append
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.persist.specs use AreNames, IsIn, IsName, IsNext, each_name, low_bits, name_bits, past
 from Rattle.bit_buffer.specs use Read, number
 from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
-from Rattle.codec.specs.Lemmas.Reading use first_then_second, never_both, past_both, read_number, same_ok
+from Rattle.codec.specs.Lemmas.Reading use enough_left, first_then_second, never_both, past_both, read_number, same_ok
+from Rattle.bit_buffer.specs.Lemmas.Bits use length-bits_of, length-low_bits
+from Rattle.bit_buffer.specs use bits_of
+from native.Nat use le-div_iff_mul-le, suc-mul
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, has_some
 from Rattle.storage.specs.Lemmas.Lists use at_pushed
 from native.List use length-append, length-take, take_of_length-le
@@ -65,6 +68,32 @@ take_snoc (first ∷ rest) (suc place) x found =
     ap (λ k. take k (first ∷ rest)) shifted ∙ ap (λ it. first ∷ it) (take_snoc rest place x found)
 
 -- ---- Reading a table, a name at a time
+
+-- A name's size and its first byte.
+pub fewest_in_all : (names : List (List ℕ)) → ((place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name → IsName name)
+    → length names * 40 ≤ length (each_name names)
+fewest_in_all [] _ = omega
+fewest_in_all (name ∷ rest) each =
+    let (nonempty, _, _, _) = each 0 name refl in
+    let there = fewest_in_all rest (λ place it found. each (suc place) it found) in
+    subst (λ n. n ≤ length (each_name (name ∷ rest))) (sym (suc-mul (length rest) 40))
+      (omega only (nonempty, there, length-append (name_bits name) (each_name rest),
+        length-append (low_bits 32 (length name)) (bits_of name), length-low_bits 32 (length name), length-bits_of name))
+
+-- The count of a table that is next is never more than the bits after it could hold.
+pub count_fits : (start now : Buffer) (result : Result ℕ BitBufferError) (count remaining : ℕ)
+    → Read 32 start now result (λ value bits. value ≡ number bits) → result ≡ Ok count
+    → remaining ≡ length now.bits - now.cursor
+    → (names : List (List ℕ)) → AreNames names → IsNext (low_bits 32 (length names) ++ each_name names) start
+    → count ≤ remaining / 40
+count_fits start now result count remaining reads is_ok left names are next =
+    let (first, rest) = first_then_second (low_bits 32 (length names)) (each_name names) start next in
+    let (is_count, moved) = read_number 32 (length names) start now result first are.few (omega) reads in
+    let same : count ≡ length names = same_ok count (length names) is_ok is_count in
+    let enough = enough_left (each_name names) now (subst (IsNext (each_name names)) (sym moved) rest) in
+    let all = fewest_in_all names are.each in
+    let total : length names * 40 ≤ remaining = omega only (all, enough, left) in
+    subst (λ n. n ≤ remaining / 40) (sym same) ((le-div_iff_mul-le omega).1 total)
 
 -- What the names read so far are, and, if the bits are a table, where in it the reader is.
 pub record ReadSoFar (start now : Buffer) (read : List (List ℕ)) (count end : ℕ) : Type 0 where

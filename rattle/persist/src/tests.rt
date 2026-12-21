@@ -1,8 +1,8 @@
 use bit_buffer::BitBuffer;
 
 use crate::{
-    Body, DELTA, WriteError, FULL, FrameError, NameError, Removal, Row, Storage, read_body, read_frame, read_names,
-    write_body, write_frame, write_names,
+    Body, DELTA, WriteError, FULL, FrameError, NameError, Removal, Row, Storage, WireError, read_body, read_frame,
+    read_list, read_names, write_body, write_frame, write_names,
 };
 
 fn three_bits() -> BitBuffer {
@@ -103,7 +103,10 @@ fn table(sizes_and_bytes: &[(u32, &[u8])]) -> BitBuffer {
 #[partial]
 fn bad_tables_are_errors() {
     assert!(read_names(&mut table(&[(1, b"A"), (1, b"A")])) == Err(NameError::Repeated));
-    assert!(read_names(&mut table(&[(1, b"A"), (0, b"")])) == Err(NameError::Empty));
+    let mut empty = table(&[(1, b"A"), (0, b"")]);
+    // A body's count of storages follows its table, so the bits left could hold a second name.
+    empty.write_unsigned_bits(0, 32);
+    assert!(read_names(&mut empty) == Err(NameError::Empty));
     assert!(read_names(&mut table(&[(2, b"\xff\xfe")])) == Err(NameError::NotUtf8));
     assert!(read_names(&mut table(&[(9, b"short")])) == Err(NameError::Truncated));
     assert!(read_names(&mut table(&[(u32::MAX, b"")])) == Err(NameError::Truncated));
@@ -113,6 +116,19 @@ fn bad_tables_are_errors() {
     too_many.write_bytes(b"A");
     assert!(read_names(&mut too_many) == Err(NameError::Truncated));
     assert!(read_names(&mut BitBuffer::new()) == Err(NameError::Truncated));
+}
+
+/// Reserving room for either count would take over 90 gigabytes.
+#[test]
+#[partial]
+fn counts_that_the_bits_left_could_not_hold_are_refused() {
+    let mut names = BitBuffer::new();
+    names.write_unsigned_bits(u32::MAX as u64, 32);
+    assert!(read_names(&mut names) == Err(NameError::Truncated));
+    let mut storages = BitBuffer::new();
+    storages.write_unsigned_bits(u32::MAX as u64, 32);
+    storages.write_unsigned_bits(0, 64);
+    assert!(matches!(read_list::<Storage>(&1, &mut storages), Err(WireError::Truncated)));
 }
 
 fn payload(bits: &[bool]) -> BitBuffer {

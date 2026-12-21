@@ -22,6 +22,10 @@ impl Wire for u64 {
         true
     }
 
+    fn fewest_bits(_: &()) -> usize {
+        64
+    }
+
     fn write(&self, _: &(), out: &mut BitBuffer) {
         out.write_unsigned_bits(*self, 64);
     }
@@ -54,6 +58,11 @@ impl Wire for Row {
                 !*is_tag && payload.bit_size() <= u32::MAX as usize && payload.remaining_bits() == payload.bit_size()
             }
         }
+    }
+
+    /// The index and the flag, and for a value, its size.
+    fn fewest_bits(is_tag: &bool) -> usize {
+        if *is_tag { 33 } else { 65 }
     }
 
     fn write(&self, _: &bool, out: &mut BitBuffer) {
@@ -98,6 +107,10 @@ impl Wire for Removal {
         true
     }
 
+    fn fewest_bits(_: &()) -> usize {
+        72
+    }
+
     fn write(&self, _: &(), out: &mut BitBuffer) {
         out.write_unsigned_bits(self.entity, 64);
         out.write_unsigned_bits(self.flags as u64, 8);
@@ -129,6 +142,11 @@ impl Wire for Storage {
 
     fn is_valid(&self, names: &usize) -> bool {
         (self.name as usize) < *names && are_valid(&self.tag, &self.rows) && are_valid(&(), &self.removals)
+    }
+
+    /// The name, the kinds and the two counts.
+    fn fewest_bits(_: &usize) -> usize {
+        98
     }
 
     fn write(&self, _: &usize, out: &mut BitBuffer) {
