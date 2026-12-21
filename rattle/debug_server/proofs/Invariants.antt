@@ -15,6 +15,7 @@ from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.debug_server.crate.given use
+    inspect-printable_start-given,
     document-digits_end-given, document-impl-Document-parse-given, document-impl-Number-whole-given,
     document-skip_space-given, document-string_at-given, http-decimal_at-given, json-write_quoted-given,
     respond-components-given, respond-components_of-given, respond-live_entities-given, respond-singletons_of-given,
@@ -101,4 +102,10 @@ respond-singletons_of = record {
 abbrev pub respond-tags {𝓁} : respond-tags-given {𝓁, _}
 respond-tags = record {
   loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsTag now.registry.now id;
+}
+
+-- Each byte so far is shown as one byte.
+abbrev pub inspect-printable_start {𝓁} : inspect-printable_start-given {𝓁, _}
+inspect-printable_start = record {
+  loop-place = λ now. length now.shown ≡ now.place;
 }

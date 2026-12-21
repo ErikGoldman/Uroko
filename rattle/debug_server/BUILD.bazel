@@ -3,7 +3,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "debug_server",
     visibility = ["//visibility:public"],
-    deps = ["//registry", "//storage", "@rattle//library/std"],
+    deps = ["//bit_buffer", "//codec", "//registry", "//storage", "@rattle//library/std"],
+    test_deps = ["//persist", "//snapshot"],
 )
 
 rattle_test(

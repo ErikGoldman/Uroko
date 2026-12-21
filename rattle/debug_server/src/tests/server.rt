@@ -1,7 +1,7 @@
 //! The server over loopback, as the debugger reaches it.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream};
 use std::thread;
 use std::time::Duration;
 
@@ -134,4 +134,20 @@ fn an_answer_longer_than_the_socket_takes_at_once_arrives_whole() {
     assert!(answer.len() > 12_000_000);
     assert!(answer.ends_with(b"}]}}"));
     assert!(server.last_error().is_none());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_client_that_ends_its_side_after_a_whole_request_is_answered() {
+    let mut registry = Registry::new();
+    let mut server = started(&mut registry, Options::new());
+    let body: &[u8] = b"{\"query\":\"{ serverName }\"}";
+    let mut request: Vec<u8> = Vec::new();
+    request.extend_from_bytes(format!("POST /graphql HTTP/1.1\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes());
+    request.extend_from_bytes(body);
+    let mut client = connect(&server, request.as_slice());
+    client.shutdown(Shutdown::Write).unwrap();
+    let answer = answer_to(&mut server, &mut registry, &mut client);
+    assert!(answer.ends_with(b"{\"data\":{\"serverName\":\"loop\"}}"));
 }

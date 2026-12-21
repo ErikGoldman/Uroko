@@ -49,9 +49,18 @@ jobs:
             echo "build --sandbox_add_mount_pair=$toolchain"
           } > rattle/user.bazelrc
 
+      # Proving Rattle's standard library is most of a first build, and its results only change with the compiler.
+      - name: Restore Bazel's disk cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-${{ env.RATTLE_COMMIT }}-${{ hashFiles('rattle/**/BUILD.bazel', 'rattle/MODULE.bazel') }}
+          restore-keys: |
+            bazel-disk-${{ env.RATTLE_COMMIT }}-
+
       - name: Prove and test
         working-directory: rattle
-        run: bazel test //...
+        run: bazel test --disk_cache="$HOME/.cache/bazel-disk" //...
 
   debugger:
     name: Build and test the debugger

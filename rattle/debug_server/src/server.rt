@@ -146,21 +146,22 @@ impl<I: Inspectors + Drop> DebugServer<I> {
                     if reading == Reading::Failed {
                         self.last_error = Some(PollError::Read);
                     }
-                    if reading != Reading::Open {
-                        true
-                    } else if handled < self.options.max_requests_per_poll {
-                        match answer_of(client, limit, registry, &self.inspectors, &self.context) {
-                            Some(bytes) => {
-                                handled += 1;
-                                let mut reply = Reply { bytes, sent: 0 };
-                                let sending = send_reply(&mut client.stream, &mut reply);
-                                client.reply = Some(reply);
-                                sending != Sending::Waiting
-                            }
-                            None => false,
-                        }
+                    // A client that has sent a whole request and then ended its side of the connection still reads
+                    // the answer, so only a failed read, or one that ended with no whole request, closes it.
+                    let answer = if reading != Reading::Failed && handled < self.options.max_requests_per_poll {
+                        answer_of(client, limit, registry, &self.inspectors, &self.context)
                     } else {
-                        false
+                        None
+                    };
+                    match answer {
+                        Some(bytes) => {
+                            handled += 1;
+                            let mut reply = Reply { bytes, sent: 0 };
+                            let sending = send_reply(&mut client.stream, &mut reply);
+                            client.reply = Some(reply);
+                            sending != Sending::Waiting
+                        }
+                        None => reading != Reading::Open,
                     }
                 }
             };

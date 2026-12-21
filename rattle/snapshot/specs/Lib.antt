@@ -151,11 +151,13 @@ numbered name (storage ∷ rest) = record storage { name = name } ∷ numbered (
 abbrev pub HasSent : Body → List ℕ → Type 0
 HasSent previous bits = (previous.has_entities ≡ true) × (previous.entities ≡ bits)
 
--- A delta sends the entities, and the free list's head, unless the previous body has the same ones.
-abbrev pub SendsEntities : (previous : Body) (bits : List ℕ) (free_head : ℕ) (body : Body) → Type 0
-SendsEntities previous bits free_head body =
-    ((body.has_entities ≡ true) × (body.entities ≡ bits) × (body.free_head ≡ free_head) × (HasSent previous bits → ⊥))
-    ⊎ ((body.has_entities ≡ false) × (body.entities ≡ []) × (body.free_head ≡ previous.free_head) × HasSent previous bits)
+-- A delta sends the entities, and the free list's head, unless the previous body has the same ones: what it has of
+-- them is whether it has them, the slots' bits and the head.
+abbrev pub SendsEntities : (previous : Body) (bits : List ℕ) (free_head : ℕ) (has : Bool) (sent : List ℕ) (sent_head : ℕ)
+    → Type 0
+SendsEntities previous bits free_head has sent sent_head =
+    ((has ≡ true) × (sent ≡ bits) × (sent_head ≡ free_head) × (HasSent previous bits → ⊥))
+    ⊎ ((has ≡ false) × (sent ≡ []) × (sent_head ≡ previous.free_head) × HasSent previous bits)
 
 mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → Entity → List Bool) (ends : Ends) (world : World) where
   abbrev pub first_serializer : List S → Entity → Option S
@@ -216,7 +218,7 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
     pub bits : List ℕ
     pub slot_bits : Pairwise IsSlot slots bits
     pub store : store_in slots (first_or NO_INDEX world.entities.free) ≡ world.entities
-    pub entities : SendsEntities previous bits (first_or NO_INDEX world.entities.free) body
+    pub entities : SendsEntities previous bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
     pub changes : IsDeltaSoFar serializers (components_below world (length bits)) body.names body.storages
 
   abbrev pub IsStored : (serializers : List S) → ℕ → Component → Storage → Type 0

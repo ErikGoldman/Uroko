@@ -165,9 +165,20 @@ fn digits(text: String) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn printable(text: &[u8]) -> Vec<u8> {
+pub(crate) fn printable(text: &[u8]) -> Vec<u8>
+    ensures { length result ≡ length text.now }
+{
+    printable_start(text, text.len())
+}
+
+/// The first `count` bytes of the text, each outside printable ASCII as `?`.
+pub(crate) fn printable_start(text: &[u8], count: usize) -> Vec<u8>
+    requires { count ≤ length text.now }
+    ensures { length result ≡ count }
+{
     let mut shown: Vec<u8> = Vec::new();
-    for &byte in text {
+    for place in 0..count {
+        let byte = text[place];
         shown.push(if byte >= 0x20 && byte <= 0x7e { byte } else { b'?' });
     }
     shown

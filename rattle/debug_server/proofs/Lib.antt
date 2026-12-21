@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Lists
 pub mod Json
+pub mod Names
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

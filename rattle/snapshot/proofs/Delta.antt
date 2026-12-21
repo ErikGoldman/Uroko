@@ -5,9 +5,9 @@ mod Delta ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
 from Rattle.snapshot.crate.needs use same_bits-loop-place-preserved-goal, same_bits-returns-goal,
-    capture_delta-loop-index-preserved-goal, capture_delta-returns-then-unchanged-goal, capture_delta-returns-goal
+    capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_all
-from Rattle.snapshot.specs use HasSent, IsDeltaOf
+from Rattle.snapshot.specs use HasSent, IsDeltaOf, SendsEntities
 from Rattle.persist.types use body-Body as Body
 from Rattle.snapshot.crate.proofs.Pairs use below_count, no_component, own_component, paired_taken, some_component
 from Rattle.snapshot.specs use IsSlot, component_at, components_below, entry_id, entry_payload, listed
@@ -216,54 +216,8 @@ capture_delta-loop-index-preserved generics known =
           × SoFar (components_below world k) after.names after.storages)
       (sym wraps) (few, entities, rest)
 
--- The previous body has the same entities, so the delta leaves them out.
-pub capture_delta-returns-then-unchanged {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-returns-then-unchanged-goal {𝓁}
-capture_delta-returns-then-unchanged generics known body is_ok =
-    let world = known.args.registry.now in
-    let previous = known.args.previous.now in
-    let slots = known.entity_slots-slots.result.now in
-    let so_far = known.loop-index.invariant in
-    let bits = known.loop-index.entities in
-    let every_slot : known.loop-index.index ≡ length slots =
-        grind only (known.loop-index.is-between, known.loop-index-test.is, known.len.ensures.value) in
-    let all_slots : Pairwise IsSlot slots bits =
-        paired_all IsSlot slots bits (subst (λ k. Pairwise IsSlot (take k slots) bits) every_slot so_far.1) in
-    let counted : known.loop-index.index ≡ length bits = every_slot ∙ sym all_slots.count in
-    let sent : HasSent previous bits =
-        elim known.after-if-has_entities.branch [
-          | inl way ↦
-              let same = way.same_bits.ensures.value.0 way.if-same_bits.is in
-              (way.if-has_entities.is,
-               grind only (same, way.deref.ensures.value, way.deref-then-has_entities.ensures.value))
-          | inr way ↦ absurd (grind only (way.unchanged-is, known.if-unchanged.is))
-        ] in
-    let literal : Body = record {
-      state_token = known.args.state_token;
-      baseline_token = previous.state_token;
-      has_entities = false;
-      free_head = previous.free_head;
-      entities = known.new.result;
-      names = known.loop-index.names;
-      storages = known.loop-index.storages;
-    } in
-    let built : IsDeltaOf entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
-        (generics.T-Serializers.entries known.args.serializers.now) previous known.args.state_token literal = record {
-      state_token_is = refl;
-      baseline_token = refl;
-      slots = slots;
-      bits = bits;
-      slot_bits = all_slots;
-      store = known.entity_slots-slots.ensures.image;
-      entities = inr (refl, known.new.ensures.value, refl, sent);
-      changes = subst (λ k. IsDeltaSoFar entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
-          (generics.T-Serializers.entries known.args.serializers.now) (components_below world k) known.loop-index.names known.loop-index.storages)
-        counted so_far.2;
-    } in
-    subst (λ it. IsDeltaOf entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
-        (generics.T-Serializers.entries known.args.serializers.now) previous known.args.state_token it) (grind only is_ok) built
-
--- The entities changed, or the previous body hasn't any, so the delta sends them.
+-- The slots and the changed components so far are all of them, and sent_entities says what the delta has of the
+-- entities.
 pub capture_delta-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-returns-goal {𝓁}
 capture_delta-returns generics known body is_ok =
@@ -272,29 +226,18 @@ capture_delta-returns generics known body is_ok =
     let slots = known.entity_slots-slots.result.now in
     let so_far = known.loop-index.invariant in
     let bits = known.loop-index.entities in
+    let sent = known.sent_entities-has_entities.result in
     let every_slot : known.loop-index.index ≡ length slots =
         grind only (known.loop-index.is-between, known.loop-index-test.is, known.len.ensures.value) in
     let all_slots : Pairwise IsSlot slots bits =
         paired_all IsSlot slots bits (subst (λ k. Pairwise IsSlot (take k slots) bits) every_slot so_far.1) in
     let counted : known.loop-index.index ≡ length bits = every_slot ∙ sym all_slots.count in
-    let not_sent : HasSent previous bits → ⊥ = λ sent.
-        elim known.after-if-has_entities.branch [
-          | inl way ↦ absurd (grind only (way.unchanged-is, known.if-unchanged.is))
-          | inr way ↦
-              elim way.not-then-has_entities.branch [
-                | inl inner ↦ absurd (grind only (inner.if-has_entities.is, sent.0))
-                | inr inner ↦
-                    let same : inner.deref.result.now ≡ inner.deref-then-has_entities.result.now =
-                        grind only (sent.1, inner.deref.ensures.value, inner.deref-then-has_entities.ensures.value) in
-                    absurd (grind only (inner.same_bits.ensures.value.1 same, inner.if-same_bits.is))
-              ]
-        ] in
     let literal : Body = record {
       state_token = known.args.state_token;
       baseline_token = previous.state_token;
-      has_entities = true;
-      free_head = known.first_free.result;
-      entities = bits;
+      has_entities = sent.0;
+      free_head = sent.1;
+      entities = sent.2;
       names = known.loop-index.names;
       storages = known.loop-index.storages;
     } in
@@ -306,7 +249,8 @@ capture_delta-returns generics known body is_ok =
       bits = bits;
       slot_bits = all_slots;
       store = known.entity_slots-slots.ensures.image;
-      entities = inl (refl, refl, known.first_free.ensures.value, not_sent);
+      entities = subst (λ head. SendsEntities previous bits head sent.0 sent.2 sent.1) known.first_free.ensures.value
+          known.sent_entities-has_entities.ensures.value;
       changes = subst (λ k. IsDeltaSoFar entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
           (generics.T-Serializers.entries known.args.serializers.now) (components_below world k) known.loop-index.names known.loop-index.storages)
         counted so_far.2;

@@ -1,15 +1,19 @@
 //! The names that the debugger gives entities.
 
+use bit_buffer::BitBuffer;
+use codec::{Codec, DecodeError};
 use registry::{Key, NameTaken, Registry};
 use storage::Entity;
 
 use crate::document::Value;
-use crate::inspect::{Fields, Inspect, printable};
+use crate::inspect::{Fields, Inspect, printable_start};
 
 /// A name for an entity in the debugger, kept as the component `DebugName`.
 #[derive(Clone, PartialEq, Debug, Default, Drop)]
 pub struct DebugName {
     bytes: Vec<u8>,
+    /// As C++'s, it is at most 31 bytes, so its length takes 5 bits.
+    ghost fits: { specs.IsDebugName bytes },
 }
 
 impl DebugName {
@@ -27,12 +31,66 @@ impl DebugName {
 
     /// Keeps the first 31 bytes, each outside printable ASCII as `?`, as C++ does.
     pub fn new(name: &[u8]) -> DebugName {
-        let kept = if name.len() < DebugName::MAX_LENGTH { name } else { &name[..DebugName::MAX_LENGTH] };
-        DebugName { bytes: printable(kept) }
+        let count = if name.len() < DebugName::MAX_LENGTH { name.len() } else { DebugName::MAX_LENGTH };
+        DebugName { bytes: printable_start(name, count) }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.as_slice()
+    }
+
+    /// The same name, byte for byte, which `clone` only promises element by element.
+    fn copied(&self) -> DebugName
+        ensures { result ≡ self.now }
+    {
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_bytes(self.bytes.as_slice());
+        DebugName { bytes }
+    }
+}
+
+/// Saves and loads debug names in snapshots, so that capturing a registry with a debug server's `DebugName`
+/// component works: five bits for the length, then the bytes. It doesn't use the baseline.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Drop)]
+pub struct NameCodec;
+
+impl Codec for NameCodec {
+    type Value = DebugName;
+    type Quantized = DebugName;
+
+    ghost quantized = { λ _ name. name };
+    ghost restored = { λ _ name. name };
+    ghost Fits = { λ _ name. specs.IsDebugName name.bytes };
+    ghost rounds_once = { λ _ _ _. refl };
+    ghost encoded = { λ _ _ name. specs.debug_name_bits name.bytes };
+
+    fn quantize(&self, name: &DebugName) -> DebugName {
+        name.copied()
+    }
+
+    fn dequantize(&self, name: &DebugName) -> DebugName {
+        name.copied()
+    }
+
+    fn serialize(&self, baseline: Option<&DebugName>, name: &DebugName, out: &mut BitBuffer) {
+        let _ = baseline;
+        out.write_unsigned_bits(name.bytes.len() as u64, 5);
+        out.write_bytes(name.bytes.as_slice());
+    }
+
+    fn deserialize(&self, baseline: Option<&DebugName>, input: &mut BitBuffer) -> Result<DebugName, DecodeError> {
+        let _ = baseline;
+        let size = input.read_unsigned_bits(5)? as usize;
+        if input.remaining_bits() / 8 < size {
+            return Err(DecodeError::Invalid);
+        }
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_with_copies(0, size);
+        match input.read_bytes(&mut bytes) {
+            Ok(()) => {}
+            Err(_) => unreachable!(),
+        }
+        Ok(DebugName { bytes })
     }
 }
 

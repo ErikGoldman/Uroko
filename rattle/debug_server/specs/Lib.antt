@@ -4,6 +4,9 @@ from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, ⊤, 
 pub mod Json
 pub from Json use *
 pub from Rattle.registry.specs use IsComponent, IsTag, alive, contains, singleton_at
+from Rattle.bit_buffer.specs use bits_of, low_bits
+from RattleGenerated.Prelude use length, ◌^◌
+from native.List use get_or
 
 abbrev pub bool_text : Bool → List ℕ
 bool_text true = [ 116, 114, 117, 101 ]
@@ -13,3 +16,11 @@ bool_text false = [ 102, 97, 108, 115, 101 ]
 abbrev pub Advances : ℕ → ℕ → Option ℕ → Type 0
 Advances _ _ None = ⊤
 Advances start limit (Some end) = (start < end) × (end ≤ limit)
+
+-- How `NameCodec` writes a debug name's bytes: five bits for how many, then each byte's eight.
+abbrev pub debug_name_bits : List ℕ → List Bool
+debug_name_bits bytes = low_bits 5 (length bytes) ++ bits_of bytes
+
+-- What a debug name's bytes can be: at most 31, as C++'s, each a byte.
+abbrev pub IsDebugName : List ℕ → Type 0
+IsDebugName bytes = (length bytes < 32) × ((k : ℕ) → get_or bytes k 0 < 2 ^ 8)

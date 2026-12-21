@@ -1,0 +1,41 @@
+use bit_buffer::BitBuffer;
+use codec::Codec;
+use persist::{read_body, write_body};
+use registry::Registry;
+use snapshot::{Typed, capture, restore};
+
+use crate::names::{DebugName, NameCodec};
+
+#[test]
+#[partial]
+fn names_read_back_as_they_were_written() {
+    let mut bits = BitBuffer::new();
+    NameCodec.serialize(None, &DebugName::new(b"ball"), &mut bits);
+    NameCodec.serialize(None, &DebugName::new(b""), &mut bits);
+    NameCodec.serialize(None, &DebugName::new(&[b'x'; 40]), &mut bits);
+    assert!(bits.bit_size() == 5 + 32 + 5 + 5 + 31 * 8);
+    assert!(NameCodec.deserialize(None, &mut bits).unwrap() == DebugName::new(b"ball"));
+    assert!(NameCodec.deserialize(None, &mut bits).unwrap() == DebugName::new(b""));
+    assert!(NameCodec.deserialize(None, &mut bits).unwrap().as_bytes().len() == 31);
+    assert!(NameCodec.deserialize(None, &mut bits).is_err());
+}
+
+/// A registry that a debug server names entities in is captured and restored with its names.
+#[test]
+#[partial]
+fn a_snapshot_keeps_debug_names() {
+    let mut registry = Registry::new();
+    let names = DebugName::register(&mut registry).unwrap();
+    let ball = registry.create();
+    assert!(registry.owns(&names));
+    let _ = registry.add(&names, ball, DebugName::new(b"ball"));
+    let serializers = (Typed { key: names.clone(), codec: NameCodec }, ());
+    let mut bits = BitBuffer::new();
+    write_body(&capture(&registry, &serializers, 1).unwrap(), &mut bits).unwrap();
+
+    let mut schema = Registry::new();
+    let _ = schema.register_like("DebugName", &names).unwrap();
+    let restored = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
+    assert!(restored.owns(&names));
+    assert!(*restored.get(&names, ball).unwrap() == DebugName::new(b"ball"));
+}

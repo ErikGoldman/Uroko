@@ -359,27 +359,19 @@ pub fn capture_delta<T: Serializers>(
             }
         }
     }
-    let unchanged = previous.has_entities && same_bits(&entities, &previous.entities);
-    if unchanged {
-        return Ok(Body {
-            state_token,
-            baseline_token: previous.state_token,
-            has_entities: false,
-            free_head: previous.free_head,
-            entities: Vec::new(),
-            names,
-            storages,
-        });
+    let (has_entities, free_head, entities) = sent_entities(previous, entities, registry.first_free());
+    Ok(Body { state_token, baseline_token: previous.state_token, has_entities, free_head, entities, names, storages })
+}
+
+/// Whether a delta has the entities, the free list's head it has, and the slots' bits it has: none if the previous
+/// body has the same ones.
+fn sent_entities(previous: &Body, entities: Vec<u64>, free_head: u32) -> (bool, u32, Vec<u64>)
+    ensures { specs.SendsEntities previous.now entities free_head result.0 result.2 result.1 }
+{
+    if previous.has_entities && same_bits(&entities, &previous.entities) {
+        return (false, previous.free_head, Vec::new());
     }
-    Ok(Body {
-        state_token,
-        baseline_token: previous.state_token,
-        has_entities: true,
-        free_head: registry.first_free(),
-        entities,
-        names,
-        storages,
-    })
+    (true, free_head, entities)
 }
 
 /// Whether a delta has anything of the storage's component.
