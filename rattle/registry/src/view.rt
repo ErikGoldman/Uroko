@@ -133,9 +133,6 @@ impl<'a, T> Write<'a, T> {
         let mut runs = Vec::new();
         for which in 1..count {
             let length = if which <= longer { shortest + 1 } else { shortest };
-            if length > rest.len() {
-                break;
-            }
             let (front, back) = rest.split(length);
             runs.push(front);
             rest = back;
@@ -194,6 +191,7 @@ impl<'a, T> Run<'a, T> {
 
     fn split(self, middle: usize) -> (Run<'a, T>, Run<'a, T>)
         requires { middle ≤ length self.members }
+        ensures { length result.1.members ≡ length self.members - middle }
     {
         let (front_members, back_members) = self.members.split_at(middle);
         let (front_values, back_values) = self.values.split_at_mut(middle);

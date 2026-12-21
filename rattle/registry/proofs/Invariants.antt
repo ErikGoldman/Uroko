@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use None, Some, true, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some, true, length, min, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
@@ -13,7 +13,7 @@ from Rattle.registry.crate.given use
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
     registry-listing-impl-Registry-clear_every_change-given, registry-groups-impl-Registry-pack-given,
-    registry-groups-impl-Registry-pack_groups-given
+    registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
 from Rattle.registry.specs use
     AllAlive, IsComponent, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
@@ -229,7 +229,7 @@ registry-listing-impl-Registry-tags = record {
 
 abbrev pub registry-listing-impl-Registry-clear_every_change {𝓁} : registry-listing-impl-Registry-clear_every_change-given {𝓁, _}
 registry-listing-impl-Registry-clear_every_change = record {
-  loop-id = λ now. Kept now.args.self.old now.self.old;
+  loop-which = λ now. Kept now.args.self.old now.self.old;
 }
 
 abbrev pub registry-groups-impl-Registry-pack {𝓁} : registry-groups-impl-Registry-pack-given {𝓁, _}
@@ -241,4 +241,11 @@ registry-groups-impl-Registry-pack = record {
 abbrev pub registry-groups-impl-Registry-pack_groups {𝓁} : registry-groups-impl-Registry-pack_groups-given {𝓁, _}
 registry-groups-impl-Registry-pack_groups = record {
   loop-which = λ now. Regrouped now.args.self.old now.self.old;
+}
+
+abbrev pub view-impl-Write-a-T-2-into_runs {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ → (generics : _) → view-impl-Write-a-T-2-into_runs-given {𝓁, _} generics
+view-impl-Write-a-T-2-into_runs generics = record {
+  loop-which = λ now.
+      length now.rest.members ≡ (now.count - now.which) * now.shortest + now.shortest + (now.longer - min (now.which - 1) now.longer);
 }

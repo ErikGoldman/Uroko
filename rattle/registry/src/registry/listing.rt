@@ -70,10 +70,8 @@ impl Registry {
         ensures keys { specs.Kept self.old self.new }
     {
         let ids = self.component_ids();
-        for &id in ids.as_slice() {
-            if self.is_component(id) {
-                self.clear_all_dirty(id);
-            }
+        for which in 0..ids.len() {
+            self.clear_all_dirty(ids[which]);
         }
     }
 

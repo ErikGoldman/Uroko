@@ -10,10 +10,12 @@ pub mod Store
 pub mod Column
 pub mod IndexMap
 pub mod SparseSet
+pub mod Changes
 pub mod Rows
 pub mod EntityStore
 pub from EntityStore use *
 pub from IndexMap use *
 pub from SparseSet use *
+pub from Changes use *
 pub from Rows use *
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
