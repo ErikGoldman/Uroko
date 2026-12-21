@@ -1,7 +1,7 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
 use parallel::Workers;
-use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobKind, JobRecord, Registry, read, without, write};
+use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobKind, JobRecord, Registry, read, singleton, without, write, write_singleton};
 use storage::Entity;
 
 use crate::receipt::are_of;
@@ -508,4 +508,31 @@ fn a_job_of_only_without_terms_runs_for_each_live_entity_that_they_keep() {
     let visited = visited.lock();
     assert!(visited.contains(&kept) && !visited.contains(&skipped) && visited.contains(&seen));
     assert!(registry.job(job).is_some_and(|record| record.filter.walks_entities() && record.filter.excluded == vec![disabled.index()]));
+}
+
+/// C++'s `job<const Position, GameTime>()`.
+#[test]
+#[partial]
+fn a_typed_job_writes_a_singleton_in_a_stage_before_the_jobs_that_read_it() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let Ok(clock) = registry.register_singleton("Clock", Velocity { dx: 0 }) else { panic!() };
+    for x in [2, 3] {
+        let entity = registry.create();
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x }).is_ok());
+    }
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let ask = (write_singleton(&clock), (read(&position), ()));
+    let tick = jobs.each(&mut registry, Job::named("tick"), ask, |_, Entry((clock, (at, ())))| {
+        clock.dx = clock.dx.wrapping_add(at.x);
+    });
+    let ask = (write(&position), (singleton(&clock), ()));
+    let follow = jobs.each(&mut registry, Job::named("follow"), ask, |_, Entry((at, (clock, ())))| at.x = clock.dx);
+    assert!(jobs.schedule_of(&[tick, follow]) == vec![vec![tick], vec![follow]]);
+
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
+    assert!(registry.owns_singleton(&clock) && registry.singleton(&clock) == &Velocity { dx: 5 });
+    assert!(registry.owns(&position) && registry.read(&position).values() == &[Position { x: 5 }, Position { x: 5 }]);
 }

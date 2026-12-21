@@ -1,6 +1,6 @@
 use std::any::Any;
 
-use crate::{Entry, Key, Registry, lookup, optional, read, singleton, with, without, write};
+use crate::{Entry, Key, Registry, lookup, optional, read, singleton, with, without, write, write_singleton};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
 struct Position {
@@ -210,4 +210,42 @@ fn only_a_value_that_a_body_is_given_is_marked_dirty() {
     drop(view);
     assert!(registry.is_dirty(position.id(), moving));
     assert!(!registry.is_dirty(position.id(), stuck));
+}
+
+/// As C++'s "singleton components in views are callback arguments without filtering entities" and "singleton-only
+/// views call once with an invalid entity".
+#[test]
+#[partial]
+fn a_view_writes_a_singleton_and_marks_it_dirty_only_when_a_body_is_given_it() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let Ok(clock) = registry.register_singleton("clock", Velocity { dx: 0 }) else { panic!() };
+    registry.clear_all_dirty(clock.id());
+
+    let ask = (write_singleton(&clock), (read(&position), ()));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    view.each(|_, _| panic!("nothing has a position"));
+    drop(view);
+    assert!(registry.dirty_entities(clock.id()).is_empty());
+
+    for x in [2, 3] {
+        let entity = registry.create();
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x }).is_ok());
+    }
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    view.each(|_, Entry((clock, (position, ())))| clock.dx = clock.dx.wrapping_add(position.x));
+    drop(view);
+    assert!(registry.owns_singleton(&clock) && registry.singleton(&clock) == &Velocity { dx: 5 });
+    assert!(registry.dirty_entities(clock.id()).len() == 1);
+
+    let mut called_with = Vec::new();
+    let Some(mut view) = registry.view(&(write_singleton(&clock), ())) else { panic!() };
+    view.each(|entity, Entry((clock, ()))| {
+        clock.dx = 7;
+        called_with.push(entity);
+    });
+    drop(view);
+    assert!(called_with == vec![storage::Entity::default()]);
+    assert!(registry.owns_singleton(&clock) && registry.singleton(&clock) == &Velocity { dx: 7 });
+    assert!(registry.view(&(write_singleton(&clock), (singleton(&clock), ()))).is_none());
 }

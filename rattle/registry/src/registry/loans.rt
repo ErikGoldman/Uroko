@@ -67,6 +67,17 @@ impl<'a> Lent<'a> {
         let (values, changes) = component.lend(&key.type_key);
         Some(Write::new(entities, values, changes))
     }
+
+    /// Its value for writing, if it is the key's singleton.
+    pub fn view_single<T>(self, key: &SingletonKey<T>) -> Option<Write<'a, T>>
+        ensures stays { specs.StaysLent self.component.old self.component.new }
+    {
+        if self.component.role() != Role::Singleton {
+            self.decline();
+            return None;
+        }
+        self.view(&key.0)
+    }
 }
 
 /// One component, lent for reading only.

@@ -363,6 +363,62 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     }
 }
 
+/// Gives a singleton's value for writing with every entity, and marks it dirty when a body is given it. It doesn't
+/// filter.
+#[derive_where(Clone, Drop)]
+pub struct WritesSingleton<T>(pub SingletonKey<T>);
+
+pub fn write_singleton<T>(key: &SingletonKey<T>) -> WritesSingleton<T> {
+    WritesSingleton(key.clone())
+}
+
+impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
+    type Item<'r> = &'r mut T;
+    type Query<'a> = Option<Write<'a, T>>;
+    type Place<'a> = ();
+
+    ghost has_item = { λ query _. specs.HasPosition query 0 };
+
+    fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
+        writes.push(self.0.id().index());
+    }
+
+    fn filter(&self, filter: &mut Filter) {
+        filter.singletons.push(self.0.id().index());
+    }
+
+    fn query<'a>(&self) -> Option<Write<'a, T>> {
+        None
+    }
+
+    fn offer<'a>(&self, query: &mut Option<Write<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        if query.is_some() || lent.id() != self.0.id() {
+            return Some(lent);
+        }
+        *query = lent.view_single(&self.0);
+        None
+    }
+
+    fn show<'a>(&self, _: &mut Option<Write<'a, T>>, _: Shared<'a>) {}
+
+    fn is_ready<'a>(query: &Option<Write<'a, T>>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(_: &Option<Write<'a, T>>) -> Walk<'a> {
+        Walk::Once
+    }
+
+    fn find<'a>(query: &Option<Write<'a, T>>, _: Entity) -> Option<()> {
+        if query.as_ref()?.len() > 0 { Some(()) } else { None }
+    }
+
+    fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> &'r mut T {
+        let Some(single) = query else { unreachable!() };
+        single.write_at(0)
+    }
+}
+
 // ---- Terms that don't filter
 
 /// Gives None for an entity that lacks the component, rather than leaving the entity out, as C++'s `optional` does.
