@@ -8,7 +8,7 @@ use storage::Entity;
 
 use crate::bytes::contains;
 use crate::document::Value;
-use crate::inspect::{Fields, Inspect, Shown, ShownSingleton};
+use crate::inspect::{Fields, Inspect, Shown, ShownSingleton, debug_print};
 use crate::names::DebugName;
 use crate::respond::{Context, respond};
 
@@ -264,4 +264,21 @@ fn refuses_what_it_cannot_set() {
     }
     let removed: &[u8] = b"{\"query\":\"mutation { removeComponent }\",\"variables\":{\"entity\":\"4294967302\",\"component\":\"5\"}}";
     assert!(contains(ask(&mut world, removed).as_slice(), b"component is not registered"));
+}
+
+#[test]
+#[partial]
+fn debug_print_shows_a_value_as_cpp_does() {
+    let world = world();
+    let registry = &world.registry;
+    let slots = registry.entity_slots();
+    let (Some(position), Some(marked), Some(&ball), Some(&plain)) =
+        (registry.find("Position"), registry.find("Marked"), slots.get(6), slots.get(8))
+    else {
+        panic!()
+    };
+    assert!(registry.is_component(position) && registry.is_component(marked));
+    assert!(debug_print(registry, &world.inspectors, ball, position) == "Position{x=5, y=6}");
+    assert!(debug_print(registry, &world.inspectors, ball, marked) == "Marked{}");
+    assert!(debug_print(registry, &world.inspectors, plain, position) == "<missing>");
 }

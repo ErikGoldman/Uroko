@@ -8,7 +8,7 @@ use storage::Entity;
 
 use crate::bytes::{contains, digit_value, find};
 use crate::document::Document;
-use crate::inspect::{Fields, Inspectors, SetError};
+use crate::inspect::{Fields, Inspectors, SetError, shown_fields};
 use crate::jobs::{job_detail, jobs, write_matching_jobs};
 use crate::json::{write_bool, write_number, write_quoted, write_quoted_number};
 use crate::names::{DebugName, display_name, display_names};
@@ -310,10 +310,7 @@ fn write_component<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspec
 {
     let name = registry.name_of(id).as_bytes();
     let is_tag = registry.is_tag(id);
-    let mut fields = Fields::new();
-    if !is_tag {
-        inspectors.show(registry, id, entity, &mut fields);
-    }
+    let fields = shown_fields(registry, inspectors, id, entity);
     out.extend_from_bytes(b"{\"component\":");
     write_quoted_number(out, id.to_bits());
     out.extend_from_bytes(b",\"name\":");
@@ -331,8 +328,6 @@ fn write_component<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspec
     out.push(b'}');
 }
 
-/// The registry's components in the order of their ids, as C++'s `Registry::components` sorts them. An `Entity`
-/// orders by its version and then its index, as its bits do.
 fn singletons<I: Inspectors>(registry: &Registry, inspectors: &I) -> Vec<u8> {
     let holder = registry.holder();
     let mut out: Vec<u8> = Vec::new();

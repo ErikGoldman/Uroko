@@ -159,6 +159,32 @@ impl Fields {
     }
 }
 
+/// C++'s `debug_print`: `Name{x=5, label="text"}`, or `<missing>` if the entity hasn't the component. A component's
+/// fields are those that its inspector shows, and none if it has no inspector.
+pub fn debug_print<I: Inspectors>(registry: &Registry, inspectors: &I, entity: Entity, id: Entity) -> String
+    requires { specs.IsComponent registry.now id }
+{
+    if !registry.contains(id, entity) {
+        return String::from("<missing>");
+    }
+    let text = shown_fields(registry, inspectors, id, entity).debug_text(registry.name_of(id).as_bytes());
+    match String::from_utf8(text) {
+        Ok(text) => text,
+        Err(_) => String::from("<unprintable>"),
+    }
+}
+
+/// The fields of the entity's value of the component, which a tag has none of.
+pub(crate) fn shown_fields<I: Inspectors>(registry: &Registry, inspectors: &I, id: Entity, entity: Entity) -> Fields
+    requires { specs.IsComponent registry.now id }
+{
+    let mut fields = Fields::new();
+    if !registry.is_tag(id) {
+        inspectors.show(registry, id, entity, &mut fields);
+    }
+    fields
+}
+
 fn digits(text: String) -> Vec<u8> {
     let mut bytes: Vec<u8> = Vec::new();
     bytes.extend_from_bytes(text.as_bytes());
