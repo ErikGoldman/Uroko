@@ -5,7 +5,7 @@ use super::Registry;
 ghost { from native.List use get_elem? };
 
 #[derive(Clone, Copy, Drop)]
-enum Change {
+pub(crate) enum Change {
     Dirty,
     Added,
 }
@@ -46,6 +46,10 @@ impl Registry {
     /// order of its members, as C++'s `each_dirty`. A singleton's is its holder.
     pub fn dirty_entities(&self, id: Entity) -> Vec<Entity>
         requires { specs.IsComponent self.now id }
+        ensures lists {
+            (set : _) → specs.members_at self.now id ≡ Some set
+            → result ≡ specs.changed_upto (specs.test_of specs.Dirty) self.now.entities.entities set (length set.members)
+        }
     {
         self.changed_entities(id, Change::Dirty)
     }
@@ -53,6 +57,10 @@ impl Registry {
     /// The entities that got the component since its changes were cleared, as C++'s `each_added`.
     pub fn added_entities(&self, id: Entity) -> Vec<Entity>
         requires { specs.IsComponent self.now id }
+        ensures lists {
+            (set : _) → specs.members_at self.now id ≡ Some set
+            → result ≡ specs.changed_upto (specs.test_of specs.Added) self.now.entities.entities set (length set.members)
+        }
     {
         self.changed_entities(id, Change::Added)
     }
@@ -61,6 +69,10 @@ impl Registry {
     /// `each_removed`, in no lasting order.
     pub fn removals(&self, id: Entity) -> &[Removal]
         requires { specs.IsComponent self.now id }
+        ensures latest {
+            (set : _) → specs.members_at self.now id ≡ Some set → set.removals ≡ specs.latest_in result.now
+        }
+        ensures distinct { specs.NoneTwice (specs.removed_indices result.now) }
     {
         self.entities_with(id).removals()
     }
@@ -77,6 +89,10 @@ impl Registry {
 
     fn changed_entities(&self, id: Entity, change: Change) -> Vec<Entity>
         requires { specs.IsComponent self.now id }
+        ensures lists {
+            (set : _) → specs.members_at self.now id ≡ Some set
+            → result ≡ specs.changed_upto (specs.test_of change) self.now.entities.entities set (length set.members)
+        }
     {
         let set = self.entities_with(id);
         let members = set.members();

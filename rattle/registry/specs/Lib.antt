@@ -4,6 +4,9 @@ pub from Worlds use *
 pub mod Components
 pub from Components use *
 pub mod Views
+pub mod Listing
+pub from Listing use *
+pub from Rattle.storage.specs.Sets use indices_of as removed_indices, latest_in
 pub mod Lending
 pub mod Deltas
 pub mod Groups

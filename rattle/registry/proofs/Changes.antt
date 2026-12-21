@@ -1,0 +1,54 @@
+-- The proof that listing a component's changes finds each live member whose change the listing looks for, in order.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Changes ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, [], false, inl, inr, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌∷◌
+from Prim.Native.Nat use suc
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.crate.proofs.Events use append_nothing
+from Rattle.registry.specs use changed_at, changed_upto, test_of
+from native.Nat use mod-eq_of_lt
+from native.List use get_elem?
+from RattleLanguage.Target use address_space
+from std.Path use ap, subst, sym, ◌∙◌
+
+counts_up : (counter end space : ℕ) → counter < end → end < space → (counter + 1) % space ≡ suc counter
+counts_up counter end space below fits = ap (λ it. it % space) (omega) ∙ mod-eq_of_lt (omega only (below, fits))
+
+pub registry-listing-impl-Registry-changed_entities-loop-position-preserved {𝓁}
+    : needs.registry-listing-impl-Registry-changed_entities-loop-position-preserved-goal {𝓁}
+registry-listing-impl-Registry-changed_entities-loop-position-preserved known =
+    let here = known.loop-position.position in
+    let set = known.entities_with-set.result.now in
+    let alive = known.args.self.now.entities.entities in
+    let test = test_of known.args.change in
+    let tested : test set here ≡ known.match-change.changed = elim known.match-change.branch [
+      | inl way ↦ ap (λ c. test_of c set here) way.in-Dirty.is ∙ sym (way.changed-is ∙ way.is_dirty_at-changed.ensures.value)
+      | inr way ↦ ap (λ c. test_of c set here) way.in-Added.is ∙ sym (way.changed-is ∙ way.is_added_at-changed.ensures.value)
+    ] in
+    let next = counts_up here known.len.result (address_space known.target) known.loop-position-test.is known.len.range in
+    let upto : changed_upto test alive set ((here + 1) % address_space known.target)
+          ≡ changed_upto test alive set here ++ changed_at test alive set here =
+      ap (changed_upto test alive set) next in
+    let added : known.if-changed.found ≡ known.loop-position.found ++ changed_at test alive set here =
+      elim known.if-changed.branch [
+        | inl way ↦
+            let member : get_elem? set.members here ≡ Some way.element-members.value =
+              grind only (way.element-members.is, known.members-members.ensures.value) in
+            let alive_is : alive ≡ known.fields_of-self.entities.entities = grind only (known.fields_of-self.is) in
+            elim way.after-match-at.branch [
+              | inl some ↦
+                  way.found-is ∙ some.found-is ∙ some.push.ensures.value
+                  ∙ ap (λ it. known.loop-position.found ++ it)
+                      (grind only (tested, way.if-changed.is, member, alive_is, way.at.ensures.value, some.in-Some.is))
+              | inr none ↦
+                  way.found-is ∙ none.found-is ∙ sym (append_nothing known.loop-position.found)
+                  ∙ ap (λ it. known.loop-position.found ++ it)
+                      (grind only (tested, way.if-changed.is, member, alive_is, way.at.ensures.value, none.in-None.is))
+            ]
+        | inr way ↦
+            way.found-is ∙ sym (append_nothing known.loop-position.found)
+            ∙ ap (λ it. known.loop-position.found ++ it) (grind only (tested, way.if-changed.is))
+      ] in
+    added ∙ ap (λ it. it ++ changed_at test alive set here) known.loop-position.invariant ∙ sym upto

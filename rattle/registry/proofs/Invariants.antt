@@ -14,7 +14,7 @@ from Rattle.registry.crate.given use
     registry-delta-remove_tags-given, registry-delta-insert_tags-given,
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
-    registry-listing-impl-Registry-clear_every_change-given, registry-groups-impl-Registry-pack-given,
+    registry-listing-impl-Registry-clear_every_change-given, registry-listing-impl-Registry-changed_entities-given, registry-groups-impl-Registry-pack-given,
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
 from Rattle.registry.specs use
     AllAlive, IsComponent, has_at, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
@@ -31,7 +31,7 @@ from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
 from Rattle.registry.crate.proofs.Visits use Visited
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
 from RattleGenerated.Prelude use ◌++◌
-from Rattle.registry.specs use AllKept, AllLive, Component, Entity, IsCleared, IsWithout, contains, is_alive, removals_from
+from Rattle.registry.specs use changed_upto, test_of, AllKept, AllLive, Component, Entity, IsCleared, IsWithout, contains, is_alive, removals_from
 from native.List use get_elem?, length-map, take
 
 abbrev pub registry-impl-Registry-2-find {𝓁} : registry-impl-Registry-2-find-given {𝓁, _}
@@ -219,6 +219,11 @@ registry-delta-insert_values generics = record {
       × ((n : ℕ) → IsIn n now.component.old.entities.members
           → IsIn n now.args.component.old.entities.members ⊎ ((now.entities.now.entities n).is_live ≡ true));
   loop-which-measure = λ now. length now.rows - now.which;
+}
+
+abbrev pub registry-listing-impl-Registry-changed_entities {𝓁} : registry-listing-impl-Registry-changed_entities-given {𝓁, _}
+registry-listing-impl-Registry-changed_entities = record {
+  loop-position = λ now. now.found ≡ changed_upto (test_of now.change) now.self.now.entities.entities now.set.now now.position;
 }
 
 abbrev pub registry-listing-impl-Registry-component_ids {𝓁} : registry-listing-impl-Registry-component_ids-given {𝓁, _}

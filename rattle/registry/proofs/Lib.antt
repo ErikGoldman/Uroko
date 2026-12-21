@@ -17,6 +17,7 @@ pub mod Lending
 pub mod Loans
 pub mod Rebuilds
 pub mod Listing
+pub mod Changes
 pub mod Restore
 pub from Component use *
 pub from Registry use *

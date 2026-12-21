@@ -1,0 +1,29 @@
+-- What the registry lists of a component's changes.
+
+from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, ℕ, ◌++◌, ◌∷◌
+from Prim.Native.Nat use suc, zero
+from Rattle.storage.specs.Handles use Entities, entity_at
+from Rattle.storage.specs.Sets use Set
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?
+from Rattle.storage.specs.Sets use is_added_at, is_dirty_at
+pub from Rattle.registry.types use registry-listing-Change as Change, Dirty, Added
+
+-- The live entity that is the member at the place, if the test keeps that place's change.
+abbrev pub changed_at : (Set → ℕ → Bool) → Entities → Set → (place : ℕ) → List Entity
+changed_at test alive set place = cond (test set place)
+    (elim (get_elem? set.members place) [
+      | None ↦ []
+      | Some index ↦ elim (entity_at alive index) [ None ↦ [] | Some entity ↦ entity ∷ [] ]
+    ])
+    []
+
+-- `changed_at` of each of the first `count` places, in order.
+abbrev pub changed_upto : (Set → ℕ → Bool) → Entities → Set → (count : ℕ) → List Entity
+changed_upto _ _ _ zero = []
+changed_upto test alive set (suc count) = changed_upto test alive set count ++ changed_at test alive set count
+
+-- Which change a listing looks for.
+abbrev pub test_of : Change → Set → ℕ → Bool
+test_of Dirty = is_dirty_at
+test_of Added = is_added_at
