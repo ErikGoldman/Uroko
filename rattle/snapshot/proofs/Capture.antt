@@ -7,7 +7,7 @@ from Rattle.snapshot.crate.proofs.Serializers use found_here, passed
 from Rattle.snapshot.crate.proofs.Pairs use listed_saved, listed_skipped,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
-from Rattle.snapshot.crate.needs use capture_selected-loop-index-preserved-goal, capture_selected-returns-goal
+from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
 from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
@@ -157,9 +157,9 @@ full_storage id_of payload ends world serializers component name storage kept na
   removals = kept.removals;
 }
 
-pub capture_selected-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_selected-loop-index-preserved-goal {𝓁}
-capture_selected-loop-index-preserved generics known =
+pub capture-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture-loop-index-preserved-goal {𝓁}
+capture-loop-index-preserved generics known =
     let world = known.args.registry.now in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let slots = known.entity_slots-slots.result.now in
@@ -235,9 +235,9 @@ capture_selected-loop-index-preserved generics known =
           × Pairwise IsNamed (components_below selected world k) after.names × Pairwise Stored (components_below selected world k) after.storages)
       (sym wraps) (few, entities, rest.0, rest.1)
 
-pub capture_selected-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_selected-returns-goal {𝓁}
-capture_selected-returns generics known body is_ok =
+pub capture-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture-returns-goal {𝓁}
+capture-returns generics known body is_ok =
     let world = known.args.registry.now in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let ends = known.this-call.ends in

@@ -8,7 +8,7 @@ use jobs::{Handler, Handlers, Job, Jobs};
 use parallel::Workers;
 use persist::{read_body, write_body};
 use registry::{ComponentEvent, Entry, EventKind, Key, Reads, Registry, Tag, Writes, read, without, write};
-use snapshot::{Typed, capture, restore};
+use snapshot::{Selection, Typed, capture, restore};
 use storage::Entity;
 
 /// A point or a step on a grid. `Position` and `Velocity` are both `Vec2`s: their keys keep them apart.
@@ -133,7 +133,7 @@ fn main() {
         (Typed { key: velocity.clone(), codec: Vec2Codec }, (Typed { key: health.clone(), codec: Raw32 }, ())),
     );
     let mut bits = BitBuffer::new();
-    write_body(&capture(&world, &serializers, 1).unwrap(), &mut bits).unwrap();
+    write_body(&capture(&world, &serializers, &Selection::every(), 1).unwrap(), &mut bits).unwrap();
 
     let mut schema = Registry::new();
     let _ = schema.register_like("Position", &position).unwrap();

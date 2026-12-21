@@ -2,7 +2,7 @@ use bit_buffer::BitBuffer;
 use codec::Codec;
 use persist::{read_body, write_body};
 use registry::Registry;
-use snapshot::{Typed, capture, restore};
+use snapshot::{Selection, Typed, capture, restore};
 
 use crate::names::{DebugName, NameCodec};
 
@@ -31,7 +31,7 @@ fn a_snapshot_keeps_debug_names() {
     let _ = registry.add(&names, ball, DebugName::new(b"ball"));
     let serializers = (Typed { key: names.clone(), codec: NameCodec }, ());
     let mut bits = BitBuffer::new();
-    write_body(&capture(&registry, &serializers, 1).unwrap(), &mut bits).unwrap();
+    write_body(&capture(&registry, &serializers, &Selection::every(), 1).unwrap(), &mut bits).unwrap();
 
     let mut schema = Registry::new();
     let _ = schema.register_like("DebugName", &names).unwrap();

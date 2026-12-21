@@ -86,6 +86,30 @@ impl<A: Drop, F: Drop> Drop for ForEach<A, F> {
     fn drop(&mut self);
 }
 
+/// Gives the request's query a component that the request writes, and gives back any other. Every taker fills its
+/// query so.
+pub(crate) fn offer_to<'a, A: Ask>(ask: &A, query: &mut Option<A::Query<'a>>, lent: Lent<'a>)
+    ensures { specs.StaysLent lent.component.old lent.component.new }
+{
+    let Some(query) = query else { return lent.decline() };
+    if let Some(rest) = ask.offer(query, lent) {
+        rest.decline();
+    }
+}
+
+/// Gives the request's query a component that the request reads.
+pub(crate) fn show_to<'a, A: Ask>(ask: &A, query: &mut Option<A::Query<'a>>, shared: Shared<'a>) {
+    if let Some(query) = query {
+        ask.show(query, shared);
+    }
+}
+
+/// The query, once: None later, or if a component that the request names was not lent.
+pub(crate) fn take_ready<'a, A: Ask>(query: &mut Option<A::Query<'a>>) -> Option<A::Query<'a>> {
+    let query = query.take()?;
+    if A::is_ready(&query) { Some(query) } else { None }
+}
+
 #[derive_where(Drop)]
 struct TakesEach<'a, A: Ask, F> {
     ask: &'a A,
@@ -116,24 +140,16 @@ where
     F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
 {
     fn offer(&mut self, lent: Lent<'a>) {
-        let Some(query) = &mut self.query else { return lent.decline() };
-        if let Some(rest) = self.ask.offer(query, lent) {
-            rest.decline();
-        }
+        offer_to(self.ask, &mut self.query, lent);
     }
 
     fn show(&mut self, shared: Shared<'a>) {
-        if let Some(query) = &mut self.query {
-            self.ask.show(query, shared);
-        }
+        show_to(self.ask, &mut self.query, shared);
     }
 
     #[partial]
     fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>> {
-        let query = self.query.take()?;
-        if !A::is_ready(&query) {
-            return None;
-        }
+        let query = take_ready::<A>(&mut self.query)?;
         let body = self.body.take()?;
         let turn: Turn<'a> = Box::new(EachTurn::<'a, A, F> { job, entities, scope, query, body: Some(body) });
         Some(vec![turn])
@@ -169,6 +185,24 @@ where
             }
             Scope::Skipped => Receipt::of_call(self.job, || {}),
         })
+    }
+}
+
+/// The turn of a job that the options skip: it calls nothing, and its receipt says only that its turn came.
+pub(crate) struct SkippedTurn {
+    pub(crate) job: usize,
+}
+
+impl Drop for SkippedTurn {
+    fn drop(&mut self) {}
+}
+
+impl Run for SkippedTurn {
+    #[partial]
+    fn run(&mut self) -> Option<Receipt>
+        panics_only_if { ⊤ }
+    {
+        Some(Receipt::of_call(self.job, || {}))
     }
 }
 

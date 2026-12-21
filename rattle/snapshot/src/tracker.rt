@@ -6,7 +6,7 @@ use core::marker::Unconditional;
 use persist::Body;
 use registry::{DirtyFrameListener, Registry};
 
-use crate::{RestoreError, Selection, SerializerError, Serializers, capture_delta_selected, capture_selected, restore};
+use crate::{RestoreError, Selection, SerializerError, Serializers, capture, capture_delta, restore};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub enum FrameKind {
@@ -66,7 +66,7 @@ where
         panics_only_if { ⊤ }
     {
         self.tracked = None;
-        let body = match capture_selected(registry, &self.serializers, &self.selection, self.frames) {
+        let body = match capture(registry, &self.serializers, &self.selection, self.frames) {
             Ok(body) => body,
             Err(error) => return (self.write)(Err(TrackerError::Serializer(error))),
         };
@@ -82,7 +82,7 @@ where
         panics_only_if { ⊤ }
     {
         let Some(tracked) = &mut self.tracked else { return self.write_full(registry) };
-        match capture_delta_selected(
+        match capture_delta(
             registry,
             &self.serializers,
             &self.selection,

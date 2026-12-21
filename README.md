@@ -90,7 +90,7 @@ let serializers = (
     (Typed { key: velocity.clone(), codec: Vec2Codec }, (Typed { key: health.clone(), codec: Raw32 }, ())),
 );
 let mut bits = BitBuffer::new();
-write_body(&capture(&world, &serializers, 1).unwrap(), &mut bits).unwrap();
+write_body(&capture(&world, &serializers, &Selection::every(), 1).unwrap(), &mut bits).unwrap();
 
 let mut schema = Registry::new();
 let _ = schema.register_like("Position", &position).unwrap();

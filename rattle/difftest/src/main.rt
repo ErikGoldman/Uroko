@@ -13,7 +13,7 @@ use codec::Raw64;
 use codec_example::Steps as Exact;
 use persist::{Body, read_body, write_body};
 use registry::{Key, Registry, SingletonKey};
-use snapshot::{Singleton, Typed, apply_delta, capture, capture_delta, restore};
+use snapshot::{Selection, Singleton, Typed, apply_delta, capture, capture_delta, restore};
 use storage::Entity;
 
 /// The same generator as the C++ driver's, so a seed gives both the same steps.
@@ -61,13 +61,13 @@ fn main() {
     let mut deltas: Vec<Body> = Vec::new();
     for step in 0..count {
         if mode.full_at(count) == Some(step) {
-            let body = capture(&registry, &serializers, 1).unwrap();
+            let body = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
             full = Some((through_bytes(&body), restored_alike(&body, &serializers)));
             clear_dirty(&mut registry, &components);
         }
         if mode.first_delta_at(count) == Some(step) {
             if let Some((body, baseline)) = &full {
-                deltas.push(through_bytes(&capture_delta(&registry, &serializers, baseline, body, 2).unwrap()));
+                deltas.push(through_bytes(&capture_delta(&registry, &serializers, &Selection::every(), baseline, body, 2).unwrap()));
             }
             clear_dirty(&mut registry, &components);
         }
@@ -130,7 +130,7 @@ fn main() {
         Some(delta) => delta,
         None => &body,
     };
-    let last = capture_delta(&registry, &serializers, &baseline, previous, deltas.len() as u64 + 2).unwrap();
+    let last = capture_delta(&registry, &serializers, &Selection::every(), &baseline, previous, deltas.len() as u64 + 2).unwrap();
     deltas.push(through_bytes(&last));
     let mut receiver = restored_alike(&body, &serializers);
     for (place, delta) in deltas.into_iter().enumerate() {

@@ -7,7 +7,7 @@ use storage::{Entity, EntityStore};
 
 use crate::Job;
 use crate::receipt::Receipt;
-use crate::stage::{Run, Scope, Taker, Turn, Typed, matching_of};
+use crate::stage::{Run, Scope, SkippedTurn, Taker, Turn, Typed, matching_of, offer_to, show_to, take_ready};
 
 /// A job whose request writes the component that it walks, and only reads others, so that the members of that
 /// component can be cut into runs for threads to walk at once.
@@ -30,12 +30,7 @@ where
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
 {
     fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
-        Box::new(TakesSplit::<'a, T, B, F> {
-            ask: &self.ask,
-            query: Some(self.ask.query()),
-            body: &self.body,
-            job: &self.job,
-        })
+        Box::new(TakesSplit::<'a, T, B, F> { ask: &self.ask, query: Some(self.ask.query()), body: &self.body, job: &self.job })
     }
 
     #[partial]
@@ -61,24 +56,15 @@ where
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
 {
     fn offer(&mut self, lent: Lent<'a>) {
-        let Some(query) = &mut self.query else { return lent.decline() };
-        if let Some(rest) = self.ask.offer(query, lent) {
-            rest.decline();
-        }
+        offer_to(self.ask, &mut self.query, lent);
     }
 
     fn show(&mut self, shared: Shared<'a>) {
-        if let Some(query) = &mut self.query {
-            self.ask.show(query, shared);
-        }
+        show_to(self.ask, &mut self.query, shared);
     }
 
     fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>> {
-        let query = self.query.take()?;
-        if !<(Writes<T>, B)>::is_ready(&query) {
-            return None;
-        }
-        let (write, rest) = query;
+        let (write, rest) = take_ready::<(Writes<T>, B)>(&mut self.query)?;
         let write = write?;
         let body = self.body;
         let mut pieces: Vec<Turn<'a>> = Vec::new();
@@ -93,10 +79,7 @@ where
                 let query = (Some(write), rest);
                 pieces.push(Box::new(Listed::<'a, T, B, F> { job, entities, query, listed, body: Some(body) }));
             }
-            Scope::Skipped => {
-                let query = (Some(write), rest);
-                pieces.push(Box::new(Listed::<'a, T, B, F> { job, entities, query, listed: &[], body: Some(body) }));
-            }
+            Scope::Skipped => pieces.push(Box::new(SkippedTurn { job })),
         }
         Some(pieces)
     }

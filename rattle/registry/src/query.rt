@@ -70,6 +70,29 @@ pub enum Walk<'a> {
     Every,
 }
 
+impl<'a> Walk<'a> {
+    /// How many positions it walks: one per member, or per entity slot. None if it is called once instead.
+    fn positions(&self, entities: &EntityStore) -> Option<usize> {
+        match self {
+            Walk::Members(members) => Some(members.len()),
+            Walk::Every => Some(entities.slots().len()),
+            Walk::Once => None,
+        }
+    }
+
+    /// The live entity at a position, if there is one.
+    fn at(&self, entities: &EntityStore, position: usize) -> Option<Entity> {
+        match self {
+            Walk::Members(members) => entities.at(*members.get(position)?),
+            Walk::Every => {
+                let entity = *entities.slots().get(position)?;
+                if entities.is_alive(entity) { Some(entity) } else { None }
+            }
+            Walk::Once => None,
+        }
+    }
+}
+
 /// A request's query over the registry's entities, which `Registry::view` lends.
 #[derive_where(Drop)]
 pub struct View<'a, A: Ask> {
@@ -98,57 +121,31 @@ impl<'a, A: Ask> View<'a, A> {
         panics_only_if { ⊤ }
     {
         let walk = A::driver(&self.query);
-        match walk {
-            Walk::Members(members) => {
-                for step in 0..members.len() {
-                    let which = members.len() - 1 - step;
-                    if let Some(entity) = self.entities.at(members[which]) {
-                        if let Some(item) = A::fetch(&mut self.query, entity) {
-                            body(entity, Entry(item));
-                        }
-                    }
+        let Some(positions) = walk.positions(self.entities) else {
+            return each_of::<A, F>(self.entities, &mut self.query, body);
+        };
+        for step in 0..positions {
+            let position = positions - 1 - step;
+            if let Some(entity) = walk.at(self.entities, position) {
+                if let Some(item) = A::fetch_hinted(&mut self.query, entity, position) {
+                    body(entity, Entry(item));
                 }
             }
-            Walk::Every => {
-                let slots = self.entities.slots();
-                for step in 0..slots.len() {
-                    let entity = slots[slots.len() - 1 - step];
-                    if self.entities.is_alive(entity) {
-                        if let Some(item) = A::fetch(&mut self.query, entity) {
-                            body(entity, Entry(item));
-                        }
-                    }
-                }
-            }
-            Walk::Once => each_of::<A, F>(self.entities, &mut self.query, body),
         }
     }
 
-    /// The live entities that the request's filters keep, in the order that `each` walks them. None if it walks
-    /// `Once`.
+    /// The live entities that the request's filters keep, in the order that `each` walks them. None if it is called
+    /// once instead.
     pub fn entities(&mut self) -> Vec<Entity> {
         let mut found = Vec::new();
         let walk = A::driver(&self.query);
-        match walk {
-            Walk::Members(members) => {
-                for which in 0..members.len() {
-                    if let Some(entity) = self.entities.at(members[which]) {
-                        if A::fetch(&mut self.query, entity).is_some() {
-                            found.push(entity);
-                        }
-                    }
+        let Some(positions) = walk.positions(self.entities) else { return found };
+        for position in 0..positions {
+            if let Some(entity) = walk.at(self.entities, position) {
+                if A::fetch_hinted(&mut self.query, entity, position).is_some() {
+                    found.push(entity);
                 }
             }
-            Walk::Every => {
-                let slots = self.entities.slots();
-                for which in 0..slots.len() {
-                    let entity = slots[which];
-                    if self.entities.is_alive(entity) && A::fetch(&mut self.query, entity).is_some() {
-                        found.push(entity);
-                    }
-                }
-            }
-            Walk::Once => {}
         }
         found
     }
@@ -200,30 +197,16 @@ pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditiona
     panics_only_if { ⊤ }
 {
     let walk = A::driver(query);
-    match walk {
-        Walk::Members(members) => {
-            for which in 0..members.len() {
-                if let Some(entity) = entities.at(members[which]) {
-                    if let Some(item) = A::fetch_hinted(query, entity, which) {
-                        body(entity, Entry(item));
-                    }
-                }
-            }
+    let Some(positions) = walk.positions(entities) else {
+        if let Some(item) = A::fetch(query, Entity::default()) {
+            body(Entity::default(), Entry(item));
         }
-        Walk::Every => {
-            let slots = entities.slots();
-            for which in 0..slots.len() {
-                let entity = slots[which];
-                if entities.is_alive(entity) {
-                    if let Some(item) = A::fetch(query, entity) {
-                        body(entity, Entry(item));
-                    }
-                }
-            }
-        }
-        Walk::Once => {
-            if let Some(item) = A::fetch(query, Entity::default()) {
-                body(Entity::default(), Entry(item));
+        return;
+    };
+    for position in 0..positions {
+        if let Some(entity) = walk.at(entities, position) {
+            if let Some(item) = A::fetch_hinted(query, entity, position) {
+                body(entity, Entry(item));
             }
         }
     }

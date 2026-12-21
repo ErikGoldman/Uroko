@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ℕ, ◌≤◌
-from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta_selected-given, same_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture_selected-given, capture_component-given, lists-given
+from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, same_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given, lists-given
 from Rattle.snapshot.specs use lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, entry_id, entry_of, entry_payload, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
 from Rattle.snapshot.crate.proofs.Pairs use serializer_of
 from native.List use drop, get_elem?, take
@@ -14,9 +14,9 @@ from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.std.contracts use string-String-read-Hidden
 
-abbrev pub capture_selected {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → (generics : _) → capture_selected-given {𝓁, _} generics
-capture_selected generics = record {
+abbrev pub capture {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → (generics : _) → capture-given {𝓁, _} generics
+capture generics = record {
   loop-index = λ now.
       let world = now.registry.now in
       (length now.names ≤ now.index)
@@ -99,9 +99,9 @@ same_bits = record {
 }
 
 -- The slots so far are the body's entities so far, and the components below the index have their deltas.
-abbrev pub capture_delta_selected {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → capture_delta_selected-given {𝓁, _} generics
-capture_delta_selected generics = record {
+abbrev pub capture_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → capture_delta-given {𝓁, _} generics
+capture_delta generics = record {
   loop-index = λ now.
       let world = now.registry.now in
       (length now.names ≤ now.index)

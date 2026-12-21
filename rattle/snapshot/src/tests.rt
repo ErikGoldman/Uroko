@@ -5,7 +5,7 @@ use registry::{DirtyFrames, Registry};
 
 use crate::{
     DirtySnapshotTracker, FrameKind, RestoreError, Selection, SerializerError, Singleton, TrackerError, Typed, apply_delta,
-    capture, capture_delta, capture_selected, restore,
+    capture, capture_delta, restore,
 };
 
 #[test]
@@ -24,7 +24,7 @@ fn a_capture_holds_entities_rows_and_removals() {
     let heights = Typed { key: height, codec: Steps::new(10) };
     let serializers = (heights, ());
 
-    let body = capture(&registry, &serializers, 9).unwrap();
+    let body = capture(&registry, &serializers, &Selection::every(), 9).unwrap();
 
     assert!(body.state_token == 9);
     assert!(body.names.len() == 2);
@@ -58,7 +58,7 @@ fn every_valued_component_needs_its_serializer() {
     let width = registry.register::<u32>("Width").unwrap();
     let widths = Typed { key: width, codec: Steps::new(1) };
     let serializers = (widths, ());
-    match capture(&registry, &serializers, 0) {
+    match capture(&registry, &serializers, &Selection::every(), 0) {
         Err(SerializerError::NoSerializer(id)) => assert!(id == height.id()),
         _ => panic!("captured without a serializer for every component"),
     }
@@ -73,7 +73,7 @@ fn a_serializer_must_be_for_this_registry() {
     let _ = registry.register::<u32>("Height").unwrap();
     let serializer = Typed { key: theirs, codec: Steps::new(1) };
     let serializers = (serializer, ());
-    assert!(capture(&registry, &serializers, 0).is_err());
+    assert!(capture(&registry, &serializers, &Selection::every(), 0).is_err());
 }
 
 /// A registry that has every kind of thing a snapshot holds: a value, a tag, a destroyed member's removal, and a
@@ -110,7 +110,7 @@ fn a_restored_registry_has_what_was_captured() {
     let mut source = Registry::new();
     let heights = (sample_world(&mut source), ());
     let mut bits = BitBuffer::new();
-    write_body(&capture(&source, &heights, 9).unwrap(), &mut bits).unwrap();
+    write_body(&capture(&source, &heights, &Selection::every(), 9).unwrap(), &mut bits).unwrap();
 
     let mut schema = Registry::new();
     let schema_heights = (sample_schema(&mut schema), ());
@@ -135,7 +135,7 @@ fn a_restored_registry_has_what_was_captured() {
     assert!(restored.entities_with(height.id()).removals().len() == 1);
 
     let mut again = BitBuffer::new();
-    write_body(&capture(&restored, &schema_heights, 9).unwrap(), &mut again).unwrap();
+    write_body(&capture(&restored, &schema_heights, &Selection::every(), 9).unwrap(), &mut again).unwrap();
     bits.reset_read();
     assert!(again == bits);
 }
@@ -145,7 +145,7 @@ fn a_restored_registry_has_what_was_captured() {
 fn a_name_the_schema_lacks_is_refused() {
     let mut source = Registry::new();
     let heights = (sample_world(&mut source), ());
-    let body = capture(&source, &heights, 0).unwrap();
+    let body = capture(&source, &heights, &Selection::every(), 0).unwrap();
     let mut schema = Registry::new();
     let schema_heights = (sample_schema_without_tag(&mut schema), ());
     match restore(schema, body, &schema_heights) {
@@ -168,7 +168,7 @@ fn sample_schema_without_tag(registry: &mut Registry) -> Typed<u32, Steps>
 fn removal_flags_must_be_ones_cpp_writes() {
     let mut source = Registry::new();
     let heights = (sample_world(&mut source), ());
-    let mut body = capture(&source, &heights, 0).unwrap();
+    let mut body = capture(&source, &heights, &Selection::every(), 0).unwrap();
     body.storages.get_mut(0).unwrap().removals.get_mut(0).unwrap().flags = 2;
     let mut schema = Registry::new();
     let schema_heights = (sample_schema(&mut schema), ());
@@ -181,7 +181,7 @@ fn a_singleton_comes_back_with_its_value() {
     let mut source = Registry::new();
     let time = registry_with_time(&mut source, 770);
     let times = (Singleton { key: time, codec: Steps::new(10) }, ());
-    let body = capture(&source, &times, 0).unwrap();
+    let body = capture(&source, &times, &Selection::every(), 0).unwrap();
     let singleton = body.storages.get(0).unwrap();
     assert!(singleton.singleton && singleton.rows.len() == 1);
     assert!(singleton.rows.get(0).unwrap().index == source.holder().index());
@@ -200,7 +200,7 @@ fn a_singleton_has_only_the_holder_row() {
     let mut source = Registry::new();
     let time = registry_with_time(&mut source, 5);
     let times = (Singleton { key: time, codec: Steps::new(1) }, ());
-    let mut body = capture(&source, &times, 0).unwrap();
+    let mut body = capture(&source, &times, &Selection::every(), 0).unwrap();
     body.storages.get_mut(0).unwrap().rows.get_mut(0).unwrap().index = 1000;
     let mut schema = Registry::new();
     let schema_times = (Singleton { key: registry_with_time(&mut schema, 0), codec: Steps::new(1) }, ());
@@ -222,7 +222,7 @@ fn registry_with_time(registry: &mut Registry, time: u32) -> registry::Singleton
 fn two_storages_of_one_name_are_refused() {
     let mut source = Registry::new();
     let heights = (sample_world(&mut source), ());
-    let mut body = capture(&source, &heights, 0).unwrap();
+    let mut body = capture(&source, &heights, &Selection::every(), 0).unwrap();
     body.storages.get_mut(1).unwrap().name = 0;
     let mut schema = Registry::new();
     let schema_heights = (sample_schema(&mut schema), ());
@@ -237,7 +237,7 @@ fn serializers_of_different_types_save_and_load_together() {
     let time = registry_with_time(&mut source, 770);
     let serializers = (heights, (Singleton { key: time, codec: Steps::new(10) }, ()));
     let mut bits = BitBuffer::new();
-    write_body(&capture(&source, &serializers, 4).unwrap(), &mut bits).unwrap();
+    write_body(&capture(&source, &serializers, &Selection::every(), 4).unwrap(), &mut bits).unwrap();
 
     let mut schema = Registry::new();
     let schema_heights = sample_schema(&mut schema);
@@ -248,7 +248,7 @@ fn serializers_of_different_types_save_and_load_together() {
     assert!(*restored.singleton(&schema_serializers.1.0.key) == 770);
 
     let mut again = BitBuffer::new();
-    write_body(&capture(&restored, &schema_serializers, 4).unwrap(), &mut again).unwrap();
+    write_body(&capture(&restored, &schema_serializers, &Selection::every(), 4).unwrap(), &mut again).unwrap();
     bits.reset_read();
     assert!(again == bits);
 }
@@ -262,7 +262,7 @@ fn captured_world(source: &mut Registry) -> (Typed<u32, Steps>, Registry, persis
     let heights = sample_world(source);
     let frozen = source.find("Frozen").unwrap();
     let serializers = (heights, ());
-    let full = capture(source, &serializers, 1).unwrap();
+    let full = capture(source, &serializers, &Selection::every(), 1).unwrap();
     assert!(source.is_component(serializers.0.key.id()));
     source.clear_all_dirty(serializers.0.key.id());
     assert!(source.is_component(frozen));
@@ -296,7 +296,7 @@ fn a_delta_holds_only_what_changed() {
     *source.write(&heights.key, first).unwrap() = 50;
     let serializers = (heights, ());
 
-    let delta = capture_delta(&source, &serializers, &baseline, &full, 2).unwrap();
+    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
 
     assert!(delta.state_token == 2);
     assert!(delta.baseline_token == 1);
@@ -326,7 +326,7 @@ fn a_delta_sends_the_entities_once_they_change() {
     let _ = source.create();
     let serializers = (heights, ());
 
-    let delta = capture_delta(&source, &serializers, &baseline, &full, 2).unwrap();
+    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
 
     assert!(delta.has_entities);
     assert!(delta.entities.len() == source.entity_slots().len());
@@ -346,10 +346,10 @@ fn a_value_is_saved_against_the_baseline() {
     let serializers = (heights, ());
     assert!(source.owns(&serializers.0.key));
     let _ = source.write(&serializers.0.key, first);
-    let same = capture_delta(&source, &serializers, &baseline, &full, 2).unwrap();
+    let same = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
     assert!(source.owns(&serializers.0.key));
     *source.write(&serializers.0.key, first).unwrap() = 90;
-    let moved = capture_delta(&source, &serializers, &baseline, &full, 3).unwrap();
+    let moved = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 3).unwrap();
 
     let same_bits = same.storages.get(0).unwrap().rows.get(0).unwrap().payload.as_ref().unwrap().bit_size();
     let moved_bits = moved.storages.get(0).unwrap().rows.get(0).unwrap().payload.as_ref().unwrap().bit_size();
@@ -376,7 +376,7 @@ fn a_delta_brings_a_restored_registry_up_to_date() {
     let born = source.create();
     let serializers = (heights, ());
     let mut bits = BitBuffer::new();
-    write_body(&capture_delta(&source, &serializers, &baseline, &full, 2).unwrap(), &mut bits).unwrap();
+    write_body(&capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap(), &mut bits).unwrap();
 
     let updated = apply_delta(receiver, &baseline, read_body(&mut bits).unwrap(), &serializers, 1).unwrap();
 
@@ -395,7 +395,7 @@ fn a_delta_of_another_state_is_refused() {
     let (heights, baseline, full) = captured_world(&mut source);
     let receiver = restored_alike(&full, &heights);
     let serializers = (heights, ());
-    let delta = capture_delta(&source, &serializers, &baseline, &full, 2).unwrap();
+    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
 
     assert!(apply_delta(receiver, &baseline, delta, &serializers, 7).err() == Some(RestoreError::NotNext));
 }
@@ -455,13 +455,13 @@ fn a_snapshot_saves_the_components_that_it_selects() {
     let serializers = (heights, ());
 
     let without_tags = Selection { include: Vec::new(), exclude: vec![frozen] };
-    let body = capture_selected(&source, &serializers, &without_tags, 1).unwrap();
+    let body = capture(&source, &serializers, &without_tags, 1).unwrap();
     assert!(body.names == vec![String::from("Height")] && body.storages.len() == 1);
 
     let only_tags = Selection { include: vec![frozen], exclude: Vec::new() };
-    let body = capture_selected(&source, &serializers, &only_tags, 2).unwrap();
+    let body = capture(&source, &serializers, &only_tags, 2).unwrap();
     assert!(body.names == vec![String::from("Frozen")] && body.storages.len() == 1);
 
     let none = Selection { include: vec![frozen], exclude: vec![frozen] };
-    assert!(capture_selected(&source, &serializers, &none, 3).unwrap().storages.is_empty());
+    assert!(capture(&source, &serializers, &none, 3).unwrap().storages.is_empty());
 }

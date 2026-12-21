@@ -5,7 +5,7 @@ mod Delta ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
 from Rattle.snapshot.crate.needs use same_bits-loop-place-preserved-goal, same_bits-returns-goal,
-    capture_delta_selected-loop-index-preserved-goal, capture_delta_selected-returns-goal
+    capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_all
 from Rattle.snapshot.specs use selects, HasSent, IsDeltaOf, SendsEntities
 from Rattle.persist.types use body-Body as Body
@@ -141,9 +141,9 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
 
 -- The slots and the changed components so far are all of them, and sent_entities says what the delta has of the
 -- entities.
-pub capture_delta_selected-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta_selected-returns-goal {𝓁}
-capture_delta_selected-returns generics known body is_ok =
+pub capture_delta-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-returns-goal {𝓁}
+capture_delta-returns generics known body is_ok =
     let world = known.args.registry.now in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let previous = known.args.previous.now in
@@ -183,9 +183,9 @@ capture_delta_selected-returns generics known body is_ok =
         (generics.T-Serializers.entries known.args.serializers.now) selected previous known.args.state_token it) (grind only is_ok) built
 
 -- The slot's bits are pushed, and the component at the index, if any, has its delta kept if it changed.
-pub capture_delta_selected-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta_selected-loop-index-preserved-goal {𝓁}
-capture_delta_selected-loop-index-preserved generics known =
+pub capture_delta-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-loop-index-preserved-goal {𝓁}
+capture_delta-loop-index-preserved generics known =
     let world = known.args.registry.now in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let ends = known.this-call.ends in

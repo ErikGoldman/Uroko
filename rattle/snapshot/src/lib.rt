@@ -298,19 +298,8 @@ pub enum SerializerError {
 const DIRTY: u8 = 1;
 const DIRTY_AND_DESTROYED: u8 = 3;
 
-/// The whole registry, as a full snapshot's body.
-pub fn capture<T: Serializers>(registry: &Registry, serializers: &T, state_token: u64) -> Result<Body, SerializerError>
-    ensures {
-        (body : _) → result ≡ Ok body
-        → specs.IsCaptureOf specs.entry_id (specs.entry_payload None) this-call.ends registry.now (T-Serializers.entries serializers.now)
-            (λ _. true) state_token body
-    }
-{
-    capture_selected(registry, serializers, &Selection::every(), state_token)
-}
-
-/// The registry's selected components, as a full snapshot's body.
-pub fn capture_selected<T: Serializers>(
+/// The registry's selected components (`Selection::every()` for all), as a full snapshot's body.
+pub fn capture<T: Serializers>(
     registry: &Registry,
     serializers: &T,
     selection: &Selection,
@@ -353,23 +342,6 @@ pub fn capture_selected<T: Serializers>(
 /// What changed is what is dirty and every removal since the dirty state was last cleared, so a sender clears it right
 /// after each snapshot it takes, and only then: a change cleared in between is in no delta.
 pub fn capture_delta<T: Serializers>(
-    registry: &Registry,
-    serializers: &T,
-    baseline: &Registry,
-    previous: &Body,
-    state_token: u64,
-) -> Result<Body, SerializerError>
-    ensures {
-        (body : _) → result ≡ Ok body
-        → specs.IsDeltaOf specs.entry_id (specs.entry_payload (Some baseline.now)) this-call.ends registry.now
-            (T-Serializers.entries serializers.now) (λ _. true) previous.now state_token body
-    }
-{
-    capture_delta_selected(registry, serializers, &Selection::every(), baseline, previous, state_token)
-}
-
-/// `capture_delta` of the selected components.
-pub fn capture_delta_selected<T: Serializers>(
     registry: &Registry,
     serializers: &T,
     selection: &Selection,

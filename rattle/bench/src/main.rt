@@ -8,13 +8,13 @@
 #![targets("x86_64-linux")]
 
 use core::hint::black_box;
-use jobs::{Handler, Handlers, Job, Jobs};
+use jobs::{Handler, Handlers, Job, Jobs, Reach};
 use parallel::{CallingThread, Pool, Workers};
-use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, read, write};
+use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, read, with, without, write};
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
 use codec::Raw64;
-use snapshot::{Serializers, Typed, capture, capture_delta, restore};
+use snapshot::{Selection, Serializers, Typed, capture, capture_delta, restore};
 use storage::Entity;
 
 const MIN_TIME_NS: u64 = 200_000_000;
@@ -425,6 +425,30 @@ fn run_jobs_stage<P: Pool>(n: usize, name: &str, pool: &P) {
     });
 }
 
+/// Two structural jobs, one that tags each untagged entity and one that untags each tagged one, so that each entity
+/// is edited twice a run. C++ has no such benchmark.
+#[unconfined]
+fn run_structural_edits(n: usize) {
+    let mut jobs = Jobs::sharing_from(0);
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    let Ok(marked) = registry.register_tag("Marked") else { panic!("tag") };
+    let ask = (read(&keys.c0), (without(marked), ()));
+    let _ = jobs.each_structural(&mut registry, Job::named("mark"), Reach::Current, &[marked], ask, move |edits, _, _| {
+        let _ = edits.add_tag(marked);
+    });
+    let ask = (read(&keys.c0), (with(marked), ()));
+    let _ = jobs.each_structural(&mut registry, Job::named("unmark"), Reach::Current, &[marked], ask, move |edits, _, _| {
+        let _ = edits.remove_tag(marked);
+    });
+    let mut handlers: Handlers<Unused> = Handlers::new();
+    measure(&format!("BM_RunStructuralEdits/{n}"), 2 * n as u64, || {
+        let _ = jobs.run_jobs(&mut registry, &mut handlers, &CallingThread);
+    });
+}
+
 /// The pool that C++'s threaded benchmarks use has four threads. Here the calling thread runs tasks too, so three
 /// workers make four.
 const SPLIT_WORKERS: usize = 3;
@@ -505,6 +529,7 @@ fn main() {
         if wants(&format!("BM_IterateEightComponentsView/{n}")) { iterate_view(n, 8, false); }
         if wants(&format!("BM_AccessViewReadWrite/{n}")) { access_view_read_write(n); }
         if wants(&format!("BM_RunJobsSingleThread/{n}")) { run_jobs_single_thread(n); }
+        if wants(&format!("BM_RunStructuralEdits/{n}")) { run_structural_edits(n); }
         if wants(&format!("BM_RunJobsParallelThreadPool/{n}")) { run_jobs_parallel(n); }
         if wants(&format!("BM_RunJobsParallelOverlappingWritesThreadPool/{n}")) { run_jobs_parallel_overlapping(n); }
         if wants(&format!("BM_Snapshot/{n}")) { snapshot(n); }
@@ -572,7 +597,7 @@ fn filled(n: usize, components: usize) -> (Registry, Vec<Key<u64>>, Vec<Entity>)
 /// The full snapshot restored into a registry registered alike, which owns the same keys: a delta's baseline.
 #[unconfined]
 fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serializers: &T) -> (persist::Body, Registry) {
-    let full = capture(registry, serializers, 1).unwrap();
+    let full = capture(registry, serializers, &Selection::every(), 1).unwrap();
     let mut schema = Registry::new();
     for (which, key) in keys.iter().enumerate() {
         let _ = schema.register_like(&format!("C{which}"), key).unwrap();
@@ -588,7 +613,7 @@ fn snapshot(n: usize) {
     let (registry, keys, _entities) = filled(n, 8);
     let serializers = eight(&keys);
     measure(&format!("BM_Snapshot/{n}"), (n * 8) as u64, || {
-        black_box(capture(&registry, &serializers, 1).unwrap());
+        black_box(capture(&registry, &serializers, &Selection::every(), 1).unwrap());
     });
 }
 
@@ -607,7 +632,7 @@ fn delta_snapshot_dirty_values(n: usize) {
         place += 16;
     }
     measure(&format!("BM_DeltaSnapshotDirtyValues/{n}"), (n / 16 * 2) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &baseline, &full, 2).unwrap());
+        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &full, 2).unwrap());
     });
 }
 
@@ -627,6 +652,6 @@ fn delta_snapshot_structural_changes(n: usize) {
         place += 32;
     }
     measure(&format!("BM_DeltaSnapshotStructuralChanges/{n}"), (n / 16) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &baseline, &full, 2).unwrap());
+        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &full, 2).unwrap());
     });
 }
