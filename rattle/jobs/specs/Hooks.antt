@@ -52,6 +52,9 @@ declared_of key = record { reads = []; writes = key.id.index ∷ []; structural 
 abbrev pub declared_of_pair : {A B : Type 0} → KeyValue A × KeyValue B → Declared
 declared_of_pair keys = record { reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ []; structural = false }
 
+abbrev pub accesses_of : {B : Type 0} → List (Declared × B) → List Declared
+accesses_of tasks = map (λ task. task.0) tasks
+
 abbrev pub as_jobs : List Declared → List JobAccess
 as_jobs jobs = map (λ job. record { reads = job.reads; writes = job.writes; structural = job.structural }) jobs
 

@@ -1,18 +1,27 @@
 //! The names that the debugger gives entities.
 
-use registry::{Key, Registry};
+use registry::{Key, NameTaken, Registry};
 use storage::Entity;
 
 use crate::document::Value;
 use crate::inspect::{Fields, Inspect, printable};
 
-/// A name for an entity in the debugger. The server registers it as the component `DebugName`.
+/// A name for an entity in the debugger, kept as the component `DebugName`.
 #[derive(Clone, PartialEq, Debug, Default, Drop)]
 pub struct DebugName {
     bytes: Vec<u8>,
 }
 
 impl DebugName {
+    /// Registers the component that names entities in the debugger, once per registry; every server started on
+    /// the registry is given its key.
+    #[partial]
+    pub fn register(registry: &mut Registry) -> Result<Key<DebugName>, NameTaken>
+        panics_only_if { ⊤ }
+    {
+        registry.register::<DebugName>("DebugName")
+    }
+
     /// C++ keeps a name in 32 bytes, with a NUL at the end.
     pub const MAX_LENGTH: usize = 31;
 

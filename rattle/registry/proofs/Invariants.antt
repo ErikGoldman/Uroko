@@ -117,7 +117,7 @@ registry-delta-check = record {
   loop-next = λ now. AllAlive now.entities.now.entities now.rows.now
       × ((place : ℕ) (removal : Removal) → place < now.next → get_elem? now.removals.now place ≡ Some removal
           → removal.entity_destroyed ≡ false
-          → IsIn removal.entity.index now.members.now.members × (removal.entity.index ≢ NO_INDEX)
+          → (removal.entity.index ≢ NO_INDEX)
             × ((earlier : ℕ) (other : Removal) → earlier < place → get_elem? now.removals.now earlier ≡ Some other
                 → other.entity_destroyed ≡ false → other.entity.index ≢ removal.entity.index))
       -- The indices seen are those of the removals so far that aren't of destroyed entities.

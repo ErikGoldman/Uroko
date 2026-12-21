@@ -12,6 +12,8 @@ use jobs::Job;
 use registry::{Key, Read, Registry, Write};
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
+use codec::Raw64;
+use snapshot::{Serializers, Typed, capture, capture_delta, restore};
 use storage::Entity;
 
 const MIN_TIME_NS: u64 = 200_000_000;
@@ -384,6 +386,9 @@ fn main() {
         if wants(&format!("BM_IterateTwoComponentsUngroupedView/{n}")) { iterate_ungrouped_view(n, 2); }
         if wants(&format!("BM_AccessViewReadWrite/{n}")) { access_view_read_write(n); }
         if wants(&format!("BM_RunJobsSingleThread/{n}")) { run_jobs_single_thread(n); }
+        if wants(&format!("BM_Snapshot/{n}")) { snapshot(n); }
+        if wants(&format!("BM_DeltaSnapshotDirtyValues/{n}")) { delta_snapshot_dirty_values(n); }
+        if wants(&format!("BM_DeltaSnapshotStructuralChanges/{n}")) { delta_snapshot_structural_changes(n); }
     }
     for (n, stride) in [(16384usize, 2usize), (16384, 10), (16384, 100), (65536, 10)] {
         if wants(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}")) { iterate_sparse_two_component_view(n, stride); }
@@ -392,4 +397,111 @@ fn main() {
         if wants(&format!("BM_JobScheduleReadOnly/{jobs}")) { job_schedule(jobs, false); }
         if wants(&format!("BM_JobScheduleConflictingWrites/{jobs}")) { job_schedule(jobs, true); }
     }
+}
+
+// The snapshot cases. C++'s `create_snapshot` copies the storages; `capture` also encodes each value, as C++'s
+// `write_persistent_snapshot` does, so these are not like for like with C++'s numbers. Their components hold `u64`s,
+// which `Raw64` writes as they are.
+
+type Eight = (
+    Typed<u64, Raw64>,
+    (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, ()))))))),
+);
+type Two = (Typed<u64, Raw64>, (Typed<u64, Raw64>, ()));
+
+fn numbered(registry: &mut Registry, count: usize) -> Vec<Key<u64>> {
+    let mut keys = Vec::new();
+    for which in 0..count {
+        keys.push(registered::<u64>(registry, &format!("C{which}")));
+    }
+    keys
+}
+
+fn typed(key: &Key<u64>) -> Typed<u64, Raw64> {
+    Typed { key: key.clone(), codec: Raw64 }
+}
+
+fn eight(keys: &[Key<u64>]) -> Eight {
+    (typed(&keys[0]), (typed(&keys[1]), (typed(&keys[2]), (typed(&keys[3]), (typed(&keys[4]), (typed(&keys[5]), (typed(&keys[6]), (typed(&keys[7]), ()))))))))
+}
+
+fn two(keys: &[Key<u64>]) -> Two {
+    (typed(&keys[0]), (typed(&keys[1]), ()))
+}
+
+/// A registry with `components` components, each on every one of `n` entities, with nothing dirty.
+#[unconfined]
+fn filled(n: usize, components: usize) -> (Registry, Vec<Key<u64>>, Vec<Entity>) {
+    let mut registry = Registry::new();
+    let keys = numbered(&mut registry, components);
+    let entities = create_entities(&mut registry, n);
+    for key in &keys {
+        for (place, entity) in entities.iter().enumerate() {
+            let _ = registry.add(key, *entity, place as u64);
+        }
+        registry.clear_all_dirty(key.id());
+    }
+    (registry, keys, entities)
+}
+
+/// The full snapshot restored into a registry registered alike, which owns the same keys: a delta's baseline.
+#[unconfined]
+fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serializers: &T) -> (persist::Body, Registry) {
+    let full = capture(registry, serializers, 1).unwrap();
+    let mut schema = Registry::new();
+    for (which, key) in keys.iter().enumerate() {
+        let _ = schema.register_like(&format!("C{which}"), key).unwrap();
+    }
+    let mut bits = bit_buffer::BitBuffer::new();
+    persist::write_body(&full, &mut bits).unwrap();
+    let restored = restore(schema, persist::read_body(&mut bits).unwrap(), serializers).unwrap();
+    (full, restored)
+}
+
+#[unconfined]
+fn snapshot(n: usize) {
+    let (registry, keys, _entities) = filled(n, 8);
+    let serializers = eight(&keys);
+    measure(&format!("BM_Snapshot/{n}"), (n * 8) as u64, || {
+        black_box(capture(&registry, &serializers, 1).unwrap());
+    });
+}
+
+#[unconfined]
+fn delta_snapshot_dirty_values(n: usize) {
+    let (mut registry, keys, entities) = filled(n, 8);
+    let serializers = eight(&keys);
+    let (full, baseline) = baseline_of(&registry, &keys, &serializers);
+    let mut place = 0;
+    while place < entities.len() {
+        for key in &keys[..2] {
+            if let Some(value) = registry.write(key, entities[place]) {
+                *value += 1;
+            }
+        }
+        place += 16;
+    }
+    measure(&format!("BM_DeltaSnapshotDirtyValues/{n}"), (n / 16 * 2) as u64, || {
+        black_box(capture_delta(&registry, &serializers, &baseline, &full, 2).unwrap());
+    });
+}
+
+#[unconfined]
+fn delta_snapshot_structural_changes(n: usize) {
+    let (mut registry, keys, entities) = filled(n, 2);
+    let serializers = two(&keys);
+    let (full, baseline) = baseline_of(&registry, &keys, &serializers);
+    let mut place = 0;
+    while place < entities.len() {
+        let _ = registry.remove(&keys[1], entities[place]);
+        place += 32;
+    }
+    place = 16;
+    while place < entities.len() {
+        registry.destroy(entities[place]);
+        place += 32;
+    }
+    measure(&format!("BM_DeltaSnapshotStructuralChanges/{n}"), (n / 16) as u64, || {
+        black_box(capture_delta(&registry, &serializers, &baseline, &full, 2).unwrap());
+    });
 }

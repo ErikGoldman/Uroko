@@ -1,13 +1,17 @@
-"""Runs the Rattle and C++ drivers on the same seeds and reports any seed where what they print differs.
+"""Runs the Rattle and C++ drivers on the same seeds and reports any seed where what they print differs, or where
+either fails.
 
-    python3 run.py RATTLE_DRIVER CPP_DRIVER [SEEDS] [STEPS]
+    python3 run.py RATTLE_DRIVER CPP_DRIVER [SEEDS] [STEPS] [delta]
 """
 import subprocess
 import sys
 
 
-def printed(driver, seed, steps):
-    return subprocess.run([driver, str(seed), str(steps)], capture_output=True, text=True, check=True).stdout
+def printed(driver, seed, steps, mode):
+    run = subprocess.run([driver, str(seed), str(steps)] + mode, capture_output=True, text=True)
+    if run.returncode != 0:
+        return None, run.stderr.strip()
+    return run.stdout, None
 
 
 def first_difference(left, right):
@@ -21,14 +25,20 @@ def main():
     rattle, cpp = sys.argv[1], sys.argv[2]
     seeds = int(sys.argv[3]) if len(sys.argv) > 3 else 500
     steps = int(sys.argv[4]) if len(sys.argv) > 4 else 400
+    mode = sys.argv[5:6]
     differing = 0
     for seed in range(1, seeds + 1):
-        ours, theirs = printed(rattle, seed, steps), printed(cpp, seed, steps)
-        if ours != theirs:
-            differing += 1
-            if differing <= 3:
-                print(f"seed {seed} differs at {first_difference(ours, theirs)}")
-    print(f"{seeds - differing} of {seeds} seeds the same ({steps} steps each)")
+        (ours, our_error), (theirs, their_error) = printed(rattle, seed, steps, mode), printed(cpp, seed, steps, mode)
+        if our_error or their_error:
+            problem = f"rattle failed: {our_error}; c++ failed: {their_error}"
+        elif ours != theirs:
+            problem = first_difference(ours, theirs)
+        else:
+            continue
+        differing += 1
+        if differing <= 3:
+            print(f"seed {seed} differs: {problem}")
+    print(f"{seeds - differing} of {seeds} seeds the same ({steps} steps each{', ' + mode[0] if mode else ''})")
     sys.exit(1 if differing else 0)
 
 

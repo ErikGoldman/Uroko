@@ -9,7 +9,11 @@
 mod codec;
 mod error;
 mod frame;
+mod raw;
+#[cfg(test)]
+mod tests;
 
 pub use codec::Codec;
 pub use error::{DecodeError, PayloadTooLarge};
 pub use frame::{read_value, write_value};
+pub use raw::{Raw32, Raw64};

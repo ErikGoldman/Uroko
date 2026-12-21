@@ -136,7 +136,14 @@ fn main() {
     let mut options = Options::new();
     options.max_request_bytes = 4096;
     let inspectors = (Shown { key: position.clone() }, (ShownSingleton { key: game_time }, (Shown { key: stats }, ())));
-    let mut server = match DebugServer::start(&mut registry, "client 1", options, inspectors) {
+    let names = match DebugName::register(&mut registry) {
+        Ok(names) => names,
+        Err(_) => {
+            eprintln!("the registry already has a DebugName");
+            std::process::exit(1);
+        }
+    };
+    let mut server = match DebugServer::start(names, "client 1", options, inspectors) {
         Ok(server) => server,
         Err(_) => {
             eprintln!("the debug server didn't start");

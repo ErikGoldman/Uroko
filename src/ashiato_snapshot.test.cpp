@@ -865,6 +865,28 @@ TEST_CASE("dirty frame subscriptions are inserted after a listener throws") {
     REQUIRE(counting_listener.calls == 1);
 }
 
+TEST_CASE("delta snapshots apply a component added and removed since the baseline") {
+    ashiato::Registry source;
+    source.register_component<Position>("Position");
+    source.register_component<Active>("Active");
+    const ashiato::Entity entity = source.create();
+    const auto baseline = source.create_snapshot();
+    ashiato::Registry replay;
+    replay.register_component<Position>("Position");
+    replay.register_component<Active>("Active");
+    replay.restore_snapshot(baseline);
+
+    REQUIRE(source.add<Position>(entity, Position{1, 2}) != nullptr);
+    REQUIRE(source.remove<Position>(entity));
+    REQUIRE(source.add<Active>(entity));
+    REQUIRE(source.remove<Active>(entity));
+    replay.restore_delta_snapshot(source.create_delta_snapshot(baseline));
+
+    REQUIRE(replay.alive(entity));
+    REQUIRE_FALSE(replay.contains<Position>(entity));
+    REQUIRE_FALSE(replay.has<Active>(entity));
+}
+
 TEST_CASE("persistent delta snapshots encode values against an in-memory baseline that a reader loads from bytes") {
     ashiato::ComponentSerializationRegistry serialization;
     ashiato::Registry source;
@@ -1247,7 +1269,7 @@ TEST_CASE("delta snapshots exclude system-tagged job bookkeeping entities") {
     REQUIRE_FALSE(replay.contains<Position>(job));
 }
 
-TEST_CASE("delta restore validates baseline token component metadata and removal state") {
+TEST_CASE("delta restore validates baseline token and component metadata") {
     ashiato::Registry source;
     source.register_component<Position>("Position");
     source.register_component<Velocity>("Velocity");
@@ -1273,12 +1295,16 @@ TEST_CASE("delta restore validates baseline token component metadata and removal
     REQUIRE(missing_component.destroy(missing_component.component<Velocity>()));
     REQUIRE_THROWS_AS(missing_component.restore_delta_snapshot(delta), std::logic_error);
 
+    // A removal of a value the registry already lacks is applied as a no-op: the same delta has it for a component
+    // added and removed since the baseline, which the registry never had.
     ashiato::Registry missing_removed_value;
     missing_removed_value.register_component<Position>("Position");
     missing_removed_value.register_component<Velocity>("Velocity");
     missing_removed_value.restore_snapshot(baseline);
     REQUIRE(missing_removed_value.remove<Velocity>(entity));
-    REQUIRE_THROWS_AS(missing_removed_value.restore_delta_snapshot(delta), std::logic_error);
+    missing_removed_value.restore_delta_snapshot(delta);
+    REQUIRE(missing_removed_value.get<Position>(entity).x == 2);
+    REQUIRE_FALSE(missing_removed_value.contains<Velocity>(entity));
 }
 
 TEST_CASE("delta snapshots reject dirty move-only non-trivial component storage") {

@@ -329,6 +329,9 @@ pub fn capture<T: Serializers>(registry: &Registry, serializers: &T, state_token
 
 /// What changed since the previous body, a full snapshot's or a delta's, as a delta snapshot's body. Values are saved
 /// against the baseline's, which is the full snapshot that the deltas since are of, restored.
+///
+/// What changed is what is dirty and every removal since the dirty state was last cleared, so a sender clears it right
+/// after each snapshot it takes, and only then: a change cleared in between is in no delta.
 pub fn capture_delta<T: Serializers>(
     registry: &Registry,
     serializers: &T,

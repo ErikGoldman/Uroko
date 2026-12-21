@@ -35,7 +35,6 @@ runner-dispatch generics = record {
 abbrev pub runner-impl-Jobs-accesses {𝓁} : runner-impl-Jobs-accesses-given {𝓁, _}
 runner-impl-Jobs-accesses = record {
   loop-which = λ now. now.accesses ≡ as_jobs (take now.which now.args.self.now);
-  loop-which-measure = λ now. length now.args.self - now.which;
 }
 
 abbrev pub runner-has_structural {𝓁} : runner-has_structural-given {𝓁, _}

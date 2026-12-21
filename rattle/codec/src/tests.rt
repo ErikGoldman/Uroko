@@ -1,0 +1,31 @@
+use bit_buffer::BitBuffer;
+
+use crate::{Codec, Raw32, Raw64};
+
+/// C++'s default serialization writes a trivially copyable value's bytes, so the raw codecs' bits have to be those.
+#[test]
+#[partial]
+fn raw_codecs_write_a_value_as_its_little_endian_bytes() {
+    let mut ours = BitBuffer::new();
+    Raw32.serialize(None, &0x0102_0304, &mut ours);
+    let mut bytes = BitBuffer::new();
+    bytes.write_bytes(&0x0102_0304u32.to_le_bytes());
+    assert!(ours == bytes);
+
+    let mut wide = BitBuffer::new();
+    Raw64.serialize(Some(&7), &0x0102_0304_0506_0708, &mut wide);
+    let mut wide_bytes = BitBuffer::new();
+    wide_bytes.write_bytes(&0x0102_0304_0506_0708u64.to_le_bytes());
+    assert!(wide == wide_bytes);
+}
+
+#[test]
+#[partial]
+fn raw_codecs_read_back_what_they_wrote() {
+    let mut bits = BitBuffer::new();
+    Raw64.serialize(None, &u64::MAX, &mut bits);
+    Raw32.serialize(None, &17, &mut bits);
+    assert!(Raw64.deserialize(None, &mut bits).unwrap() == u64::MAX);
+    assert!(Raw32.deserialize(None, &mut bits).unwrap() == 17);
+    assert!(Raw32.deserialize(None, &mut bits).is_err());
+}

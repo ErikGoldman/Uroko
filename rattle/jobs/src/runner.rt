@@ -137,20 +137,19 @@ pub struct Ran {
 #[derive(Drop)]
 pub struct Jobs {
     /// By position, each job's access, which `add` derives from its keys or makes structural, and its body.
-    accesses: Vec<Access>,
-    bodies: Vec<Body>,
+    tasks: Vec<(Access, Body)>,
 }
 
 impl Model for Jobs {
     ghost Value = { List specs.Declared };
-    ghost Jobs = { λ accesses bodies. accesses };
+    ghost Jobs = { λ tasks. specs.accesses_of tasks };
 }
 
 impl Jobs {
     pub fn new() -> Jobs
         ensures { result ≡ [] }
     {
-        Jobs { accesses: Vec::new(), bodies: Vec::new() }
+        Jobs { tasks: Vec::new() }
     }
 
     /// A job of one key, whose body is lent only that component. Its access is what its key declares. Returns
@@ -204,9 +203,8 @@ impl Jobs {
         ensures adds { self.new ≡ self.old ++ [ access ] }
         ensures position { result ≡ length self.old }
     {
-        let position = self.accesses.len();
-        self.accesses.push(access);
-        self.bodies.push(body);
+        let position = self.tasks.len();
+        self.tasks.push((access, body));
         position
     }
 
@@ -215,10 +213,8 @@ impl Jobs {
         ensures { result ≡ specs.as_jobs self.now }
     {
         let mut accesses = Vec::new();
-        let mut which = 0;
-        while which < self.accesses.len() {
-            accesses.push(self.accesses[which].job_access());
-            which += 1;
+        for which in 0..self.tasks.len() {
+            accesses.push(self.tasks[which].0.job_access());
         }
         accesses
     }
@@ -243,10 +239,8 @@ impl Jobs {
             let jobs = &stages[stage];
             let mut next = 0;
             while next < jobs.len() {
-                match self.bodies.get_mut(jobs[next]) {
-                    Some(body) => body(registry),
-                    None => panic!("the schedule names only these jobs"),
-                }
+                let (_, body) = &mut self.tasks[jobs[next]];
+                body(registry);
                 next += 1;
             }
             let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };

@@ -3,8 +3,7 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 
-use registry::{Key, NameTaken, Registry};
-use storage::Entity;
+use registry::{Key, Registry};
 
 use crate::http::{Framing, OPTIONS_RESPONSE, frame, json_response};
 use crate::inspect::{Inspectors, Shown};
@@ -36,13 +35,6 @@ impl Options {
     }
 }
 
-#[derive(Drop)]
-pub enum StartError {
-    /// Another component has the name `DebugName`.
-    NameTaken(Entity),
-    Socket(io::Error),
-}
-
 /// What last went wrong while polling, as C++'s `last_error` says it.
 #[derive(Clone, Copy, PartialEq, Debug, Drop)]
 pub enum PollError {
@@ -56,7 +48,24 @@ pub enum PollError {
 #[partial]
 struct Client {
     stream: TcpStream,
+    /// What it has sent so far.
     bytes: Vec<u8>,
+    /// Its answer, once its request is whole, and how much of it the socket has taken.
+    reply: Option<Reply>,
+}
+
+#[derive(Drop)]
+struct Reply {
+    bytes: Vec<u8>,
+    sent: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Drop)]
+enum Sending {
+    Done,
+    /// The socket's buffer is full: the rest goes at a later poll.
+    Waiting,
+    Failed,
 }
 
 #[derive(Clone, Copy, PartialEq, Drop)]
@@ -83,26 +92,15 @@ pub struct DebugServer<I> {
 }
 
 impl<I: Inspectors + Drop> DebugServer<I> {
-    /// Listens, and registers `DebugName`. The inspectors say how to show and set components' values.
+    /// Listens. `names` is the registry's `DebugName` component, from `DebugName::register`, which outlives any
+    /// one server, so a server can be stopped and started again. The inspectors say how to show and set
+    /// components' values.
     #[unconfined]
     #[partial]
-    pub fn start(registry: &mut Registry, name: &str, options: Options, inspectors: I) -> Result<DebugServer<I>, StartError> {
-        let listener = match TcpListener::bind(SocketAddrV4::new(options.address, options.port)) {
-            Ok(listener) => listener,
-            Err(error) => return Err(StartError::Socket(error)),
-        };
-        if let Err(error) = listener.set_nonblocking(true) {
-            return Err(StartError::Socket(error));
-        }
-        let port = match listener.local_addr() {
-            Ok(address) => address.port(),
-            Err(error) => return Err(StartError::Socket(error)),
-        };
-        // Registered last, so that a server that fails to start leaves the registry as it was.
-        let names = match registry.register::<DebugName>("DebugName") {
-            Ok(key) => key,
-            Err(NameTaken { component }) => return Err(StartError::NameTaken(component)),
-        };
+    pub fn start(names: Key<DebugName>, name: &str, options: Options, inspectors: I) -> Result<DebugServer<I>, io::Error> {
+        let listener = TcpListener::bind(SocketAddrV4::new(options.address, options.port))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
         let mut server_name: Vec<u8> = Vec::new();
         server_name.extend_from_bytes(name.as_bytes());
         Ok(DebugServer {
@@ -129,8 +127,9 @@ impl<I: Inspectors + Drop> DebugServer<I> {
         &self.context.names
     }
 
-    /// Accepts clients, reads what they have sent, and answers up to `max_requests_per_poll` whole requests,
-    /// closing each client after its answer. It never waits.
+    /// Accepts clients, reads what they have sent, and answers up to `max_requests_per_poll` whole requests. It
+    /// never waits: an answer longer than the socket takes at once is sent over later polls, and each client is
+    /// closed once its answer is all sent.
     #[unconfined]
     #[partial]
     pub fn poll(&mut self, registry: &mut Registry) {
@@ -140,17 +139,32 @@ impl<I: Inspectors + Drop> DebugServer<I> {
         let mut place: usize = 0;
         while place < self.clients.len() {
             let Some(client) = self.clients.get_mut(place) else { return };
-            let reading = read_client(client, limit);
-            if reading == Reading::Failed {
-                self.last_error = Some(PollError::Read);
-            }
-            let answered = reading == Reading::Open
-                && handled < self.options.max_requests_per_poll
-                && answer_client(client, limit, registry, &self.inspectors, &self.context);
-            if answered {
-                handled += 1;
-            }
-            if reading != Reading::Open || answered {
+            let finished = match &mut client.reply {
+                Some(reply) => send_reply(&mut client.stream, reply) != Sending::Waiting,
+                None => {
+                    let reading = read_client(client, limit);
+                    if reading == Reading::Failed {
+                        self.last_error = Some(PollError::Read);
+                    }
+                    if reading != Reading::Open {
+                        true
+                    } else if handled < self.options.max_requests_per_poll {
+                        match answer_of(client, limit, registry, &self.inspectors, &self.context) {
+                            Some(bytes) => {
+                                handled += 1;
+                                let mut reply = Reply { bytes, sent: 0 };
+                                let sending = send_reply(&mut client.stream, &mut reply);
+                                client.reply = Some(reply);
+                                sending != Sending::Waiting
+                            }
+                            None => false,
+                        }
+                    } else {
+                        false
+                    }
+                }
+            };
+            if finished {
                 drop(self.clients.remove(place));
             } else {
                 place += 1;
@@ -165,7 +179,7 @@ impl<I: Inspectors + Drop> DebugServer<I> {
             match self.listener.accept() {
                 Ok((stream, _peer)) => {
                     if self.clients.len() < self.options.max_clients && stream.set_nonblocking(true).is_ok() {
-                        self.clients.push(Client { stream, bytes: Vec::new() });
+                        self.clients.push(Client { stream, bytes: Vec::new(), reply: None });
                     }
                 }
                 Err(error) => {
@@ -201,24 +215,36 @@ fn read_client(client: &mut Client, limit: usize) -> Reading {
     }
 }
 
-/// Answers the client's request if it is whole, and returns whether it did.
+/// The answer to the client's request, if the request is whole.
 #[unconfined]
 #[partial]
-fn answer_client<I: Inspectors>(client: &mut Client, limit: usize, registry: &mut Registry, inspectors: &I, context: &Context)
-    -> bool
+fn answer_of<I: Inspectors>(client: &Client, limit: usize, registry: &mut Registry, inspectors: &I, context: &Context)
+    -> Option<Vec<u8>>
 {
     let Framing::Complete(request) = frame(client.bytes.as_slice(), limit) else {
-        return false;
+        return None;
     };
-    // As in C++, an answer that doesn't fit the socket's buffer is cut short rather than waited for.
     if request.is_options {
-        let _ = client.stream.write_all(OPTIONS_RESPONSE);
-    } else {
-        let body = &client.bytes[request.body_start..request.body_end];
-        let answer = respond(registry, inspectors, context, body);
-        let _ = client.stream.write_all(json_response(answer.as_slice()).as_slice());
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_bytes(OPTIONS_RESPONSE);
+        return Some(bytes);
     }
-    true
+    let body = &client.bytes[request.body_start..request.body_end];
+    Some(json_response(respond(registry, inspectors, context, body).as_slice()))
+}
+
+/// Sends as much of the reply as the socket takes now.
+#[unconfined]
+#[partial]
+fn send_reply(stream: &mut TcpStream, reply: &mut Reply) -> Sending {
+    while reply.sent < reply.bytes.len() {
+        match stream.write(&reply.bytes[reply.sent..]) {
+            Ok(0) => return Sending::Failed,
+            Ok(count) => reply.sent += count,
+            Err(error) => return if would_block(&error) { Sending::Waiting } else { Sending::Failed },
+        }
+    }
+    Sending::Done
 }
 
 fn would_block(error: &io::Error) -> bool {

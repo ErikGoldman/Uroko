@@ -5,7 +5,8 @@ pub mod Lemmas
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, drop, length, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌^◌
 pub from Rattle.bit_buffer.specs use Buffer, append
-from Rattle.bit_buffer.specs use low_bits, number, slice
+pub from Rattle.bit_buffer.specs use low_bits
+from Rattle.bit_buffer.specs use number, slice
 from Rattle.codec.types use error-PayloadTooLarge as PayloadTooLarge
 from RattleOwnership.References use RefValue
 

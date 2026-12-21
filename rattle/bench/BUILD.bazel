@@ -7,9 +7,13 @@ rattle_binary(
     proved = False,
     whole_program = True,
     deps = [
+        "//bit_buffer",
+        "//codec",
         "//jobs",
+        "//persist",
         "//registry",
         "//schedule",
+        "//snapshot",
         "//storage",
         "@rattle//library/std",
     ],

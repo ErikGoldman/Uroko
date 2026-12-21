@@ -144,3 +144,37 @@ fn dispatch_gives_each_event_to_each_handler_in_order_until_none_are_left() {
     assert!(registry.is_component(second) && registry.contains(second, entity));
     assert!(registry.take_events().is_empty());
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Velocity {
+    dx: i32,
+}
+
+#[test]
+#[partial]
+fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let Ok(velocity) = registry.register::<Velocity>("Velocity") else { panic!() };
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1 }).is_ok());
+    assert!(registry.add(&velocity, entity, Velocity { dx: 10 }).is_ok());
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::new();
+    let _ = jobs.add(Job::new(position.clone()), move |mut positions: Write<Position>| {
+        if let Some(it) = positions.write(entity) {
+            it.x = it.x.wrapping_add(1);
+        }
+    });
+    let _ = jobs.add(Job::new(velocity.clone()), move |mut velocities: Write<Velocity>| {
+        if let Some(it) = velocities.write(entity) {
+            it.dx = it.dx.wrapping_add(1);
+        }
+    });
+    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+
+    assert!(ran.stages.len() == 1 && ran.stages[0].jobs == vec![0, 1]);
+    assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 2 }));
+    assert!(registry.owns(&velocity) && registry.get(&velocity, entity) == Some(&Velocity { dx: 11 }));
+}

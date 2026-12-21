@@ -55,11 +55,11 @@ impl Registry {
         ensures refused { (error : _) → result ≡ Err error → (self.new ≡ self.old) × (error.1 ≡ values) }
         ensures accepts {
             (done : _) → result ≡ Ok done
-              → (length values ≡ length rows.now) × specs.DeltaFits self.old key.now.id rows.now removals.now
+              → (length values ≡ length rows.now) × specs.DeltaFits self.old rows.now removals.now
         }
         ensures rejects {
             (error : _) → result ≡ Err error
-              → ¬ ((length values ≡ length rows.now) × specs.DeltaFits self.old key.now.id rows.now removals.now)
+              → ¬ ((length values ≡ length rows.now) × specs.DeltaFits self.old rows.now removals.now)
         }
         ensures applies {
             (done : _) → result ≡ Ok done → specs.Kept self.old self.new
@@ -73,7 +73,7 @@ impl Registry {
         if values.len() != rows.len() {
             return Err((RowError::Lengths, values));
         }
-        if let Err(error) = check(&self.entities, self.entities_with(key.id), rows, removals) {
+        if let Err(error) = check(&self.entities, rows, removals) {
             return Err((error, values));
         }
         let component = component_mut(&mut self.components, key.id);
@@ -87,8 +87,8 @@ impl Registry {
     pub fn apply_tag_rows(&mut self, tag: Entity, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
         requires { specs.IsTag self.old tag }
         ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
-        ensures accepts { (done : _) → result ≡ Ok done → specs.DeltaFits self.old tag rows.now removals.now }
-        ensures rejects { (error : _) → result ≡ Err error → ¬ specs.DeltaFits self.old tag rows.now removals.now }
+        ensures accepts { (done : _) → result ≡ Ok done → specs.DeltaFits self.old rows.now removals.now }
+        ensures rejects { (error : _) → result ≡ Err error → ¬ specs.DeltaFits self.old rows.now removals.now }
         ensures applies {
             (done : _) → result ≡ Ok done → specs.Kept self.old self.new
               × specs.Changes self tag λ old new.
@@ -96,7 +96,7 @@ impl Registry {
         }
         panics_only_if { ⊤ }
     {
-        check(&self.entities, self.entities_with(tag), rows, removals)?;
+        check(&self.entities, rows, removals)?;
         let component = component_mut(&mut self.components, tag);
         remove_tags(component, removals);
         insert_tags(component, &self.entities, rows);
@@ -104,14 +104,15 @@ impl Registry {
     }
 }
 
-/// Whether each row's entity is alive, and each removal that isn't of a destroyed entity is of a member and has
-/// an index that no other such removal has.
-fn check(entities: &EntityStore, members: &SparseSet, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
+/// Whether each row's entity is alive, and each removal that isn't of a destroyed entity has an index that an
+/// entity can have and that no other such removal has. Whether it is of a member doesn't matter: removing a
+/// component that the entity doesn't have changes nothing, as in C++.
+fn check(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
     ensures alive { (done : _) → result ≡ Ok done → specs.AllAlive entities.now.entities rows.now }
-    ensures fit { (done : _) → result ≡ Ok done → specs.RemovalsFit members.now.members removals.now }
+    ensures fit { (done : _) → result ≡ Ok done → specs.RemovalsFit removals.now }
     ensures rejects {
         (error : _) → result ≡ Err error
-          → ¬ (specs.AllAlive entities.now.entities rows.now × specs.RemovalsFit members.now.members removals.now)
+          → ¬ (specs.AllAlive entities.now.entities rows.now × specs.RemovalsFit removals.now)
     }
 {
     let mut which = 0;
@@ -127,8 +128,8 @@ fn check(entities: &EntityStore, members: &SparseSet, rows: &[Row], removals: &[
         let removal = removals[next];
         if !removal.entity_destroyed {
             let index = removal.entity.index();
-            if !members.contains(index) || index == NO_INDEX {
-                return Err(RowError::NotAMember);
+            if index == NO_INDEX {
+                return Err(RowError::NoIndex);
             }
             if seen.contains(index) {
                 return Err(RowError::Repeated);

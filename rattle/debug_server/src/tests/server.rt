@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use registry::Registry;
 
+use crate::names::DebugName;
 use crate::server::{DebugServer, Options};
 
 /// Polls long enough for loopback to deliver, then reads all that the server sent before it closed.
@@ -33,7 +34,11 @@ fn connect(server: &DebugServer<()>, request: &[u8]) -> TcpStream {
 #[unconfined]
 #[partial]
 fn started(registry: &mut Registry, options: Options) -> DebugServer<()> {
-    match DebugServer::start(registry, "loop", options, ()) {
+    let names = match DebugName::register(registry) {
+        Ok(names) => names,
+        Err(_) => panic!("the registry already has a DebugName"),
+    };
+    match DebugServer::start(names, "loop", options, ()) {
         Ok(server) => server,
         Err(_) => panic!("the server didn't start"),
     }
@@ -75,4 +80,58 @@ fn drops_clients_past_the_limits() {
     let answer = answer_to(&mut server, &mut registry, &mut waiting);
     assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
     assert!(answer.ends_with(b"{\"errors\":[{\"message\":\"unsupported GraphQL operation\"}]}"));
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_server_can_be_started_again_on_the_same_registry() {
+    let mut registry = Registry::new();
+    let names = match DebugName::register(&mut registry) {
+        Ok(names) => names,
+        Err(_) => panic!("the registry already has a DebugName"),
+    };
+    let first = DebugServer::start(names.clone(), "first", Options::new(), ());
+    assert!(first.is_ok());
+    drop(first);
+    let again = DebugServer::start(names, "again", Options::new(), ());
+    assert!(again.is_ok());
+}
+
+/// Polls and reads by turns, as a real client and server do, until the server closes the connection.
+#[unconfined]
+#[partial]
+fn answer_read_while_polling(server: &mut DebugServer<()>, registry: &mut Registry, client: &mut TcpStream) -> Vec<u8> {
+    client.set_nonblocking(true).unwrap();
+    let mut answer: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 65536];
+    for _ in 0..20000 {
+        server.poll(registry);
+        match client.read(&mut chunk) {
+            Ok(0) => return answer,
+            Ok(count) => answer.extend_from_bytes(&chunk[..count]),
+            Err(_) => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    answer
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn an_answer_longer_than_the_socket_takes_at_once_arrives_whole() {
+    let mut registry = Registry::new();
+    for _ in 0..600000 {
+        let _ = registry.create();
+    }
+    let mut server = started(&mut registry, Options::new());
+    let body: &[u8] = b"{\"query\":\"{ entities { id } }\"}";
+    let mut request: Vec<u8> = Vec::new();
+    request.extend_from_bytes(format!("POST /graphql HTTP/1.1\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes());
+    request.extend_from_bytes(body);
+    let mut client = connect(&server, request.as_slice());
+    let answer = answer_read_while_polling(&mut server, &mut registry, &mut client);
+    assert!(answer.len() > 12_000_000);
+    assert!(answer.ends_with(b"}]}}"));
+    assert!(server.last_error().is_none());
 }

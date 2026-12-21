@@ -90,13 +90,9 @@ pub registry-delta-check-returns-then-index-eq4294967295-clause-rejects {𝓁} :
     needs.registry-delta-check-returns-then-index-eq4294967295-clause-rejects-goal {𝓁}
 registry-delta-check-returns-then-index-eq4294967295-clause-rejects known _ _ (_, fit) =
     let removal = known.element-removals.value in
-    let (member, real, _) = fit known.loop-next.next removal known.element-removals.is known.if-not-entity_destroyed.is in
+    let (real, _) = fit known.loop-next.next removal known.element-removals.is known.if-not-entity_destroyed.is in
     let index_is : known.index-index.result ≡ removal.entity.index = known.index-index.ensures.value in
-    elim known.after-if-not-contains-then-not-entity_destroyed.branch [
-      | inl way ↦ has_place known.args.members.now.members removal.entity.index member
-          (grind only (known.contains.ensures.value, way.if-not-contains.is, index_is))
-      | inr way ↦ real (sym index_is ∙ way.if-index-eq4294967295.is)
-    ]
+    real (sym index_is ∙ known.if-index-eq4294967295.is)
 
 pub registry-delta-check-returns-then-contains-clause-rejects {𝓁} :
     needs.registry-delta-check-returns-then-contains-clause-rejects-goal {𝓁}
@@ -105,9 +101,9 @@ registry-delta-check-returns-then-contains-clause-rejects known _ _ (_, fit) =
     let index = known.index-index.result in
     let index_is : index ≡ removal.entity.index = known.index-index.ensures.value in
     let seen_it = is_in_if_placed known.loop-next.seen.members index
-          (sym known.contains-then-not-entity_destroyed.ensures.value ∙ known.if-contains.is) in
+          (sym known.contains.ensures.value ∙ known.if-contains.is) in
     let (place, other, before, at, kept, same) = (known.loop-next.invariant.2 index).0 seen_it in
-    let (_, _, apart) = fit known.loop-next.next removal known.element-removals.is known.if-not-entity_destroyed.is in
+    let (_, apart) = fit known.loop-next.next removal known.element-removals.is known.if-not-entity_destroyed.is in
     apart place other before at kept (same ∙ index_is)
 
 pub registry-delta-check-loop-next-preserved {𝓁} : needs.registry-delta-check-loop-next-preserved-goal {𝓁}
@@ -124,9 +120,7 @@ registry-delta-check-loop-next-preserved known =
           let index = way.index-index.result in
           let index_is : index ≡ removal.entity.index = way.index-index.ensures.value in
           let unseen : ¬ IsIn index known.loop-next.seen.members = λ is_in. has_place known.loop-next.seen.members index is_in
-                (grind only (way.contains-then-not-entity_destroyed.ensures.value, way.if-contains.is)) in
-          let member : IsIn removal.entity.index known.args.members.now.members = subst (λ it. IsIn it known.args.members.now.members) index_is
-                (is_in_if_placed known.args.members.now.members index (sym way.contains.ensures.value ∙ way.if-not-contains.is)) in
+                (grind only (way.contains.ensures.value, way.if-contains.is)) in
           let real : removal.entity.index ≢ NO_INDEX = λ same. way.if-index-eq4294967295.is (index_is ∙ same) in
           let pushed : known.if-not-entity_destroyed.seen.members ≡ known.loop-next.seen.members ++ (index ∷ []) =
             ap (λ it. it.members) (way.seen-is ∙ way.push_restored.ensures.value) in
@@ -135,10 +129,10 @@ registry-delta-check-loop-next-preserved known =
               | inl before ↦ fits place other before at kept
               | inr same ↦
                   let is = is_removal place other same at in
-                  subst (λ (it : Removal). IsIn it.entity.index known.args.members.now.members × (it.entity.index ≢ NO_INDEX)
+                  subst (λ (it : Removal). (it.entity.index ≢ NO_INDEX)
                       × ((earlier : ℕ) (older : Removal) → earlier < place → get_elem? removals earlier ≡ Some older
                           → older.entity_destroyed ≡ false → older.entity.index ≢ it.entity.index)) (sym is)
-                    (member, real, λ earlier older before at' kept' same_index.
+                    (real, λ earlier older before at' kept' same_index.
                       unseen ((seen index).1 (earlier, older, omega only (before, same), at', kept', same_index ∙ sym index_is)))
             ],
             λ n. (λ is_in. elim (in_pushed known.loop-next.seen.members index n (subst (λ it. IsIn n it) pushed is_in)) [
@@ -178,7 +172,7 @@ registry-delta-check-returns-clause-fit known _ _ place removal at =
 pub registry-delta-check-push_restored-requires {𝓁} : needs.registry-delta-check-push_restored-requires-goal {𝓁}
 registry-delta-check-push_restored-requires known =
     (λ is_in. has_place known.loop-next.seen.members known.index-index.result is_in
-        (grind only (known.contains-then-not-entity_destroyed.ensures.value, known.if-contains.is)),
+        (grind only (known.contains.ensures.value, known.if-contains.is)),
       omega only (known.index-index.range, known.if-index-eq4294967295.is))
 
 -- ---- `remove_tags` and `insert_tags`

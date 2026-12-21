@@ -20,4 +20,4 @@ pub use document::{Document, Value};
 pub use inspect::{Fields, Inspect, Inspector, Inspectors, SetError, Shown, ShownSingleton};
 pub use names::DebugName;
 pub use respond::{Context, respond};
-pub use server::{DebugServer, Options, PollError, StartError};
+pub use server::{DebugServer, Options, PollError};

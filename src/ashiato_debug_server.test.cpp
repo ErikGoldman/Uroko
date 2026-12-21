@@ -271,6 +271,44 @@ TEST_CASE("debug server responds to a loopback GraphQL request") {
     REQUIRE(singletons_response.find("\"value\":\"42\"") != std::string::npos);
 }
 
+TEST_CASE("debug server sends a response longer than the socket takes at once over later polls") {
+    ashiato::Registry registry;
+    for (int i = 0; i < 600000; ++i) {
+        registry.create();
+    }
+    ashiato::DebugServerOptions options;
+    options.enabled = true;
+    ashiato::DebugServer server(registry, options);
+    REQUIRE(server.enabled());
+
+    const int client = connect_client(server);
+    const std::string body = R"({"query":"{ entities { id } }"})";
+    const std::string request = "POST /graphql HTTP/1.1\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    REQUIRE(send(client, request.data(), request.size(), 0) == static_cast<ssize_t>(request.size()));
+
+    std::string response;
+    char buffer[65536];
+    bool closed = false;
+    for (int attempt = 0; attempt < 20000 && !closed; ++attempt) {
+        server.poll();
+        const ssize_t count = recv(client, buffer, sizeof(buffer), 0);
+        if (count > 0) {
+            response.append(buffer, static_cast<std::size_t>(count));
+        }
+        closed = count == 0;
+    }
+    close(client);
+
+    REQUIRE(closed);
+    const std::size_t header_end = response.find("\r\n\r\n");
+    REQUIRE(header_end != std::string::npos);
+    const std::size_t length_at = response.find("Content-Length: ");
+    REQUIRE(length_at < header_end);
+    const std::size_t length = std::stoul(response.substr(length_at + 16));
+    REQUIRE(length > 12000000);
+    REQUIRE(response.size() - (header_end + 4) == length);
+}
+
 TEST_CASE("debug server releases disconnected clients and rejects oversized requests") {
     ashiato::Registry registry;
     ashiato::DebugServerOptions options;
@@ -293,9 +331,15 @@ TEST_CASE("debug server releases disconnected clients and rejects oversized requ
     const std::string oversized_request = "POST /graphql HTTP/1.1\r\nContent-Length: 1000\r\n\r\n";
     REQUIRE(send(client, oversized_request.data(), oversized_request.size(), 0) ==
         static_cast<ssize_t>(oversized_request.size()));
-    server.poll();
+    // A new loopback connection may take a few polls to be accepted, so the server is given as many as
+    // post_graphql gives it.
     char byte = 0;
-    REQUIRE(recv(client, &byte, 1, 0) == 0);
+    ssize_t received = -1;
+    for (int attempt = 0; attempt < 100 && received != 0; ++attempt) {
+        server.poll();
+        received = recv(client, &byte, 1, 0);
+    }
+    REQUIRE(received == 0);
     close(client);
     REQUIRE(post_graphql(server, "{\"query\":\"query { serverName }\"}").find("200 OK") != std::string::npos);
 }

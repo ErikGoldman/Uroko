@@ -4,16 +4,20 @@ mod Runs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌,
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌,
     ◌≢◌, ◌≤◌, ◌⊎◌
 use Rattle.jobs.crate.needs as needs
-from Rattle.jobs.crate.proofs.Hooks use append_assoc, append_nothing, map_pushed, rounds_pushed, take_all
+from Rattle.jobs.crate.proofs.Hooks use
+    append_assoc, append_nothing, get_mapped, length_mapped, map_pushed, map_set, rounds_pushed, take_all
 from Rattle.jobs.specs use After, Declared, Handles, as_jobs, dispatched, dispatched_rounds, has_structural
 from Rattle.registry.contracts use registry-Registry-read-Hidden
-from Rattle.schedule.specs use EachOnce, Ordered, idle
+from Rattle.schedule.specs use EachOnce, Ordered, appearances, count, idle, member, stage_at
+from native.Bool use eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
 from Rattle.schedule.types use JobAccess
 from Rattle.jobs.types use runner-Stage as Stage
-from native.List use get_elem?, get_or, take
+from native.List use get_elem?, get_or, set, take
 from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Traits.Clone use all_equal, same
@@ -101,23 +105,37 @@ mapped_more f list place x at = ap (map f) (take_more list place x at) ∙ map_p
 
 -- ---- `Jobs::accesses`
 
+counts_up : (counter end space : ℕ) → counter < end → end < space → (counter + 1) % space ≡ suc counter
+counts_up counter end space below fits = ap (λ it. it % space) (omega) ∙ mod-eq_of_lt (omega only (below, fits))
+
 pub runner-impl-Jobs-accesses-loop-which-preserved {𝓁} : needs.runner-impl-Jobs-accesses-loop-which-preserved-goal {𝓁}
 runner-impl-Jobs-accesses-loop-which-preserved known =
-    let tasks = known.args.self.now in
+    let jobs = known.args.self.now in
+    let tasks = known.fields_of-self.tasks in
     let here = known.loop-which.which in
     let task = known.element-value.value in
-    let lent : known.deref.result.now ≡ tasks = known.deref.ensures.value ∙ sym known.fields_of-self.is in
-    let at : get_elem? tasks here ≡ Some task = subst (λ it. get_elem? it here ≡ Some task) lent known.element-value.is in
+    let at_task : get_elem? tasks here ≡ Some task =
+      subst (λ it. get_elem? it here ≡ Some task) known.deref.ensures.value known.element-value.is in
+    let at : get_elem? jobs here ≡ Some task.0 =
+      subst (λ it. get_elem? it here ≡ Some task.0) (sym known.fields_of-self.is) (get_mapped (λ t. t.0) tasks here task at_task) in
     known.push.ensures.value ∙ ap (λ it. it ++ (known.job_access.result ∷ [])) known.loop-which.invariant
-    ∙ ap (λ it. as_jobs (take here tasks) ++ (it ∷ [])) known.job_access.ensures.value
-    ∙ sym (mapped_more as_job tasks here task at)
-    ∙ ap (λ n. as_jobs (take n tasks)) (next_is known.which.result here known.which.is)
+    ∙ ap (λ it. as_jobs (take here jobs) ++ (it ∷ [])) known.job_access.ensures.value
+    ∙ sym (mapped_more as_job jobs here task.0 at)
+    ∙ ap (λ n. as_jobs (take n jobs)) (sym (counts_up here known.len.result (address_space known.target) known.loop-which-test.is known.len.range))
 
 pub runner-impl-Jobs-accesses-returns {𝓁} : needs.runner-impl-Jobs-accesses-returns-goal {𝓁}
 runner-impl-Jobs-accesses-returns known =
+    let lengths : length known.fields_of-self.tasks ≡ length known.args.self.now =
+      length_mapped (λ t. t.0) known.fields_of-self.tasks ∙ ap length (sym known.fields_of-self.is) in
     known.loop-which.invariant
     ∙ ap as_jobs (take_all known.args.self.now known.loop-which.which
-        (omega only (known.loop-which-test.is, known.len.ensures.value, ap length known.fields_of-self.is)))
+        (omega only (known.loop-which-test.is, known.loop-which.is-between, known.len.ensures.value, lengths)))
+
+pub runner-impl-Jobs-push-returns-clause-adds {𝓁} : needs.runner-impl-Jobs-push-returns-clause-adds-goal {𝓁}
+runner-impl-Jobs-push-returns-clause-adds known =
+    known.end-self ∙ ap (map (λ t. t.0)) known.push.ensures.value
+    ∙ map_pushed (λ t. t.0) known.fields_of-self.tasks (known.args.access, known.args.body)
+    ∙ ap (λ it. it ++ (known.args.access ∷ [])) (sym known.fields_of-self.is)
 
 mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
   pub runner-impl-Handlers-H-add-returns-clause-adds : needs.runner-impl-Handlers-H-add-returns-clause-adds-goal {𝓁}
@@ -217,3 +235,60 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
         lengths = lengths ∙ omega only (known.loop-stage-test.is, known.len.ensures.value, within);
         each = each;
       }
+
+-- ---- A job that a stage names is one of the jobs
+
+member_at : (list : List ℕ) (place x : ℕ) → get_elem? list place ≡ Some x → member x list ≡ true
+member_at [] _ _ never = absurd (grind only never)
+member_at (first ∷ rest) zero x at = grind only ((eqb-eq-true_iff x first).1 (sym (grind only at)))
+member_at (first ∷ rest) (suc place) x at = grind only (member_at rest place x at)
+
+counted : (job : ℕ) (stage : List ℕ) → member job stage ≡ true → 0 < count job stage
+counted job [] is = absurd (grind only is)
+counted job (first ∷ rest) is = grind (counted job rest)
+
+appears : (stages : List (List ℕ)) (stage job : ℕ) → member job (stage_at stages stage) ≡ true → 0 < appearances job stages
+appears [] stage job is = absurd (grind only is)
+appears (first ∷ rest) zero job is = omega (counted job first is)
+appears (first ∷ rest) (suc stage) job is = omega (appears rest stage job is)
+
+-- So, by `EachOnce`, it is below their number.
+pub scheduled_below : (count : ℕ) (stages : List (List ℕ)) → EachOnce count stages
+    → (at : ℕ) (stage : List ℕ) (place job : ℕ) → get_elem? stages at ≡ Some stage → get_elem? stage place ≡ Some job
+    → job < count
+scheduled_below count stages once at stage place job at_stage at_job =
+    let in_stage : member job (stage_at stages at) ≡ true =
+      ap (member job) (found_or stages at stage [] at_stage) ∙ member_at stage place job at_job in
+    grind only (appears stages at job in_stage, once job)
+
+mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub runner-impl-Jobs-run_jobs-in_bounds-value-3 : needs.runner-impl-Jobs-run_jobs-in_bounds-value-3-goal {𝓁}
+  runner-impl-Jobs-run_jobs-in_bounds-value-3 _ known =
+      let stages = known.schedule-stages.result in
+      let job = known.element-value-2.value in
+      let at_stage : get_elem? stages known.loop-stage.stage ≡ Some known.element-value.value =
+        subst (λ it. get_elem? it known.loop-stage.stage ≡ Some known.element-value.value) known.deref-jobs.ensures.value
+          known.element-value.is in
+      let at_job : get_elem? known.element-value.value known.loop-next.next ≡ Some job =
+        subst (λ it. get_elem? it known.loop-next.next ≡ Some job) known.deref-2.ensures.value known.element-value-2.is in
+      let below = scheduled_below (length known.deref.result.now) stages known.schedule-stages.ensures.once
+            known.loop-stage.stage known.element-value.value known.loop-next.next job at_stage at_job in
+      let accesses_are : length known.deref.result.now ≡ length known.args.self.old =
+        ap length (known.deref.ensures.value ∙ known.accesses-accesses.ensures.value) ∙ length_as_jobs known.args.self.old in
+      let tasks_are : length known.deref_mut-body.result.old ≡ length known.args.self.old =
+        ap length known.deref_mut-body.ensures.before
+        ∙ length_mapped (λ t. t.0) known.loop-next.self-tasks ∙ ap length known.loop-next.invariant.1 in
+      omega only (below, accesses_are, tasks_are)
+
+  pub runner-impl-Jobs-run_jobs-loop-next-preserved : needs.runner-impl-Jobs-run_jobs-loop-next-preserved-goal {𝓁}
+  runner-impl-Jobs-run_jobs-loop-next-preserved _ known =
+      let tasks = known.loop-next.self-tasks in
+      let job = known.element-value-2.value in
+      let task = known.element-value-3.value in
+      let lent : known.deref_mut-body.result.old ≡ tasks = known.deref_mut-body.ensures.before in
+      let at : get_elem? tasks job ≡ Some task = subst (λ it. get_elem? it job ≡ Some task) lent known.element-value-3.is in
+      let written : known.borrow-deref_mut.new ≡ set tasks job known.borrow-body.new =
+        sym known.deref_mut-body.ensures.after ∙ known.end-value ∙ ap (λ it. set it job known.borrow-body.new) lent in
+      let kept : known.borrow-body.new.0 ≡ task.0 = ap (λ it. it.0) known.end-value-2 in
+      (known.loop-next.invariant.0,
+        ap (map (λ t. t.0)) written ∙ map_set (λ t. t.0) tasks job task known.borrow-body.new at kept ∙ known.loop-next.invariant.1)

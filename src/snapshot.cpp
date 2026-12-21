@@ -1363,8 +1363,10 @@ void Registry::restore_delta_snapshot(const DeltaSnapshot& snapshot) {
                 delta_storage.has_destroy_tombstone_at_position(tombstone)) {
                 continue;
             }
+            // A component added and removed since the baseline is removed in the delta of a registry that never
+            // had it; the baseline token, checked above, is what guards against a delta of another state.
             if (target_storage == nullptr || !target_storage->contains_index(removed_entity_index)) {
-                throw std::logic_error("ashiato delta snapshot component removal does not match registry state");
+                continue;
             }
             remove_from_groups_before_component_removal(removed_entity_index, component_index);
             target_storage->remove(entity);

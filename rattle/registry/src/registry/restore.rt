@@ -32,8 +32,6 @@ pub enum RowError {
     Lengths,
     /// A removal has the index that no entity can have.
     NoIndex,
-    /// A delta's removal is of an entity that doesn't have the component.
-    NotAMember,
 }
 
 impl Registry {

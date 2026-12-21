@@ -88,16 +88,16 @@ Survives store world = (is_alive store.entities world.holder ≡ true)
     × ((index : ℕ) (component : Component) → world.components index ≡ Some component
         → (is_alive store.entities component.id ≡ true) × (component.singleton ≡ true → AllLive store component.entities.members))
 
--- The removals that apply: each that isn't of a destroyed entity is of a member, has an index that an entity can
--- have, and has an index that no earlier such removal has.
-abbrev pub RemovalsFit : List ℕ → List Removal → Type 0
-RemovalsFit members removals = (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
+-- The removals that apply: each that isn't of a destroyed entity has an index that an entity can have, and that
+-- no earlier such removal has. One of an entity that isn't a member changes nothing, as in C++: a delta records
+-- a component added and removed since its baseline, which the receiver never had.
+abbrev pub RemovalsFit : List Removal → Type 0
+RemovalsFit removals = (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
     → removal.entity_destroyed ≡ false
-    → IsIn removal.entity.index members × (removal.entity.index ≢ NO_INDEX)
+    → (removal.entity.index ≢ NO_INDEX)
       × ((earlier : ℕ) (other : Removal) → earlier < place → get_elem? removals earlier ≡ Some other
           → other.entity_destroyed ≡ false → other.entity.index ≢ removal.entity.index)
 
 -- What `apply_tag_rows` accepts, and with as many values as rows what `apply_rows` does.
-abbrev pub DeltaFits : World → (id : Entity) → List Row → List Removal → Type 0
-DeltaFits world id rows removals = AllAlive world.entities.entities rows
-    × ((set : Set) → members_at world id ≡ Some set → RemovalsFit set.members removals)
+abbrev pub DeltaFits : World → List Row → List Removal → Type 0
+DeltaFits world rows removals = AllAlive world.entities.entities rows × RemovalsFit removals

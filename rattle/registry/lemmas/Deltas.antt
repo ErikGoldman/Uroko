@@ -1,0 +1,58 @@
+-- A delta's removal of an entity that doesn't have the component changes nothing, as in C++.
+
+from RattleGenerated.Prelude use Bool, None, Option, Some, cond, false, inl, inr, refl, ℕ, ◌≡◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.erased.specs.Raw use Contents
+from Rattle.registry.specs.Components use Component, changed_items, without_item, without_row
+from Rattle.registry.specs.Deltas use without_removals, without_tag_removals
+from Rattle.storage.specs.Columns use Values, without_value
+from Rattle.storage.specs.Lemmas.Lists use updated_other, updated_same
+from Rattle.storage.specs.Lists use place_of, updated
+from Rattle.storage.specs.Sets use without_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+nothing_dropped : (values : Option Contents) → changed_items (without_item None) values ≡ values
+nothing_dropped None = refl
+nothing_dropped (Some _) = refl
+
+pub row_of_absent : (component : Component) (entity : Entity) (destroyed : Bool)
+    → place_of component.entities.members entity.index ≡ None → without_row component entity destroyed ≡ component
+row_of_absent component entity destroyed absent =
+    ap (λ place. record component {
+        entities = without_place_in component.entities place entity.index
+          (record { entity = entity; entity_destroyed = destroyed });
+        values = changed_items (without_item place) component.values;
+      }) absent
+    ∙ ap (λ it. record component { values = it }) (nothing_dropped component.values)
+
+pub tag_removal_of_absent : (component : Component) (removal : Removal) → removal.entity_destroyed ≡ false
+    → place_of component.entities.members removal.entity.index ≡ None
+    → cond removal.entity_destroyed component (without_row component removal.entity false) ≡ component
+tag_removal_of_absent component removal kept absent =
+    ap (λ b. cond b component (without_row component removal.entity false)) kept
+    ∙ row_of_absent component removal.entity false absent
+
+mod _ {T : Type 0} where
+  pub value_of_absent : (column : Values T) (entity : Entity) (destroyed : Bool)
+      → place_of column.entities.members entity.index ≡ None → column.value entity.index ≡ None
+      → without_value column entity destroyed ≡ column
+  value_of_absent column entity destroyed absent none =
+      let entities_kept : without_member column.entities entity destroyed ≡ column.entities =
+        ap (λ place. without_place_in column.entities place entity.index (record { entity = entity; entity_destroyed = destroyed }))
+          absent in
+      let value_kept : updated column.value entity.index None ≡ column.value = fun_ext λ index.
+        elim (same_or_not index entity.index) [
+          | inl same ↦ subst (λ it. updated column.value entity.index None it ≡ column.value it) (sym same)
+              (updated_same column.value entity.index None ∙ sym none)
+          | inr apart ↦ updated_other column.value entity.index None index apart
+        ] in
+      ap (λ it. record { entities = it; value = updated column.value entity.index None }) entities_kept
+      ∙ ap (λ it. record { entities = column.entities; value = it }) value_kept
+
+  pub removal_of_absent : (column : Values T) (removal : Removal) → removal.entity_destroyed ≡ false
+      → place_of column.entities.members removal.entity.index ≡ None → column.value removal.entity.index ≡ None
+      → cond removal.entity_destroyed column (without_value column removal.entity false) ≡ column
+  removal_of_absent column removal kept absent none =
+      ap (λ b. cond b column (without_value column removal.entity false)) kept
+      ∙ value_of_absent column removal.entity false absent none
