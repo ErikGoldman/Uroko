@@ -204,7 +204,7 @@ where
         let targets = match listed {
             Some(listed) => listed.to_vec(),
             None => match registry.view(&self.ask) {
-                Some(mut view) => view.entities(),
+                Some(view) => view.entities(),
                 None => return,
             },
         };

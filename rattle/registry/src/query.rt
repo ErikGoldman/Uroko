@@ -16,6 +16,12 @@ pub trait Ask {
     /// What it holds once the registry lends it components for as long as `'a`.
     type Query<'a>: Drop + Send;
 
+    /// Where it found an entity's item.
+    type Place<'a>: Copy + Drop;
+
+    /// Whether the query has an item at the place.
+    ghost has_item: { Self-Query → Self-Place → Type 0 };
+
     /// Adds the indices of the components that it reads and that it writes.
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>);
 
@@ -39,13 +45,33 @@ pub trait Ask {
     /// Which entities iteration walks.
     fn driver<'a>(query: &Self::Query<'a>) -> Walk<'a>;
 
-    /// The entity's item, or None if the entity doesn't pass the query's filters.
-    fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>>;
+    /// Where the entity's item is, or None if the entity doesn't pass the query's filters. It changes nothing.
+    fn find<'a>(query: &Self::Query<'a>, entity: Entity) -> Option<Self::Place<'a>>
+        ensures { (place : _) → result ≡ Some place → has_item query.now place };
 
-    /// `fetch`, for an entity that a walk found alive: a term need not check that again, and a term whose members
+    /// `find`, for an entity that a walk found alive: a term need not check that again, and a term whose members
     /// the walk follows finds its value at the walk's position without looking it up.
+    fn find_walked<'a>(query: &Self::Query<'a>, walked: Walked) -> Option<Self::Place<'a>>
+        ensures { (place : _) → result ≡ Some place → has_item query.now place }
+    {
+        Self::find(query, walked.entity())
+    }
+
+    /// The item at a place that this query found, whose values it marks dirty if the request writes them. Apart from
+    /// `find`, so that nothing is marked for an entity that a later term leaves out.
+    fn take<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, place: Self::Place<'a>) -> Self::Item<'r>
+        requires { has_item query.old place };
+
+    /// The entity's item, or None if the entity doesn't pass the query's filters.
+    fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>> {
+        let place = Self::find(query, entity)?;
+        Some(Self::take(query, place))
+    }
+
+    /// `fetch`, for an entity that a walk found alive.
     fn fetch_walked<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, walked: Walked) -> Option<Self::Item<'r>> {
-        Self::fetch(query, walked.entity())
+        let place = Self::find_walked(query, walked)?;
+        Some(Self::take(query, place))
     }
 }
 
@@ -167,13 +193,13 @@ impl<'a, A: Ask> View<'a, A> {
 
     /// The live entities that the request's filters keep, in the order that `each` walks them. None if it is called
     /// once instead.
-    pub fn entities(&mut self) -> Vec<Entity> {
+    pub fn entities(&self) -> Vec<Entity> {
         let mut found = Vec::new();
         let walk = A::driver(&self.query);
         let Some(positions) = walk.positions(self.entities) else { return found };
         for position in 0..positions {
             if let Some(walked) = walk.at(self.entities, position) {
-                if A::fetch_walked(&mut self.query, walked).is_some() {
+                if A::find_walked(&self.query, walked).is_some() {
                     found.push(walked.entity());
                 }
             }

@@ -340,7 +340,7 @@ pub(crate) fn matching_of<A: Ask>(registry: &mut Registry, ask: &A) -> Vec<Entit
     panics_only_if { ⊤ }
 {
     match registry.view(ask) {
-        Some(mut view) => view.entities(),
+        Some(view) => view.entities(),
         None => Vec::new(),
     }
 }

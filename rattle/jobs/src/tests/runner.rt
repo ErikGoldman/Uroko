@@ -420,7 +420,10 @@ fn a_job_lists_the_entities_that_its_request_matches_and_a_subset_has_its_own_sc
     let damp = jobs.each(&mut registry, Job::named("damp"), (write(&velocity), ()), |_, _| {});
     let whole = jobs.add_structural(&mut registry, Job::named("whole"), |_| {});
 
+    assert!(registry.is_component(position.id()));
+    registry.clear_all_dirty(position.id());
     assert!(jobs.matching_entities(&mut registry, integrate) == Some(vec![moving]));
+    assert!(registry.is_component(position.id()) && registry.dirty_entities(position.id()).is_empty());
     assert!(jobs.matching_entities(&mut registry, reset) == Some(vec![moving, still]));
     assert!(jobs.matching_entities(&mut registry, whole).is_none());
     assert!(jobs.matching_entities(&mut registry, moving).is_none());

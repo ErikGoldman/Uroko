@@ -1,6 +1,6 @@
 -- What a component lent for writing holds, and what writing through it does.
 
-from RattleGenerated.Prelude use List, None, Option, Some, cond, true, ℕ, ◌≡◌
+from RattleGenerated.Prelude use List, None, Option, Some, cond, length, true, ℕ, ⊤, ◌<◌, ◌≡◌
 from Rattle.storage.specs.Columns use value_in
 from Rattle.storage.specs.Handles use Entities, is_alive
 from Rattle.storage.specs.Lists use changed_at, place_of
@@ -55,6 +55,16 @@ LentWritesAt old place it new =
         values = record { old = set old.values.old place it.new; new = old.values.new };
         changes = record { old = dirty_at old.changes.old (Some place); new = old.changes.new };
       })
+
+-- Whether a query that may hold a lent component holds one, with a member at the position.
+abbrev pub HasPosition : {T : Type 0} → Option (Lent T) → ℕ → Type 0
+HasPosition None _ = ⊥
+HasPosition (Some lent) position = position < length lent.members
+
+-- Whether a value holds, or there is none.
+abbrev pub IfSome : {A : Type 0} → (A → Type 0) → Option A → Type 0
+IfSome Holds None = ⊤
+IfSome Holds (Some value) = Holds value
 
 mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
   -- What a component lends: its members, its values as code of their type sees them, and their changes.

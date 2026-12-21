@@ -184,3 +184,30 @@ fn a_request_of_only_without_terms_walks_each_live_entity_that_they_keep_either_
     }
     assert!(driven == vec![last]);
 }
+
+#[test]
+#[partial]
+fn only_a_value_that_a_body_is_given_is_marked_dirty() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let Ok(frozen) = registry.register_tag("frozen") else { panic!() };
+    let moving = registry.create();
+    let stuck = registry.create();
+    assert!(registry.add(&position, moving, Position { x: 0 }).is_ok());
+    assert!(registry.add(&position, stuck, Position { x: 1 }).is_ok());
+    assert!(registry.add_tag(frozen, stuck));
+    registry.clear_all_dirty(position.id());
+
+    let ask = (write(&position), (without(frozen), ()));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    assert!(view.entities() == vec![moving]);
+    drop(view);
+    assert!(!registry.is_dirty(position.id(), moving));
+
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    view.each(|_, _| {});
+    assert!(view.get(stuck).is_none());
+    drop(view);
+    assert!(registry.is_dirty(position.id(), moving));
+    assert!(!registry.is_dirty(position.id(), stuck));
+}

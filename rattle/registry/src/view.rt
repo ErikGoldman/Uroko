@@ -116,11 +116,21 @@ impl<'a, T> Write<'a, T> {
         Some(&mut self.values[position])
     }
 
-    /// `write`, for an entity that a walk found alive: it looks first at the walk's position.
-    pub fn write_walked(&mut self, walked: Walked) -> Option<&mut T> {
-        let position = self.changes.position_hinted(walked.entity().index(), walked.position())?;
-        self.changes.mark_dirty(position);
-        Some(&mut self.values[position])
+    /// Where the entity's value is, if it is alive and has one.
+    pub fn position_of_live(&self, entity: Entity) -> Option<usize>
+        ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        self.changes.position(entity.index())
+    }
+
+    /// `position_of_live`, for an entity that a walk found alive: it looks first at the walk's position.
+    pub fn position_walked(&self, walked: Walked) -> Option<usize>
+        ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
+    {
+        self.changes.position_hinted(walked.entity().index(), walked.position())
     }
 }
 

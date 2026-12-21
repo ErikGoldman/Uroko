@@ -10,6 +10,9 @@ use crate::{Filter, Key, Lent, Read, Shared, SingletonKey, Walked, Write};
 impl Ask for () {
     type Item<'r> = ();
     type Query<'a> = ();
+    type Place<'a> = ();
+
+    ghost has_item = { λ _ _. ⊤ };
 
     fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
@@ -31,14 +34,19 @@ impl Ask for () {
         Walk::Every
     }
 
-    fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
+    fn find<'a>(_: &(), _: Entity) -> Option<()> {
         Some(())
     }
+
+    fn take<'a: 'r, 'r>(_: &'r mut (), _: ()) {}
 }
 
 impl<A: Ask, B: Ask> Ask for (A, B) {
     type Item<'r> = (A::Item<'r>, B::Item<'r>);
     type Query<'a> = (A::Query<'a>, B::Query<'a>);
+    type Place<'a> = (A::Place<'a>, B::Place<'a>);
+
+    ghost has_item = { λ query place. A-Ask.has_item query.0 place.0 × B-Ask.has_item query.1 place.1 };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -82,25 +90,19 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         }
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut (A::Query<'a>, B::Query<'a>), entity: Entity) -> Option<(A::Item<'r>, B::Item<'r>)> {
-        let first = A::fetch(&mut query.0, entity)?;
-        let Some(second) = B::fetch(&mut query.1, entity) else {
-            drop(first);
-            return None;
-        };
-        Some((first, second))
+    fn find<'a>(query: &(A::Query<'a>, B::Query<'a>), entity: Entity) -> Option<(A::Place<'a>, B::Place<'a>)> {
+        Some((A::find(&query.0, entity)?, B::find(&query.1, entity)?))
     }
 
-    fn fetch_walked<'a: 'r, 'r>(
+    fn find_walked<'a>(query: &(A::Query<'a>, B::Query<'a>), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
+        Some((A::find_walked(&query.0, walked)?, B::find_walked(&query.1, walked)?))
+    }
+
+    fn take<'a: 'r, 'r>(
         query: &'r mut (A::Query<'a>, B::Query<'a>),
-        walked: Walked,
-    ) -> Option<(A::Item<'r>, B::Item<'r>)> {
-        let first = A::fetch_walked(&mut query.0, walked)?;
-        let Some(second) = B::fetch_walked(&mut query.1, walked) else {
-            drop(first);
-            return None;
-        };
-        Some((first, second))
+        place: (A::Place<'a>, B::Place<'a>),
+    ) -> (A::Item<'r>, B::Item<'r>) {
+        (A::take(&mut query.0, place.0), B::take(&mut query.1, place.1))
     }
 }
 
@@ -126,6 +128,9 @@ pub fn write<T>(key: &Key<T>) -> Writes<T> {
 impl<T: Send + Sync + 'static> Ask for Reads<T> {
     type Item<'r> = &'r T;
     type Query<'a> = Option<Read<'a, T>>;
+    type Place<'a> = &'a T;
+
+    ghost has_item = { λ _ _. ⊤ };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -160,18 +165,25 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         }
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Read<'a, T>>, entity: Entity) -> Option<&'r T> {
+    fn find<'a>(query: &Option<Read<'a, T>>, entity: Entity) -> Option<&'a T> {
         query.as_ref()?.get(entity)
     }
 
-    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Option<Read<'a, T>>, walked: Walked) -> Option<&'r T> {
+    fn find_walked<'a>(query: &Option<Read<'a, T>>, walked: Walked) -> Option<&'a T> {
         query.as_ref()?.get_walked(walked)
+    }
+
+    fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, value: &'a T) -> &'r T {
+        value
     }
 }
 
 impl<T: Send + Sync + 'static> Ask for Writes<T> {
     type Item<'r> = &'r mut T;
     type Query<'a> = Option<Write<'a, T>>;
+    type Place<'a> = usize;
+
+    ghost has_item = { specs.HasPosition };
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
@@ -206,12 +218,17 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         }
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, entity: Entity) -> Option<&'r mut T> {
-        query.as_mut()?.write(entity)
+    fn find<'a>(query: &Option<Write<'a, T>>, entity: Entity) -> Option<usize> {
+        query.as_ref()?.position_of_live(entity)
     }
 
-    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, walked: Walked) -> Option<&'r mut T> {
-        query.as_mut()?.write_walked(walked)
+    fn find_walked<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<usize> {
+        query.as_ref()?.position_walked(walked)
+    }
+
+    fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, position: usize) -> &'r mut T {
+        let Some(column) = query else { unreachable!() };
+        column.write_at(position)
     }
 }
 
@@ -242,6 +259,9 @@ pub struct Tagged<'a> {
 impl Ask for Tag {
     type Item<'r> = ();
     type Query<'a> = Option<Tagged<'a>>;
+    type Place<'a> = ();
+
+    ghost has_item = { λ _ _. ⊤ };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.id.index());
@@ -281,10 +301,12 @@ impl Ask for Tag {
         }
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Tagged<'a>>, entity: Entity) -> Option<()> {
+    fn find<'a>(query: &Option<Tagged<'a>>, entity: Entity) -> Option<()> {
         let tagged = (*query)?;
         if tagged.members.contains(entity.index()) == tagged.has { Some(()) } else { None }
     }
+
+    fn take<'a: 'r, 'r>(_: &'r mut Option<Tagged<'a>>, _: ()) {}
 }
 
 /// Gives a singleton's value with every entity. It doesn't filter.
@@ -298,6 +320,9 @@ pub fn singleton<T>(key: &SingletonKey<T>) -> Singleton<T> {
 impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     type Item<'r> = &'r T;
     type Query<'a> = Option<&'a T>;
+    type Place<'a> = &'a T;
+
+    ghost has_item = { λ _ _. ⊤ };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -329,8 +354,12 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
         Walk::Once
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<&'a T>, _: Entity) -> Option<&'r T> {
+    fn find<'a>(query: &Option<&'a T>, _: Entity) -> Option<&'a T> {
         *query
+    }
+
+    fn take<'a: 'r, 'r>(_: &'r mut Option<&'a T>, value: &'a T) -> &'r T {
+        value
     }
 }
 
@@ -347,6 +376,9 @@ pub fn optional<A>(ask: A) -> Maybe<A> {
 impl<A: Ask> Ask for Maybe<A> {
     type Item<'r> = Option<A::Item<'r>>;
     type Query<'a> = A::Query<'a>;
+    type Place<'a> = Option<A::Place<'a>>;
+
+    ghost has_item = { λ query place. specs.IfSome (A-Ask.has_item query) place };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -374,12 +406,19 @@ impl<A: Ask> Ask for Maybe<A> {
         Walk::Every
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut A::Query<'a>, entity: Entity) -> Option<Option<A::Item<'r>>> {
-        Some(A::fetch(query, entity))
+    fn find<'a>(query: &A::Query<'a>, entity: Entity) -> Option<Option<A::Place<'a>>> {
+        Some(A::find(query, entity))
     }
 
-    fn fetch_walked<'a: 'r, 'r>(query: &'r mut A::Query<'a>, walked: Walked) -> Option<Option<A::Item<'r>>> {
-        Some(A::fetch_walked(query, walked))
+    fn find_walked<'a>(query: &A::Query<'a>, walked: Walked) -> Option<Option<A::Place<'a>>> {
+        Some(A::find_walked(query, walked))
+    }
+
+    fn take<'a: 'r, 'r>(query: &'r mut A::Query<'a>, place: Option<A::Place<'a>>) -> Option<A::Item<'r>> {
+        match place {
+            Some(place) => Some(A::take(query, place)),
+            None => None,
+        }
     }
 }
 
@@ -395,6 +434,9 @@ pub fn lookup<A>(ask: A) -> Lookup<A> {
 impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     type Item<'r> = Read<'r, T>;
     type Query<'a> = Option<Read<'a, T>>;
+    type Place<'a> = Read<'a, T>;
+
+    ghost has_item = { λ _ _. ⊤ };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -422,14 +464,21 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         Walk::Every
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Read<'a, T>>, _: Entity) -> Option<Read<'r, T>> {
+    fn find<'a>(query: &Option<Read<'a, T>>, _: Entity) -> Option<Read<'a, T>> {
         *query
+    }
+
+    fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, column: Read<'a, T>) -> Read<'r, T> {
+        column
     }
 }
 
 impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     type Item<'r> = Write<'r, T>;
     type Query<'a> = Option<Write<'a, T>>;
+    type Place<'a> = ();
+
+    ghost has_item = { λ query _. query ≢ None };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -455,8 +504,13 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         Walk::Every
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: Entity) -> Option<Write<'r, T>> {
-        Some(query.as_mut()?.reborrow())
+    fn find<'a>(query: &Option<Write<'a, T>>, _: Entity) -> Option<()> {
+        if query.is_some() { Some(()) } else { None }
+    }
+
+    fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> Write<'r, T> {
+        let Some(column) = query else { unreachable!() };
+        column.reborrow()
     }
 }
 
