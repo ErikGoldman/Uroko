@@ -1,9 +1,9 @@
 use core::marker::Unconditional;
 use std::marker::Model;
-use std::thread;
 
+use parallel::Pool;
 use registry::{ComponentEvent, Key, Registry, SameComponent, Write};
-use schedule::{JobAccess, Threading, schedule};
+use schedule::{JobAccess, schedule};
 use storage::Entity;
 
 use crate::stage::{Body, ForOne, ForTwo, run_stage};
@@ -130,9 +130,9 @@ pub struct Ran {
     pub stages: Vec<Stage>,
 }
 
-/// How many values a stage's jobs have to be lent for each thread that `Jobs::new` runs them on. Starting one takes
-/// about as long as the simplest jobs take for this many, so with fewer another thread could lose time.
-pub const MIN_VALUES_PER_THREAD: usize = 65536;
+/// How many values a stage's jobs have to be lent for `Jobs::new` to share them with the pool. Waking the pool's
+/// threads takes about as long as the simplest jobs take for this many.
+pub const MIN_SHARED_VALUES: usize = 65536;
 
 /// Jobs, each declared by what it may reach, run by stage in the order that the schedule gives. Each is an
 /// entity of the registry that it was added for, as in C++, whose record has its position as `order`. Dropping
@@ -144,7 +144,7 @@ pub struct Jobs {
     accesses: Vec<Access>,
     bodies: Vec<Body>,
     entities: Vec<Entity>,
-    threading: Threading,
+    min_shared_values: usize,
     ghost aligned: { (length entities ≡ length accesses) × (length bodies ≡ length accesses) },
 }
 
@@ -154,26 +154,19 @@ impl Model for Jobs {
 }
 
 impl Jobs {
-    /// They run on up to as many threads as the machine runs at once. A stage gets another only for each
-    /// `MIN_VALUES_PER_THREAD` values, so for jobs that do much with few values, use `with_threading`.
-    #[partial]
-    #[unconfined]
+    /// A stage runs on the pool only if its jobs are lent `MIN_SHARED_VALUES`. For jobs that do much with few values,
+    /// use `sharing_from`.
     pub fn new() -> Jobs
         ensures { result ≡ [] }
     {
-        let threads = match thread::available_parallelism() {
-            Ok(threads) => threads.get(),
-            Err(_) => 1,
-        };
-        Jobs::with_threading(Threading::new(threads.max(1), MIN_VALUES_PER_THREAD))
+        Jobs::sharing_from(MIN_SHARED_VALUES)
     }
 
-    /// Each stage runs on as many threads as `threading` gives the values that its jobs are lent. With
-    /// `Threading::SINGLE` the jobs run one at a time, on the thread that calls `run_jobs`.
-    pub fn with_threading(threading: Threading) -> Jobs
+    /// A stage runs on the pool if its jobs are lent at least this many values, so with 0 each stage does.
+    pub fn sharing_from(min_shared_values: usize) -> Jobs
         ensures { result ≡ [] }
     {
-        Jobs { accesses: Vec::new(), bodies: Vec::new(), entities: Vec::new(), threading }
+        Jobs { accesses: Vec::new(), bodies: Vec::new(), entities: Vec::new(), min_shared_values }
     }
 
     /// Each job's entity, by its position.
@@ -268,11 +261,17 @@ impl Jobs {
         accesses
     }
 
-    /// Runs the jobs stage by stage, and a stage's jobs at once. First, and after each stage that has a structural
+    /// Runs the jobs stage by stage. A stage's jobs run at once, one on this thread and the others on the pool's, if
+    /// they have enough values to be worth it. First, and after each stage that has a structural
     /// job, `dispatch` gives the handlers what has happened: C++ would have called its hooks at each change.
     /// Nothing runs beside a handler, since none runs inside a stage. Returns what it did.
     #[partial]
-    pub fn run_jobs<H: Handler + Drop>(&mut self, registry: &mut Registry, handlers: &mut Handlers<H>) -> Ran
+    pub fn run_jobs<H: Handler + Drop, P: Pool>(
+        &mut self,
+        registry: &mut Registry,
+        handlers: &mut Handlers<H>,
+        pool: &P,
+    ) -> Ran
         ensures jobs { self.new ≡ self.old }
         ensures same { handlers.new ≡ handlers.old }
         ensures runs { specs.Runs handlers.old self.old registry.old.events result }
@@ -285,7 +284,7 @@ impl Jobs {
         let mut stage = 0;
         while stage < stages.len() {
             let jobs = &stages[stage];
-            run_stage(registry, &self.accesses, &mut self.bodies, jobs, self.threading);
+            run_stage(registry, &self.accesses, &mut self.bodies, jobs, pool, self.min_shared_values);
             let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };
             ran.push(Stage { jobs: jobs.clone(), handled });
             stage += 1;

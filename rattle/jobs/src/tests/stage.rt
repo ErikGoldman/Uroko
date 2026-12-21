@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, Barrier};
 
+use parallel::{CallingThread, Pool, Workers};
 use registry::{ComponentEvent, Key, Registry, Write};
-use schedule::Threading;
 use storage::Entity;
 
 use crate::{Handler, Handlers, Job, Jobs};
@@ -70,13 +70,13 @@ fn add_steps(jobs: &mut Jobs, registry: &mut Registry, key: &Key<Count>, entitie
     });
 }
 
-/// Every count after a few runs of jobs of which some conflict, on this many threads.
+/// Every count after a few runs of jobs of which some conflict, on this pool.
 #[partial]
-fn counts_after_runs(threads: usize) -> Vec<u32>
+fn counts_after_runs<P: Pool>(pool: &P) -> Vec<u32>
     panics_only_if { ⊤ }
 {
     let (mut registry, keys, entities) = four_counts();
-    let mut jobs = Jobs::with_threading(Threading::new(threads, 1));
+    let mut jobs = Jobs::sharing_from(0);
     let [first, second, third, last] = &keys[..] else { panic!() };
     add_steps(&mut jobs, &mut registry, first, &entities, 1);
     add_steps(&mut jobs, &mut registry, second, &entities, 2);
@@ -98,7 +98,7 @@ fn counts_after_runs(threads: usize) -> Vec<u32>
 
     let mut handlers: Handlers<Ignore> = Handlers::new();
     for _ in 0..3 {
-        let ran = jobs.run_jobs(&mut registry, &mut handlers);
+        let ran = jobs.run_jobs(&mut registry, &mut handlers, pool);
         assert!(ran.stages.len() == 3 && ran.stages[0].jobs == vec![0, 1, 2, 3]);
     }
     let mut counts = Vec::new();
@@ -113,10 +113,10 @@ fn counts_after_runs(threads: usize) -> Vec<u32>
 
 #[test]
 #[partial]
-fn any_number_of_threads_gives_what_one_does() {
-    let alone = counts_after_runs(1);
-    for threads in 2..9 {
-        assert!(counts_after_runs(threads) == alone);
+fn any_pool_gives_what_one_thread_does() {
+    let alone = counts_after_runs(&CallingThread);
+    for threads in 0..8 {
+        assert!(counts_after_runs(&Workers::new(threads)) == alone);
     }
 }
 
@@ -125,8 +125,8 @@ fn any_number_of_threads_gives_what_one_does() {
 #[partial]
 fn a_stage_runs_its_jobs_at_once() {
     let (mut registry, keys, _) = four_counts();
-    let barrier = Arc::new(Barrier::new(keys.len()));
-    let mut jobs = Jobs::with_threading(Threading::new(keys.len(), 1));
+    let barrier = Arc::new(Barrier::new(4));
+    let mut jobs = Jobs::sharing_from(0);
     for key in &keys {
         let barrier = barrier.clone();
         let _ = jobs.add(&mut registry, "meet", Job::new(key.clone()), move |_: Write<Count>| {
@@ -134,7 +134,7 @@ fn a_stage_runs_its_jobs_at_once() {
         });
     }
     let mut handlers: Handlers<Ignore> = Handlers::new();
-    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+    let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
     assert!(ran.stages.len() == 1);
 }
 
@@ -146,8 +146,8 @@ fn a_job_refuses_another_registry() {
     let key = counted(&mut own, "a");
     let mut other = Registry::new();
     let _ = counted(&mut other, "a");
-    let mut jobs = Jobs::with_threading(Threading::SINGLE);
+    let mut jobs = Jobs::sharing_from(0);
     let _ = jobs.add(&mut own, "lost", Job::new(key), |_: Write<Count>| {});
     let mut handlers: Handlers<Ignore> = Handlers::new();
-    let _ = jobs.run_jobs(&mut other, &mut handlers);
+    let _ = jobs.run_jobs(&mut other, &mut handlers, &CallingThread);
 }

@@ -9,8 +9,9 @@
 
 use core::hint::black_box;
 use jobs::{Handler, Handlers, Job, Jobs};
+use parallel::{CallingThread, Pool, Workers};
 use registry::{ComponentEvent, Key, Read, Registry, Write};
-use schedule::{JobAccess, Threading, schedule};
+use schedule::{JobAccess, schedule};
 use std::time::Instant;
 use codec::Raw64;
 use snapshot::{Serializers, Typed, capture, capture_delta, restore};
@@ -374,7 +375,8 @@ impl Handler for Unused {
 
 /// One stage of eight jobs, each stepping every value of its own component.
 #[unconfined]
-fn run_jobs_stage(n: usize, name: &str, mut jobs: Jobs) {
+fn run_jobs_stage<P: Pool>(n: usize, name: &str, pool: &P) {
+    let mut jobs = Jobs::sharing_from(0);
     let mut registry = Registry::new();
     let keys = numbered(&mut registry, 8);
     let entities = create_entities(&mut registry, n);
@@ -393,7 +395,7 @@ fn run_jobs_stage(n: usize, name: &str, mut jobs: Jobs) {
     }
     let mut handlers: Handlers<Unused> = Handlers::new();
     measure(&format!("BM_RunJobsStage/{n}/{name}"), 8 * n as u64, || {
-        let _ = jobs.run_jobs(&mut registry, &mut handlers);
+        let _ = jobs.run_jobs(&mut registry, &mut handlers, pool);
     });
 }
 
@@ -423,8 +425,8 @@ fn main() {
         if wants(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}")) { iterate_sparse_two_component_view(n, stride); }
     }
     for n in [16usize, 1024, 16384, 65536, 1048576] {
-        if wants(&format!("BM_RunJobsStage/{n}/single")) { run_jobs_stage(n, "single", Jobs::with_threading(Threading::SINGLE)); }
-        if wants(&format!("BM_RunJobsStage/{n}/auto")) { run_jobs_stage(n, "auto", Jobs::new()); }
+        if wants(&format!("BM_RunJobsStage/{n}/single")) { run_jobs_stage(n, "single", &CallingThread); }
+        if wants(&format!("BM_RunJobsStage/{n}/pool")) { run_jobs_stage(n, "pool", &Workers::new(7)); }
     }
     for jobs in [16usize, 64, 256] {
         if wants(&format!("BM_JobScheduleReadOnly/{jobs}")) { job_schedule(jobs, false); }

@@ -1,45 +1,61 @@
-//! Splits work between threads, with a contract that doesn't mention them. So whatever is proved of the work
-//! holds for any number of threads.
+//! Runs tasks that borrow, on the threads of a pool that outlives what they borrow, such as a game engine's.
 
 #![targets("x86_64-linux")]
 
+mod workers;
 #[cfg(test)]
 mod tests;
 
+pub use std::thread::Deferred;
+pub use workers::Workers;
+
+use core::marker::Unconditional;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-/// Does the work on each item, once, on up to `threads` threads.
-pub fn for_each<T, F>(items: &mut [T], threads: usize, work: &F)
-where
-    T: Send,
-    F: Fn(&mut T) + Sync,
-    requires { specs.MayDoEach (F-Fn.pre work.now) items.old }
-    ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) items }
-{
-    if threads <= 1 || items.len() <= 1 {
-        for_each_here(items, work);
-        return;
+/// What an engine implements to lend its threads.
+///
+/// `run_all` waits until each task that it spawned has run, so one that the pool keeps forever makes it hang. The
+/// pool can do no worse: dropping a task runs it, and a task can't be copied.
+pub trait Pool {
+    /// Has some thread run the task, now or later.
+    fn spawn(&self, task: Deferred);
+
+    /// Runs one waiting task on this thread, or gives false if none waits. `run_all` calls it while its tasks are
+    /// unfinished. A pool whose own threads call `run_all` has to have it, or they could all wait for tasks that none
+    /// of them is free to run.
+    fn run_one(&self) -> bool {
+        false
     }
-    let others = threads / 2;
-    let here = threads - others;
-    let (first, second) = items.split_at_mut(items.len() / 2);
-    thread::join(
-        move || requires { specs.MayDoEach (F-Fn.pre work.now) first.old }
-            ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) first }
-        { for_each(first, others, work) },
-        move || requires { specs.MayDoEach (F-Fn.pre work.now) second.old }
-            ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) second }
-        { for_each(second, here, work) },
-    );
 }
 
-fn for_each_here<T, F>(items: &mut [T], work: &F)
-where
-    F: Fn(&mut T),
-    requires { specs.MayDoEach (F-Fn.pre work.now) items.old }
-    ensures { specs.DoesEach (λ item. F-Fn.post work.now item tt) items }
-{
-    for index in 0..items.len() {
-        work(&mut items[index]);
+/// No pool: each task runs at once, on the thread that spawns it.
+pub struct CallingThread;
+
+impl Pool for CallingThread {
+    fn spawn(&self, task: Deferred) {
+        task.run()
     }
+}
+
+pub type Task<'a> = Box<dyn FnOnce() + Unconditional + Drop + Send + 'a>;
+
+/// Runs each task once, the last on this thread and the others on the pool's, and returns when all have.
+pub fn run_all<'a, P: Pool>(pool: &P, mut tasks: Vec<Task<'a>>) {
+    let Some(own) = tasks.pop() else { return };
+    let unfinished = AtomicUsize::new(tasks.len());
+    let unfinished = &unfinished;
+    thread::scope(move |scope| {
+        for task in tasks {
+            let spawned = scope.defer(move || {
+                task();
+                unfinished.fetch_sub(1, Ordering::Release);
+            });
+            if let Ok(spawned) = spawned {
+                pool.spawn(spawned);
+            }
+        }
+        own();
+        while unfinished.load(Ordering::Acquire) > 0 && pool.run_one() {}
+    });
 }

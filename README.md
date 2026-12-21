@@ -14,8 +14,8 @@ verified.
 - **Snapshots for rewind and saving.** A snapshot of the whole world is one call, and so is restoring it, exactly,
   into a registry with the same components. That gives rewind, replays, save games and state sent between
   processes without any serialization code of your own beyond a codec per component.
-- **Automatic multithreading.** Add your jobs and `run_jobs` runs the ones that don't conflict at once, on up to as
-  many threads as the machine has. You never write a lock or declare what a job touches, because:
+- **Automatic multithreading.** Add your jobs and `run_jobs` runs the ones that don't conflict at once, on your
+  engine's thread pool. You never write a lock or declare what a job touches, because:
   - *A job's access can't be wrong.* It is derived from the keys that the job's views are made from, and the views
     are all of the world that the job's body is given.
   - *Conflicting jobs never overlap.* The schedule is proved to put two jobs that write the same component in
@@ -63,8 +63,10 @@ if jobs.add_pair(&mut world, "integrate", Job::new((position.clone(), velocity.c
 let mut handlers = Handlers::new();
 let _ = handlers.add(health.id(), Mourner { dead });
 
+// An engine implements `Pool` to lend its own threads. `Workers` is a pool for programs without one.
+let pool = Workers::new(3);
 for _tick in 0..3 {
-    let _ = jobs.run_jobs(&mut world, &mut handlers);
+    let _ = jobs.run_jobs(&mut world, &mut handlers, &pool);
 }
 ```
 
@@ -133,7 +135,7 @@ The crates are in [`rattle/`](rattle). Each depends only on the ones it lists:
 | World | `registry` | The `Registry`: entities, typed components, tags and singletons, and keys that read a column at its type, plus `Read` and `Write` views, the event queue, the job records, and restoring and merging rows | `storage`, `erased` |
 | Jobs | `schedule` | Sorts jobs into stages in which no two conflict, and splits a stage's entities between threads | — |
 | | `jobs` | `Jobs`: typed jobs, whose access comes from their keys, structural jobs, which get the whole registry and run alone, and the handlers that drain events after each stage | `parallel`, `registry`, `schedule`, `storage` |
-| | `parallel` | Splits work on a slice between threads | — |
+| | `parallel` | `Pool`, the trait by which an engine lends its threads, and `Workers`, a pool for programs without one | — |
 | Serialization | `bit_buffer` | Bit-level reading and writing | — |
 | | `codec` | The `Codec` trait (quantize, then serialize, optionally against a baseline) and its laws, plus `Raw32` and `Raw64` | `bit_buffer` |
 | | `persist` | The snapshot format: frame, name table, and body (entities, free list, each component's rows and removals) | `bit_buffer`, `codec`, `storage` |
@@ -151,12 +153,16 @@ Some design choices:
   views. The schedule reads the access from the keys, so a job can't touch what it didn't declare.
 - **Serializers are nested pairs, not trait objects.** `(a, (b, ()))` keeps each codec's type, and with it
   each codec's own proofs.
-- **Views are taken before threads start.** `run_jobs` walks the components once on the calling thread and gives
+- **Views are taken before any job runs.** `run_jobs` walks the components once on the calling thread and gives
   each job of the stage its views. Only the views and the bodies go to other threads, so running needs no lock, and
   component types have to be `Send`.
-- **A thread has to earn its start.** Threads start anew for each stage, which takes tens of microseconds each, so
-  `Jobs::new` gives a stage one for each 65,536 values that its jobs are lent. If your jobs do more work per value,
-  lower that with `Jobs::with_threading`.
+- **The threads are the engine's.** `run_jobs` takes a `Pool`, whose one required method, `spawn`, is given a task to
+  run on some thread. `run_jobs` starts no threads, and returns from a stage only when all its tasks have run. The
+  calling thread runs one of them. If the pool's own threads call `run_jobs`, implement `run_one` as well, so that
+  they can run waiting tasks instead of waiting for each other.
+- **Small stages skip the pool.** Waking threads takes longer than a small stage's work, so `Jobs::new` runs a stage
+  on the calling thread if its jobs are lent fewer than 65,536 values. If your jobs do much with few values, use
+  `Jobs::sharing_from` with a lower number, or with 0 to use the pool always.
 - **A job runs on one thread.** Its entities aren't split between threads, and every view can write, so two jobs that
   only read the same component still run one after the other. A structural job and the event handlers get the whole
   registry and run alone.
@@ -180,7 +186,7 @@ have no undefined behaviour: no out-of-bounds access, use after free or data rac
 | `registry` | Every member of a component is alive, names are unique, and a key reads its component at one type. Each operation changes only what its contract says, including which events it records. Jobs and the holder of singletons can't be destroyed. |
 | `schedule` | Conflicting jobs run in order, in different stages. |
 | `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. Running a stage's typed jobs at once, on any number of threads, changes no component that none of them declared. `run_jobs` reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. |
-| `parallel` | Each item gets exactly one call of the work, whatever the number of threads. |
+| `parallel` | Tasks that borrow can be given to any `Pool`, even one that loses or delays them, with no undefined behaviour. |
 | `debug_server` | A string that it writes reads back as the same bytes. A request is cut off when it would pass the size limit, and its body lies within what was read. Each entity, component, tag and singleton that it lists is alive and is what it is listed as. |
 
 [`rattle/README.md`](rattle/README.md) gives each crate's contracts in full. The contracts themselves are in each
@@ -196,7 +202,7 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
 - **What parallel jobs compute:** the proofs say which components a stage may change, not the values that its jobs
-  leave in them. That any number of threads gives what one does is tested, and holds as long as job bodies don't share
+  leave in them. That any pool gives what one thread does is tested, and holds as long as job bodies don't share
   state of their own, such as an atomic.
 - **Termination:** functions marked `#[partial]` may panic or fail to end. Event handlers that keep causing events
   are one case: nothing bounds them.

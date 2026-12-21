@@ -65,8 +65,8 @@ stage-impl-Borrower-a-for-Takers-a-offer = record {
   loop-which = λ now. shared_accesses_of now.self.old.takers ≡ shared_accesses_of now.args.self.old.takers;
 }
 
-abbrev pub stage-run_stage {𝓁} : stage-run_stage-given {𝓁, _}
-stage-run_stage = record {
+abbrev pub stage-run_stage {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → stage-run_stage-given {𝓁, _} generics
+stage-run_stage generics = record {
   loop-body = λ now. length now.waiting + length now.body-iterator.rest.old ≡ length now.args.bodies.old;
   loop-taker = λ now. ⊤;
   loop-next = λ now. (length now.waiting ≡ length now.args.accesses.now)

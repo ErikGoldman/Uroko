@@ -8,6 +8,7 @@ use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.crate.proofs.Hooks use get_mapped, map_pushed, map_set, take_all
 from Rattle.jobs.crate.proofs.Runs use counts_up, member_at, pushed_at, take_more
 from Rattle.jobs.specs use NoneWrites, shared_accesses_of
+from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.schedule.specs use member
 from native.Bool use eqb-eq-true_iff
 from native.List use get_elem?, set, take
@@ -92,8 +93,8 @@ stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write known =
 
 -- ---- `run_stage`
 
-pub stage-run_stage-loop-next-preserved {𝓁} : needs.stage-run_stage-loop-next-preserved-goal {𝓁}
-stage-run_stage-loop-next-preserved known =
+pub stage-run_stage-loop-next-preserved {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.stage-run_stage-loop-next-preserved-goal {𝓁}
+stage-run_stage-loop-next-preserved _ known =
     let (fits, unchanged, apart) = known.loop-next.invariant in
     let at_job = known.element-jobs.is in
     let here = known.loop-next.next in
@@ -121,8 +122,8 @@ stage-run_stage-loop-next-preserved known =
             ]
       ])
 
-pub stage-run_stage-in_bounds-value {𝓁} : needs.stage-run_stage-in_bounds-value-goal {𝓁}
-stage-run_stage-in_bounds-value known =
+pub stage-run_stage-in_bounds-value {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.stage-run_stage-in_bounds-value-goal {𝓁}
+stage-run_stage-in_bounds-value _ known =
     let below = known.requires.named known.loop-next.next known.element-jobs.value known.element-jobs.is in
     let fits = known.loop-next.invariant.0 in
     omega only (below, fits, ap length known.deref_mut.ensures.before)

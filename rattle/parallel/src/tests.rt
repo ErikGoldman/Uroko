@@ -1,25 +1,87 @@
+use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::for_each;
+use crate::{CallingThread, Deferred, Pool, Task, Workers, run_all};
+
+fn square_and_one(number: u32) -> u32 {
+    number.wrapping_mul(number).wrapping_add(1)
+}
+
+/// Runs a task for each of these numbers, each writing to a slot that it borrows.
+fn squares<P: Pool>(pool: &P, count: u32) -> Vec<u32> {
+    let mut slots: Vec<u32> = Vec::new();
+    for number in 0..count {
+        slots.push(number);
+    }
+    let mut tasks: Vec<Task> = Vec::new();
+    for slot in slots.iter_mut() {
+        tasks.push(Box::new(move || *slot = square_and_one(*slot)));
+    }
+    run_all(pool, tasks);
+    slots
+}
 
 #[test]
-#[partial]
-fn each_item_has_one_turn_with_any_number_of_threads() {
-    for threads in 0..9usize {
-        for count in 0..20u32 {
-            let mut items: Vec<u32> = Vec::new();
-            let mut expected: Vec<u32> = Vec::new();
-            for value in 0..count {
-                items.push(value);
-                expected.push(value * 3 + 1);
-            }
-            let turns = AtomicUsize::new(0);
-            for_each(&mut items, threads, &|item: &mut u32| {
-                turns.fetch_add(1, Ordering::Relaxed);
-                *item = item.wrapping_mul(3).wrapping_add(1);
-            });
-            assert!(turns.load(Ordering::Relaxed) == count as usize);
-            assert!(items == expected);
+fn each_task_runs_once_on_any_pool() {
+    for count in 0..20 {
+        let mut expected: Vec<u32> = Vec::new();
+        for number in 0..count {
+            expected.push(square_and_one(number));
+        }
+        assert!(squares(&CallingThread, count) == expected);
+        for threads in 0..5 {
+            assert!(squares(&Workers::new(threads), count) == expected);
         }
     }
+}
+
+/// Each task waits until all four are running, so on fewer than four threads they would never end.
+#[test]
+fn tasks_run_at_once() {
+    let pool = Workers::new(3);
+    let barrier = Barrier::new(4);
+    let barrier = &barrier;
+    let mut tasks: Vec<Task> = Vec::new();
+    for _ in 0..4 {
+        tasks.push(Box::new(move || {
+            let _ = barrier.wait();
+        }));
+    }
+    run_all(&pool, tasks);
+}
+
+/// The pool's only thread runs tasks of its own, which it has to run while it waits for them.
+#[test]
+fn a_pools_own_thread_may_run_tasks_on_it() {
+    let pool = Workers::new(1);
+    let ran = AtomicUsize::new(0);
+    let (pool, ran) = (&pool, &ran);
+    let mut outer: Vec<Task> = Vec::new();
+    for _ in 0..3 {
+        outer.push(Box::new(move || {
+            let mut inner: Vec<Task> = Vec::new();
+            for _ in 0..3 {
+                inner.push(Box::new(move || {
+                    ran.fetch_add(1, Ordering::Relaxed);
+                }));
+            }
+            run_all(pool, inner);
+        }));
+    }
+    run_all(pool, outer);
+    assert!(ran.load(Ordering::Relaxed) == 9);
+}
+
+/// Loses every task that it is given.
+struct Careless;
+
+impl Pool for Careless {
+    fn spawn(&self, task: Deferred) {
+        drop(task)
+    }
+}
+
+#[test]
+fn a_dropped_task_has_run() {
+    assert!(squares(&Careless, 5) == vec![1, 2, 5, 10, 17]);
 }

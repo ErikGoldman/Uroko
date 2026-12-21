@@ -1,16 +1,10 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
+use parallel::Workers;
 use registry::{ComponentEvent, EntityKind, EventKind, JobRecord, Registry, Write};
-use schedule::Threading;
 use storage::Entity;
 
 use crate::{Dispatch, Handler, Handlers, Job, Jobs, dispatch};
-
-fn threaded() -> Jobs
-    ensures { result ≡ [] }
-{
-    Jobs::with_threading(Threading { max_threads: 4, min_entities_per_thread: 1 })
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
 struct Position {
@@ -60,7 +54,7 @@ fn structural_jobs_dispatch_matching_handlers() {
     let mut handlers = Handlers::new();
     let _ = handlers.add(disabled, Mark { seen: added });
     let _ = handlers.add(disabled, Mark { seen: removed });
-    let mut jobs = threaded();
+    let mut jobs = Jobs::sharing_from(0);
     let _ = jobs.add_structural(&mut registry, "job 1", move |registry: &mut Registry| panics_only_if { ⊤ } {
         if registry.is_tag(disabled) {
             assert!(registry.add_tag(disabled, entity));
@@ -71,7 +65,7 @@ fn structural_jobs_dispatch_matching_handlers() {
             assert!(registry.remove_by_id(disabled, entity));
         }
     });
-    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+    let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
 
     assert!(registry.is_component(disabled) && !registry.contains(disabled, entity));
     assert!(registry.is_component(added) && registry.contains(added, entity));
@@ -95,13 +89,13 @@ fn a_typed_job_is_lent_only_its_component_and_dispatches_nothing() {
 
     let mut handlers = Handlers::new();
     let _ = handlers.add(position.id(), Mark { seen });
-    let mut jobs = threaded();
+    let mut jobs = Jobs::sharing_from(0);
     let _ = jobs.add(&mut registry, "job 3", Job::new(position.clone()), move |mut positions: Write<Position>| {
         if let Some(it) = positions.write(entity) {
             it.x = it.x.wrapping_add(1);
         }
     });
-    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+    let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
 
     assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 2 }));
     assert!(registry.is_component(seen) && !registry.contains(seen, entity));
@@ -113,7 +107,7 @@ fn a_typed_job_is_lent_only_its_component_and_dispatches_nothing() {
 fn a_pair_of_one_component_is_refused() {
     let mut registry = Registry::new();
     let Ok(position) = registry.register::<Position>("Position") else { panic!() };
-    let mut jobs = threaded();
+    let mut jobs = Jobs::sharing_from(0);
     let twice = Job::new((position.clone(), position.clone()));
     assert!(jobs.add_pair(&mut registry, "job 4", twice, |_: Write<Position>, _: Write<Position>| {}).is_err());
 }
@@ -168,7 +162,7 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
     assert!(registry.add(&velocity, entity, Velocity { dx: 10 }).is_ok());
 
     let mut handlers: Handlers<Mark> = Handlers::new();
-    let mut jobs = threaded();
+    let mut jobs = Jobs::sharing_from(0);
     let _ = jobs.add(&mut registry, "job 5", Job::new(position.clone()), move |mut positions: Write<Position>| {
         if let Some(it) = positions.write(entity) {
             it.x = it.x.wrapping_add(1);
@@ -179,7 +173,7 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
             it.dx = it.dx.wrapping_add(1);
         }
     });
-    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+    let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
 
     assert!(ran.stages.len() == 1 && ran.stages[0].jobs == vec![0, 1]);
     assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 2 }));
@@ -191,7 +185,7 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
 fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
     let mut registry = Registry::new();
     let Ok(position) = registry.register::<Position>("Position") else { panic!() };
-    let mut jobs = threaded();
+    let mut jobs = Jobs::sharing_from(0);
     let moves = jobs.add(&mut registry, "Move", Job::new(position.clone()), |_: Write<Position>| {});
     let rebuilds = jobs.add_structural(&mut registry, "Rebuild", |_: &mut Registry| panics_only_if { ⊤ } {});
 

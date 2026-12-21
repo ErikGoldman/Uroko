@@ -1,0 +1,79 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, Deferred, JoinHandle};
+
+use crate::Pool;
+
+#[derive(Drop)]
+struct Queue {
+    waiting: VecDeque<Deferred>,
+    is_closed: bool,
+}
+
+#[derive(Drop)]
+struct Shared {
+    queue: Mutex<Queue>,
+    changed: Condvar,
+}
+
+/// A pool for programs whose engine has none. Its threads sleep while no task waits. Dropping it runs the waiting
+/// tasks, and then waits for its threads to end.
+pub struct Workers {
+    shared: Arc<Shared>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Workers {
+    pub fn new(threads: usize) -> Workers {
+        let queue = Queue { waiting: VecDeque::new(), is_closed: false };
+        let shared = Arc::new(Shared { queue: Mutex::new(queue), changed: Condvar::new() });
+        let mut started = Vec::new();
+        for _ in 0..threads {
+            let shared = shared.clone();
+            started.push(thread::spawn(move || serve(&shared)));
+        }
+        Workers { shared, threads: started }
+    }
+}
+
+impl Pool for Workers {
+    fn spawn(&self, task: Deferred) {
+        self.shared.queue.lock().waiting.push_back(task);
+        self.shared.changed.notify_one();
+    }
+
+    fn run_one(&self) -> bool {
+        let next = self.shared.queue.lock().waiting.pop_front();
+        match next {
+            Some(task) => {
+                task.run();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        self.shared.queue.lock().is_closed = true;
+        self.shared.changed.notify_all();
+        while let Some(thread) = self.threads.pop() {
+            thread.join();
+        }
+        while self.run_one() {}
+    }
+}
+
+fn serve(shared: &Shared) {
+    while let Some(task) = next_task(shared) {
+        task.run();
+    }
+}
+
+/// Waits for a task. None once the pool is closed and none waits.
+fn next_task(shared: &Shared) -> Option<Deferred> {
+    let is_idle = |queue: &mut Queue| queue.waiting.is_empty() && !queue.is_closed;
+    let mut queue = shared.changed.wait_while(shared.queue.lock(), is_idle);
+    queue.waiting.pop_front()
+}

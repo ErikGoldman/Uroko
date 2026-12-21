@@ -5,8 +5,8 @@
 
 use core::marker::Unconditional;
 
+use parallel::{Pool, Task, run_all};
 use registry::{Borrower, Key, Lent, Registry, Write};
-use schedule::Threading;
 
 use crate::Access;
 
@@ -29,16 +29,13 @@ pub(crate) trait Typed {
     fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a>;
 }
 
-/// What a job runs in a stage, with the views that it was lent.
-type Turn<'a> = Box<dyn FnOnce() + Unconditional + Drop + Send + 'a>;
-
-/// Takes a view of each component that a job's keys name, and then gives the job's turn.
+/// Takes a view of each component that a job's keys name, and then gives the task of running its body on them.
 pub(crate) trait Taker<'a> {
     fn offer(&mut self, lent: Lent<'a>)
         ensures { specs.StaysLent lent.component.old lent.component.new };
 
     /// None if a component was not offered, or was another registry's.
-    fn turn(&mut self) -> Option<Turn<'a>>;
+    fn task(&mut self) -> Option<Task<'a>>;
 }
 
 pub(crate) struct ForOne<T, F> {
@@ -68,7 +65,7 @@ impl<'a, T: Send + 'static, F: for<'b> FnMut(Write<'b, T>) + Unconditional + Sen
         self.values = lent.view(self.key);
     }
 
-    fn turn(&mut self) -> Option<Turn<'a>> {
+    fn task(&mut self) -> Option<Task<'a>> {
         let values = self.values.take()?;
         let body = self.body.take()?;
         Some(Box::new(move || body(values)))
@@ -117,7 +114,7 @@ where
         }
     }
 
-    fn turn(&mut self) -> Option<Turn<'a>> {
+    fn task(&mut self) -> Option<Task<'a>> {
         let first = self.first.take()?;
         let second = self.second.take()?;
         let body = self.body.take()?;
@@ -153,16 +150,17 @@ impl<'a> Borrower<'a> for Takers<'a> {
     }
 }
 
-/// Runs these jobs, the typed ones at once on as many threads as `threading` gives their values. A typed job changes
-/// only the components that its access writes, since it is lent views of no others. A structural job has to be alone
-/// in its stage.
+/// Runs these jobs, the typed ones at once on the pool if they are lent at least `min_shared_values`. A typed job
+/// changes only the components that its access writes, since it is lent views of no others. A structural job has to be
+/// alone in its stage.
 #[partial]
-pub(crate) fn run_stage(
+pub(crate) fn run_stage<P: Pool>(
     registry: &mut Registry,
     accesses: &[Access],
     bodies: &mut [Body],
     jobs: &[usize],
-    threading: Threading,
+    pool: &P,
+    min_shared_values: usize,
 )
     requires fits { length bodies.old ≡ length accesses.now }
     requires named { (next job : ℕ) → get_elem? jobs.now next ≡ Some job → job < length accesses.now }
@@ -190,15 +188,24 @@ pub(crate) fn run_stage(
         }
     }
     registry.lend_each(&mut takers);
-    let mut turns = Vec::new();
+    let mut tasks = Vec::new();
     let Takers { takers, values } = takers;
     for (_, mut taker) in takers {
-        let Some(turn) = taker.turn() else { panic!("a job's keys are the registry's") };
-        turns.push(Some(turn));
+        let Some(task) = taker.task() else { panic!("a job's keys are the registry's") };
+        tasks.push(task);
     }
-    parallel::for_each(&mut turns, threading.threads_for(values), &|turn: &mut Option<Turn>| {
-        if let Some(turn) = turn.take() {
-            turn()
-        }
-    });
+    if values >= min_shared_values {
+        run_all(pool, tasks);
+    } else {
+        run_in_turn(tasks);
+    }
+}
+
+#[partial]
+fn run_in_turn(tasks: Vec<Task>)
+    panics_only_if { ⊤ }
+{
+    for task in tasks {
+        task();
+    }
 }

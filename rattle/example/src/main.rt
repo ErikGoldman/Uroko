@@ -5,6 +5,7 @@
 use bit_buffer::BitBuffer;
 use codec::{Codec, DecodeError, Raw32};
 use jobs::{Handler, Handlers, Job, Jobs};
+use parallel::Workers;
 use persist::{read_body, write_body};
 use registry::{ComponentEvent, EventKind, Key, Registry, Write};
 use snapshot::{Typed, capture, restore};
@@ -113,14 +114,16 @@ fn main() {
     let mut handlers = Handlers::new();
     let _ = handlers.add(health.id(), Mourner { dead });
 
+    // An engine implements `Pool` to lend its own threads. `Workers` is a pool for programs without one.
+    let pool = Workers::new(3);
     for _tick in 0..3 {
-        let _ = jobs.run_jobs(&mut world, &mut handlers);
+        let _ = jobs.run_jobs(&mut world, &mut handlers, &pool);
     }
     // A structural job or a handler may unregister a component, so after jobs have run a key is checked again.
     if world.owns(&health) {
         let _ = world.remove(&health, rock);
     }
-    let _ = jobs.run_jobs(&mut world, &mut handlers);
+    let _ = jobs.run_jobs(&mut world, &mut handlers, &pool);
     if world.owns(&position) {
         println!("ball is at {:?}", world.get(&position, ball));
     }
