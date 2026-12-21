@@ -84,11 +84,11 @@ After handlers true (Some done) = Handles handlers done
 
 -- `run_jobs` dispatched what there was at the start, then ran the stages of a valid schedule of its jobs in
 -- order, and dispatched after each stage that had a structural job.
-pub record Runs (handlers : List Entity) (jobs : List Declared) (first : List ComponentEvent) (ran : Ran) : Type 0 where
+pub record Runs (handlers : List Entity) (jobs : List Declared) (first : List ComponentEvent) (ran : Ran ℕ) : Type 0 where
   pub started : Dispatches handlers first ran.first
   pub stages : List (List ℕ)
   pub once : EachOnce (length jobs) stages
   pub ordered : Ordered (as_jobs jobs) stages
   pub lengths : length ran.stages ≡ length stages
-  pub each : (place : ℕ) (stage : Stage) → get_elem? ran.stages place ≡ Some stage
+  pub each : (place : ℕ) (stage : Stage ℕ) → get_elem? ran.stages place ≡ Some stage
       → (get_elem? stages place ≡ Some stage.jobs) × After handlers (has_structural (as_jobs jobs) stage.jobs) stage.handled

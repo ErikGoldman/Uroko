@@ -1,0 +1,47 @@
+use std::marker::Model;
+
+/// Evidence that a job's body was called, naming the job by its position. Only that call makes one, and it can't be
+/// copied, so a report made of receipts can't list a job that didn't run.
+#[derive(Debug, Drop)]
+pub struct Receipt {
+    job: usize,
+}
+
+impl Model for Receipt {
+    ghost Value = { ℕ };
+    ghost Receipt = { λ job. job };
+}
+
+impl Receipt {
+    #[partial]
+    pub(crate) fn of_call<F: FnOnce()>(job: usize, body: F) -> Receipt
+        requires { F-FnOnce.pre body tt }
+        ensures names { result ≡ job }
+        ensures ran { F-FnOnce.post body tt tt }
+        panics_only_if { ⊤ }
+    {
+        body();
+        Receipt { job }
+    }
+
+    pub fn job(&self) -> usize
+        ensures { result ≡ self.now }
+    {
+        self.job
+    }
+}
+
+/// Whether there is one receipt for each of these jobs, in their order.
+pub(crate) fn are_of(receipts: &[Receipt], jobs: &[usize]) -> bool
+    ensures { result ≡ true → receipts.now ≡ jobs.now }
+{
+    if receipts.len() != jobs.len() {
+        return false;
+    }
+    for which in 0..jobs.len() {
+        if receipts[which].job() != jobs[which] {
+            return false;
+        }
+    }
+    true
+}

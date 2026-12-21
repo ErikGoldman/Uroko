@@ -5,15 +5,15 @@ verified.
 
 - **Proved, not just tested.** Building the library checks a machine proof that every crate but the C bridge is
   memory safe and meets its contracts for every input. For example: a component's column holds exactly the values
-  written for its live members, a job changes only the components it declared, and a restore rebuilds exactly the
-  world that was captured.
+  written for its live members, a job changes only the components it declared, and a restore installs exactly the
+  rows that the snapshot holds.
 - **First-class deltas.** Every component tracks which values changed and which entities lost it. `capture_delta`
   writes only those changes since a baseline, and `apply_delta` brings a copy up to date, which suits replication
   and netcode. A delta is proved to hold exactly the changes, and applying it is proved to merge them as adds and
   removes would.
-- **Snapshots for rewind and saving.** A snapshot of the whole world is one call, and so is restoring it, exactly,
-  into a registry with the same components. That gives rewind, replays, save games and state sent between
-  processes without any serialization code of your own beyond a codec per component.
+- **Snapshots for rewind and saving.** A snapshot of the whole world is one call, and so is restoring it into a
+  registry with the same components. That gives rewind, replays, save games and state sent between processes
+  without any serialization code of your own beyond a codec per component.
 - **Automatic multithreading.** Add your jobs and `run_jobs` runs the ones that don't conflict at once, on your
   engine's thread pool. You never write a lock or declare what a job touches, because:
   - *A job's access can't be wrong.* It is derived from the keys that the job's views are made from, and the views
@@ -22,6 +22,8 @@ verified.
     different stages, in the order that they were added.
   - *Jobs that do overlap share nothing.* Each component is lent to at most one job of a stage, which the compiler's
     borrow and `Send` checks enforce, and a stage is proved to change no component that its jobs didn't declare.
+  - *No job is skipped.* `run_jobs` is proved to return a receipt for each job, which is made where the job's
+    body is called.
 - **Quantizing codecs with baselines.** A codec may round values, for example positions to centimetres, and send
   them as differences from a baseline. The codec laws prove that each value arrives as it was rounded, whatever
   baseline each side holds.
@@ -116,10 +118,10 @@ The example is proved the same way the library is, and it shows what that takes:
   31 bits, or reading `x` twice is each refused by the build.
 - **A loop states what it keeps.** `proofs/Invariants.antt` says that writing a position never changes which
   entities the view has, which is what keeps `integrate`'s indexing in bounds.
-- **What the contracts don't promise is checked at run time.** `run_jobs` promises nothing about which components
-  exist afterwards, since a structural job or a handler may unregister one, so the example checks `owns` before it
-  uses a key again. In the restored copy, the sender's keys hold because both sides registered the same
-  components in the same order, which the example also checks.
+- **What the contracts don't promise is checked at run time.** With a structural job or waiting events, `run_jobs`
+  doesn't promise which components exist afterwards, since a job or a handler may unregister one. So the example
+  checks `owns` before it uses a key again. In the restored copy, the sender's keys hold because both sides registered
+  the same components in the same order, which the example also checks.
 - **The tactic does the rest.** The registrations' `let … else` hands the tactic the facts it needs, so
   `watch`, `add`, the jobs and the snapshot calls need no written proofs.
 
@@ -184,13 +186,13 @@ have no undefined behaviour: no out-of-bounds access, use after free or data rac
 | `bit_buffer` | Reads give back the bits that were written. |
 | `codec` | Reading gives back each value as its quantizer rounds it, for any codec whose author proves the codec laws, whatever baseline each side has. |
 | `persist` | Reading gives back exactly what was written. It succeeds only on well-formed input: a frame of the expected kind, distinct non-empty names, and a body whose parts would be written as they are read. Writing refuses exactly the bodies that wouldn't read back. |
-| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds that registry exactly, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would. |
+| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would. |
 | `storage` | Handles live and die as they should, and the index freed last is reused first. A column maps each entity index to its value. |
 | `erased` | A typed handle reads and writes its column at the type it was made with, without copies. |
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
 | `registry` | Every member of a component is alive, names are unique, and a key reads its component at one type. Each operation changes only what its contract says, including which events it records. Jobs and the holder of singletons can't be destroyed. |
 | `schedule` | Conflicting jobs run in order, in different stages. |
-| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. Running a stage's typed jobs at once, on any number of threads, changes no component that none of them declared. `run_jobs` reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. |
+| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. With no structural job and no waiting events, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. |
 | `parallel` | Tasks that borrow can be given to any `Pool`, even one that loses or delays them, with no undefined behaviour. |
 | `debug_server` | A string that it writes reads back as the same bytes. A request is cut off when it would pass the size limit, and its body lies within what was read. Each entity, component, tag and singleton that it lists is alive and is what it is listed as. |
 
@@ -207,6 +209,10 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   - `c_pool`, which trusts the engine to run each task exactly once, and any program that a C++ engine hosts;
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
+- **That a restored world equals the captured one:** capturing, encoding and restoring are each proved, but no one
+  theorem joins them. The differential test compares whole worlds. Values come back as their codec rounds them.
+- **The call of a job's body:** a receipt proves that the function it was made with was called. That this function is
+  the job's body is two lines in `stage.rt`, which are tested, not proved.
 - **What parallel jobs compute:** the proofs say which components a stage may change, not the values that its jobs
   leave in them. That any pool gives what one thread does is tested, and holds as long as job bodies don't share
   state of their own, such as an atomic.

@@ -2,8 +2,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Stage ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
-    List, Some, [], false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌%◌, ◌∷◌, ◌≡◌, ◌⊎◌
+    List, Some, [], false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌%◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.crate.proofs.Hooks use get_mapped, map_pushed, map_set, take_all
 from Rattle.jobs.crate.proofs.Runs use counts_up, member_at, pushed_at, take_more
@@ -60,8 +61,8 @@ stage-impl-Borrower-a-for-Takers-a-offer-loop-which-preserved known =
     let written : known.borrow-deref_mut.new ≡ set takers here known.borrow-access.new =
       sym known.deref_mut-access.ensures.after ∙ known.end-value ∙ ap (λ it. set it here known.borrow-access.new) before in
     ap shared_accesses_of written
-    ∙ map_set (λ it. it.0.now) takers here known.element-value.value known.borrow-access.new at
-        (ap (λ it. it.0.now) known.end-value-2 ∙ ap (λ it. it.now) known.end-access)
+    ∙ map_set (λ it. it.1.now) takers here known.element-value.value known.borrow-access.new at
+        (ap (λ it. it.1.now) known.end-value-2 ∙ ap (λ it. it.now) known.end-access)
     ∙ known.loop-which.invariant
 
 pub stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write {𝓁} : needs.stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write-goal {𝓁}
@@ -75,19 +76,19 @@ stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write known =
       sym known.deref_mut-access.ensures.after ∙ known.end-value ∙ ap (λ it. set it here known.borrow-access.new) before in
     let kept : shared_accesses_of known.args.self.new.takers ≡ shared_accesses_of known.args.self.old.takers =
       ap (λ it. shared_accesses_of it.takers) known.end-self ∙ ap shared_accesses_of written
-      ∙ map_set (λ it. it.0.now) takers here known.element-value.value known.borrow-access.new at
-          (ap (λ it. it.0.now) known.end-value-2 ∙ ap (λ it. it.now) known.end-access)
+      ∙ map_set (λ it. it.1.now) takers here known.element-value.value known.borrow-access.new at
+          (ap (λ it. it.1.now) known.end-value-2 ∙ ap (λ it. it.now) known.end-access)
       ∙ known.loop-which.invariant in
     let index = known.args.lent.component.old.id.index in
-    let writes_it : member index known.element-value.value.0.now.writes ≡ true =
-      ap (λ i. member i known.element-value.value.0.now.writes)
+    let writes_it : member index known.element-value.value.1.now.writes ≡ true =
+      ap (λ i. member i known.element-value.value.1.now.writes)
         (sym (known.index-component.ensures.value ∙ ap (λ it. it.index) known.id.ensures.value))
       ∙ sym known.has_write.ensures.value ∙ known.if-has_write.is in
     record {
       stays = known.offer.ensures.value;
-      leaves = λ none. absurd (none here known.element-value.value.0.now
-        (subst (λ it. get_elem? it here ≡ Some known.element-value.value.0.now) known.loop-which.invariant
-          (get_mapped (λ it. it.0.now) takers here known.element-value.value at)) writes_it);
+      leaves = λ none. absurd (none here known.element-value.value.1.now
+        (subst (λ it. get_elem? it here ≡ Some known.element-value.value.1.now) known.loop-which.invariant
+          (get_mapped (λ it. it.1.now) takers here known.element-value.value at)) writes_it);
       keeps = λ old new leaves none. leaves (subst (λ it. NoneWrites it old.id.index) (sym kept) none);
     }
 
@@ -113,7 +114,7 @@ stage-run_stage-loop-next-preserved _ known =
             let pushed : shared_accesses_of known.match-body.takers-takers
                 ≡ shared_accesses_of known.loop-next.takers-takers ++ (access_here ∷ []) =
               ap shared_accesses_of (way.takers-takers-is ∙ way.push-in-Typed.ensures.value)
-              ∙ map_pushed (λ it. it.0.now) known.loop-next.takers-takers _ in
+              ∙ map_pushed (λ it. it.1.now) known.loop-next.takers-takers _ in
             elim (pushed_at (shared_accesses_of known.loop-next.takers-takers) access_here access place
                 (subst (λ it. get_elem? it place ≡ Some access) pushed at)) [
               | inl before ↦ apart index none place access before
@@ -127,3 +128,28 @@ stage-run_stage-in_bounds-value _ known =
     let below = known.requires.named known.loop-next.next known.element-jobs.value known.element-jobs.is in
     let fits = known.loop-next.invariant.0 in
     omega only (below, fits, ap length known.deref_mut.ensures.before)
+
+-- ---- `are_of`
+
+pub receipt-are_of-loop-which-preserved {𝓁} : needs.receipt-are_of-loop-which-preserved-goal {𝓁}
+receipt-are_of-loop-which-preserved known =
+    let here = known.loop-which.which in
+    let receipt = known.element-receipts.value in
+    let job = known.element-jobs.value in
+    let same : receipt ≡ job = sym known.job.ensures.value ∙ known.if-job-jobs.is in
+    ap (λ n. take n known.args.receipts.now) next
+    ∙ take_more known.args.receipts.now here receipt known.element-receipts.is
+    ∙ (λ i. known.loop-which.invariant i ++ (same i ∷ []))
+    ∙ sym (take_more known.args.jobs.now here job known.element-jobs.is)
+    ∙ ap (λ n. take n known.args.jobs.now) (sym next)
+  where
+    next : (known.loop-which.which + 1) % address_space known.target ≡ suc known.loop-which.which
+    next = counts_up known.loop-which.which known.len-3.result (address_space known.target) known.loop-which-test.is known.len-3.range
+
+pub receipt-are_of-returns {𝓁} : needs.receipt-are_of-returns-goal {𝓁}
+receipt-are_of-returns known _ =
+    let here = known.loop-which.which in
+    let all_jobs : length known.args.jobs.now ≤ here = omega only (known.loop-which-test.is, known.len-3.ensures.value) in
+    let all_receipts : length known.args.receipts.now ≤ here =
+      omega only (all_jobs, known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value) in
+    sym (take_all known.args.receipts.now here all_receipts) ∙ known.loop-which.invariant ∙ take_all known.args.jobs.now here all_jobs

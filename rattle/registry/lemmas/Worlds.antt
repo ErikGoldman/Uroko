@@ -2,9 +2,9 @@
 
 from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.registry.specs.Components use Component, typed
+from Rattle.registry.specs.Components use Component, IsSame, typed
 from Rattle.registry.specs.Worlds use
-    Changes, IsKeyOf, IsRegistry, KeyValue, Kind, World, alive, component_at, if_is, is_entity, kind_at, value_of,
+    Changes, ChangedAt, IsKeyOf, IsRegistry, KeyValue, Kind, LeftBy, LentEach, StaysLent, World, alive, component_at, if_is, is_entity, kind_at, value_of,
     values_if_some, with_component
 from Rattle.storage.specs.Columns use Values, Writes, with_value, without_value
 from Rattle.storage.specs.Handles use Entities, is_alive
@@ -192,3 +192,55 @@ mod _ {T : Type 0} (key : KeyValue T) (ends : Ends) where
           ∙ ap (λ values. values.value other.index) changes.holds
           ∙ updated_other (values_in changes.old).value entity.index (Some value) other.index different
           ∙ sym (value_was changes other other_live)
+
+-- ---- Lending every component
+
+pub lent_nothing : (Leaves : (old new : Component) → Type 0) → ((component : Component) → Leaves component component)
+    → (world : World) → LentEach Leaves world world
+lent_nothing Leaves leaves world = record {
+  kept = ((λ _ _ is. is), (λ _ is. is));
+  entities = refl;
+  holder = refl;
+  events = refl;
+  jobs = refl;
+  each = λ index. unchanged (world.components index);
+}
+  where
+    unchanged : (component : Option Component) → ChangedAt (LeftBy Leaves) component component
+    unchanged None = refl
+    unchanged (Some component) = (component, refl, (record {
+      same = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl };
+      members = refl;
+    }, leaves component))
+
+pub lent_twice : (First Second Both : (old new : Component) → Type 0)
+    → ((old between new : Component) → between.id ≡ old.id → First old between → Second between new → Both old new)
+    → (old between new : World) → LentEach First old between → LentEach Second between new → LentEach Both old new
+lent_twice First Second Both both old between new first second = record {
+  kept = ((λ id kind is. second.kept.0 id kind (first.kept.0 id kind is)), (λ entity is. second.kept.1 entity (first.kept.1 entity is)));
+  entities = second.entities ∙ first.entities;
+  holder = second.holder ∙ first.holder;
+  events = second.events ∙ first.events;
+  jobs = second.jobs ∙ first.jobs;
+  each = λ index. changed (old.components index) (between.components index) (new.components index) (first.each index) (second.each index);
+}
+  where
+    stays : (was mid is : Component) → StaysLent was mid → StaysLent mid is → StaysLent was is
+    stays was mid is one two = record {
+      same = record {
+        id = two.same.id ∙ one.same.id;
+        name = two.same.name ∙ one.same.name;
+        kind = two.same.kind ∙ one.same.kind;
+        singleton = two.same.singleton ∙ one.same.singleton;
+        watched = two.same.watched ∙ one.same.watched;
+        internal = two.same.internal ∙ one.same.internal;
+      };
+      members = two.members ∙ one.members;
+    }
+
+    changed : (was mid is : Option Component) → ChangedAt (LeftBy First) was mid → ChangedAt (LeftBy Second) mid is
+        → ChangedAt (LeftBy Both) was is
+    changed None mid is none after = subst (λ it. ChangedAt (LeftBy Second) it is) none after
+    changed (Some was) mid is (then, then_is, one) after =
+        let (last, last_is, two) = subst (λ it. ChangedAt (LeftBy Second) it is) then_is after in
+        (last, last_is, (stays was then last one.0 two.0, both was then last one.0.same.id one.1 two.1))

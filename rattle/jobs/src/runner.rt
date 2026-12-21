@@ -6,6 +6,7 @@ use registry::{ComponentEvent, Key, Registry, SameComponent, Write};
 use schedule::{JobAccess, schedule};
 use storage::Entity;
 
+use crate::receipt::Receipt;
 use crate::stage::{Body, ForOne, ForTwo, run_stage};
 use crate::{Access, Job};
 
@@ -101,6 +102,7 @@ impl<H: Handler + Drop> Handlers<H> {
 pub fn dispatch<H: Handler + Drop>(registry: &mut Registry, handlers: &mut Handlers<H>) -> Dispatched
     ensures same { handlers.new ≡ handlers.old }
     ensures drained { registry.new.events ≡ [] }
+    ensures quiet { registry.old.events ≡ [] → registry.new ≡ registry.old }
     ensures dispatches { specs.Dispatches handlers.old registry.old.events result }
     panics_only_if { ⊤ }
 {
@@ -117,14 +119,15 @@ pub fn dispatch<H: Handler + Drop>(registry: &mut Registry, handlers: &mut Handl
 }
 
 /// A stage as `run_jobs` ran it: its jobs, and what `dispatch` did after it if it had a structural job.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[derive(Debug, Drop)]
 pub struct Stage {
-    pub jobs: Vec<usize>,
+    /// One for each job, in the order that they were added.
+    pub jobs: Vec<Receipt>,
     pub handled: Option<Dispatched>,
 }
 
 /// What `run_jobs` did: the dispatch that it started with, then each stage in order.
-#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+#[derive(Debug, Drop)]
 pub struct Ran {
     pub first: Dispatched,
     pub stages: Vec<Stage>,
@@ -275,6 +278,10 @@ impl Jobs {
         ensures jobs { self.new ≡ self.old }
         ensures same { handlers.new ≡ handlers.old }
         ensures runs { specs.Runs handlers.old self.old registry.old.events result }
+        ensures framed {
+            specs.NoneOf (λ job. job.structural) self.old → registry.old.events ≡ []
+              → specs.LentEach (λ old new. specs.NoneWrites self.old old.id.index → new ≡ old) registry.old registry.new
+        }
         panics_only_if { ⊤ }
     {
         let first = dispatch(registry, handlers);
@@ -284,9 +291,9 @@ impl Jobs {
         let mut stage = 0;
         while stage < stages.len() {
             let jobs = &stages[stage];
-            run_stage(registry, &self.accesses, &mut self.bodies, jobs, pool, self.min_shared_values);
+            let receipts = run_stage(registry, &self.accesses, &mut self.bodies, jobs, pool, self.min_shared_values);
             let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };
-            ran.push(Stage { jobs: jobs.clone(), handled });
+            ran.push(Stage { jobs: receipts, handled });
             stage += 1;
         }
         Ran { first, stages: ran }

@@ -4,6 +4,7 @@ use parallel::Workers;
 use registry::{ComponentEvent, EntityKind, EventKind, JobRecord, Registry, Write};
 use storage::Entity;
 
+use crate::receipt::are_of;
 use crate::{Dispatch, Handler, Handlers, Job, Jobs, dispatch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
@@ -73,8 +74,8 @@ fn structural_jobs_dispatch_matching_handlers() {
     assert!(registry.take_events().is_empty());
     // Each structural job is a stage of its own, and each is followed by a dispatch.
     assert_eq!(ran.stages.len(), 2);
-    assert!(ran.stages[0].jobs == vec![0] && ran.stages[0].handled.is_some());
-    assert!(ran.stages[1].jobs == vec![1] && ran.stages[1].handled.is_some());
+    assert!(are_of(&ran.stages[0].jobs, &[0]) && ran.stages[0].handled.is_some());
+    assert!(are_of(&ran.stages[1].jobs, &[1]) && ran.stages[1].handled.is_some());
 }
 
 #[test]
@@ -175,7 +176,7 @@ fn jobs_that_dont_conflict_share_a_stage_and_each_runs_once() {
     });
     let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
 
-    assert!(ran.stages.len() == 1 && ran.stages[0].jobs == vec![0, 1]);
+    assert!(ran.stages.len() == 1 && are_of(&ran.stages[0].jobs, &[0, 1]));
     assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 2 }));
     assert!(registry.owns(&velocity) && registry.get(&velocity, entity) == Some(&Velocity { dx: 11 }));
 }

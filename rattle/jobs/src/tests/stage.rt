@@ -6,6 +6,7 @@ use parallel::{CallingThread, Pool, Workers};
 use registry::{ComponentEvent, Key, Registry, Write};
 use storage::Entity;
 
+use crate::receipt::are_of;
 use crate::{Handler, Handlers, Job, Jobs};
 
 #[derive(Drop)]
@@ -99,7 +100,7 @@ fn counts_after_runs<P: Pool>(pool: &P) -> Vec<u32>
     let mut handlers: Handlers<Ignore> = Handlers::new();
     for _ in 0..3 {
         let ran = jobs.run_jobs(&mut registry, &mut handlers, pool);
-        assert!(ran.stages.len() == 3 && ran.stages[0].jobs == vec![0, 1, 2, 3]);
+        assert!(ran.stages.len() == 3 && are_of(&ran.stages[0].jobs, &[0, 1, 2, 3]));
     }
     let mut counts = Vec::new();
     for key in &keys {

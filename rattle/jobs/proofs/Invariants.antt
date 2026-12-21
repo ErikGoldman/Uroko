@@ -3,10 +3,11 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, true, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.jobs.crate.given use
+    receipt-are_of-given,
     access-impl-Access-has_write-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
     runner-impl-Jobs-run_jobs-given, runner-impl-Jobs-job_accesses-given, runner-has_structural-given
-from Rattle.jobs.specs use After, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
+from Rattle.jobs.specs use After, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.jobs.types use runner-Stage as Stage
@@ -30,7 +31,7 @@ runner-dispatch generics = record {
   loop-events = λ now. (now.handlers.old ≡ now.args.handlers.old)
       × ((place : ℕ) (round : List ComponentEvent) → get_elem? now.rounds place ≡ Some round → round ≢ [])
       × (now.trace ≡ dispatched_rounds now.args.handlers.old now.rounds)
-      × (((now.rounds ≡ []) × (now.registry.old.events ≡ now.args.registry.old.events))
+      × (((now.rounds ≡ []) × (now.registry.old ≡ now.args.registry.old))
         ⊎ ((later : List (List ComponentEvent)) × (now.rounds ≡ now.args.registry.old.events ∷ later)));
 }
 
@@ -49,10 +50,12 @@ abbrev pub runner-impl-Jobs-run_jobs {𝓁} : ⦃the-registry-Registry-read : re
 runner-impl-Jobs-run_jobs generics = record {
   loop-stage = λ now. (now.handlers.old ≡ now.args.handlers.old) × (now.self.old ≡ now.args.self.old)
       × (length now.ran ≡ now.stage) × (now.stage ≤ length now.stages)
-      × ((place : ℕ) (stage : Stage) → get_elem? now.ran place ≡ Some stage
+      × ((place : ℕ) (stage : Stage ℕ) → get_elem? now.ran place ≡ Some stage
           → (get_elem? now.stages place ≡ Some stage.jobs)
             × After now.args.handlers.old (has_structural (as_jobs now.args.self.old) stage.jobs) stage.handled)
-      × (length now.fields_of-self.bodies ≡ length now.fields_of-self.accesses);
+      × (length now.fields_of-self.bodies ≡ length now.fields_of-self.accesses)
+      × (NoneOf (λ job. job.structural) now.args.self.old → now.args.registry.old.events ≡ []
+          → LentEach (λ old new. NoneWrites now.args.self.old old.id.index → new ≡ old) now.args.registry.old now.registry.old);
 }
 
 abbrev pub access-impl-Access-has_write {𝓁} : access-impl-Access-has_write-given {𝓁, _}
@@ -68,9 +71,15 @@ stage-impl-Borrower-a-for-Takers-a-offer = record {
 abbrev pub stage-run_stage {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → stage-run_stage-given {𝓁, _} generics
 stage-run_stage generics = record {
   loop-body = λ now. length now.waiting + length now.body-iterator.rest.old ≡ length now.args.bodies.old;
-  loop-taker = λ now. ⊤;
+  loop-job = λ now. ⊤;
+  loop-turn = λ now. ⊤;
   loop-next = λ now. (length now.waiting ≡ length now.args.accesses.now)
       × (NoneStructural now.args.accesses.now now.args.jobs.now → now.registry.old ≡ now.args.registry.old)
       × ((index : ℕ) → NoneWritesIn now.args.accesses.now now.args.jobs.now index
           → NoneWrites (shared_accesses_of now.takers.takers) index);
+}
+
+abbrev pub receipt-are_of {𝓁} : receipt-are_of-given {𝓁, _}
+receipt-are_of = record {
+  loop-which = λ now. take now.which now.receipts.now ≡ take now.which now.jobs.now;
 }

@@ -9,6 +9,7 @@ use parallel::{Pool, Task, run_all};
 use registry::{Borrower, Key, Lent, Registry, Write};
 
 use crate::Access;
+use crate::receipt::{Receipt, are_of};
 
 ghost { from native.List use get_elem? };
 
@@ -29,13 +30,16 @@ pub(crate) trait Typed {
     fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a>;
 }
 
-/// Takes a view of each component that a job's keys name, and then gives the task of running its body on them.
+/// Runs a job's body on the views that the job was lent.
+type Turn<'a> = Box<dyn FnOnce() -> Receipt + Unconditional + Drop + Send + 'a>;
+
+/// Takes a view of each component that a job's keys name, and then gives the job's turn.
 pub(crate) trait Taker<'a> {
     fn offer(&mut self, lent: Lent<'a>)
         ensures { specs.StaysLent lent.component.old lent.component.new };
 
     /// None if a component was not offered, or was another registry's.
-    fn task(&mut self) -> Option<Task<'a>>;
+    fn turn(&mut self, job: usize) -> Option<Turn<'a>>;
 }
 
 pub(crate) struct ForOne<T, F> {
@@ -65,10 +69,11 @@ impl<'a, T: Send + 'static, F: for<'b> FnMut(Write<'b, T>) + Unconditional + Sen
         self.values = lent.view(self.key);
     }
 
-    fn task(&mut self) -> Option<Task<'a>> {
+    #[partial]
+    fn turn(&mut self, job: usize) -> Option<Turn<'a>> {
         let values = self.values.take()?;
         let body = self.body.take()?;
-        Some(Box::new(move || body(values)))
+        Some(Box::new(move || panics_only_if { ⊤ } { Receipt::of_call(job, || body(values)) }))
     }
 }
 
@@ -114,18 +119,20 @@ where
         }
     }
 
-    fn task(&mut self) -> Option<Task<'a>> {
+    #[partial]
+    fn turn(&mut self, job: usize) -> Option<Turn<'a>> {
         let first = self.first.take()?;
         let second = self.second.take()?;
         let body = self.body.take()?;
-        Some(Box::new(move || body(first, second)))
+        Some(Box::new(move || panics_only_if { ⊤ } { Receipt::of_call(job, || body(first, second)) }))
     }
 }
 
 /// The typed jobs of a stage. It gives each component to the job that declares it, and keeps no other.
 #[derive(Drop)]
 struct Takers<'a> {
-    takers: Vec<(&'a Access, Box<dyn Taker<'a> + Drop + 'a>)>,
+    /// Each with its job's position and access.
+    takers: Vec<(usize, &'a Access, Box<dyn Taker<'a> + Drop + 'a>)>,
     /// How many values they were lent, which is how much work the stage is taken to have.
     values: usize,
 }
@@ -139,7 +146,7 @@ impl<'a> Borrower<'a> for Takers<'a> {
     {
         let component = lent.id().index();
         for which in 0..self.takers.len() {
-            let (access, taker) = &mut self.takers[which];
+            let (_, access, taker) = &mut self.takers[which];
             if access.has_write(component) {
                 self.values = self.values.saturating_add(lent.len());
                 taker.offer(lent);
@@ -152,7 +159,7 @@ impl<'a> Borrower<'a> for Takers<'a> {
 
 /// Runs these jobs, the typed ones at once on the pool if they are lent at least `min_shared_values`. A typed job
 /// changes only the components that its access writes, since it is lent views of no others. A structural job has to be
-/// alone in its stage.
+/// alone in its stage. Returns a receipt for each job, in order, and panics if any is missing.
 #[partial]
 pub(crate) fn run_stage<P: Pool>(
     registry: &mut Registry,
@@ -161,9 +168,10 @@ pub(crate) fn run_stage<P: Pool>(
     jobs: &[usize],
     pool: &P,
     min_shared_values: usize,
-)
+) -> Vec<Receipt>
     requires fits { length bodies.old ≡ length accesses.now }
     requires named { (next job : ℕ) → get_elem? jobs.now next ≡ Some job → job < length accesses.now }
+    ensures ran { result ≡ jobs.now }
     ensures framed {
         specs.NoneStructural accesses.now jobs.now
           → specs.LentEach (λ old new. specs.NoneWritesIn accesses.now jobs.now old.id.index → new ≡ old)
@@ -175,6 +183,7 @@ pub(crate) fn run_stage<P: Pool>(
     for body in bodies.iter_mut() {
         waiting.push(Some(body));
     }
+    let mut receipts = Vec::new();
     let mut takers = Takers { takers: Vec::new(), values: 0 };
     for next in 0..jobs.len() {
         let job = jobs[next];
@@ -182,30 +191,44 @@ pub(crate) fn run_stage<P: Pool>(
         match body {
             Body::Structural(run) => {
                 assert!(accesses[job].is_structural(), "only a structural job is given the registry");
-                run(registry);
+                receipts.push(Receipt::of_call(job, || run(registry)));
             }
-            Body::Typed(typed) => takers.takers.push((&accesses[job], typed.taker())),
+            Body::Typed(typed) => takers.takers.push((job, &accesses[job], typed.taker())),
         }
     }
     registry.lend_each(&mut takers);
-    let mut tasks = Vec::new();
+    let mut turns = Vec::new();
     let Takers { takers, values } = takers;
-    for (_, mut taker) in takers {
-        let Some(task) = taker.task() else { panic!("a job's keys are the registry's") };
-        tasks.push(task);
+    for (job, _, mut taker) in takers {
+        let Some(turn) = taker.turn(job) else { panic!("a job's keys are the registry's") };
+        turns.push(turn);
     }
     if values >= min_shared_values {
-        run_all(pool, tasks);
+        run_on_pool(turns, pool, &mut receipts);
     } else {
-        run_in_turn(tasks);
+        for turn in turns {
+            receipts.push(turn());
+        }
     }
+    assert!(are_of(&receipts, jobs), "a stage runs each of its jobs once");
+    receipts
 }
 
 #[partial]
-fn run_in_turn(tasks: Vec<Task>)
+fn run_on_pool<P: Pool>(turns: Vec<Turn>, pool: &P, receipts: &mut Vec<Receipt>)
     panics_only_if { ⊤ }
 {
-    for task in tasks {
-        task();
+    let mut slots: Vec<Option<Receipt>> = Vec::new();
+    for _ in 0..turns.len() {
+        slots.push(None);
+    }
+    let mut tasks: Vec<Task> = Vec::new();
+    for (turn, slot) in turns.into_iter().zip(slots.iter_mut()) {
+        tasks.push(Box::new(move || panics_only_if { ⊤ } { *slot = Some(turn()) }));
+    }
+    run_all(pool, tasks);
+    for slot in slots {
+        let Some(receipt) = slot else { panic!("the pool has run every task") };
+        receipts.push(receipt);
     }
 }
