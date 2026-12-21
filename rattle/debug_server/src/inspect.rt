@@ -1,0 +1,315 @@
+//! How the debugger sees a component's values: as named fields of a few simple types, which it may also set.
+//! C++ reads them from the registry's field metadata; here a component's author implements `Inspect`, and the
+//! server is given an `Inspector` for each component that it should show.
+
+use registry::{Key, Registry, SingletonKey};
+use storage::Entity;
+
+use crate::document::{Document, Value};
+use crate::json::{write_bool, write_quoted};
+
+/// Shows a type's values as fields, and sets them.
+pub trait Inspect {
+    fn show(&self, fields: &mut Fields);
+
+    /// Sets the named field, or returns false if there is none or the value doesn't fit its type.
+    fn set(&mut self, field: &[u8], value: &Value) -> bool;
+}
+
+/// The types of field that C++'s debugger can edit, by the names that it gives them.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+enum FieldType {
+    Bool,
+    Text,
+    U8,
+    I32,
+    U32,
+    I64,
+    U64,
+    F32,
+    F64,
+}
+
+impl FieldType {
+    fn name(self) -> &'static [u8] {
+        match self {
+            FieldType::Bool => b"bool",
+            FieldType::Text => b"string",
+            FieldType::U8 => b"u8",
+            FieldType::I32 => b"i32",
+            FieldType::U32 => b"u32",
+            FieldType::I64 => b"i64",
+            FieldType::U64 => b"u64",
+            FieldType::F32 => b"f32",
+            FieldType::F64 => b"f64",
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Field {
+    name: Vec<u8>,
+    kind: FieldType,
+    /// As C++ shows it: a number's digits, `true` or `false`, or text with only printable ASCII.
+    shown: Vec<u8>,
+}
+
+/// The fields that `Inspect::show` gives, in order.
+#[derive(Drop)]
+pub struct Fields {
+    list: Vec<Field>,
+}
+
+impl Fields {
+    pub fn new() -> Fields {
+        Fields { list: Vec::new() }
+    }
+
+    fn add(&mut self, name: &str, kind: FieldType, shown: Vec<u8>) {
+        let mut owned: Vec<u8> = Vec::new();
+        owned.extend_from_bytes(name.as_bytes());
+        self.list.push(Field { name: owned, kind, shown });
+    }
+
+    pub fn bool(&mut self, name: &str, value: bool) {
+        let mut shown: Vec<u8> = Vec::new();
+        write_bool(&mut shown, value);
+        self.add(name, FieldType::Bool, shown);
+    }
+
+    /// Each byte outside printable ASCII shows as `?`, as C++ shows it.
+    pub fn text(&mut self, name: &str, value: &[u8]) {
+        self.add(name, FieldType::Text, printable(value));
+    }
+
+    pub fn u8(&mut self, name: &str, value: u8) {
+        self.add(name, FieldType::U8, digits(value.to_string()));
+    }
+
+    pub fn i32(&mut self, name: &str, value: i32) {
+        self.add(name, FieldType::I32, digits(value.to_string()));
+    }
+
+    pub fn u32(&mut self, name: &str, value: u32) {
+        self.add(name, FieldType::U32, digits(value.to_string()));
+    }
+
+    pub fn i64(&mut self, name: &str, value: i64) {
+        self.add(name, FieldType::I64, digits(value.to_string()));
+    }
+
+    pub fn u64(&mut self, name: &str, value: u64) {
+        self.add(name, FieldType::U64, digits(value.to_string()));
+    }
+
+    /// The shortest text that reads back as the value, where C++ shows six significant digits.
+    pub fn f32(&mut self, name: &str, value: f32) {
+        self.add(name, FieldType::F32, digits(value.to_string()));
+    }
+
+    pub fn f64(&mut self, name: &str, value: f64) {
+        self.add(name, FieldType::F64, digits(value.to_string()));
+    }
+
+    /// `[{"name":..,"type":..,"value":..},..]`, where only a bool's value has no quotes.
+    pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
+        out.push(b'[');
+        for place in 0..self.list.len() {
+            let field = &self.list[place];
+            if place != 0 {
+                out.push(b',');
+            }
+            out.extend_from_bytes(b"{\"name\":");
+            write_quoted(out, field.name.as_slice());
+            out.extend_from_bytes(b",\"type\":");
+            write_quoted(out, field.kind.name());
+            out.extend_from_bytes(b",\"value\":");
+            if field.kind == FieldType::Bool {
+                out.extend_from_bytes(field.shown.as_slice());
+            } else {
+                write_quoted(out, field.shown.as_slice());
+            }
+            out.push(b'}');
+        }
+        out.push(b']');
+    }
+
+    /// C++'s `debug_print`: `Name{x=5, label="text"}`.
+    pub(crate) fn debug_text(&self, component: &[u8]) -> Vec<u8> {
+        let mut text: Vec<u8> = Vec::new();
+        text.extend_from_bytes(component);
+        text.push(b'{');
+        for place in 0..self.list.len() {
+            let field = &self.list[place];
+            if place != 0 {
+                text.extend_from_bytes(b", ");
+            }
+            text.extend_from_bytes(field.name.as_slice());
+            text.push(b'=');
+            if field.kind == FieldType::Text {
+                text.push(b'"');
+                text.extend_from_bytes(field.shown.as_slice());
+                text.push(b'"');
+            } else {
+                text.extend_from_bytes(field.shown.as_slice());
+            }
+        }
+        text.push(b'}');
+        text
+    }
+}
+
+fn digits(text: String) -> Vec<u8> {
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend_from_bytes(text.as_bytes());
+    bytes
+}
+
+pub(crate) fn printable(text: &[u8]) -> Vec<u8> {
+    let mut shown: Vec<u8> = Vec::new();
+    for &byte in text {
+        shown.push(if byte >= 0x20 && byte <= 0x7e { byte } else { b'?' });
+    }
+    shown
+}
+
+/// Why a component's value wasn't set.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum SetError {
+    /// No inspector of this registry is for the component.
+    NoFields,
+    /// A field that the value has no such field, or a value that doesn't fit the field.
+    InvalidField,
+    /// The entity isn't alive.
+    Dead,
+}
+
+/// Shows and sets one component's values.
+pub trait Inspector {
+    fn id(&self) -> Entity;
+
+    /// Shows the entity's value, if it has one, and this inspector is for the registry's component.
+    fn show(&self, registry: &Registry, entity: Entity, fields: &mut Fields);
+
+    /// Sets each of the object's members as the field of its key, on the entity's value or the type's default.
+    /// It changes nothing unless it can set them all.
+    fn set(&self, registry: &mut Registry, entity: Entity, document: &Document, object: usize) -> Result<(), SetError>;
+}
+
+/// The inspector of a component with a value for each member.
+#[derive(Drop)]
+pub struct Shown<T> {
+    pub key: Key<T>,
+}
+
+impl<T: Inspect + Clone + Default + Drop> Inspector for Shown<T> {
+    fn id(&self) -> Entity {
+        self.key.id()
+    }
+
+    fn show(&self, registry: &Registry, entity: Entity, fields: &mut Fields) {
+        if !registry.owns(&self.key) {
+            return;
+        }
+        if let Some(value) = registry.get(&self.key, entity) {
+            value.show(fields);
+        }
+    }
+
+    fn set(&self, registry: &mut Registry, entity: Entity, document: &Document, object: usize) -> Result<(), SetError> {
+        if !registry.owns(&self.key) {
+            return Err(SetError::NoFields);
+        }
+        let mut value = match registry.get(&self.key, entity) {
+            Some(current) => current.clone(),
+            None => T::default(),
+        };
+        set_members(&mut value, document, object)?;
+        match registry.add(&self.key, entity, value) {
+            Ok(_replaced) => Ok(()),
+            Err(_value) => Err(SetError::Dead),
+        }
+    }
+}
+
+/// The inspector of a singleton. It shows the singleton as the holder's, and sets it whatever the entity.
+#[derive(Drop)]
+pub struct ShownSingleton<T> {
+    pub key: SingletonKey<T>,
+}
+
+impl<T: Inspect + Clone + Drop> Inspector for ShownSingleton<T> {
+    fn id(&self) -> Entity {
+        self.key.id()
+    }
+
+    fn show(&self, registry: &Registry, entity: Entity, fields: &mut Fields) {
+        if registry.owns_singleton(&self.key) && entity == registry.holder() {
+            registry.singleton(&self.key).show(fields);
+        }
+    }
+
+    fn set(&self, registry: &mut Registry, entity: Entity, document: &Document, object: usize) -> Result<(), SetError> {
+        let _ = entity;
+        if !registry.owns_singleton(&self.key) {
+            return Err(SetError::NoFields);
+        }
+        let mut value = registry.singleton(&self.key).clone();
+        set_members(&mut value, document, object)?;
+        *registry.write_singleton(&self.key) = value;
+        Ok(())
+    }
+}
+
+fn set_members<T: Inspect>(value: &mut T, document: &Document, object: usize) -> Result<(), SetError> {
+    let members = document.members(object);
+    for &member in members.as_slice() {
+        let Some(field) = document.value(member) else { return Err(SetError::InvalidField) };
+        if !value.set(document.key(member), field) {
+            return Err(SetError::InvalidField);
+        }
+    }
+    Ok(())
+}
+
+/// Inspectors of several components, as nested pairs ending in `()`: `(a, (b, ()))`. The first for a component
+/// is its inspector.
+pub trait Inspectors {
+    fn show(&self, registry: &Registry, id: Entity, entity: Entity, fields: &mut Fields);
+
+    fn set(&self, registry: &mut Registry, id: Entity, entity: Entity, document: &Document, object: usize)
+        -> Result<(), SetError>;
+}
+
+impl Inspectors for () {
+    fn show(&self, registry: &Registry, id: Entity, entity: Entity, fields: &mut Fields) {
+        let _ = (registry, id, entity, fields);
+    }
+
+    fn set(&self, registry: &mut Registry, id: Entity, entity: Entity, document: &Document, object: usize)
+        -> Result<(), SetError>
+    {
+        let _ = (registry, id, entity, document, object);
+        Err(SetError::NoFields)
+    }
+}
+
+impl<I: Inspector, Rest: Inspectors> Inspectors for (I, Rest) {
+    fn show(&self, registry: &Registry, id: Entity, entity: Entity, fields: &mut Fields) {
+        if self.0.id() == id {
+            self.0.show(registry, entity, fields);
+        } else {
+            self.1.show(registry, id, entity, fields);
+        }
+    }
+
+    fn set(&self, registry: &mut Registry, id: Entity, entity: Entity, document: &Document, object: usize)
+        -> Result<(), SetError>
+    {
+        if self.0.id() == id {
+            self.0.set(registry, entity, document, object)
+        } else {
+            self.1.set(registry, id, entity, document, object)
+        }
+    }
+}

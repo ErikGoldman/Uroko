@@ -1,0 +1,167 @@
+//! The registry of `cpp/compare_server.cpp`, served until the process is killed.
+
+use std::io::Write;
+use std::thread;
+use std::time::Duration;
+
+use debug_server::{DebugName, DebugServer, Fields, Inspect, Options, Shown, ShownSingleton, Value};
+use registry::{Key, Registry};
+use storage::Entity;
+
+#[derive(Clone, Default, Drop)]
+struct Position {
+    x: i32,
+    y: i32,
+}
+
+impl Inspect for Position {
+    fn show(&self, fields: &mut Fields) {
+        fields.i32("x", self.x);
+        fields.i32("y", self.y);
+    }
+
+    fn set(&mut self, field: &[u8], value: &Value) -> bool {
+        match (field, value.as_i32()) {
+            (b"x", Some(x)) => self.x = x,
+            (b"y", Some(y)) => self.y = y,
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[derive(Clone, Default, Drop)]
+struct GameTime {
+    tick: i32,
+}
+
+impl Inspect for GameTime {
+    fn show(&self, fields: &mut Fields) {
+        fields.i32("tick", self.tick);
+    }
+
+    fn set(&mut self, field: &[u8], value: &Value) -> bool {
+        match (field, value.as_i32()) {
+            (b"tick", Some(tick)) => self.tick = tick,
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[derive(Clone, Default, Drop)]
+struct Stats {
+    speed: f32,
+    active: bool,
+    level: u8,
+    score: u32,
+    debt: i64,
+    total: u64,
+    ratio: f64,
+}
+
+impl Inspect for Stats {
+    fn show(&self, fields: &mut Fields) {
+        fields.f32("speed", self.speed);
+        fields.bool("active", self.active);
+        fields.u8("level", self.level);
+        fields.u32("score", self.score);
+        fields.i64("debt", self.debt);
+        fields.u64("total", self.total);
+        fields.f64("ratio", self.ratio);
+    }
+
+    fn set(&mut self, field: &[u8], value: &Value) -> bool {
+        if field == b"speed" {
+            let Some(speed) = value.as_f32() else { return false };
+            self.speed = speed;
+        } else if field == b"active" {
+            let Some(active) = value.as_bool() else { return false };
+            self.active = active;
+        } else if field == b"level" {
+            let Some(level) = value.as_u8() else { return false };
+            self.level = level;
+        } else if field == b"score" {
+            let Some(score) = value.as_u32() else { return false };
+            self.score = score;
+        } else if field == b"debt" {
+            let Some(debt) = value.as_i64() else { return false };
+            self.debt = debt;
+        } else if field == b"total" {
+            let Some(total) = value.as_u64() else { return false };
+            self.total = total;
+        } else if field == b"ratio" {
+            let Some(ratio) = value.as_f64() else { return false };
+            self.ratio = ratio;
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registry.register("Position").ok().unwrap();
+    let game_time = registry.register_singleton("GameTime", GameTime { tick: 42 }).ok().unwrap();
+    let stats: Key<Stats> = registry.register("Stats").ok().unwrap();
+    let control = registry.register_tag("Control\x01\x08\x0c\x1f").ok().unwrap();
+    let marked = registry.register_tag("Marked").ok().unwrap();
+    if !registry.owns(&position) || !registry.owns(&stats) || !registry.is_tag(control) || !registry.is_tag(marked) {
+        panic!("the registry lost a component");
+    }
+
+    let ball = registry.create();
+    let _ = registry.add(&position, ball, Position { x: 5, y: 6 });
+    registry.add_tag(control, ball);
+    let other_ball = registry.create();
+    let runner = registry.create();
+    let runner_stats = Stats {
+        speed: 1.5,
+        active: true,
+        level: 7,
+        score: 4000000000,
+        debt: -9000000000,
+        total: 18000000000000000000,
+        ratio: 0.25,
+    };
+    let _ = registry.add(&stats, runner, runner_stats);
+    registry.add_tag(marked, runner);
+    let gone = registry.create();
+    registry.destroy(gone);
+    let reused = registry.create();
+    let _ = registry.add(&position, reused, Position { x: -1, y: 2147483647 });
+
+    let mut options = Options::new();
+    options.max_request_bytes = 4096;
+    let inspectors = (Shown { key: position.clone() }, (ShownSingleton { key: game_time }, (Shown { key: stats }, ())));
+    let mut server = match DebugServer::start(&mut registry, "client 1", options, inspectors) {
+        Ok(server) => server,
+        Err(_) => {
+            eprintln!("the debug server didn't start");
+            std::process::exit(1);
+        }
+    };
+    let names = server.debug_name().clone();
+    name(&mut registry, &names, ball, b"ball");
+    name(&mut registry, &names, other_ball, b"ball");
+    name(&mut registry, &names, runner, b"runner\x7f\xff");
+    if registry.owns(&position) {
+        registry.clear_all_dirty(position.id());
+    }
+
+    println!("{}", server.port());
+    let _ = std::io::stdout().flush();
+    loop {
+        server.poll(&mut registry);
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[unconfined]
+fn name(registry: &mut Registry, names: &Key<DebugName>, entity: Entity, name: &[u8]) {
+    if registry.owns(names) {
+        let _ = registry.add(names, entity, DebugName::new(name));
+    }
+}

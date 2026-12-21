@@ -32,6 +32,8 @@ pub enum RowError {
     Lengths,
     /// A removal has the index that no entity can have.
     NoIndex,
+    /// A delta's removal is of an entity that doesn't have the component.
+    NotAMember,
 }
 
 impl Registry {
@@ -41,6 +43,14 @@ impl Registry {
     pub fn restore_entities(&mut self, slots: Vec<Entity>, first_free: u32) -> Result<(), RestoreError>
         ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
         ensures not_a_store { result ≡ Err types.NotAStore → ¬ specs.IsImage slots first_free }
+        ensures accepts {
+            (done : _) → result ≡ Ok done
+              → specs.IsImage slots first_free × specs.Survives (specs.store_in slots first_free) self.old
+        }
+        ensures rejects {
+            (error : _) → result ≡ Err error
+              → ¬ (specs.IsImage slots first_free × specs.Survives (specs.store_in slots first_free) self.old)
+        }
         ensures restores {
             (done : _) → result ≡ Ok done →
               (self.new.entities ≡ specs.store_in slots first_free) × (self.new.holder ≡ self.old.holder)
@@ -149,8 +159,9 @@ fn restored_set(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> R
 }
 
 /// Whether the holder, each component's entity and each entity that a singleton is on is alive in the store.
-fn survive(entities: &EntityStore, holder: Entity, components: &[Component]) -> bool
+pub(super) fn survive(entities: &EntityStore, holder: Entity, components: &[Component]) -> bool
     ensures { result ≡ true → specs.Survive entities.now holder components.now }
+    ensures refuses { result ≡ false → ¬ specs.Survive entities.now holder components.now }
 {
     if !entities.is_alive(holder) {
         return false;
@@ -171,6 +182,7 @@ fn survive(entities: &EntityStore, holder: Entity, components: &[Component]) -> 
 
 fn all_live(entities: &EntityStore, members: &[u32]) -> bool
     ensures { result ≡ true → specs.AllLive entities.now members.now }
+    ensures refuses { result ≡ false → ¬ specs.AllLive entities.now members.now }
 {
     let mut which = 0;
     while which < members.len() {

@@ -5,6 +5,8 @@ pub mod Components
 pub from Components use *
 pub mod Views
 pub mod Lending
+pub mod Deltas
+pub from Deltas use *
 pub from Lending use *
 pub from Views use *
 pub from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, updated

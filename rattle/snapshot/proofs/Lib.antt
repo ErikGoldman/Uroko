@@ -7,5 +7,6 @@ pub mod Installs
 pub mod Capture
 pub mod Restore
 pub mod Delta
+pub mod Apply
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

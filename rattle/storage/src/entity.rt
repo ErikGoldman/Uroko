@@ -69,6 +69,7 @@ impl EntityStore {
     pub fn from_slots(slots: Vec<Entity>, first_free: u32) -> Option<EntityStore>
         ensures refuses { result ≡ None → ¬ specs.IsImage slots first_free }
         ensures builds { (store : _) → result ≡ Some store → store ≡ specs.store_in slots first_free }
+        ensures accepts { (store : _) → result ≡ Some store → specs.IsImage slots first_free }
     {
         if slots.len() > NO_INDEX as usize {
             return None;

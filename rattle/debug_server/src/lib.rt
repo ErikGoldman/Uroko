@@ -1,0 +1,23 @@
+//! A debug server that answers the ImGui debugger in `tools/debugger` about a registry, as C++'s
+//! `ashiato::DebugServer` does: HTTP over loopback, polled without threads, answering a subset of GraphQL with
+//! JSON.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+mod document;
+mod http;
+mod inspect;
+mod json;
+mod names;
+mod respond;
+mod server;
+#[cfg(test)]
+mod tests;
+
+pub use document::{Document, Value};
+pub use inspect::{Fields, Inspect, Inspector, Inspectors, SetError, Shown, ShownSingleton};
+pub use names::DebugName;
+pub use respond::{Context, respond};
+pub use server::{DebugServer, Options, PollError, StartError};

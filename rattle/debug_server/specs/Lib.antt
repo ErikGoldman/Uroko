@@ -1,0 +1,15 @@
+-- What the debug server's contracts say.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, ⊤, ◌<◌, ◌≤◌, eqb, false, ltb, true, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌++◌, ◌∷◌
+pub mod Json
+pub from Json use *
+pub from Rattle.registry.specs use IsComponent, IsTag, alive, contains, singleton_at
+
+abbrev pub bool_text : Bool → List ℕ
+bool_text true = [ 116, 114, 117, 101 ]
+bool_text false = [ 102, 97, 108, 115, 101 ]
+
+-- Where a reader that starts at `start` stops: past it, and no further than `limit`.
+abbrev pub Advances : ℕ → ℕ → Option ℕ → Type 0
+Advances _ _ None = ⊤
+Advances start limit (Some end) = (start < end) × (end ≤ limit)

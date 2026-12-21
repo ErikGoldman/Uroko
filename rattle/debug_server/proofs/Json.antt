@@ -1,0 +1,39 @@
+-- What C++'s server writes as a JSON string, a JSON reader reads back as the same bytes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.debug_server.specs.Json use
+    Reading, escape, escape_value, escaped, escaped_byte, escaped_then, hex, hex_digit, hex_then, hex_value, plain,
+    prepend, quoted, unescape, unquoted
+
+pub hex_value_digit : (n : ℕ) → n < 16 → hex_value (hex_digit n) ≡ Some n
+hex_value_digit n small = grind
+
+-- The first digit of a control byte's \u escape.
+pub high_digit : (b : ℕ) → ltb b 32 ≡ true → hex_value (hex_digit (b / 16)) ≡ Some (b / 16)
+high_digit b low = hex_value_digit (b / 16) (grind low)
+
+-- One escaped byte reads back as itself, whatever follows it.
+pub reads_byte : (b : ℕ) (after : List ℕ) → unescape plain (escaped_byte b ++ after) ≡ prepend b (unescape plain after)
+reads_byte b after = grind_qf (high_digit b, hex_value_digit (b % 16) omega)
+
+pub reads_all : (text after : List ℕ) → unescape plain (escaped text ++ 34 ∷ after) ≡ Some text
+reads_all [] after = refl
+reads_all (b ∷ text) after =
+  ap (unescape plain) (append_assoc (escaped_byte b) (escaped text) (34 ∷ after))
+  ∙ reads_byte b (escaped text ++ 34 ∷ after)
+  ∙ ap (prepend b) (reads_all text after)
+
+pub reads_back : (text : List ℕ) → unquoted (quoted text) ≡ Some text
+reads_back text = reads_all text []

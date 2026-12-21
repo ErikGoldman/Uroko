@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "debug_server",
+    visibility = ["//visibility:public"],
+    deps = ["//registry", "//storage", "@rattle//library/std"],
+)
+
+rattle_test(
+    name = "debug_server_test",
+    size = "small",
+    crate = ":debug_server",
+)

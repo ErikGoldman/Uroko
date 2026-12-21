@@ -1,0 +1,219 @@
+-- The answers to the goals of `Handlers::add`, `dispatch`'s rounds, and `Jobs`.
+from RattleGenerated.Prelude use ThisTarget
+mod Runs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌, ◌⊎◌
+use Rattle.jobs.crate.needs as needs
+from Rattle.jobs.crate.proofs.Hooks use append_assoc, append_nothing, map_pushed, rounds_pushed, take_all
+from Rattle.jobs.specs use After, Declared, Handles, as_jobs, dispatched, dispatched_rounds, has_structural
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.schedule.specs use EachOnce, Ordered, idle
+from Rattle.schedule.types use JobAccess
+from Rattle.jobs.types use runner-Stage as Stage
+from native.List use get_elem?, get_or, take
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Traits.Clone use all_equal, same
+
+-- ---- Lists
+
+pub take_more : {A : Type 0} (list : List A) (place : ℕ) (x : A) → get_elem? list place ≡ Some x
+    → take (suc place) list ≡ take place list ++ (x ∷ [])
+take_more [] _ _ never = absurd (grind only never)
+take_more (first ∷ rest) zero x at = ap (λ it. it ∷ []) (grind only at)
+take_more (first ∷ rest) (suc place) x at = ap (λ it. first ∷ it) (take_more rest place x at)
+
+pub pushed_at : {A : Type 0} (list : List A) (x y : A) (place : ℕ) → get_elem? (list ++ (x ∷ [])) place ≡ Some y
+    → (get_elem? list place ≡ Some y) ⊎ ((place ≡ length list) × (y ≡ x))
+pushed_at [] x y zero at = inr (refl, grind only at)
+pushed_at [] x y (suc _) never = absurd (grind only never)
+pushed_at (first ∷ rest) x y zero at = inl at
+pushed_at (first ∷ rest) x y (suc place) at = elim (pushed_at rest x y place at) [
+  | inl before ↦ inl before
+  | inr (is, same) ↦ inr (ap suc is, same)
+]
+
+found_or : {A : Type 0} (list : List A) (place : ℕ) (x otherwise : A) → get_elem? list place ≡ Some x → get_or list place otherwise ≡ x
+found_or [] _ _ _ never = absurd (grind only never)
+found_or (first ∷ rest) zero x _ at = grind only at
+found_or (first ∷ rest) (suc place) x otherwise at = found_or rest place x otherwise at
+
+past_or : {A : Type 0} (list : List A) (place : ℕ) (otherwise : A) → length list ≤ place → get_or list place otherwise ≡ otherwise
+past_or [] _ _ _ = refl
+past_or (_ ∷ _) zero _ past = absurd (omega only past)
+past_or (_ ∷ rest) (suc place) otherwise past = past_or rest place otherwise (omega only past)
+
+pub structural_pushed : (accesses : List JobAccess) (jobs : List ℕ) (job : ℕ)
+    → has_structural accesses (jobs ++ (job ∷ [])) ≡ (has_structural accesses jobs || (get_or accesses job idle).structural)
+structural_pushed accesses [] job = grind
+structural_pushed accesses (first ∷ rest) job = grind (structural_pushed accesses rest job)
+
+pub structural_member : (accesses : List JobAccess) (jobs : List ℕ) (place job : ℕ) → get_elem? jobs place ≡ Some job
+    → (get_or accesses job idle).structural ≡ true → has_structural accesses jobs ≡ true
+structural_member _ [] _ _ never _ = absurd (grind only never)
+structural_member accesses (first ∷ rest) zero job at is = grind only (at, is)
+structural_member accesses (first ∷ rest) (suc place) job at is = grind only (structural_member accesses rest place job at is)
+
+next_is : (next here : ℕ) → next ≡ here + 1 → suc here ≡ next
+next_is next here is = omega only is
+
+-- ---- `has_structural`
+
+pub runner-has_structural-loop-which-preserved {𝓁} : needs.runner-has_structural-loop-which-preserved-goal {𝓁}
+runner-has_structural-loop-which-preserved known =
+    let accesses = known.args.accesses.now in
+    let jobs = known.args.jobs.now in
+    let here = known.loop-which.which in
+    let job = known.element-jobs.value in
+    let flat : (get_or accesses job idle).structural ≡ false = elim known.not-then-job-len.branch [
+      | inl way ↦ ap (λ it. it.structural) (past_or accesses job idle (omega only (way.if-job-len.is, known.len-2.ensures.value)))
+      | inr way ↦ ap (λ it. it.structural) (found_or accesses job way.element-accesses.value idle way.element-accesses.is)
+          ∙ way.if-structural.is
+    ] in
+    ap (λ n. has_structural accesses (take n jobs)) (sym (next_is known.which.result here known.which.is))
+    ∙ ap (has_structural accesses) (take_more jobs here job known.element-jobs.is)
+    ∙ structural_pushed accesses (take here jobs) job
+    ∙ grind only (known.loop-which.invariant, flat)
+
+pub runner-has_structural-returns-then-structural {𝓁} : needs.runner-has_structural-returns-then-structural-goal {𝓁}
+runner-has_structural-returns-then-structural known =
+    sym (structural_member known.args.accesses.now known.args.jobs.now known.loop-which.which known.element-jobs.value
+      known.element-jobs.is
+      (ap (λ it. it.structural) (found_or known.args.accesses.now known.element-jobs.value known.element-accesses.value idle
+          known.element-accesses.is)
+        ∙ known.if-structural.is))
+
+pub runner-has_structural-returns {𝓁} : needs.runner-has_structural-returns-goal {𝓁}
+runner-has_structural-returns known =
+    sym (ap (has_structural known.args.accesses.now)
+      (sym (take_all known.args.jobs.now known.loop-which.which (omega only (known.loop-which-test.is, known.len.ensures.value))))
+      ∙ known.loop-which.invariant)
+
+abbrev as_job : Declared → JobAccess
+as_job job = record { reads = job.reads; writes = job.writes; structural = job.structural }
+
+pub mapped_more : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) (x : A) → get_elem? list place ≡ Some x
+    → map f (take (suc place) list) ≡ map f (take place list) ++ (f x ∷ [])
+mapped_more f list place x at = ap (map f) (take_more list place x at) ∙ map_pushed f (take place list) x
+
+-- ---- `Jobs::accesses`
+
+pub runner-impl-Jobs-accesses-loop-which-preserved {𝓁} : needs.runner-impl-Jobs-accesses-loop-which-preserved-goal {𝓁}
+runner-impl-Jobs-accesses-loop-which-preserved known =
+    let tasks = known.args.self.now in
+    let here = known.loop-which.which in
+    let task = known.element-value.value in
+    let lent : known.deref.result.now ≡ tasks = known.deref.ensures.value ∙ sym known.fields_of-self.is in
+    let at : get_elem? tasks here ≡ Some task = subst (λ it. get_elem? it here ≡ Some task) lent known.element-value.is in
+    known.push.ensures.value ∙ ap (λ it. it ++ (known.job_access.result ∷ [])) known.loop-which.invariant
+    ∙ ap (λ it. as_jobs (take here tasks) ++ (it ∷ [])) known.job_access.ensures.value
+    ∙ sym (mapped_more as_job tasks here task at)
+    ∙ ap (λ n. as_jobs (take n tasks)) (next_is known.which.result here known.which.is)
+
+pub runner-impl-Jobs-accesses-returns {𝓁} : needs.runner-impl-Jobs-accesses-returns-goal {𝓁}
+runner-impl-Jobs-accesses-returns known =
+    known.loop-which.invariant
+    ∙ ap as_jobs (take_all known.args.self.now known.loop-which.which
+        (omega only (known.loop-which-test.is, known.len.ensures.value, ap length known.fields_of-self.is)))
+
+mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub runner-impl-Handlers-H-add-returns-clause-adds : needs.runner-impl-Handlers-H-add-returns-clause-adds-goal {𝓁}
+  runner-impl-Handlers-H-add-returns-clause-adds _ known =
+      known.end-self ∙ ap (map (λ e. e.0)) known.push.ensures.value
+      ∙ map_pushed (λ e. e.0) known.fields_of-self.entries (known.args.component, known.args.handler)
+      ∙ ap (λ it. it ++ (known.args.component ∷ [])) (sym known.fields_of-self.is)
+
+  pub runner-dispatch-loop-events-preserved : needs.runner-dispatch-loop-events-preserved-goal {𝓁}
+  runner-dispatch-loop-events-preserved _ known =
+      let (same, nonempty, so_far, starts) = known.loop-events.invariant in
+      let handlers = known.args.handlers.old in
+      let rounds = known.loop-events.rounds in
+      let events = known.take_events-events.result in
+      let taken : events ≡ known.loop-events.registry.events = known.take_events-events.ensures.taken in
+      let slice : known.deref.result.now ≡ events = known.deref.ensures.value in
+      let has_some : events ≢ [] = λ none. grind only (known.is_empty.ensures.value, known.if-is_empty.is, ap length none) in
+      let pushed : known.borrow-push.new ≡ rounds ++ (events ∷ []) = known.push.ensures.value in
+      (known.handle_each.ensures.same ∙ same,
+        λ place round at. elim (pushed_at rounds events round place (subst (λ it. get_elem? it place ≡ Some round) pushed at)) [
+          | inl before ↦ nonempty place round before
+          | inr (_, is) ↦ λ none. has_some (sym is ∙ none)
+        ],
+        known.handle_each.ensures.traced
+          ∙ ap (λ it. known.loop-events.trace ++ dispatched it known.deref.result.now) same
+          ∙ ap (λ it. it ++ dispatched handlers known.deref.result.now) so_far
+          ∙ ap (λ it. dispatched_rounds handlers rounds ++ dispatched handlers it) slice
+          ∙ sym (rounds_pushed handlers rounds events) ∙ ap (dispatched_rounds handlers) (sym pushed),
+        inr (elim starts [
+          | inl (none, first) ↦ ([], pushed ∙ ap (λ it. it ++ (events ∷ [])) none ∙ ap (λ it. it ∷ []) (taken ∙ first))
+          | inr (later, is) ↦ (later ++ (events ∷ []), pushed ∙ ap (λ it. it ++ (events ∷ [])) is)
+        ]))
+
+length_pushed : {A : Type 0} (list : List A) (x : A) → length (list ++ (x ∷ [])) ≡ suc (length list)
+length_pushed [] _ = refl
+length_pushed (_ ∷ rest) x = ap suc (length_pushed rest x)
+
+length_as_jobs : (jobs : List Declared) → length (as_jobs jobs) ≡ length jobs
+length_as_jobs [] = refl
+length_as_jobs (_ ∷ rest) = ap suc (length_as_jobs rest)
+
+-- ---- `run_jobs`
+
+mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub runner-impl-Jobs-run_jobs-loop-stage-preserved : needs.runner-impl-Jobs-run_jobs-loop-stage-preserved-goal {𝓁}
+  runner-impl-Jobs-run_jobs-loop-stage-preserved _ known =
+      let (handlers_same, _, lengths, within, each) = known.loop-stage.invariant in
+      let ran = known.loop-stage.ran in
+      let jobs = known.element-value.value in
+      let accesses_are : known.deref-3.result.now ≡ as_jobs known.args.self.old =
+        known.deref-3.ensures.value ∙ known.accesses-accesses.ensures.value in
+      let structural : has_structural (as_jobs known.args.self.old) known.clone.result ≡ known.has_structural.result =
+        ap (λ it. has_structural it known.clone.result) (sym accesses_are)
+        ∙ ap (has_structural known.deref-3.result.now) (all_equal same known.element-value.value known.clone.result known.clone.ensures.value ∙ sym known.deref-4.ensures.value)
+        ∙ sym known.has_structural.ensures.value in
+      let at_stage : get_elem? known.schedule-stages.result known.loop-stage.stage ≡ Some known.clone.result =
+        subst (λ it. get_elem? it known.loop-stage.stage ≡ Some known.clone.result) known.deref-jobs.ensures.value
+          (known.element-value.is ∙ ap Some (sym (all_equal same known.element-value.value known.clone.result known.clone.ensures.value))) in
+      let pushed = known.push.ensures.value in
+      let handled_after : After known.args.handlers.old known.has_structural.result known.if-has_structural.handled =
+        elim known.if-has_structural.branch [
+          | inl way ↦ subst (λ b. After known.args.handlers.old b known.if-has_structural.handled) (sym way.if-has_structural.is)
+              (subst (λ it. After known.args.handlers.old true it) (sym way.handled-is)
+                (subst (λ it. Handles it way.dispatch.result) handlers_same way.dispatch.ensures.dispatches.handles))
+          | inr way ↦ subst (λ b. After known.args.handlers.old b known.if-has_structural.handled) (sym way.if-has_structural.is)
+              way.handled-is
+        ] in
+      (elim known.if-has_structural.branch [
+          | inl way ↦ way.handlers-is ∙ way.dispatch.ensures.same ∙ handlers_same
+          | inr way ↦ way.handlers-is ∙ handlers_same
+        ],
+        known.loop-next.invariant.1,
+        ap length pushed ∙ length_pushed ran _ ∙ ap suc lengths ∙ next_is known.stage.result known.loop-stage.stage known.stage.is,
+        omega only (known.stage.is, known.loop-stage-test.is, known.len.ensures.value),
+        λ place stage at. elim (pushed_at ran _ stage place (subst (λ it. get_elem? it place ≡ Some stage) pushed at)) [
+          | inl before ↦ each place stage before
+          | inr (here, is) ↦
+              let place_is : place ≡ known.loop-stage.stage = here ∙ lengths in
+              subst (λ (it : Stage). (get_elem? known.schedule-stages.result place ≡ Some it.jobs)
+                  × After known.args.handlers.old (has_structural (as_jobs known.args.self.old) it.jobs) it.handled) (sym is)
+                (subst (λ p. get_elem? known.schedule-stages.result p ≡ Some known.clone.result) (sym place_is) at_stage,
+                  subst (λ b. After known.args.handlers.old b known.if-has_structural.handled) (sym structural) handled_after)
+        ])
+
+  pub runner-impl-Jobs-run_jobs-returns-clause-runs : needs.runner-impl-Jobs-run_jobs-returns-clause-runs-goal {𝓁}
+  runner-impl-Jobs-run_jobs-returns-clause-runs _ known =
+      let (_, _, lengths, within, each) = known.loop-stage.invariant in
+      let accesses_are : known.deref.result.now ≡ as_jobs known.args.self.old =
+        known.deref.ensures.value ∙ known.accesses-accesses.ensures.value in
+      let scheduled = known.schedule-stages.ensures in
+      record {
+        started = known.dispatch-first.ensures.dispatches;
+        stages = known.schedule-stages.result;
+        once = subst (λ n. EachOnce n known.schedule-stages.result) (ap length accesses_are ∙ length_as_jobs known.args.self.old)
+          scheduled.once;
+        ordered = subst (λ it. Ordered it known.schedule-stages.result) accesses_are scheduled.ordered;
+        lengths = lengths ∙ omega only (known.loop-stage-test.is, known.len.ensures.value, within);
+        each = each;
+      }

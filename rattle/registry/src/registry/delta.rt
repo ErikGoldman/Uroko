@@ -1,0 +1,261 @@
+use erased::TypeKey;
+use storage::{Entity, EntityStore, NO_INDEX, Removal, SparseSet};
+
+use super::restore::survive;
+use super::{Registry, component_mut};
+use crate::component::Component;
+use crate::{Key, RestoreError, Row, RowError};
+
+ghost { from native.List use get_elem? };
+
+impl Registry {
+    /// Installs the entities of a delta snapshot. Unlike `restore_entities`, components keep their members, but a
+    /// member whose index no longer has the same live entity is removed as destroyed: what C++'s destroy
+    /// tombstones remove from a registry that matches the delta's baseline. Records no events.
+    #[partial]
+    pub fn apply_entities(&mut self, slots: Vec<Entity>, first_free: u32) -> Result<(), RestoreError>
+        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures not_a_store { result ≡ Err types.NotAStore → ¬ specs.IsImage slots first_free }
+        ensures keys { specs.KeysKept self.old self.new }
+        ensures accepts {
+            (done : _) → result ≡ Ok done
+              → specs.IsImage slots first_free × specs.Survives (specs.store_in slots first_free) self.old
+        }
+        ensures rejects {
+            (error : _) → result ≡ Err error
+              → ¬ (specs.IsImage slots first_free × specs.Survives (specs.store_in slots first_free) self.old)
+        }
+        ensures applies {
+            (done : _) → result ≡ Ok done →
+              (self.new.entities ≡ specs.store_in slots first_free) × (self.new.holder ≡ self.old.holder)
+              × (self.new.events ≡ self.old.events)
+              × specs.AllPruned self.old.entities.entities self.new.entities.entities self.old.components
+                  self.new.components
+        }
+        panics_only_if { ⊤ }
+    {
+        let Some(entities) = EntityStore::from_slots(slots, first_free) else {
+            return Err(RestoreError::NotAStore);
+        };
+        if !survive(&entities, self.holder, self.components.values()) {
+            return Err(RestoreError::Kills);
+        }
+        prune_all(self.components.values_mut(), &self.entities, &entities);
+        self.entities = entities;
+        Ok(())
+    }
+
+    /// Merges a delta snapshot's rows and removals of a component, after `apply_entities`, in C++'s order: first
+    /// the removals, but for those of destroyed entities, which `apply_entities` did; then each row's value is
+    /// added or replaced as `add` does it, so a row's own dirty flag is not used. Unlike C++, it refuses before
+    /// it changes anything. Records no events.
+    pub fn apply_rows<T: Drop>(&mut self, key: &Key<T>, rows: &[Row], values: Vec<T>, removals: &[Removal])
+        -> Result<(), (RowError, Vec<T>)>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures refused { (error : _) → result ≡ Err error → (self.new ≡ self.old) × (error.1 ≡ values) }
+        ensures accepts {
+            (done : _) → result ≡ Ok done
+              → (length values ≡ length rows.now) × specs.DeltaFits self.old key.now.id rows.now removals.now
+        }
+        ensures rejects {
+            (error : _) → result ≡ Err error
+              → ¬ ((length values ≡ length rows.now) × specs.DeltaFits self.old key.now.id rows.now removals.now)
+        }
+        ensures applies {
+            (done : _) → result ≡ Ok done → specs.Kept self.old self.new
+              × specs.Changes self key.now.id λ old new.
+                  specs.typed key.now.reading this-call.ends new
+                    ≡ specs.with_rows self.old.entities.entities
+                        (specs.without_removals (specs.typed key.now.reading this-call.ends old) removals.now)
+                        rows.now values
+        }
+    {
+        if values.len() != rows.len() {
+            return Err((RowError::Lengths, values));
+        }
+        if let Err(error) = check(&self.entities, self.entities_with(key.id), rows, removals) {
+            return Err((error, values));
+        }
+        let component = component_mut(&mut self.components, key.id);
+        remove_values(component, &key.type_key, removals);
+        insert_values(component, &key.type_key, &self.entities, rows, values);
+        Ok(())
+    }
+
+    /// `apply_rows` for a tag.
+    #[partial]
+    pub fn apply_tag_rows(&mut self, tag: Entity, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
+        requires { specs.IsTag self.old tag }
+        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures accepts { (done : _) → result ≡ Ok done → specs.DeltaFits self.old tag rows.now removals.now }
+        ensures rejects { (error : _) → result ≡ Err error → ¬ specs.DeltaFits self.old tag rows.now removals.now }
+        ensures applies {
+            (done : _) → result ≡ Ok done → specs.Kept self.old self.new
+              × specs.Changes self tag λ old new.
+                  new ≡ specs.with_tag_rows self.old.entities.entities (specs.without_tag_removals old removals.now) rows.now
+        }
+        panics_only_if { ⊤ }
+    {
+        check(&self.entities, self.entities_with(tag), rows, removals)?;
+        let component = component_mut(&mut self.components, tag);
+        remove_tags(component, removals);
+        insert_tags(component, &self.entities, rows);
+        Ok(())
+    }
+}
+
+/// Whether each row's entity is alive, and each removal that isn't of a destroyed entity is of a member and has
+/// an index that no other such removal has.
+fn check(entities: &EntityStore, members: &SparseSet, rows: &[Row], removals: &[Removal]) -> Result<(), RowError>
+    ensures alive { (done : _) → result ≡ Ok done → specs.AllAlive entities.now.entities rows.now }
+    ensures fit { (done : _) → result ≡ Ok done → specs.RemovalsFit members.now.members removals.now }
+    ensures rejects {
+        (error : _) → result ≡ Err error
+          → ¬ (specs.AllAlive entities.now.entities rows.now × specs.RemovalsFit members.now.members removals.now)
+    }
+{
+    let mut which = 0;
+    while which < rows.len() {
+        if entities.at(rows[which].index).is_none() {
+            return Err(RowError::NotAlive);
+        }
+        which += 1;
+    }
+    let mut seen = SparseSet::new();
+    let mut next = 0;
+    while next < removals.len() {
+        let removal = removals[next];
+        if !removal.entity_destroyed {
+            let index = removal.entity.index();
+            if !members.contains(index) || index == NO_INDEX {
+                return Err(RowError::NotAMember);
+            }
+            if seen.contains(index) {
+                return Err(RowError::Repeated);
+            }
+            seen.push_restored(index, false);
+        }
+        next += 1;
+    }
+    Ok(())
+}
+
+#[partial]
+fn prune_all(components: &mut [Component], old: &EntityStore, new: &EntityStore)
+    requires {
+        (place : ℕ) (component : specs.Component) → get_elem? components.old place ≡ Some component
+          → specs.AllLive old.now component.entities.members
+    }
+    ensures { specs.AreChanged (specs.IsPrunedLive old.now new.now) components.old components.new }
+    panics_only_if { ⊤ }
+{
+    let mut which = 0;
+    while which < components.len() {
+        prune(&mut components[which], old, new);
+        which += 1;
+    }
+}
+
+/// Removes, as destroyed, each member whose entity in `old` isn't alive in `new`.
+#[partial]
+fn prune(component: &mut Component, old: &EntityStore, new: &EntityStore)
+    requires { specs.AllLive old.now component.old.entities.members }
+    ensures pruned { component.new ≡ specs.pruned old.now.entities new.now.entities component.old }
+    ensures live { specs.AllLive new.now component.new.entities.members }
+    panics_only_if { ⊤ }
+{
+    let members = component.entities().members().to_vec();
+    let mut which = 0;
+    while which < members.len() {
+        if let Some(entity) = old.at(members[which]) {
+            if !new.is_alive(entity) {
+                component.remove_untyped(entity, true);
+            }
+        }
+        which += 1;
+    }
+}
+
+fn remove_values<T: Drop>(component: &mut Component, key: &TypeKey<T>, removals: &[Removal])
+    requires { specs.kind_of component.old.values ≡ Some key.now.component }
+    ensures same { specs.IsSame component.old component.new }
+    ensures removes {
+        specs.typed key.now this-call.ends component.new
+          ≡ specs.without_removals (specs.typed key.now this-call.ends component.old) removals.now
+    }
+    ensures members {
+        (n : ℕ) → specs.IsIn n component.new.entities.members → specs.IsIn n component.old.entities.members
+    }
+{
+    let mut next = 0;
+    while next < removals.len() {
+        let removal = removals[next];
+        if !removal.entity_destroyed {
+            drop(component.remove(key, removal.entity));
+        }
+        next += 1;
+    }
+}
+
+fn insert_values<T: Drop>(component: &mut Component, key: &TypeKey<T>, entities: &EntityStore, rows: &[Row], values: Vec<T>)
+    requires kind { specs.kind_of component.old.values ≡ Some key.now.component }
+    requires lengths { length values ≡ length rows.now }
+    requires alive { specs.AllAlive entities.now.entities rows.now }
+    ensures same { specs.IsSame component.old component.new }
+    ensures inserts {
+        specs.typed key.now this-call.ends component.new
+          ≡ specs.with_rows entities.now.entities (specs.typed key.now this-call.ends component.old) rows.now values
+    }
+    ensures members {
+        (n : ℕ) → specs.IsIn n component.new.entities.members
+          → specs.IsIn n component.old.entities.members ⊎ ((entities.now.entities n).is_live ≡ true)
+    }
+{
+    let mut values = values.into_iter();
+    let mut which = 0;
+    while which < rows.len() {
+        let Some(value) = values.next() else { unreachable!() };
+        let Some(entity) = entities.at(rows[which].index) else { unreachable!() };
+        drop(component.insert(key, entity, value));
+        which += 1;
+    }
+}
+
+#[partial]
+fn remove_tags(component: &mut Component, removals: &[Removal])
+    requires tag { component.old.values ≡ None }
+    ensures tag { component.new.values ≡ None }
+    ensures same { specs.IsSame component.old component.new }
+    ensures removes { component.new ≡ specs.without_tag_removals component.old removals.now }
+    ensures members {
+        (n : ℕ) → specs.IsIn n component.new.entities.members → specs.IsIn n component.old.entities.members
+    }
+    panics_only_if { ⊤ }
+{
+    let mut next = 0;
+    while next < removals.len() {
+        let removal = removals[next];
+        if !removal.entity_destroyed {
+            component.remove_untyped(removal.entity, false);
+        }
+        next += 1;
+    }
+}
+
+fn insert_tags(component: &mut Component, entities: &EntityStore, rows: &[Row])
+    requires tag { component.old.values ≡ None }
+    requires alive { specs.AllAlive entities.now.entities rows.now }
+    ensures same { specs.IsSame component.old component.new }
+    ensures inserts { component.new ≡ specs.with_tag_rows entities.now.entities component.old rows.now }
+    ensures members {
+        (n : ℕ) → specs.IsIn n component.new.entities.members
+          → specs.IsIn n component.old.entities.members ⊎ ((entities.now.entities n).is_live ≡ true)
+    }
+{
+    let mut which = 0;
+    while which < rows.len() {
+        let Some(entity) = entities.at(rows[which].index) else { unreachable!() };
+        component.insert_tag(entity);
+        which += 1;
+    }
+}

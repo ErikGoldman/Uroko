@@ -14,6 +14,8 @@ ghost { from native.List use get_elem? };
 pub enum RestoreError {
     /// A delta snapshot's body, or one without the entities.
     NotFull,
+    /// A delta snapshot of another state than the registry's.
+    NotNext,
     /// The entity slots aren't a store's, or they destroy what the registry has to keep.
     Entities(registry::RestoreError),
     /// A storage's name is not in the table, or the registry has no component of that name.
@@ -49,11 +51,7 @@ pub fn restore<T: Serializers>(mut registry: Registry, mut body: Body, serialize
     if body.baseline_token != 0 || !body.has_entities {
         return Err(RestoreError::NotFull);
     }
-    let mut slots: Vec<Entity> = Vec::new();
-    for index in 0..body.entities.len() {
-        slots.push(Entity::from_bits(body.entities[index]));
-    }
-    if let Err(error) = registry.restore_entities(slots, body.free_head) {
+    if let Err(error) = registry.restore_entities(slots_of(&body), body.free_head) {
         return Err(RestoreError::Entities(error));
     }
     let mut restored: Vec<Entity> = Vec::new();
@@ -69,7 +67,18 @@ pub fn restore<T: Serializers>(mut registry: Registry, mut body: Body, serialize
     Ok(registry)
 }
 
-fn component_named(registry: &Registry, names: &[String], name: u32) -> Result<Entity, RestoreError>
+/// The entities that a body's slots stand for.
+pub(crate) fn slots_of(body: &Body) -> Vec<Entity>
+    ensures { specs.Pairwise specs.IsSlot result body.now.entities }
+{
+    let mut slots: Vec<Entity> = Vec::new();
+    for index in 0..body.entities.len() {
+        slots.push(Entity::from_bits(body.entities[index]));
+    }
+    slots
+}
+
+pub(crate) fn component_named(registry: &Registry, names: &[String], name: u32) -> Result<Entity, RestoreError>
     ensures component { (id : _) → result ≡ Ok id → specs.IsComponent registry.now id }
     ensures named {
         (id : _) → result ≡ Ok id → (text : _) × (get_elem? names.now name ≡ Some text) × specs.HasName registry.now id text
@@ -121,7 +130,7 @@ pub(crate) fn rows_of(storage: &Storage) -> Vec<Row>
     rows
 }
 
-fn removals_of(id: Entity, storage: &Storage) -> Result<Vec<Removal>, RestoreError>
+pub(crate) fn removals_of(id: Entity, storage: &Storage) -> Result<Vec<Removal>, RestoreError>
     ensures { (removals : _) → result ≡ Ok removals → specs.Pairwise specs.IsLoaded storage.now.removals removals }
 {
     let mut removals: Vec<Removal> = Vec::new();

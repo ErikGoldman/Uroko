@@ -3,7 +3,7 @@ use codec_example::Steps;
 use persist::{read_body, write_body};
 use registry::Registry;
 
-use crate::{RestoreError, SerializerError, Singleton, Typed, capture, capture_delta, restore};
+use crate::{RestoreError, SerializerError, Singleton, Typed, apply_delta, capture, capture_delta, restore};
 
 #[test]
 #[partial]
@@ -264,13 +264,21 @@ fn captured_world(source: &mut Registry) -> (Typed<u32, Steps>, Registry, persis
     source.clear_all_dirty(serializers.0.key.id());
     assert!(source.is_component(frozen));
     source.clear_all_dirty(frozen);
-    let mut bits = BitBuffer::new();
-    write_body(&full, &mut bits).unwrap();
-    let mut schema = Registry::new();
-    let _ = schema.register_like("Height", &serializers.0.key).unwrap();
-    let _ = schema.register_tag("Frozen").unwrap();
-    let baseline = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
+    let baseline = restored_alike(&full, &serializers.0);
     (serializers.0, baseline, full)
+}
+
+/// The full snapshot, through bytes, restored into a schema registered alike to `sample_world`'s.
+#[partial]
+fn restored_alike(full: &persist::Body, heights: &Typed<u32, Steps>) -> Registry
+    panics_only_if { ⊤ }
+{
+    let mut bits = BitBuffer::new();
+    write_body(full, &mut bits).unwrap();
+    let mut schema = Registry::new();
+    let key = schema.register_like("Height", &heights.key).unwrap();
+    let _ = schema.register_tag("Frozen").unwrap();
+    restore(schema, read_body(&mut bits).unwrap(), &(Typed { key, codec: Steps::new(10) }, ())).unwrap()
 }
 
 #[test]
@@ -343,5 +351,48 @@ fn a_value_is_saved_against_the_baseline() {
     let same_bits = same.storages.get(0).unwrap().rows.get(0).unwrap().payload.as_ref().unwrap().bit_size();
     let moved_bits = moved.storages.get(0).unwrap().rows.get(0).unwrap().payload.as_ref().unwrap().bit_size();
     assert!(same_bits == 1);
-    assert!(moved_bits > 1);
+    assert!(moved_bits == 33);
+}
+
+#[test]
+#[partial]
+fn a_delta_brings_a_restored_registry_up_to_date() {
+    let mut source = Registry::new();
+    let (heights, baseline, full) = captured_world(&mut source);
+    let receiver = restored_alike(&full, &heights);
+    assert!(source.is_component(heights.key.id()));
+    assert!(!source.entities_with(heights.key.id()).members().is_empty());
+    let first = source.member_entity(heights.key.id(), 0);
+    assert!(source.owns(&heights.key));
+    *source.write(&heights.key, first).unwrap() = 47;
+    let frozen = source.find("Frozen").unwrap();
+    let second = *source.entities_with(frozen).members().first().unwrap();
+    let thawed = *source.entity_slots().get(second as usize).unwrap();
+    assert!(source.is_component(frozen) && !source.is_singleton(frozen));
+    let _ = source.remove_by_id(frozen, thawed);
+    let born = source.create();
+    let serializers = (heights, ());
+    let mut bits = BitBuffer::new();
+    write_body(&capture_delta(&source, &serializers, &baseline, &full, 2).unwrap(), &mut bits).unwrap();
+
+    let updated = apply_delta(receiver, &baseline, read_body(&mut bits).unwrap(), &serializers, 1).unwrap();
+
+    assert!(updated.owns(&serializers.0.key));
+    assert!(*updated.get(&serializers.0.key, first).unwrap() == 40);
+    assert!(updated.is_alive(born));
+    let updated_frozen = updated.find("Frozen").unwrap();
+    assert!(updated.is_component(updated_frozen));
+    assert!(!updated.contains(updated_frozen, thawed));
+}
+
+#[test]
+#[partial]
+fn a_delta_of_another_state_is_refused() {
+    let mut source = Registry::new();
+    let (heights, baseline, full) = captured_world(&mut source);
+    let receiver = restored_alike(&full, &heights);
+    let serializers = (heights, ());
+    let delta = capture_delta(&source, &serializers, &baseline, &full, 2).unwrap();
+
+    assert!(apply_delta(receiver, &baseline, delta, &serializers, 7).err() == Some(RestoreError::NotNext));
 }

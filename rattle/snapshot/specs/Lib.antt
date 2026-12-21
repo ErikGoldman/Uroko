@@ -7,13 +7,15 @@ from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, body-Row as Row, body-Body as Body
 from Rattle.storage.specs.Handles use entity_at, first_or, store_in
+pub from Rattle.storage.specs.Handles use Entities
 from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
 from Rattle.storage.types use NO_INDEX
 from Rattle.registry.specs.Worlds use KeyValue
 from native.List use get_elem?
 pub from Rattle.bit_buffer.specs use append
 pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
-pub from Rattle.registry.specs use value_at_index, AllCleared, HasName, Changes, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, is_entity, value_of
+pub from Rattle.registry.specs use value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
+    AllPruned, AllCleared, HasName, Changes, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, is_entity, value_of
 pub from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
 pub from Rattle.persist.types use body-Storage as Storage
 pub from Rattle.registry.specs.Components use Component
@@ -244,8 +246,9 @@ IsInstalled storage Installs old new =
 abbrev pub Excludes : List Entity → Entity → Type 0
 Excludes ids id = (place : ℕ) → get_elem? ids place ≡ Some id → ⊥
 
--- The storage's component is the one of its name, and was installed from the cleared world into the restored one.
-pub record IsInstalledIn (installs : Entity → Storage → List Removal → (old new : Component) → Type 0) (names : List (List ℕ))
+-- The storage's component is the one of its name, and `installed` relates what it was in the world before to what it
+-- is in the world after, by `Installs`.
+pub record IsInstalledIn (Installs : Entity → Storage → (old new : Component) → Type 0) (names : List (List ℕ))
     (cleared restored : World) (place : ℕ) (storage : Storage) (id : Entity) : Type 0 where
   pub text : List ℕ
   pub named : get_elem? names storage.name ≡ Some text
@@ -254,16 +257,15 @@ pub record IsInstalledIn (installs : Entity → Storage → List Removal → (ol
   pub was : component_at cleared id ≡ Some old
   pub new : Component
   pub is : component_at restored id ≡ Some new
-  pub installed : IsInstalled storage (installs id storage) old new
+  pub installed : Installs id storage old new
 
--- Partway through restoring: the storages before `place` are installed, each into its own component, the rest are still
--- the body's, and every other component and the entities are as they were once cleared.
-pub record IsInstalling (installs : Entity → Storage → List Removal → (old new : Component) → Type 0) (body : Body)
-    (cleared now : World) (storages : List Storage) (place : ℕ) (ids : List Entity) : Type 0 where
-  pub entities_of : HasEntitiesOf body now
-  pub count : length storages ≡ length body.storages
-  pub rest : (k : ℕ) → place ≤ k → get_elem? storages k ≡ get_elem? body.storages k
-  pub installed : Pairwise (IsInstalledIn installs body.names cleared now) (take place body.storages) ids
+-- Partway through installing a body's storages: those before `place` are installed, each into its own component, the
+-- rest are still the body's, and every other component and the entities are as they were before.
+pub record IsInstalling (Installs : Entity → Storage → (old new : Component) → Type 0) (names : List (List ℕ))
+    (sent : List Storage) (cleared now : World) (storages : List Storage) (place : ℕ) (ids : List Entity) : Type 0 where
+  pub count : length storages ≡ length sent
+  pub rest : (k : ℕ) → place ≤ k → get_elem? storages k ≡ get_elem? sent k
+  pub installed : Pairwise (IsInstalledIn Installs names cleared now) (take place sent) ids
   pub others : (id : Entity) → Excludes ids id → component_at now id ≡ component_at cleared id
   pub entities : now.entities ≡ cleared.entities
 
@@ -276,5 +278,39 @@ pub record IsRestoreOf (installs : Entity → Ends → Storage → List Removal 
   pub holder : cleared.holder ≡ world.holder
   pub emptied : AllCleared world.components cleared.components
   pub ids : List Entity
-  pub installed : Pairwise (IsInstalledIn (λ id. installs id ends) body.names cleared restored) body.storages ids
+  pub installed : Pairwise (IsInstalledIn (λ id storage. IsInstalled storage (installs id ends storage)) body.names cleared restored)
+      body.storages ids
   pub others : (id : Entity) → Excludes ids id → component_at restored id ≡ component_at cleared id
+
+-- What applying a delta's storage makes of its component in a registry with these entities: the saved removals, then
+-- either a tag's rows or what the serializer applies.
+abbrev pub IsApplied : Storage → (List Removal → (old new : Component) → Type 0) → Entities → (old new : Component) → Type 0
+IsApplied storage Applies entities old new =
+    (removals : List Removal) × Pairwise IsLoaded storage.removals removals
+    × (((storage.tag ≡ true) × (rows : List MemberRow) × Pairwise IsRowOf storage.rows rows
+          × (new ≡ with_tag_rows entities (without_tag_removals old removals) rows))
+       ⊎ ((storage.tag ≡ false) × Applies removals old new))
+
+-- The world once a delta's entities are taken: if it has them, the body's, with every component's members whose entity
+-- is no longer alive dropped; if not, the world as it was.
+abbrev pub TakesEntities : Body → (world pruned : World) → Type 0
+TakesEntities body world pruned =
+    ((body.has_entities ≡ true) × HasEntitiesOf body pruned × (pruned.holder ≡ world.holder) × (pruned.events ≡ world.events)
+      × AllPruned world.entities.entities pruned.entities.entities world.components pruned.components)
+    ⊎ ((body.has_entities ≡ false) × (pruned ≡ world))
+
+-- A registry brought up to date by a delta of its state: its entities taken, then each storage applied to the
+-- component of its name, and no other component changed.
+pub record IsDeltaApplyOf
+    (applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends)
+    (baseline : World) (token : ℕ) (world : World) (body : Body) (applied : World) : Type 0 where
+  pub token_is : body.baseline_token ≡ token
+  pub pruned : World
+  pub takes : TakesEntities body world pruned
+  pub entities : pruned.entities ≡ applied.entities
+  pub ids : List Entity
+  pub each : Pairwise
+      (IsInstalledIn (λ id storage. IsApplied storage (applies id ends baseline pruned.entities.entities storage) pruned.entities.entities)
+        body.names pruned applied)
+      body.storages ids
+  pub others : (id : Entity) → Excludes ids id → component_at applied id ≡ component_at pruned id

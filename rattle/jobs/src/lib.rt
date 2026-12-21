@@ -5,9 +5,11 @@
 //! in either order gives.
 
 mod access;
+mod runner;
 mod typed;
 #[cfg(test)]
 mod tests;
 
 pub use access::Access;
+pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, Ran, Stage, dispatch};
 pub use typed::{Job, Keys};

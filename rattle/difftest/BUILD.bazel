@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Runs a seeded random sequence of registry operations and prints what the registry holds after, for `run.py` to
+# compare with the C++ driver in cpp/. Unproved, so that it needs no proofs/.
+rattle_binary(
+    name = "difftest",
+    proved = False,
+    deps = ["//registry", "//storage", "@rattle//library/std"],
+)

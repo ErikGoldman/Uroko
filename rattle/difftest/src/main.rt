@@ -1,0 +1,95 @@
+//! The Rattle side of the differential test against C++:
+//!
+//!     difftest SEED STEPS
+//!
+//! Each step is chosen by the same xorshift64 generator and the same rules as `cpp/driver.cpp`, so the two print the
+//! same lines exactly when the two libraries behave the same.
+
+#![targets("x86_64-linux")]
+
+use registry::{Key, Registry};
+use storage::Entity;
+
+/// The same generator as the C++ driver's, so a seed gives both the same steps.
+#[derive(Drop)]
+struct Steps {
+    state: u64,
+}
+
+impl Steps {
+    fn next(&mut self) -> u64 {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        self.state
+    }
+
+    fn pick(&mut self, count: usize) -> usize {
+        (self.next() % count as u64) as usize
+    }
+}
+
+#[unconfined]
+fn main() {
+    let seed: u64 = std::env::args().nth(1).unwrap().parse().unwrap();
+    let count: usize = std::env::args().nth(2).unwrap().parse().unwrap();
+    let mut registry = Registry::new();
+    let height: Key<u32> = registry.register::<u32>("Height").unwrap();
+    let frozen = registry.register_tag("Frozen").unwrap();
+    let mut steps = Steps { state: seed | 1 };
+    let mut made: Vec<Entity> = Vec::new();
+    for _ in 0..count {
+        let op = steps.next() % 8;
+        if op == 0 || made.is_empty() {
+            made.push(registry.create());
+            continue;
+        }
+        let entity = made[steps.pick(made.len())];
+        let value = (steps.next() % 1000) as u32;
+        if !registry.is_alive(entity) {
+            continue;
+        }
+        match op {
+            1 => { registry.destroy(entity); }
+            2 => { let _ = registry.add(&height, entity, value); }
+            3 => { let _ = registry.remove(&height, entity); }
+            4 => { registry.add_tag(frozen, entity); }
+            5 => { registry.remove_by_id(frozen, entity); }
+            6 => {
+                if let Some(written) = registry.write(&height, entity) {
+                    *written = value;
+                }
+            }
+            _ => {
+                if steps.next() % 16 == 0 {
+                    registry.clear_all_dirty(height.id());
+                    registry.clear_all_dirty(frozen);
+                }
+            }
+        }
+    }
+    print_world(&registry, &height, frozen, &made);
+}
+
+/// One line per entity made, in the order made, with indices counted from the first one's.
+fn print_world(registry: &Registry, height: &Key<u32>, frozen: Entity, made: &[Entity]) {
+    let base = match made.first() {
+        Some(first) => first.index(),
+        None => 0,
+    };
+    for (place, entity) in made.iter().enumerate() {
+        let alive = registry.is_alive(*entity);
+        let value = match registry.get(height, *entity) {
+            Some(value) => format!("{value}"),
+            None => String::from("-"),
+        };
+        let height_dirty = alive && registry.contains(height.id(), *entity) && registry.is_dirty(height.id(), *entity);
+        let tagged = alive && registry.contains(frozen, *entity);
+        let tag_dirty = tagged && registry.is_dirty(frozen, *entity);
+        println!(
+            "{place} index={} version={} alive={alive} height={value} height_dirty={height_dirty} frozen={tagged} frozen_dirty={tag_dirty}",
+            entity.index() - base,
+            entity.version(),
+        );
+    }
+}

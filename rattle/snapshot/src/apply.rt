@@ -1,0 +1,70 @@
+//! A registry brought up to date by a delta snapshot's body.
+
+use persist::{Body, Storage};
+use registry::Registry;
+use storage::Entity;
+
+use crate::Serializers;
+use crate::restore::{RestoreError, component_named, removals_of, rows_of, slots_of};
+
+/// The registry after the delta: its entities if the delta has them, which drops the members of every entity that is no
+/// longer alive, then each storage's removals and rows merged into the component of its name, with values read
+/// against the baseline's. The delta has to be of the registry's state, `token`. A refused delta would have been
+/// applied in part, so the registry is taken and only given back whole.
+#[partial]
+pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, mut body: Body, serializers: &T, token: u64)
+    -> Result<Registry, RestoreError>
+    ensures applies {
+        (applied : _) → result ≡ Ok applied
+        → specs.IsDeltaApplyOf (T-Serializers.Applies serializers.now) this-call.ends baseline.now token registry body applied
+    }
+    panics_only_if { ⊤ }
+{
+    if body.baseline_token != token {
+        return Err(RestoreError::NotNext);
+    }
+    if body.has_entities {
+        if let Err(error) = registry.apply_entities(slots_of(&body), body.free_head) {
+            return Err(RestoreError::Entities(error));
+        }
+    }
+    let mut applied: Vec<Entity> = Vec::new();
+    for place in 0..body.storages.len() {
+        let name = body.storages[place].name;
+        let id = component_named(&registry, &body.names, name)?;
+        if applied.contains(&id) {
+            return Err(RestoreError::Repeated(name));
+        }
+        apply_storage(&mut registry, baseline, serializers, id, &mut body.storages[place])?;
+        applied.push(id);
+    }
+    Ok(registry)
+}
+
+#[partial]
+fn apply_storage<T: Serializers>(registry: &mut Registry, baseline: &Registry, serializers: &T, id: Entity, storage: &mut Storage)
+    -> Result<(), RestoreError>
+    requires { specs.IsComponent registry.old id }
+    ensures entities { result ≡ Ok tt → registry.new.entities ≡ registry.old.entities }
+    ensures applies {
+        result ≡ Ok tt → specs.Kept registry.old registry.new
+          × specs.Changes registry id
+              (specs.IsApplied storage.old
+                (T-Serializers.Applies serializers.now id this-call.ends baseline.now registry.old.entities.entities storage.old)
+                registry.old.entities.entities)
+    }
+    panics_only_if { ⊤ }
+{
+    let tag = registry.is_tag(id);
+    if tag != storage.tag || registry.is_singleton(id) != storage.singleton {
+        return Err(RestoreError::OtherKind(id));
+    }
+    let removals = removals_of(id, storage)?;
+    if tag {
+        return match registry.apply_tag_rows(id, &rows_of(storage), &removals) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(RestoreError::Rows(id, error)),
+        };
+    }
+    serializers.apply(registry, baseline, id, storage, &removals)
+}

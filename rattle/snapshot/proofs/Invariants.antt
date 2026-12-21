@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ℕ, ◌≤◌
-from Rattle.snapshot.crate.given use capture_delta-given, same_bits-given, rows_saved_by-given, tag_rows-given, impl-Serializer-for-Typed-T-C-load-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given
-from Rattle.snapshot.specs use IsInstalling, component_at, entry_id, entry_of, entry_payload, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
+from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, same_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given
+from Rattle.snapshot.specs use IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, entry_id, entry_of, entry_payload, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
 from Rattle.snapshot.crate.proofs.Pairs use serializer_of
 from native.List use drop, get_elem?, take
 from RattleGenerated.Prelude use Some, None, ◌≡◌
@@ -38,11 +38,12 @@ capture_component generics = record {
 abbrev pub restore-restore {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → restore-restore-given {𝓁, _} generics
 restore-restore generics = record {
-  loop-index = λ now. Pairwise IsSlot now.slots (take now.index now.args.body.entities);
   -- The storages so far are installed, each into its own component, and the rest are still the body's.
   loop-place = λ now. (now.body.names ≡ now.args.body.names)
-      × IsInstalling (λ id. generics.T-Serializers.Installs now.args.serializers.now id now.this-call.ends None) now.args.body
-          now.registry-initial now.registry now.body.storages now.place now.restored;
+      × HasEntitiesOf now.args.body now.registry
+      × IsInstalling
+          (λ id storage. IsInstalled storage (generics.T-Serializers.Installs now.args.serializers.now id now.this-call.ends None storage))
+          now.args.body.names now.args.body.storages now.registry-initial now.registry now.body.storages now.place now.restored;
 }
 
 
@@ -57,15 +58,15 @@ restore-removals_of = record {
 }
 
 -- Decoding moves each payload's cursor, so the values match the rows as they were before the loop.
-abbrev pub impl-Serializer-for-Typed-T-C-load {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _)
-    → impl-Serializer-for-Typed-T-C-load-given {𝓁, _} generics
-impl-Serializer-for-Typed-T-C-load generics = record {
+-- The values so far are those of the rows so far, which are as they were, as are the rest.
+abbrev pub decoded_rows {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → decoded_rows-given {𝓁, _} generics
+decoded_rows generics = record {
   loop-place = λ now. (length now.storage.old.rows ≡ length now.args.storage.old.rows)
     × ((k : ℕ) → now.place ≤ k → get_elem? now.storage.old.rows k ≡ get_elem? now.args.storage.old.rows k)
-    × Pairwise (IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored now.args.self.now.codec
-        (λ index. quantized_if generics.C-Codec.quantized now.args.self.now.codec
-          (baseline_value now.args.self.now.key now.this-call.ends (now_of now.args.baseline) index)))
+    × Pairwise (IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored now.args.codec.now
+        (λ index. quantized_if generics.C-Codec.quantized now.args.codec.now
+          (baseline_value now.args.key.now now.this-call.ends (now_of now.args.baseline) index)))
         (take now.place now.args.storage.old.rows) now.values;
 }
 
@@ -107,4 +108,25 @@ capture_delta generics = record {
       × Pairwise IsSlot (take now.index now.slots.now) now.entities
       × IsDeltaSoFar entry_id (entry_payload (Some now.baseline.now)) now.this-call.ends world
           (generics.T-Serializers.entries now.serializers.now) (components_below world now.index) now.names now.storages;
+}
+
+-- The slots so far stand for the body's entities so far.
+abbrev pub restore-slots_of {𝓁} : restore-slots_of-given {𝓁, _}
+restore-slots_of = record {
+  loop-index = λ now. Pairwise IsSlot now.slots (take now.index now.args.body.now.entities);
+}
+
+-- The entities are taken, the storages so far are applied, each to its own component, and the rest are still the body's.
+abbrev pub apply-apply_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → apply-apply_delta-given {𝓁, _} generics
+apply-apply_delta generics = record {
+  loop-place = λ now.
+      let pruned = now.registry-initial in
+      (now.body.names ≡ now.args.body.names)
+      × TakesEntities now.args.body now.args.registry pruned
+      × IsInstalling
+          (λ id storage. IsApplied storage
+            (generics.T-Serializers.Applies now.args.serializers.now id now.this-call.ends now.args.baseline.now pruned.entities.entities storage)
+            pruned.entities.entities)
+          now.args.body.names now.args.body.storages pruned now.registry now.body.storages now.place now.applied;
 }

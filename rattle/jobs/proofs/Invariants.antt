@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, length, ℕ, ◌++◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.jobs.crate.given use
+    runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
+    runner-impl-Jobs-run_jobs-given, runner-impl-Jobs-accesses-given, runner-has_structural-given
+from Rattle.jobs.specs use After, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.jobs.types use runner-Stage as Stage
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from native.List use get_elem?, take
+
+abbrev pub runner-impl-Handlers-H-handle_all {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → runner-impl-Handlers-H-handle_all-given {𝓁, _} generics
+runner-impl-Handlers-H-handle_all generics = record {
+  loop-which = λ now. (now.self.old ≡ now.args.self.old)
+      × (now.trace.old ≡ now.args.trace.old ++ handled_by (take now.which now.args.self.old) now.args.event 0);
+}
+
+abbrev pub runner-impl-Handlers-H-handle_each {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → runner-impl-Handlers-H-handle_each-given {𝓁, _} generics
+runner-impl-Handlers-H-handle_each generics = record {
+  loop-which = λ now. (now.self.old ≡ now.args.self.old)
+      × (now.trace.old ≡ now.args.trace.old ++ dispatched now.args.self.old (take now.which now.args.events.now));
+}
+
+abbrev pub runner-dispatch {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → runner-dispatch-given {𝓁, _} generics
+runner-dispatch generics = record {
+  loop-events = λ now. (now.handlers.old ≡ now.args.handlers.old)
+      × ((place : ℕ) (round : List ComponentEvent) → get_elem? now.rounds place ≡ Some round → round ≢ [])
+      × (now.trace ≡ dispatched_rounds now.args.handlers.old now.rounds)
+      × (((now.rounds ≡ []) × (now.registry.old.events ≡ now.args.registry.old.events))
+        ⊎ ((later : List (List ComponentEvent)) × (now.rounds ≡ now.args.registry.old.events ∷ later)));
+}
+
+abbrev pub runner-impl-Jobs-accesses {𝓁} : runner-impl-Jobs-accesses-given {𝓁, _}
+runner-impl-Jobs-accesses = record {
+  loop-which = λ now. now.accesses ≡ as_jobs (take now.which now.args.self.now);
+  loop-which-measure = λ now. length now.args.self - now.which;
+}
+
+abbrev pub runner-has_structural {𝓁} : runner-has_structural-given {𝓁, _}
+runner-has_structural = record {
+  loop-which = λ now. has_structural now.accesses.now (take now.which now.jobs.now) ≡ false;
+  loop-which-measure = λ now. length now.jobs - now.which;
+}
+
+abbrev pub runner-impl-Jobs-run_jobs {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → runner-impl-Jobs-run_jobs-given {𝓁, _} generics
+runner-impl-Jobs-run_jobs generics = record {
+  loop-stage = λ now. (now.handlers.old ≡ now.args.handlers.old) × (now.self.old ≡ now.args.self.old)
+      × (length now.ran ≡ now.stage) × (now.stage ≤ length now.stages)
+      × ((place : ℕ) (stage : Stage) → get_elem? now.ran place ≡ Some stage
+          → (get_elem? now.stages place ≡ Some stage.jobs)
+            × After now.args.handlers.old (has_structural (as_jobs now.args.self.old) stage.jobs) stage.handled);
+  loop-next = λ now. (now.handlers.old ≡ now.args.handlers.old) × (now.self.old ≡ now.args.self.old);
+}

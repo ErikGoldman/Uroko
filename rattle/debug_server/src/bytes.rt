@@ -1,0 +1,27 @@
+//! Searching bytes, and reading decimal digits.
+
+/// The digit's value, if it is an ASCII digit.
+pub fn digit_value(byte: u8) -> Option<u8>
+    ensures { (digit : ℕ) → result ≡ Some digit → digit < 10 }
+{
+    if byte >= b'0' && byte <= b'9' { Some(byte - b'0') } else { None }
+}
+
+/// Where the needle first starts in the bytes.
+pub fn find(bytes: &[u8], needle: &[u8]) -> Option<usize>
+    ensures { (at : ℕ) → result ≡ Some at → at + length needle.now ≤ length bytes.now }
+{
+    if needle.len() > bytes.len() {
+        return None;
+    }
+    for at in 0..bytes.len() - needle.len() + 1 {
+        if &bytes[at..at + needle.len()] == needle {
+            return Some(at);
+        }
+    }
+    None
+}
+
+pub fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    find(bytes, needle).is_some()
+}

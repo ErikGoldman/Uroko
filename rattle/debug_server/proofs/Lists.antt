@@ -1,0 +1,33 @@
+-- Facts about lists that the loops which build them need.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The only element of a list of one.
+pub single_at : {A : Type 0} (x y : A) (k : ℕ) → get_elem? [ x ] k ≡ Some y → x ≡ y
+single_at x y zero found = cc
+single_at x y (suc k) found = absurd cc
+
+-- What holds of each element of a list holds of each after one more that it holds of is added.
+pub each_snoc : {A : Type 0} (P : A → Type 0) (xs : List A) (x : A)
+    → ((p : ℕ) (y : A) → get_elem? xs p ≡ Some y → P y) → P x
+    → (p : ℕ) (y : A) → get_elem? (xs ++ [ x ]) p ≡ Some y → P y
+each_snoc P xs x every last p y found =
+  let cases : (p < length xs) ⊎ (length xs ≤ p) = omega in
+  elim cases [
+    inl front ↦ every p y (sym (at_front xs [ x ] p front) ∙ found)
+  | inr back ↦
+      let rest : get_elem? [ x ] (p - length xs) ≡ Some y = sym (at_back xs [ x ] p (p - length xs) omega) ∙ found in
+      subst P (single_at x y (p - length xs) rest) last
+  ]

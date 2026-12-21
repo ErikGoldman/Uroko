@@ -1,0 +1,104 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.debug_server.crate.given use
+    document-digits_end-given, document-impl-Document-parse-given, document-impl-Number-whole-given,
+    document-skip_space-given, document-string_at-given, http-decimal_at-given, json-write_quoted-given,
+    respond-components-given, respond-components_of-given, respond-live_entities-given, respond-singletons_of-given,
+    respond-tags-given, respond-without_spaces-given
+from Rattle.debug_server.specs use IsComponent, IsTag, alive, contains, escaped, singleton_at
+
+-- A walk over text from a start, which stays at or before its end.
+abbrev pub Walks : (start at size : ℕ) → Type 0
+Walks start at size = (start ≤ at) × (at ≤ max start size)
+
+abbrev pub document-skip_space {𝓁} : document-skip_space-given {𝓁, _}
+document-skip_space = record {
+  loop-at = λ now. Walks now.args.start now.at (length now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub document-digits_end {𝓁} : document-digits_end-given {𝓁, _}
+document-digits_end = record {
+  loop-at = λ now. Walks now.args.start now.at (length now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub http-decimal_at {𝓁} : http-decimal_at-given {𝓁, _}
+http-decimal_at = record {
+  loop-at = λ now. Walks now.args.start now.at (length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+  loop-at-2 = λ now. Walks now.args.start now.at (length now.bytes.now);
+  loop-at-2-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub document-impl-Number-whole {𝓁} : document-impl-Number-whole-given {𝓁, _}
+document-impl-Number-whole = record {
+  loop-at = λ now. now.at ≤ length now.text.now;
+  loop-at-measure = λ now. length now.text - now.at;
+  loop-at-2 = λ now. now.at ≤ length now.text.now;
+  loop-at-2-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub document-string_at {𝓁} : document-string_at-given {𝓁, _}
+document-string_at = record {
+  loop-at = λ now. (now.args.start < now.at) × (now.at ≤ length now.text.now) × (now.args.start < length now.text.now);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub document-impl-Document-parse {𝓁} : document-impl-Document-parse-given {𝓁, _}
+document-impl-Document-parse = record {
+  parse = λ now. now.at ≤ length now.text.now;
+  parse-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub respond-without_spaces {𝓁} : respond-without_spaces-given {𝓁, _}
+respond-without_spaces = record {
+  loop-rest = λ now. ⊤;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub json-write_quoted {𝓁} : json-write_quoted-given {𝓁, _}
+json-write_quoted = record {
+  loop-byte = λ now. now.out.old ++ escaped now.byte-iterator ≡ (now.args.out.old ++ [ 34 ]) ++ escaped now.text.now;
+}
+
+abbrev pub respond-live_entities {𝓁} : respond-live_entities-given {𝓁, _}
+respond-live_entities = record {
+  loop-place = λ now. (place : ℕ) (entity : _) → get_elem? now.live place ≡ Some entity → alive now.registry.now entity ≡ true;
+}
+
+abbrev pub respond-components {𝓁} : respond-components-given {𝓁, _}
+respond-components = record {
+  loop-index = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsComponent now.registry.now id;
+}
+
+abbrev pub respond-components_of {𝓁} : respond-components_of-given {𝓁, _}
+respond-components_of = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id
+      → IsComponent now.registry.now id × (contains now.registry.now id now.entity ≡ true);
+}
+
+abbrev pub respond-singletons_of {𝓁} : respond-singletons_of-given {𝓁, _}
+respond-singletons_of = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id
+      → IsComponent now.registry.now id × (singleton_at now.registry.now id ≡ Some true);
+}
+
+abbrev pub respond-tags {𝓁} : respond-tags-given {𝓁, _}
+respond-tags = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsTag now.registry.now id;
+}

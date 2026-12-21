@@ -1,0 +1,22 @@
+use crate::json::{write_bool, write_quoted};
+
+#[test]
+#[partial]
+fn quotes_as_cpp_does() {
+    let mut out: Vec<u8> = Vec::new();
+    write_quoted(&mut out, b"a\"\\\x01\x08\x0c\n\r\t\x1f~\x7f\xff");
+    assert!(out.as_slice() == b"\"a\\\"\\\\\\u0001\\b\\f\\n\\r\\t\\u001f~\x7f\xff\"");
+}
+
+#[test]
+#[partial]
+fn appends_to_what_is_there() {
+    let mut out: Vec<u8> = Vec::new();
+    out.push(b'[');
+    write_quoted(&mut out, b"");
+    out.push(b',');
+    write_bool(&mut out, true);
+    out.push(b',');
+    write_bool(&mut out, false);
+    assert!(out.as_slice() == b"[\"\",true,false");
+}

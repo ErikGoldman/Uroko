@@ -5,7 +5,7 @@ mod Restore ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, false, inl, inr, length, refl, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
-from Rattle.storage.specs.Lemmas.Lists use place_of_in
+from Rattle.storage.specs.Lemmas.Lists use is_in_at, place_of_in
 use Rattle.registry.crate.needs as needs
 from native.List use get_elem?, set
 from Rattle.registry.specs use
@@ -265,3 +265,10 @@ registry-restore-restored_set-returns-clause-built known set is =
       (restored known.args.rows.now known.args.removals.now known.loop-next.set built
           (subst (λ n. RemovalsSoFar known.args.removals.now n known.loop-next.set) all recorded),
         live, built.distinct)
+
+pub registry-restore-all_live-returns-then-is_none-clause-refuses {𝓁} :
+    needs.registry-restore-all_live-returns-then-is_none-clause-refuses-goal {𝓁}
+registry-restore-all_live-returns-then-is_none-clause-refuses known _ all =
+    let member = known.element-members.value in
+    let live = all member (is_in_at known.args.members.now known.loop-which.which known.element-members.is) in
+    absurd (grind only (known.at.ensures.value, known.is_none.ensures.value, known.if-is_none.is, live))

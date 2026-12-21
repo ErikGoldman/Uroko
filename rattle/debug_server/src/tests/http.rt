@@ -1,0 +1,38 @@
+use crate::http::{Framing, Request, frame, json_response};
+
+#[test]
+#[partial]
+fn finds_the_body_by_its_length() {
+    let bytes: &[u8] = b"POST /graphql HTTP/1.1\r\nHost: x\r\ncontent-LENGTH:  4\r\n\r\nbodyextra";
+    assert!(frame(bytes, 100) == Framing::Complete(Request { is_options: false, body_start: 55, body_end: 59 }));
+    assert!(&bytes[55..59] == b"body");
+    assert!(frame(&bytes[..58], 100) == Framing::Partial);
+}
+
+#[test]
+#[partial]
+fn a_header_without_a_length_has_no_body() {
+    let bytes: &[u8] = b"OPTIONS /graphql HTTP/1.1\r\n\r\n";
+    assert!(frame(bytes, 100) == Framing::Complete(Request { is_options: true, body_start: 29, body_end: 29 }));
+    assert!(frame(b"POST / HTTP/1.1\r\nX-Content-Length: 9\r\n\r\n", 100)
+        == Framing::Complete(Request { is_options: false, body_start: 40, body_end: 40 }));
+}
+
+#[test]
+#[partial]
+fn refuses_requests_longer_than_the_limit() {
+    let header: &[u8] = b"POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\n";
+    assert!(frame(header, 49) == Framing::Partial);
+    assert!(frame(header, 48) == Framing::TooLarge);
+    assert!(frame(b"POST / HTTP/1.1\r\nContent-Length: 99999999999999999999999\r\n\r\n", 1000) == Framing::TooLarge);
+    assert!(frame(b"0123456789", 11) == Framing::Partial);
+    assert!(frame(b"0123456789", 10) == Framing::TooLarge);
+}
+
+#[test]
+#[partial]
+fn answers_with_cpp_headers() {
+    let answer = json_response(b"{}");
+    let expected: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}";
+    assert!(answer.as_slice() == expected);
+}

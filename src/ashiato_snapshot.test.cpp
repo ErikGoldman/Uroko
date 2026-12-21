@@ -865,6 +865,61 @@ TEST_CASE("dirty frame subscriptions are inserted after a listener throws") {
     REQUIRE(counting_listener.calls == 1);
 }
 
+TEST_CASE("persistent delta snapshots encode values against an in-memory baseline that a reader loads from bytes") {
+    ashiato::ComponentSerializationRegistry serialization;
+    ashiato::Registry source;
+    serialization.register_component<Position, CountingPositionTraits>(source, "Position");
+    const ashiato::Entity moved = source.create();
+    const ashiato::Entity still = source.create();
+    REQUIRE(source.add<Position>(moved, Position{1, 1}) != nullptr);
+    REQUIRE(source.add<Position>(still, Position{2, 2}) != nullptr);
+    source.clear_all_dirty<Position>();
+
+    std::stringstream full_stream(std::ios::in | std::ios::out | std::ios::binary);
+    ashiato::write_persistent_snapshot(full_stream, source.create_snapshot(), serialization);
+    const auto baseline = source.create_snapshot();
+    source.write<Position>(moved).x = 10;
+
+    std::stringstream delta_stream(std::ios::in | std::ios::out | std::ios::binary);
+    ashiato::write_persistent_delta_snapshot(delta_stream, source.create_delta_snapshot(baseline), baseline, serialization);
+
+    ashiato::Registry schema;
+    serialization.register_component<Position, CountingPositionTraits>(schema, "Position");
+    const auto loaded_baseline = ashiato::read_persistent_snapshot(full_stream, schema, serialization);
+    const auto delta = ashiato::read_persistent_delta_snapshot(delta_stream, schema, loaded_baseline, serialization);
+    ashiato::Registry replay;
+    serialization.register_component<Position, CountingPositionTraits>(replay, "Position");
+    replay.restore_snapshot(loaded_baseline);
+    replay.restore_delta_snapshot(delta);
+
+    REQUIRE(replay.get<Position>(moved).x == 10);
+    REQUIRE(replay.get<Position>(moved).y == 1);
+    REQUIRE(replay.get<Position>(still).x == 2);
+}
+
+TEST_CASE("persistent snapshots write the dirty flag of each row") {
+    ashiato::ComponentSerializationRegistry serialization;
+    ashiato::Registry source;
+    serialization.register_component<Position>(source, "Position");
+    const ashiato::Entity clean = source.create();
+    const ashiato::Entity dirty = source.create();
+    REQUIRE(source.add<Position>(clean, Position{1, 1}) != nullptr);
+    REQUIRE(source.add<Position>(dirty, Position{2, 2}) != nullptr);
+    source.clear_all_dirty<Position>();
+    source.write<Position>(dirty).x = 3;
+
+    std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+    ashiato::write_persistent_snapshot(stream, source.create_snapshot(), serialization);
+    ashiato::Registry schema;
+    serialization.register_component<Position>(schema, "Position");
+    ashiato::Registry replay;
+    serialization.register_component<Position>(replay, "Position");
+    replay.restore_snapshot(ashiato::read_persistent_snapshot(stream, schema, serialization));
+
+    REQUIRE_FALSE(replay.is_dirty<Position>(clean));
+    REQUIRE(replay.is_dirty<Position>(dirty));
+}
+
 TEST_CASE("persistent delta snapshots handle values and tombstones separately from serialization") {
     ashiato::ComponentSerializationRegistry serialization;
     ashiato::Registry source;

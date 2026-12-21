@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lists
+pub mod Json
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.debug_server.crate.proofs.Lists use each_snoc
+from Rattle.debug_server.crate.proofs.Json use reads_back
+from Rattle.debug_server.crate.needs use
+    respond-components-loop-index-preserved-goal, respond-components_of-loop-id-preserved-goal,
+    respond-live_entities-loop-place-preserved-goal, respond-singletons_of-loop-id-preserved-goal,
+    respond-tags-loop-id-preserved-goal
+from Rattle.debug_server.specs use IsComponent, IsTag, alive, contains, singleton_at
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, at_front, at_back, at_bound, reads_back)
+
+pub respond-live_entities-loop-place-preserved {𝓁} : respond-live_entities-loop-place-preserved-goal {𝓁}
+respond-live_entities-loop-place-preserved known = elim known.after-if-index-place.branch [
+    inl way ↦
+      let pushed = way.live-is ∙ way.push.ensures.value in
+      let is_alive = sym way.is_alive.ensures.value ∙ way.if-is_alive.is in
+      λ place entity found.
+        each_snoc (λ e. alive known.args.registry.now e ≡ true) known.loop-place.live known.element-slots.value
+          known.loop-place.invariant is_alive place entity (subst (λ l. get_elem? l place ≡ Some entity) pushed found)
+  | inr way ↦ λ place entity found.
+      known.loop-place.invariant place entity (subst (λ l. get_elem? l place ≡ Some entity) way.live-is found)
+  ]
+
+pub respond-components-loop-index-preserved {𝓁} : respond-components-loop-index-preserved-goal {𝓁}
+respond-components-loop-index-preserved known = elim known.after-match-component_at_index.branch [
+    inl way ↦
+      let pushed = way.found-is ∙ way.push.ensures.value in
+      let is_component = (known.component_at_index.ensures.component way.in-Some.field-0 way.in-Some.is).0 in
+      λ place id found.
+        each_snoc (λ c. IsComponent known.args.registry.now c) known.loop-index.found way.in-Some.field-0
+          known.loop-index.invariant is_component place id (subst (λ l. get_elem? l place ≡ Some id) pushed found)
+  | inr way ↦ λ place id found.
+      known.loop-index.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]
+
+pub respond-components_of-loop-id-preserved {𝓁} : respond-components_of-loop-id-preserved-goal {𝓁}
+respond-components_of-loop-id-preserved known = elim known.if-has_ordinary.branch [
+    inl way ↦ λ place id found.
+      each_snoc (λ c. IsComponent known.args.registry.now c × (contains known.args.registry.now c known.args.entity ≡ true))
+        known.loop-id.found known.in-Some.field-0.now known.loop-id.invariant
+        (known.has_ordinary.ensures.value way.if-has_ordinary.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]
+
+pub respond-singletons_of-loop-id-preserved {𝓁} : respond-singletons_of-loop-id-preserved-goal {𝓁}
+respond-singletons_of-loop-id-preserved known = elim known.if-is_singleton.branch [
+    inl way ↦ λ place id found.
+      each_snoc (λ c. IsComponent known.args.registry.now c × (singleton_at known.args.registry.now c ≡ Some true))
+        known.loop-id.found known.in-Some.field-0.now known.loop-id.invariant
+        (known.is_singleton.ensures.value way.if-is_singleton.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]
+
+pub respond-tags-loop-id-preserved {𝓁} : respond-tags-loop-id-preserved-goal {𝓁}
+respond-tags-loop-id-preserved known = elim known.if-is_tag.branch [
+    inl way ↦ λ place id found.
+      each_snoc (λ c. IsTag known.args.registry.now c) known.loop-id.found known.in-Some.field-0.now
+        known.loop-id.invariant (known.is_tag.ensures.value.0 way.if-is_tag.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]

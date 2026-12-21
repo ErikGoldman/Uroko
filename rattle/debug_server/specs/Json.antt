@@ -1,0 +1,101 @@
+-- JSON strings: how C++'s server writes them, and how a JSON reader reads them back.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (48 + n) (87 + n)
+
+-- C++'s `json_escape`, for one byte.
+abbrev pub escaped_byte : ℕ → List ℕ
+escaped_byte b =
+  cond (eqb b 34) [ 92, 34 ]
+  (cond (eqb b 92) [ 92, 92 ]
+  (cond (eqb b 8) [ 92, 98 ]
+  (cond (eqb b 12) [ 92, 102 ]
+  (cond (eqb b 10) [ 92, 110 ]
+  (cond (eqb b 13) [ 92, 114 ]
+  (cond (eqb b 9) [ 92, 116 ]
+  (cond (ltb b 32) [ 92, 117, 48, 48, hex_digit (b / 16), hex_digit (b % 16) ]
+  [ b ])))))))
+
+abbrev pub escaped : List ℕ → List ℕ
+escaped [] = []
+escaped (b ∷ rest) = escaped_byte b ++ escaped rest
+
+abbrev pub quoted : List ℕ → List ℕ
+quoted text = 34 ∷ escaped text ++ [ 34 ]
+
+-- ---- Reading, as RFC 8259 says, byte by byte
+
+-- What a reader of a string's contents expects next.
+pub data Reading : Type 0 where
+  plain : Reading
+  -- Just after a backslash.
+  escape : Reading
+  -- In `\u`: how many hex digits are left after the next one, and the value of those read.
+  hex : ℕ → ℕ → Reading
+
+-- The byte that a backslash and this byte stand for, but for `\u`.
+abbrev pub escape_value : ℕ → Option ℕ
+escape_value c =
+  cond (eqb c 34) (Some 34)
+  (cond (eqb c 92) (Some 92)
+  (cond (eqb c 47) (Some 47)
+  (cond (eqb c 98) (Some 8)
+  (cond (eqb c 102) (Some 12)
+  (cond (eqb c 110) (Some 10)
+  (cond (eqb c 114) (Some 13)
+  (cond (eqb c 116) (Some 9) None)))))))
+
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value d =
+  cond (leb 48 d && leb d 57) (Some (d - 48))
+  (cond (leb 97 d && leb d 102) (Some (d - 87))
+  (cond (leb 65 d && leb d 70) (Some (d - 55)) None))
+
+abbrev pub prepend : ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ None = None
+prepend b (Some rest) = Some (b ∷ rest)
+
+abbrev pub escaped_then : Option ℕ → Option (List ℕ) → Option (List ℕ)
+escaped_then None _ = None
+escaped_then (Some b) rest = prepend b rest
+
+-- After a hex digit: the code point if it was the last digit, or else the rest of the digits.
+abbrev pub hex_then : (left so_far : ℕ) → Option ℕ → Option (List ℕ) → (ℕ → Option (List ℕ)) → Option (List ℕ)
+hex_then _ _ None _ _ = None
+hex_then left so_far (Some digit) after more =
+  cond (eqb left 0) (cond (ltb (so_far * 16 + digit) 128) (prepend (so_far * 16 + digit) after) None) (more (so_far * 16 + digit))
+
+-- The bytes that a string's contents stand for, up to its closing quote. None if it has no closing quote, a raw
+-- control byte or an escape that JSON doesn't have. A `\u` escape of 0x80 or above stands for that code point's
+-- UTF-8, which this leaves out: it is None.
+abbrev pub unescape : Reading → List ℕ → Option (List ℕ)
+unescape plain [] = None
+unescape plain (b ∷ rest) =
+  cond (eqb b 34) (Some [])
+  (cond (eqb b 92) (unescape escape rest)
+  (cond (ltb b 32) None (prepend b (unescape plain rest))))
+unescape escape [] = None
+unescape escape (c ∷ rest) =
+  cond (eqb c 117) (unescape (hex 3 0) rest) (escaped_then (escape_value c) (unescape plain rest))
+unescape (hex _ _) [] = None
+unescape (hex left so_far) (d ∷ rest) =
+  hex_then left so_far (hex_value d) (unescape plain rest) (λ next. unescape (hex (left - 1) next) rest)
+
+-- A JSON string: a quote, then its contents.
+abbrev pub unquoted : List ℕ → Option (List ℕ)
+unquoted [] = None
+unquoted (q ∷ rest) = cond (eqb q 34) (unescape plain rest) None

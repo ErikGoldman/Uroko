@@ -1,0 +1,480 @@
+//! The JSON of a request. Each value records the object that holds it, so parsing needs no recursion and any
+//! depth of nesting costs no stack.
+
+use crate::bytes::digit_value;
+
+/// A number as it was written, so that a whole number keeps every digit.
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Number {
+    text: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(Number),
+    Text(Vec<u8>),
+    /// Its members are the nodes whose parent it is.
+    Object,
+}
+
+#[derive(Drop)]
+struct Node {
+    /// The object that holds it, or `None` for the root.
+    parent: Option<usize>,
+    key: Vec<u8>,
+    value: Value,
+}
+
+#[derive(Drop)]
+pub struct Document {
+    nodes: Vec<Node>,
+}
+
+/// What the parser reads next.
+#[derive(Clone, Copy, PartialEq, Drop)]
+enum Expect {
+    Value,
+    /// Just after `{`.
+    KeyOrEnd,
+    /// Just after `,`.
+    Key,
+    /// Just after a member's value.
+    CommaOrEnd,
+}
+
+impl Document {
+    /// The node of the value that the text starts with.
+    pub const ROOT: usize = 0;
+
+    /// Parses the JSON value at the start of the text, which has no arrays, as the debugger's requests have none.
+    /// Text after the value is ignored, as C++ ignores it.
+    pub fn parse(text: &[u8]) -> Option<Document> {
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let mut key: Vec<u8> = Vec::new();
+        let mut expect = Expect::Value;
+        let mut at = 0;
+        'parse: while at < text.len() {
+            at = skip_space(text, at);
+            if at >= text.len() {
+                return None;
+            }
+            let byte = text[at];
+            let parent = innermost(&open);
+            if expect == Expect::Value && byte == b'{' {
+                open.push(nodes.len());
+                nodes.push(Node { parent, key: core::mem::take(&mut key), value: Value::Object });
+                at += 1;
+                expect = Expect::KeyOrEnd;
+            } else if expect == Expect::Value {
+                let (value, end) = scalar_at(text, at)?;
+                nodes.push(Node { parent, key: core::mem::take(&mut key), value });
+                if open.is_empty() {
+                    return Some(Document { nodes });
+                }
+                at = end;
+                expect = Expect::CommaOrEnd;
+            } else if byte == b'}' && (expect == Expect::KeyOrEnd || expect == Expect::CommaOrEnd) {
+                let _closed = open.pop();
+                if open.is_empty() {
+                    return Some(Document { nodes });
+                }
+                at += 1;
+                expect = Expect::CommaOrEnd;
+            } else if byte == b',' && expect == Expect::CommaOrEnd {
+                at += 1;
+                expect = Expect::Key;
+            } else if byte == b'"' && (expect == Expect::KeyOrEnd || expect == Expect::Key) {
+                let (name, end) = string_at(text, at)?;
+                key = name;
+                at = colon_after(text, end)?;
+                expect = Expect::Value;
+            } else {
+                return None;
+            }
+        }
+        None
+    }
+
+    pub fn value(&self, node: usize) -> Option<&Value> {
+        match self.nodes.get(node) {
+            Some(found) => Some(&found.value),
+            None => None,
+        }
+    }
+
+    pub fn key(&self, node: usize) -> &[u8] {
+        match self.nodes.get(node) {
+            Some(found) => found.key.as_slice(),
+            None => &[],
+        }
+    }
+
+    /// The object's first member with the key, since C++'s `std::map` keeps the first.
+    pub fn member(&self, object: usize, key: &[u8]) -> Option<usize> {
+        for place in 0..self.nodes.len() {
+            if self.nodes[place].parent == Some(object) && self.nodes[place].key.as_slice() == key {
+                return Some(place);
+            }
+        }
+        None
+    }
+
+    /// The member at the path of keys from the root, if every step is an object's member.
+    pub fn at_path(&self, path: &[&[u8]]) -> Option<usize> {
+        let mut node = Document::ROOT;
+        for &key in path {
+            node = self.member(node, key)?;
+        }
+        if node < self.nodes.len() { Some(node) } else { None }
+    }
+
+    /// The object's members, the first of each key only, in the order they were written.
+    pub fn members(&self, object: usize) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        for place in 0..self.nodes.len() {
+            if self.nodes[place].parent == Some(object) && self.member(object, self.nodes[place].key.as_slice()) == Some(place) {
+                found.push(place);
+            }
+        }
+        found
+    }
+}
+
+fn innermost(open: &[usize]) -> Option<usize> {
+    match open.last() {
+        Some(&object) => Some(object),
+        None => None,
+    }
+}
+
+fn is_space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r'
+}
+
+fn skip_space(text: &[u8], start: usize) -> usize
+    ensures { start ≤ result }
+    ensures { result ≤ max start (length text.now) }
+{
+    let mut at = start;
+    while at < text.len() && is_space(text[at]) {
+        at += 1;
+    }
+    at
+}
+
+/// Where the value after the key's colon starts.
+fn colon_after(text: &[u8], start: usize) -> Option<usize>
+    ensures { specs.Advances start (length text.now) result }
+{
+    let at = skip_space(text, start);
+    if at < text.len() && text[at] == b':' { Some(at + 1) } else { None }
+}
+
+/// A value other than an object, and where it ends.
+fn scalar_at(text: &[u8], start: usize) -> Option<(Value, usize)>
+    ensures { (value : _) (end : ℕ) → result ≡ Some (value, end) → (start < end) × (end ≤ length text.now) }
+{
+    if start >= text.len() {
+        return None;
+    }
+    if text[start] == b'"' {
+        let (decoded, end) = string_at(text, start)?;
+        return Some((Value::Text(decoded), end));
+    }
+    if let Some(end) = word_at(text, start, b"true") {
+        return Some((Value::Bool(true), end));
+    }
+    if let Some(end) = word_at(text, start, b"false") {
+        return Some((Value::Bool(false), end));
+    }
+    if let Some(end) = word_at(text, start, b"null") {
+        return Some((Value::Null, end));
+    }
+    let end = number_end(text, start)?;
+    let mut number: Vec<u8> = Vec::new();
+    number.extend_from_bytes(&text[start..end]);
+    Some((Value::Number(Number { text: number }), end))
+}
+
+fn word_at(text: &[u8], start: usize, word: &[u8]) -> Option<usize>
+    requires { 0 < length word.now }
+    ensures { specs.Advances start (length text.now) result }
+{
+    if word.len() > text.len() || start > text.len() - word.len() {
+        return None;
+    }
+    if &text[start..start + word.len()] == word { Some(start + word.len()) } else { None }
+}
+
+/// The end of the JSON number at `start`: `-`, digits, then perhaps a fraction and an exponent.
+fn number_end(text: &[u8], start: usize) -> Option<usize>
+    ensures { specs.Advances start (length text.now) result }
+{
+    let mut at = skip_byte(text, start, b'-');
+    at = digits_end(text, at)?;
+    if at < text.len() && text[at] == b'.' {
+        at = digits_end(text, at + 1)?;
+    }
+    if at < text.len() && (text[at] == b'e' || text[at] == b'E') {
+        at = skip_byte(text, at + 1, b'+');
+        at = skip_byte(text, at, b'-');
+        at = digits_end(text, at)?;
+    }
+    Some(at)
+}
+
+/// Past the byte at `start` if it is that byte.
+fn skip_byte(text: &[u8], start: usize, byte: u8) -> usize
+    ensures { start ≤ result }
+    ensures { result ≤ start + 1 }
+    ensures { start < length text.now → result ≤ length text.now }
+    ensures { length text.now ≤ start → result ≡ start }
+{
+    if start < text.len() && text[start] == byte { start + 1 } else { start }
+}
+
+/// The end of one or more digits at `start`.
+fn digits_end(text: &[u8], start: usize) -> Option<usize>
+    ensures { specs.Advances start (length text.now) result }
+{
+    let mut at = start;
+    while at < text.len() && digit_value(text[at]).is_some() {
+        at += 1;
+    }
+    if at > start { Some(at) } else { None }
+}
+
+/// The string whose opening quote is at `start`, decoded, and where it ends, past its closing quote.
+fn string_at(text: &[u8], start: usize) -> Option<(Vec<u8>, usize)>
+    requires { start < length text.now }
+    ensures { (decoded : _) (end : ℕ) → result ≡ Some (decoded, end) → (start < end) × (end ≤ length text.now) }
+{
+    let mut decoded: Vec<u8> = Vec::new();
+    let mut at = start + 1;
+    while at < text.len() {
+        let byte = text[at];
+        if byte == b'"' {
+            return Some((decoded, at + 1));
+        }
+        if byte < 0x20 || byte == b'\\' && at + 1 == text.len() {
+            return None;
+        }
+        if byte != b'\\' {
+            decoded.push(byte);
+            at += 1;
+        } else if text[at + 1] == b'u' {
+            let code = hex_code_at(text, at + 2)?;
+            push_utf8(&mut decoded, code);
+            at += 6;
+        } else {
+            decoded.push(unescaped(text[at + 1])?);
+            at += 2;
+        }
+    }
+    None
+}
+
+/// What the byte after a backslash stands for, but for `\u`.
+fn unescaped(byte: u8) -> Option<u8> {
+    if byte == b'"' || byte == b'\\' || byte == b'/' {
+        Some(byte)
+    } else if byte == b'b' {
+        Some(8)
+    } else if byte == b'f' {
+        Some(12)
+    } else if byte == b'n' {
+        Some(b'\n')
+    } else if byte == b'r' {
+        Some(b'\r')
+    } else if byte == b't' {
+        Some(b'\t')
+    } else {
+        None
+    }
+}
+
+/// The four hex digits at `start`.
+fn hex_code_at(text: &[u8], start: usize) -> Option<u32>
+    ensures { (code : ℕ) → result ≡ Some code → (code < 65536) × (start + 4 ≤ length text.now) }
+{
+    if start > text.len() || text.len() - start < 4 {
+        return None;
+    }
+    let first = hex_value(text[start])? as u32;
+    let second = hex_value(text[start + 1])? as u32;
+    let third = hex_value(text[start + 2])? as u32;
+    let fourth = hex_value(text[start + 3])? as u32;
+    Some(first * 4096 + second * 256 + third * 16 + fourth)
+}
+
+fn hex_value(byte: u8) -> Option<u8>
+    ensures { (value : ℕ) → result ≡ Some value → value < 16 }
+{
+    if byte >= b'0' && byte <= b'9' {
+        Some(byte - b'0')
+    } else if byte >= b'a' && byte <= b'f' {
+        Some(byte - b'a' + 10)
+    } else if byte >= b'A' && byte <= b'F' {
+        Some(byte - b'A' + 10)
+    } else {
+        None
+    }
+}
+
+/// A surrogate is encoded alone, as WTF-8 does, since a request's text needn't be valid UTF-8.
+fn push_utf8(out: &mut Vec<u8>, code: u32)
+    requires { code < 65536 }
+{
+    if code < 0x80 {
+        out.push(code as u8);
+    } else if code < 0x800 {
+        out.push((0xc0 + code / 64) as u8);
+        out.push((0x80 + code % 64) as u8);
+    } else {
+        out.push((0xe0 + code / 4096) as u8);
+        out.push((0x80 + code / 64 % 64) as u8);
+        out.push((0x80 + code % 64) as u8);
+    }
+}
+
+// ---- Reading values as the types of fields
+
+/// The largest magnitudes that C++'s checks let through, by `std::numeric_limits<T>::digits`.
+const BELOW_2_TO_8: u64 = 256;
+const BELOW_2_TO_31: u64 = 2147483648;
+const BELOW_2_TO_32: u64 = 4294967296;
+const BELOW_2_TO_63: u64 = 9223372036854775808;
+
+impl Value {
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Value::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_text(&self) -> Option<&[u8]> {
+        match self {
+            Value::Text(text) => Some(text.as_slice()),
+            _ => None,
+        }
+    }
+
+    pub fn is_object(&self) -> bool {
+        matches!(self, Value::Object)
+    }
+
+    /// A whole number, as its sign and magnitude: `5`, `-7` and `5.0` are, but `5.5` and `1e3` aren't.
+    fn whole(&self) -> Option<(bool, u64)> {
+        match self {
+            Value::Number(number) => number.whole(),
+            _ => None,
+        }
+    }
+
+    pub fn as_u8(&self) -> Option<u8> {
+        let (negative, magnitude) = self.whole()?;
+        if negative && magnitude != 0 || magnitude >= BELOW_2_TO_8 {
+            return None;
+        }
+        Some(magnitude as u8)
+    }
+
+    pub fn as_u32(&self) -> Option<u32> {
+        let (negative, magnitude) = self.whole()?;
+        if negative && magnitude != 0 || magnitude >= BELOW_2_TO_32 {
+            return None;
+        }
+        Some(magnitude as u32)
+    }
+
+    pub fn as_u64(&self) -> Option<u64> {
+        let (negative, magnitude) = self.whole()?;
+        if negative && magnitude != 0 {
+            return None;
+        }
+        Some(magnitude)
+    }
+
+    /// From -2^31 up to 2^31 - 1.
+    pub fn as_i32(&self) -> Option<i32> {
+        let (negative, magnitude) = self.whole()?;
+        if magnitude > BELOW_2_TO_31 || !negative && magnitude == BELOW_2_TO_31 {
+            return None;
+        }
+        let value = magnitude as i64;
+        Some((if negative { -value } else { value }) as i32)
+    }
+
+    /// From -2^63 up to 2^63 - 1.
+    pub fn as_i64(&self) -> Option<i64> {
+        let (negative, magnitude) = self.whole()?;
+        if magnitude > BELOW_2_TO_63 || !negative && magnitude == BELOW_2_TO_63 {
+            return None;
+        }
+        if magnitude == BELOW_2_TO_63 {
+            return Some(i64::MIN);
+        }
+        let value = magnitude as i64;
+        Some(if negative { -value } else { value })
+    }
+
+    /// A finite number, rounded to the nearest `f64`.
+    pub fn as_f64(&self) -> Option<f64> {
+        let Value::Number(number) = self else { return None };
+        let text = core::str::from_utf8(number.text.as_slice()).ok()?;
+        let value: f64 = text.parse().ok()?;
+        if value.is_finite() { Some(value) } else { None }
+    }
+
+    /// A finite number, rounded to the nearest `f32`.
+    pub fn as_f32(&self) -> Option<f32> {
+        let Value::Number(number) = self else { return None };
+        let text = core::str::from_utf8(number.text.as_slice()).ok()?;
+        let value: f32 = text.parse().ok()?;
+        if value.is_finite() { Some(value) } else { None }
+    }
+
+    /// The text that C++ makes of a variable: a string as it is, a number as its whole part, and nothing else.
+    pub fn variable_text(&self) -> Vec<u8> {
+        match self {
+            Value::Text(text) => text.clone(),
+            Value::Number(number) => number.whole_part(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl Number {
+    fn whole(&self) -> Option<(bool, u64)> {
+        let text = self.text.as_slice();
+        let negative = text.first() == Some(&b'-');
+        let mut at = skip_byte(text, 0, b'-');
+        let mut magnitude: u64 = 0;
+        while at < text.len() {
+            let Some(digit) = digit_value(text[at]) else { break };
+            magnitude = magnitude.checked_mul(10)?.checked_add(digit as u64)?;
+            at += 1;
+        }
+        at = skip_byte(text, at, b'.');
+        while at < text.len() && text[at] == b'0' {
+            at += 1;
+        }
+        if at == text.len() { Some((negative, magnitude)) } else { None }
+    }
+
+    /// Its sign and digits before any fraction or exponent, as C++'s cast to an integer keeps them.
+    fn whole_part(&self) -> Vec<u8> {
+        let mut part: Vec<u8> = Vec::new();
+        for &byte in self.text.as_slice() {
+            if byte != b'-' && digit_value(byte).is_none() {
+                return part;
+            }
+            part.push(byte);
+        }
+        part
+    }
+}

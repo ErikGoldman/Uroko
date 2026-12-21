@@ -1,0 +1,146 @@
+//! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
+
+use registry::{ComponentEvent, EventKind, Registry, Write};
+use storage::Entity;
+
+use crate::{Dispatch, Handler, Handlers, Job, Jobs, dispatch};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+}
+
+/// Tags the event's entity with `seen`, so that a test can tell that the handler ran.
+#[derive(Drop)]
+struct Mark {
+    seen: Entity,
+}
+
+impl Handler for Mark {
+    #[partial]
+    fn handle(&mut self, registry: &mut Registry, event: ComponentEvent)
+        panics_only_if { ⊤ }
+    {
+        if registry.is_tag(self.seen) && registry.is_alive(event.entity) {
+            assert!(registry.add_tag(self.seen, event.entity));
+        }
+    }
+}
+
+#[partial]
+fn tag(registry: &mut Registry, name: &str) -> Entity
+    ensures { specs.IsTag registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register_tag(name) {
+        Ok(tag) => tag,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn structural_jobs_dispatch_matching_handlers() {
+    let mut registry = Registry::new();
+    let disabled = tag(&mut registry, "Disabled");
+    let added = tag(&mut registry, "Added");
+    let removed = tag(&mut registry, "Removed");
+    let entity = registry.create();
+    assert!(registry.watch(disabled));
+
+    // Both handlers see the add and then the remove, as C++'s two hooks count them.
+    let mut handlers = Handlers::new();
+    let _ = handlers.add(disabled, Mark { seen: added });
+    let _ = handlers.add(disabled, Mark { seen: removed });
+    let mut jobs = Jobs::new();
+    let _ = jobs.add_structural(move |registry: &mut Registry| panics_only_if { ⊤ } {
+        if registry.is_tag(disabled) {
+            assert!(registry.add_tag(disabled, entity));
+        }
+    });
+    let _ = jobs.add_structural(move |registry: &mut Registry| panics_only_if { ⊤ } {
+        if registry.is_tag(disabled) {
+            assert!(registry.remove_by_id(disabled, entity));
+        }
+    });
+    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+
+    assert!(registry.is_component(disabled) && !registry.contains(disabled, entity));
+    assert!(registry.is_component(added) && registry.contains(added, entity));
+    assert!(registry.is_component(removed) && registry.contains(removed, entity));
+    assert!(registry.take_events().is_empty());
+    // Each structural job is a stage of its own, and each is followed by a dispatch.
+    assert_eq!(ran.stages.len(), 2);
+    assert!(ran.stages[0].jobs == vec![0] && ran.stages[0].handled.is_some());
+    assert!(ran.stages[1].jobs == vec![1] && ran.stages[1].handled.is_some());
+}
+
+#[test]
+#[partial]
+fn a_typed_job_is_lent_only_its_component_and_dispatches_nothing() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let seen = tag(&mut registry, "Seen");
+    let entity = registry.create();
+    assert!(registry.add(&position, entity, Position { x: 1 }).is_ok());
+    assert!(registry.watch(position.id()));
+
+    let mut handlers = Handlers::new();
+    let _ = handlers.add(position.id(), Mark { seen });
+    let mut jobs = Jobs::new();
+    let _ = jobs.add(Job::new(position.clone()), move |mut positions: Write<Position>| {
+        if let Some(it) = positions.write(entity) {
+            it.x = it.x.wrapping_add(1);
+        }
+    });
+    let ran = jobs.run_jobs(&mut registry, &mut handlers);
+
+    assert!(registry.owns(&position) && registry.get(&position, entity) == Some(&Position { x: 2 }));
+    assert!(registry.is_component(seen) && !registry.contains(seen, entity));
+    assert!(ran.stages.len() == 1 && ran.stages[0].handled.is_none());
+}
+
+#[test]
+#[partial]
+fn a_pair_of_one_component_is_refused() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let mut jobs = Jobs::new();
+    let twice = Job::new((position.clone(), position.clone()));
+    assert!(jobs.add_pair(twice, |_: Write<Position>, _: Write<Position>| {}).is_err());
+}
+
+#[test]
+#[partial]
+fn dispatch_gives_each_event_to_each_handler_in_order_until_none_are_left() {
+    let mut registry = Registry::new();
+    let first = tag(&mut registry, "First");
+    let second = tag(&mut registry, "Second");
+    let entity = registry.create();
+    assert!(registry.watch(first));
+    assert!(registry.watch(second));
+    // Recorded before anything runs: `run_jobs` would give it to the handlers first.
+    assert!(registry.add_tag(first, entity));
+
+    // The first two handlers are for `first`; the second of them adds `second`, whose handler then runs.
+    let mut handlers = Handlers::new();
+    let _ = handlers.add(first, Mark { seen: first });
+    let _ = handlers.add(first, Mark { seen: second });
+    let _ = handlers.add(second, Mark { seen: first });
+
+    let added_first = ComponentEvent { kind: EventKind::Added, component: first, entity };
+    let added_second = ComponentEvent { kind: EventKind::Added, component: second, entity };
+    let done = dispatch(&mut registry, &mut handlers);
+    assert_eq!(done.rounds, vec![vec![added_first], vec![added_second]]);
+    assert_eq!(
+        done.trace,
+        vec![
+            Dispatch { handler: 0, event: added_first },
+            Dispatch { handler: 1, event: added_first },
+            Dispatch { handler: 2, event: added_second },
+        ]
+    );
+    assert!(registry.is_component(second) && registry.contains(second, entity));
+    assert!(registry.take_events().is_empty());
+}

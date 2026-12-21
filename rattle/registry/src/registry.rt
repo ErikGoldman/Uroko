@@ -9,6 +9,7 @@ use crate::{Key, SingletonKey};
 ghost { from Rattle.storage.types use NO_INDEX };
 use crate::component::Component;
 
+mod delta;
 mod events;
 mod restore;
 mod views;

@@ -8,7 +8,7 @@ from Rattle.snapshot.crate.proofs.Pairs use
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
 from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
-from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-restore-loop-index-preserved-goal
+from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
     restore-rows_of-loop-place-preserved-goal, restore-rows_of-returns-goal, restore-removals_of-loop-place-preserved-goal,
@@ -24,13 +24,12 @@ from Rattle.snapshot.specs use Excludes, Entity, component_at, is_entity
 from Prim.Native.Nat use ℕ
 from Rattle.snapshot.specs use IsInstalledIn
 from Rattle.snapshot.crate.needs use
-    impl-Serializer-for-Typed-T-C-load-loop-place-init-goal, impl-Serializer-for-Typed-T-C-load-loop-place-preserved-goal
+    decoded_rows-loop-place-init-goal, decoded_rows-loop-place-preserved-goal
 from Rattle.snapshot.crate.proofs.Pairs use nothing_yet
 from Rattle.snapshot.specs use IsValueOf, Restored
 from Rattle.snapshot.crate.proofs.Pairs use paired_all
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
 from native.List use length-set, set
-from Rattle.snapshot.crate.needs use impl-Serializer-for-Typed-T-C-load-returns-goal
 from Rattle.snapshot.specs use HasEntitiesOf
 from Rattle.snapshot.specs use entry_id, entry_payload, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
 from Rattle.persist.types use body-Body as Body

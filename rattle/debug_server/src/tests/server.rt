@@ -1,0 +1,78 @@
+//! The server over loopback, as the debugger reaches it.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::thread;
+use std::time::Duration;
+
+use registry::Registry;
+
+use crate::server::{DebugServer, Options};
+
+/// Polls long enough for loopback to deliver, then reads all that the server sent before it closed.
+#[unconfined]
+#[partial]
+fn answer_to(server: &mut DebugServer<()>, registry: &mut Registry, client: &mut TcpStream) -> Vec<u8> {
+    for _ in 0..50 {
+        server.poll(registry);
+        thread::sleep(Duration::from_millis(2));
+    }
+    let mut answer: Vec<u8> = Vec::new();
+    let _ = client.read_to_end(&mut answer);
+    answer
+}
+
+#[unconfined]
+#[partial]
+fn connect(server: &DebugServer<()>, request: &[u8]) -> TcpStream {
+    let mut client = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, server.port())).unwrap();
+    client.write_all(request).unwrap();
+    client
+}
+
+#[unconfined]
+#[partial]
+fn started(registry: &mut Registry, options: Options) -> DebugServer<()> {
+    match DebugServer::start(registry, "loop", options, ()) {
+        Ok(server) => server,
+        Err(_) => panic!("the server didn't start"),
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn answers_over_loopback_and_closes() {
+    let mut registry = Registry::new();
+    let mut server = started(&mut registry, Options::new());
+    let body: &[u8] = b"{\"query\":\"{ serverName }\"}";
+    let mut request: Vec<u8> = Vec::new();
+    request.extend_from_bytes(b"POST /graphql HTTP/1.1\r\nContent-Length: 26\r\n\r\n");
+    request.extend_from_bytes(body);
+    let mut client = connect(&server, request.as_slice());
+    let answer = answer_to(&mut server, &mut registry, &mut client);
+    assert!(answer.ends_with(b"\r\n\r\n{\"data\":{\"serverName\":\"loop\"}}"));
+    assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert!(server.last_error().is_none());
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn drops_clients_past_the_limits() {
+    let mut registry = Registry::new();
+    let mut options = Options::new();
+    options.max_clients = 1;
+    options.max_request_bytes = 64;
+    let mut server = started(&mut registry, options);
+    let mut too_long = connect(&server, b"POST / HTTP/1.1\r\nContent-Length: 1000\r\n\r\n");
+    assert!(answer_to(&mut server, &mut registry, &mut too_long).is_empty());
+
+    let mut waiting = connect(&server, b"POST / HTTP/1.1\r\n");
+    let mut turned_away = connect(&server, b"OPTIONS / HTTP/1.1\r\n\r\n");
+    assert!(answer_to(&mut server, &mut registry, &mut turned_away).is_empty());
+    waiting.write_all(b"\r\n").unwrap();
+    let answer = answer_to(&mut server, &mut registry, &mut waiting);
+    assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert!(answer.ends_with(b"{\"errors\":[{\"message\":\"unsupported GraphQL operation\"}]}"));
+}

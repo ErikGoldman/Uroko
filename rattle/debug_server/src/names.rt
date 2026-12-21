@@ -1,0 +1,119 @@
+//! The names that the debugger gives entities.
+
+use registry::{Key, Registry};
+use storage::Entity;
+
+use crate::document::Value;
+use crate::inspect::{Fields, Inspect, printable};
+
+/// A name for an entity in the debugger. The server registers it as the component `DebugName`.
+#[derive(Clone, PartialEq, Debug, Default, Drop)]
+pub struct DebugName {
+    bytes: Vec<u8>,
+}
+
+impl DebugName {
+    /// C++ keeps a name in 32 bytes, with a NUL at the end.
+    pub const MAX_LENGTH: usize = 31;
+
+    /// Keeps the first 31 bytes, each outside printable ASCII as `?`, as C++ does.
+    pub fn new(name: &[u8]) -> DebugName {
+        let kept = if name.len() < DebugName::MAX_LENGTH { name } else { &name[..DebugName::MAX_LENGTH] };
+        DebugName { bytes: printable(kept) }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+}
+
+impl Inspect for DebugName {
+    fn show(&self, fields: &mut Fields) {
+        fields.text("name", self.bytes.as_slice());
+    }
+
+    fn set(&mut self, field: &[u8], value: &Value) -> bool {
+        if field != b"name" {
+            return false;
+        }
+        match value.as_text() {
+            Some(text) => {
+                *self = DebugName::new(text);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Its `DebugName` if that isn't empty, or else a component's name.
+pub fn debug_name(registry: &Registry, names: &Key<DebugName>, entity: Entity) -> Vec<u8> {
+    if registry.owns(names) {
+        if let Some(name) = registry.get(names, entity) {
+            if !name.bytes.is_empty() {
+                return name.bytes.clone();
+            }
+        }
+    }
+    let mut name: Vec<u8> = Vec::new();
+    if registry.is_component(entity) {
+        name.extend_from_bytes(registry.name_of(entity).as_bytes());
+    }
+    name
+}
+
+/// Each entity's name, with ` 1`, ` 2` and so on after a name that several have, in their order here, as C++'s
+/// `entity_display_names` numbers them. An empty one is no name.
+pub fn display_names(registry: &Registry, names: &Key<DebugName>, entities: &[Entity]) -> Vec<Vec<u8>> {
+    let mut shown: Vec<Vec<u8>> = Vec::new();
+    let mut by_name: Vec<(Vec<u8>, usize)> = Vec::new();
+    for place in 0..entities.len() {
+        let name = debug_name(registry, names, entities[place]);
+        if !name.is_empty() {
+            by_name.push((name.clone(), place));
+        }
+        shown.push(name);
+    }
+    // Sorted by name, and then by place, so that a name's places are in order.
+    by_name.sort_unstable();
+    let mut ordinal: usize = 0;
+    for sorted in 0..by_name.len() {
+        let name = by_name[sorted].0.as_slice();
+        let same_as_previous = sorted > 0 && by_name[sorted - 1].0.as_slice() == name;
+        let same_as_next = sorted + 1 < by_name.len() && by_name[sorted + 1].0.as_slice() == name;
+        ordinal = if same_as_previous { ordinal.saturating_add(1) } else { 1 };
+        let place = by_name[sorted].1;
+        if (same_as_previous || same_as_next) && place < shown.len() {
+            shown[place] = numbered(name, ordinal);
+        }
+    }
+    shown
+}
+
+/// The entity's name as `display_names` gives it, but numbered in the order of the entities' ids, as C++'s
+/// `debug_name_display_name` numbers it for one entity.
+pub fn display_name(registry: &Registry, names: &Key<DebugName>, entities: &[Entity], entity: Entity) -> Vec<u8> {
+    let name = debug_name(registry, names, entity);
+    if name.is_empty() {
+        return name;
+    }
+    let mut total: usize = 0;
+    let mut ordinal: usize = 0;
+    for &other in entities {
+        if debug_name(registry, names, other) == name {
+            total = total.saturating_add(1);
+            if other.to_bits() <= entity.to_bits() {
+                ordinal = ordinal.saturating_add(1);
+            }
+        }
+    }
+    if total > 1 { numbered(name.as_slice(), ordinal) } else { name }
+}
+
+fn numbered(name: &[u8], ordinal: usize) -> Vec<u8> {
+    let mut text: Vec<u8> = Vec::new();
+    text.extend_from_bytes(name);
+    text.push(b' ');
+    text.extend_from_bytes(ordinal.to_string().as_bytes());
+    text
+}

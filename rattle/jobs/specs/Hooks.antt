@@ -1,0 +1,77 @@
+-- What `dispatch` gives to which handler, and what `run_jobs` does.
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≢◌
+from Rattle.jobs.specs.Effects use Declared
+from Rattle.jobs.types use runner-Dispatch as Dispatch, runner-Dispatched as Dispatched, runner-Ran as Ran, runner-Stage as Stage
+from Rattle.registry.specs use KeyValue, is_entity
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.schedule.specs use EachOnce, Ordered, idle
+from Rattle.schedule.types use JobAccess
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?, get_or
+from std.List use map
+
+-- ---- Handlers
+
+abbrev pub components_of : {H : Type 0} → List (Entity × H) → List Entity
+components_of entries = map (λ entry. entry.0) entries
+
+-- The handlers, from position `start`, that are for the event's component, in order.
+abbrev pub handled_by : List Entity → ComponentEvent → (start : ℕ) → List Dispatch
+handled_by [] _ _ = []
+handled_by (component ∷ rest) event start =
+    cond (is_entity component event.component) (record { handler = start; event = event } ∷ []) []
+      ++ handled_by rest event (suc start)
+
+-- For each event in order, the handlers for its component.
+abbrev pub dispatched : List Entity → List ComponentEvent → List Dispatch
+dispatched _ [] = []
+dispatched handlers (event ∷ rest) = handled_by handlers event 0 ++ dispatched handlers rest
+
+abbrev pub dispatched_rounds : List Entity → List (List ComponentEvent) → List Dispatch
+dispatched_rounds _ [] = []
+dispatched_rounds handlers (round ∷ rest) = dispatched handlers round ++ dispatched_rounds handlers rest
+
+-- Each round had events, and each was given to the handlers in turn.
+pub record Handles (handlers : List Entity) (done : Dispatched) : Type 0 where
+  pub rounds : (place : ℕ) (round : List ComponentEvent) → get_elem? done.rounds place ≡ Some round → round ≢ []
+  pub traced : done.trace ≡ dispatched_rounds handlers done.rounds
+
+-- And the first round was the events that there were at the start. The rounds after it are what the handlers
+-- caused, which nothing here says.
+pub record Dispatches (handlers : List Entity) (first : List ComponentEvent) (done : Dispatched) : Type 0 where
+  pub handles : Handles handlers done
+  pub starts : ((first ≡ []) × (done.rounds ≡ [])) ⊎ ((later : List (List ComponentEvent)) × (done.rounds ≡ first ∷ later))
+
+-- ---- Jobs
+
+abbrev pub declared_of : {T : Type 0} → KeyValue T → Declared
+declared_of key = record { reads = []; writes = key.id.index ∷ []; structural = false }
+
+abbrev pub declared_of_pair : {A B : Type 0} → KeyValue A × KeyValue B → Declared
+declared_of_pair keys = record { reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ []; structural = false }
+
+abbrev pub as_jobs : List Declared → List JobAccess
+as_jobs jobs = map (λ job. record { reads = job.reads; writes = job.writes; structural = job.structural }) jobs
+
+abbrev pub has_structural : List JobAccess → List ℕ → Bool
+has_structural _ [] = false
+has_structural jobs (job ∷ rest) = (get_or jobs job idle).structural || has_structural jobs rest
+
+-- What happened after a stage: a dispatch if and only if it had a structural job.
+abbrev pub After : List Entity → Bool → Option Dispatched → Type 0
+After _ false handled = handled ≡ None
+After handlers true None = ⊥
+After handlers true (Some done) = Handles handlers done
+
+-- `run_jobs` dispatched what there was at the start, then ran the stages of a valid schedule of its jobs in
+-- order, and dispatched after each stage that had a structural job.
+pub record Runs (handlers : List Entity) (jobs : List Declared) (first : List ComponentEvent) (ran : Ran) : Type 0 where
+  pub started : Dispatches handlers first ran.first
+  pub stages : List (List ℕ)
+  pub once : EachOnce (length jobs) stages
+  pub ordered : Ordered (as_jobs jobs) stages
+  pub lengths : length ran.stages ≡ length stages
+  pub each : (place : ℕ) (stage : Stage) → get_elem? ran.stages place ≡ Some stage
+      → (get_elem? stages place ≡ Some stage.jobs) × After handlers (has_structural (as_jobs jobs) stage.jobs) stage.handled

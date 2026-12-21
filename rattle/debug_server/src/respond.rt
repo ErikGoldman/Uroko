@@ -1,0 +1,558 @@
+//! Answers to the subset of GraphQL that the debugger asks, as C++'s `handle_graphql` gives them.
+//!
+//! Like C++, it picks the operation by the words that the query has, not by parsing GraphQL, and its answers
+//! have every field whatever the query selects. Rattle has no registry of jobs, so it lists none.
+
+use registry::{Key, Registry};
+use storage::Entity;
+
+use crate::bytes::{contains, digit_value, find};
+use crate::document::Document;
+use crate::inspect::{Fields, Inspectors, SetError};
+use crate::json::{write_bool, write_number, write_quoted, write_quoted_number};
+use crate::names::{DebugName, display_name, display_names};
+
+ghost { from native.List use get_elem? };
+
+/// What the server answers with besides the registry.
+#[derive(Drop)]
+pub struct Context {
+    pub server_name: Vec<u8>,
+    pub names: Key<DebugName>,
+}
+
+/// The JSON that answers the request's body.
+#[partial]
+pub fn respond<I: Inspectors>(registry: &mut Registry, inspectors: &I, context: &Context, body: &[u8]) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    let document = Document::parse(body);
+    let query = query_of(&document, body);
+    let query = query.as_slice();
+    let operation = Operation { document: &document, query };
+    if contains(query, b"__schema") || contains(query, b"__type") {
+        return SCHEMA.to_vec();
+    }
+    if contains(query, b"removeComponent") {
+        return remove_component(registry, &operation);
+    }
+    if contains(query, b"setComponent") {
+        return set_component(registry, inspectors, &operation);
+    }
+    if contains(query, b"entity(") {
+        return entity_detail(registry, inspectors, context, operation.entity(b"id"));
+    }
+    if contains(query, b"job(") {
+        return b"{\"data\":{\"job\":null}}".to_vec();
+    }
+    if contains(query, b"registeredTags") {
+        return registered_tags(registry);
+    }
+    if contains(query, b"serverName") {
+        let mut out: Vec<u8> = Vec::new();
+        out.extend_from_bytes(b"{\"data\":{\"serverName\":");
+        write_quoted(&mut out, context.server_name.as_slice());
+        out.extend_from_bytes(b"}}");
+        return out;
+    }
+    if contains(query, b"singletons") {
+        return singletons(registry, inspectors);
+    }
+    if contains(query, b"jobs") {
+        return b"{\"data\":{\"jobs\":[]}}".to_vec();
+    }
+    if contains(query, b"entities") {
+        return entities(registry, context);
+    }
+    error(b"unsupported GraphQL operation")
+}
+
+const SCHEMA: &[u8] = b"{\"data\":{\"__schema\":{\"queryType\":{\"name\":\"Query\"},\"mutationType\":{\"name\":\"Mutation\"},\
+\"types\":[{\"name\":\"Query\"},{\"name\":\"Mutation\"},{\"name\":\"Entity\"},{\"name\":\"Job\"},\
+{\"name\":\"EntityDetail\"},{\"name\":\"JobDetail\"},{\"name\":\"ComponentInstance\"},\
+{\"name\":\"SingletonInstance\"},\
+{\"name\":\"ComponentFieldValue\"},{\"name\":\"RegisteredTag\"}]}}}";
+
+fn error(message: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"errors\":[{\"message\":");
+    write_quoted(&mut out, message);
+    out.extend_from_bytes(b"}]}");
+    out
+}
+
+// ---- The request
+
+/// The body's `query` string, or else the whole body, as C++ takes it.
+fn query_of(document: &Option<Document>, body: &[u8]) -> Vec<u8> {
+    if let Some(document) = document {
+        if let Some(node) = document.at_path(&[b"query"]) {
+            if let Some(value) = document.value(node) {
+                if let Some(text) = value.as_text() {
+                    return text.to_vec();
+                }
+            }
+        }
+    }
+    body.to_vec()
+}
+
+/// The request's document and the query that it asks.
+#[derive(Drop)]
+struct Operation<'a> {
+    document: &'a Option<Document>,
+    query: &'a [u8],
+}
+
+impl<'a> Operation<'a> {
+    /// A variable's text, or else the query's inline argument of that name, as C++'s `operation_arg` reads it.
+    fn argument(&self, name: &[u8]) -> Vec<u8> {
+        let variable = self.variable_text(name);
+        if !variable.is_empty() {
+            return variable;
+        }
+        inline_argument(self.query, name)
+    }
+
+    fn variable_text(&self, name: &[u8]) -> Vec<u8> {
+        let Some(document) = self.document else { return Vec::new() };
+        let Some(variables) = document.at_path(&[b"variables"]) else { return Vec::new() };
+        if !is_object(document, variables) {
+            return Vec::new();
+        }
+        let Some(node) = document.member(variables, name) else { return Vec::new() };
+        match document.value(node) {
+            Some(value) => value.variable_text(),
+            None => Vec::new(),
+        }
+    }
+
+    fn entity(&self, name: &[u8]) -> Entity {
+        parse_entity(self.argument(name).as_slice())
+    }
+
+    /// The node of `variables.value`, if it is an object.
+    fn value_object(&self) -> Option<(&'a Document, usize)> {
+        let Some(document) = self.document else { return None };
+        let node = document.at_path(&[b"variables", b"value"])?;
+        if is_object(document, node) { Some((document, node)) } else { None }
+    }
+}
+
+fn is_object(document: &Document, node: usize) -> bool {
+    match document.value(node) {
+        Some(value) => value.is_object(),
+        None => false,
+    }
+}
+
+/// The text after `name:` in the query: up to the next quote if it starts with one, or else up to a comma, a
+/// parenthesis or a space.
+fn inline_argument(query: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut needle: Vec<u8> = Vec::new();
+    needle.extend_from_bytes(name);
+    needle.push(b':');
+    let mut argument: Vec<u8> = Vec::new();
+    let Some(found) = find(query, needle.as_slice()) else { return argument };
+    let rest = without_spaces(&query[found + needle.len()..]);
+    if let Some((&b'"', quoted)) = rest.split_first() {
+        if let Some(end) = position_of_quote(quoted) {
+            argument.extend_from_bytes(&quoted[..end]);
+        }
+    } else {
+        argument.extend_from_bytes(&rest[..argument_length(rest)]);
+    }
+    argument
+}
+
+fn without_spaces(bytes: &[u8]) -> &[u8] {
+    let mut rest = bytes;
+    while let Some((&first, after)) = rest.split_first() {
+        if !is_c_space(first) {
+            break;
+        }
+        rest = after;
+    }
+    rest
+}
+
+fn position_of_quote(bytes: &[u8]) -> Option<usize>
+    ensures { (at : ℕ) → result ≡ Some at → at ≤ length bytes.now }
+{
+    for at in 0..bytes.len() {
+        if bytes[at] == b'"' {
+            return Some(at);
+        }
+    }
+    None
+}
+
+fn argument_length(bytes: &[u8]) -> usize
+    ensures { result ≤ length bytes.now }
+{
+    for at in 0..bytes.len() {
+        if is_argument_end(bytes[at]) {
+            return at;
+        }
+    }
+    bytes.len()
+}
+
+/// C's `isspace`, which C++'s `inline_arg` skips.
+fn is_c_space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r' || byte == 11 || byte == 12
+}
+
+fn is_argument_end(byte: u8) -> bool {
+    byte == b',' || byte == b')' || byte == b' ' || byte == b'\t' || byte == b'\r' || byte == b'\n'
+}
+
+/// An entity's id as its decimal number. Anything else is the handle that is never alive.
+fn parse_entity(text: &[u8]) -> Entity {
+    if text.is_empty() {
+        return Entity::default();
+    }
+    let mut bits: u64 = 0;
+    for &byte in text {
+        let Some(digit) = digit_value(byte) else { return Entity::default() };
+        let Some(next) = bits.checked_mul(10) else { return Entity::default() };
+        let Some(next) = next.checked_add(digit as u64) else { return Entity::default() };
+        bits = next;
+    }
+    Entity::from_bits(bits)
+}
+
+// ---- The registry's entities
+
+/// The live entities, in the order of their indices.
+fn live_entities(registry: &Registry) -> Vec<Entity>
+    ensures alive {
+        (place : ℕ) (entity : _) → get_elem? result place ≡ Some entity → specs.alive registry.now entity ≡ true
+    }
+{
+    let slots = registry.entity_slots();
+    let mut live: Vec<Entity> = Vec::new();
+    for place in 0..slots.len() {
+        let entity = slots[place];
+        // A free slot holds the index of the next free one, which may be alive.
+        if entity.index() as usize == place && registry.is_alive(entity) {
+            live.push(entity);
+        }
+    }
+    live
+}
+
+/// The registry's components, in the order of their indices.
+fn components(registry: &Registry) -> Vec<Entity>
+    ensures components {
+        (place : ℕ) (id : _) → get_elem? result place ≡ Some id → specs.IsComponent registry.now id
+    }
+{
+    let mut found: Vec<Entity> = Vec::new();
+    for index in 0..registry.entity_slots().len() {
+        if let Some(id) = registry.component_at_index(index as u32) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+/// C++ also has `Job` and `System` entities, which Rattle's registry doesn't keep. C++ calls the holder of
+/// singletons a user entity too.
+#[derive(Clone, Copy, PartialEq, Drop)]
+enum Kind {
+    Invalid,
+    User,
+    Component,
+}
+
+impl Kind {
+    fn name(self) -> &'static [u8] {
+        match self {
+            Kind::Invalid => b"Invalid",
+            Kind::User => b"User",
+            Kind::Component => b"Component",
+        }
+    }
+}
+
+fn kind_of(registry: &Registry, entity: Entity) -> Kind
+    ensures dead { result ≡ types.Invalid → specs.alive registry.now entity ≡ false }
+    ensures user { result ≡ types.User → (specs.alive registry.now entity ≡ true) × ¬ specs.IsComponent registry.now entity }
+    ensures component {
+        result ≡ types.Component → (specs.alive registry.now entity ≡ true) × specs.IsComponent registry.now entity
+    }
+{
+    if !registry.is_alive(entity) {
+        Kind::Invalid
+    } else if registry.is_component(entity) {
+        Kind::Component
+    } else {
+        Kind::User
+    }
+}
+
+/// `{"id":..,"index":..,"version":..,"kind":..}`, with `displayName` if the name isn't empty.
+fn write_entity(out: &mut Vec<u8>, registry: &Registry, entity: Entity, display_name: &[u8]) {
+    out.push(b'{');
+    write_entity_fields(out, registry, entity, display_name);
+    out.push(b'}');
+}
+
+fn write_entity_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, display_name: &[u8]) {
+    out.extend_from_bytes(b"\"id\":");
+    write_quoted_number(out, entity.to_bits());
+    out.extend_from_bytes(b",\"index\":");
+    write_number(out, entity.index() as u64);
+    out.extend_from_bytes(b",\"version\":");
+    write_number(out, entity.version() as u64);
+    out.extend_from_bytes(b",\"kind\":");
+    write_quoted(out, kind_of(registry, entity).name());
+    if !display_name.is_empty() {
+        out.extend_from_bytes(b",\"displayName\":");
+        write_quoted(out, display_name);
+    }
+}
+
+fn entities(registry: &Registry, context: &Context) -> Vec<u8> {
+    let live = live_entities(registry);
+    let shown = display_names(registry, &context.names, live.as_slice());
+    let holder = registry.holder();
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"entities\":[");
+    let mut first = true;
+    for place in 0..live.len() {
+        if live[place] == holder {
+            continue;
+        }
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        let name: &[u8] = match shown.get(place) {
+            Some(name) => name.as_slice(),
+            None => &[],
+        };
+        write_entity(&mut out, registry, live[place], name);
+    }
+    out.extend_from_bytes(b"]}}");
+    out
+}
+
+// ---- Components
+
+/// `{"component":..,"name":..,"tag":..,"singleton":..,"dirty":..,"debugValue":..,"fields":[..]}`, where the
+/// entity is the holder for a singleton.
+fn write_component<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspectors: &I, id: Entity, entity: Entity)
+    requires { specs.IsComponent registry.now id }
+{
+    let name = registry.name_of(id).as_bytes();
+    let is_tag = registry.is_tag(id);
+    let mut fields = Fields::new();
+    if !is_tag {
+        inspectors.show(registry, id, entity, &mut fields);
+    }
+    out.extend_from_bytes(b"{\"component\":");
+    write_quoted_number(out, id.to_bits());
+    out.extend_from_bytes(b",\"name\":");
+    write_quoted(out, name);
+    out.extend_from_bytes(b",\"tag\":");
+    write_bool(out, is_tag);
+    out.extend_from_bytes(b",\"singleton\":");
+    write_bool(out, registry.is_singleton(id));
+    out.extend_from_bytes(b",\"dirty\":");
+    write_bool(out, registry.is_dirty(id, entity));
+    out.extend_from_bytes(b",\"debugValue\":");
+    write_quoted(out, fields.debug_text(name).as_slice());
+    out.extend_from_bytes(b",\"fields\":");
+    fields.write_json(out);
+    out.push(b'}');
+}
+
+/// The registry's components in the order of their ids, as C++'s `Registry::components` sorts them. An `Entity`
+/// orders by its version and then its index, as its bits do.
+fn components_by_id(registry: &Registry) -> Vec<Entity> {
+    let mut ids = components(registry);
+    ids.sort_unstable();
+    ids
+}
+
+/// The entity's components but the singletons, in the order of their ids.
+fn components_of(registry: &Registry, entity: Entity) -> Vec<Entity>
+    ensures has {
+        (place : ℕ) (id : _) → get_elem? result place ≡ Some id
+        → specs.IsComponent registry.now id × (specs.contains registry.now id entity ≡ true)
+    }
+{
+    // Choosing after sorting needs no proof that sorting keeps what was chosen.
+    let sorted = components_by_id(registry);
+    let mut found: Vec<Entity> = Vec::new();
+    for &id in sorted.as_slice() {
+        if has_ordinary(registry, id, entity) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+fn has_ordinary(registry: &Registry, id: Entity, entity: Entity) -> bool
+    ensures { result ≡ true → specs.IsComponent registry.now id × (specs.contains registry.now id entity ≡ true) }
+{
+    registry.is_component(id) && !registry.is_singleton(id) && registry.contains(id, entity)
+}
+
+/// The singletons, in the order of their ids.
+fn singletons_of(registry: &Registry) -> Vec<Entity>
+    ensures singletons {
+        (place : ℕ) (id : _) → get_elem? result place ≡ Some id
+        → specs.IsComponent registry.now id × (specs.singleton_at registry.now id ≡ Some true)
+    }
+{
+    let sorted = components_by_id(registry);
+    let mut found: Vec<Entity> = Vec::new();
+    for &id in sorted.as_slice() {
+        if is_singleton(registry, id) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+fn is_singleton(registry: &Registry, id: Entity) -> bool
+    ensures { result ≡ true → specs.IsComponent registry.now id × (specs.singleton_at registry.now id ≡ Some true) }
+{
+    registry.is_component(id) && registry.is_singleton(id)
+}
+
+/// The tags, in the order of their indices, as C++'s `registered_tags` lists them.
+fn tags(registry: &Registry) -> Vec<Entity>
+    ensures tags { (place : ℕ) (id : _) → get_elem? result place ≡ Some id → specs.IsTag registry.now id }
+{
+    let all = components(registry);
+    let mut found: Vec<Entity> = Vec::new();
+    for &id in all.as_slice() {
+        if registry.is_tag(id) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+fn singletons<I: Inspectors>(registry: &Registry, inspectors: &I) -> Vec<u8> {
+    let holder = registry.holder();
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"singletons\":[");
+    let ids = singletons_of(registry);
+    for place in 0..ids.len() {
+        if place != 0 {
+            out.push(b',');
+        }
+        out.extend_from_bytes(b"{\"entity\":");
+        write_entity(&mut out, registry, holder, &[]);
+        out.extend_from_bytes(b",\"component\":");
+        write_component(&mut out, registry, inspectors, ids[place], holder);
+        out.push(b'}');
+    }
+    out.extend_from_bytes(b"]}}");
+    out
+}
+
+fn registered_tags(registry: &Registry) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"registeredTags\":[");
+    let ids = tags(registry);
+    for place in 0..ids.len() {
+        let id = ids[place];
+        if place != 0 {
+            out.push(b',');
+        }
+        out.extend_from_bytes(b"{\"component\":");
+        write_quoted_number(&mut out, id.to_bits());
+        out.extend_from_bytes(b",\"name\":");
+        write_quoted(&mut out, registry.name_of(id).as_bytes());
+        out.push(b'}');
+    }
+    out.extend_from_bytes(b"]}}");
+    out
+}
+
+fn entity_detail<I: Inspectors>(registry: &Registry, inspectors: &I, context: &Context, entity: Entity) -> Vec<u8> {
+    if !registry.is_alive(entity) {
+        return b"{\"data\":{\"entity\":null}}".to_vec();
+    }
+    let live = live_entities(registry);
+    let name = display_name(registry, &context.names, live.as_slice(), entity);
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"entity\":{");
+    write_entity_fields(&mut out, registry, entity, name.as_slice());
+    out.extend_from_bytes(b",\"components\":[");
+    let ids = components_of(registry, entity);
+    for place in 0..ids.len() {
+        if place != 0 {
+            out.push(b',');
+        }
+        write_component(&mut out, registry, inspectors, ids[place], entity);
+    }
+    out.extend_from_bytes(b"],\"matchingJobs\":[]}}}");
+    out
+}
+
+// ---- Mutations
+
+#[partial]
+fn remove_component(registry: &mut Registry, operation: &Operation) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    let entity = operation.entity(b"entity");
+    let id = operation.entity(b"component");
+    if !registry.is_component(id) {
+        return error(b"component is not registered");
+    }
+    let removed = !registry.is_singleton(id) && registry.remove_by_id(id, entity);
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"removeComponent\":{\"ok\":");
+    write_bool(&mut out, removed);
+    out.extend_from_bytes(b"}}}");
+    out
+}
+
+fn set_component<I: Inspectors>(registry: &mut Registry, inspectors: &I, operation: &Operation) -> Vec<u8> {
+    let entity = operation.entity(b"entity");
+    let id = operation.entity(b"component");
+    if !registry.is_component(id) {
+        return error(b"component is not registered");
+    }
+    if registry.is_tag(id) {
+        if !registry.add_tag(id, entity) {
+            return error(b"failed to add tag");
+        }
+    } else {
+        let Some((document, object)) = operation.value_object() else {
+            return error(b"setComponent value must be an object");
+        };
+        match inspectors.set(registry, id, entity, document, object) {
+            Ok(()) => {}
+            Err(SetError::NoFields) => return error(b"component has no field metadata"),
+            Err(SetError::InvalidField) => return error(b"invalid component field value"),
+            Err(SetError::Dead) => return error(b"failed to set component"),
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_bytes(b"{\"data\":{\"setComponent\":");
+    write_instance(&mut out, registry, inspectors, id, entity);
+    out.extend_from_bytes(b"}}");
+    out
+}
+
+/// The component as the holder's if it is a singleton, as the entity's if it has it, or else `null`.
+fn write_instance<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspectors: &I, id: Entity, entity: Entity) {
+    if !registry.is_component(id) {
+        out.extend_from_bytes(b"null");
+    } else if registry.is_singleton(id) {
+        write_component(out, registry, inspectors, id, registry.holder());
+    } else if registry.contains(id, entity) {
+        write_component(out, registry, inspectors, id, entity);
+    } else {
+        out.extend_from_bytes(b"null");
+    }
+}

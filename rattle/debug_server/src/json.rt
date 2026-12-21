@@ -1,0 +1,75 @@
+//! Writing JSON as C++'s debug server writes it.
+
+/// Appends the text as a JSON string, which a JSON reader reads back as exactly the text.
+pub fn write_quoted(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ specs.quoted text.now }
+    ensures reads_back { specs.unquoted (specs.quoted text.now) ≡ Some text.now }
+{
+    out.push(b'"');
+    for &byte in text {
+        write_escaped(out, byte);
+    }
+    out.push(b'"');
+}
+
+/// C++ escapes the same bytes, in the same way.
+fn write_escaped(out: &mut Vec<u8>, byte: u8)
+    ensures { out.new ≡ out.old ++ specs.escaped_byte byte }
+{
+    if byte == b'"' {
+        write_pair(out, b'\\', b'"');
+    } else if byte == b'\\' {
+        write_pair(out, b'\\', b'\\');
+    } else if byte == 8 {
+        write_pair(out, b'\\', b'b');
+    } else if byte == 12 {
+        write_pair(out, b'\\', b'f');
+    } else if byte == b'\n' {
+        write_pair(out, b'\\', b'n');
+    } else if byte == b'\r' {
+        write_pair(out, b'\\', b'r');
+    } else if byte == b'\t' {
+        write_pair(out, b'\\', b't');
+    } else if byte < 0x20 {
+        write_pair(out, b'\\', b'u');
+        write_pair(out, b'0', b'0');
+        write_pair(out, hex_digit(byte / 16), hex_digit(byte % 16));
+    } else {
+        out.push(byte);
+    }
+}
+
+fn write_pair(out: &mut Vec<u8>, first: u8, second: u8)
+    ensures { out.new ≡ out.old ++ [ first, second ] }
+{
+    out.push(first);
+    out.push(second);
+}
+
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ specs.hex_digit value }
+{
+    if value < 10 { b'0' + value } else { b'a' + (value - 10) }
+}
+
+pub fn write_bool(out: &mut Vec<u8>, value: bool)
+    ensures { out.new ≡ out.old ++ specs.bool_text value }
+{
+    if value {
+        out.extend_from_bytes(b"true");
+    } else {
+        out.extend_from_bytes(b"false");
+    }
+}
+
+pub fn write_number(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_bytes(value.to_string().as_bytes());
+}
+
+/// A number in quotes, as C++ writes entity ids and field values.
+pub fn write_quoted_number(out: &mut Vec<u8>, value: u64) {
+    out.push(b'"');
+    write_number(out, value);
+    out.push(b'"');
+}

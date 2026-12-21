@@ -7,7 +7,20 @@ from Rattle.registry.crate.given use
     registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
-    registry-restore-restored_set-given
+    registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
+    registry-delta-prune-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
+    registry-delta-remove_tags-given, registry-delta-insert_tags-given
+from Rattle.registry.specs use
+    AllAlive, IsIn, IsPrunedLive, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    without_tag_removals
+from Rattle.storage.specs.Handles use entity_at
+from Rattle.storage.specs.Lists use is_some
+from Rattle.storage.types use NO_INDEX, sparse_set-Removal as Removal
+from RattleGenerated.Prelude use false, ◌↔◌
+from native.List use drop
+from RattleGenerated.Prelude use ◌⊎◌
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
 from Rattle.registry.crate.proofs.Visits use Visited
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -93,4 +106,80 @@ registry-restore-restored_set = record {
   loop-next = λ now. RowsSoFar now.rows.now (length now.rows.now) now.set × AllLive now.entities.now now.set.members
       × RemovalsSoFar now.removals.now now.next now.set;
   loop-next-measure = λ now. length now.removals - now.next;
+}
+
+-- ---- Applying a delta
+
+abbrev pub registry-delta-check {𝓁} : registry-delta-check-given {𝓁, _}
+registry-delta-check = record {
+  loop-which = λ now. AllAlive now.entities.now.entities (take now.which now.rows.now);
+  loop-which-measure = λ now. length now.rows - now.which;
+  loop-next = λ now. AllAlive now.entities.now.entities now.rows.now
+      × ((place : ℕ) (removal : Removal) → place < now.next → get_elem? now.removals.now place ≡ Some removal
+          → removal.entity_destroyed ≡ false
+          → IsIn removal.entity.index now.members.now.members × (removal.entity.index ≢ NO_INDEX)
+            × ((earlier : ℕ) (other : Removal) → earlier < place → get_elem? now.removals.now earlier ≡ Some other
+                → other.entity_destroyed ≡ false → other.entity.index ≢ removal.entity.index))
+      -- The indices seen are those of the removals so far that aren't of destroyed entities.
+      × ((index : ℕ) → IsIn index now.seen.members
+          ↔ ((place : ℕ) × (removal : Removal) × (place < now.next) × (get_elem? now.removals.now place ≡ Some removal)
+              × (removal.entity_destroyed ≡ false) × (removal.entity.index ≡ index)));
+  loop-next-measure = λ now. length now.removals - now.next;
+}
+
+abbrev pub registry-delta-prune_all {𝓁} : registry-delta-prune_all-given {𝓁, _}
+registry-delta-prune_all = record {
+  loop-which = λ now. (place : ℕ) (was is : Component)
+      → get_elem? now.args.components.old place ≡ Some was → get_elem? now.components.old place ≡ Some is
+      → (place < now.which → IsPrunedLive now.old.now now.new.now was is) × (now.which ≤ place → is ≡ was);
+}
+
+abbrev pub registry-delta-prune {𝓁} : registry-delta-prune-given {𝓁, _}
+registry-delta-prune = record {
+  loop-which = λ now. (now.members ≡ now.args.component.old.entities.members)
+      × (now.component.old ≡ pruned_by now.old.now.entities now.new.now.entities now.args.component.old (take now.which now.members))
+      × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n now.args.component.old.entities.members)
+      × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n (take now.which now.members)
+          → (now.new.now.entities n).is_live ≡ true);
+}
+
+abbrev pub registry-delta-remove_tags {𝓁} : registry-delta-remove_tags-given {𝓁, _}
+registry-delta-remove_tags = record {
+  loop-next = λ now. (now.component.old ≡ without_tag_removals now.args.component.old (take now.next now.removals.now))
+      × (now.component.old.values ≡ None)
+      × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n now.args.component.old.entities.members)
+      × IsSame now.args.component.old now.component.old;
+}
+
+abbrev pub registry-delta-insert_tags {𝓁} : registry-delta-insert_tags-given {𝓁, _}
+registry-delta-insert_tags = record {
+  loop-which = λ now. (now.component.old ≡ with_tag_rows now.entities.now.entities now.args.component.old (take now.which now.rows.now))
+      × (now.component.old.values ≡ None)
+      × ((n : ℕ) → IsIn n now.component.old.entities.members
+          → IsIn n now.args.component.old.entities.members ⊎ ((now.entities.now.entities n).is_live ≡ true))
+      × IsSame now.args.component.old now.component.old;
+  loop-which-measure = λ now. length now.rows - now.which;
+}
+
+abbrev pub registry-delta-remove_values {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → registry-delta-remove_values-given {𝓁, _} generics
+registry-delta-remove_values generics = record {
+  loop-next = λ now. IsSame now.args.component.old now.component.old
+      × (typed now.key.now now.this-call.ends now.component.old
+          ≡ without_removals (typed now.key.now now.this-call.ends now.args.component.old) (take now.next now.removals.now))
+      × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n now.args.component.old.entities.members);
+  loop-next-measure = λ now. length now.removals - now.next;
+}
+
+abbrev pub registry-delta-insert_values {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → registry-delta-insert_values-given {𝓁, _} generics
+registry-delta-insert_values generics = record {
+  loop-which = λ now. (now.values ≡ drop now.which now.args.values)
+      × IsSame now.args.component.old now.component.old
+      × (typed now.key.now now.this-call.ends now.component.old
+          ≡ with_rows now.entities.now.entities (typed now.key.now now.this-call.ends now.args.component.old)
+              (take now.which now.rows.now) (take now.which now.args.values))
+      × ((n : ℕ) → IsIn n now.component.old.entities.members
+          → IsIn n now.args.component.old.entities.members ⊎ ((now.entities.now.entities n).is_live ≡ true));
+  loop-which-measure = λ now. length now.rows - now.which;
 }

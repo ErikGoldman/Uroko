@@ -1,0 +1,89 @@
+use crate::document::{Document, Value};
+
+#[partial]
+fn parsed(text: &[u8]) -> Document
+    panics_only_if { ⊤ }
+{
+    match Document::parse(text) {
+        Some(document) => document,
+        None => panic!(),
+    }
+}
+
+#[partial]
+fn value_at<'a>(document: &'a Document, path: &[&[u8]]) -> &'a Value
+    panics_only_if { ⊤ }
+{
+    let Some(node) = document.at_path(path) else { panic!() };
+    match document.value(node) {
+        Some(value) => value,
+        None => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn reads_nested_objects_and_scalars() {
+    let document = parsed(b" {\"query\" : \"q\", \"variables\": {\"id\": \"12\", \"value\": {\"x\": -7, \"on\": true, \"n\": null}}} trailing");
+    assert!(value_at(&document, &[b"query"]).as_text() == Some(b"q".as_slice()));
+    assert!(value_at(&document, &[b"variables", b"id"]).as_text() == Some(b"12".as_slice()));
+    assert!(value_at(&document, &[b"variables", b"value"]).is_object());
+    assert!(value_at(&document, &[b"variables", b"value", b"x"]).as_i32() == Some(-7));
+    assert!(value_at(&document, &[b"variables", b"value", b"on"]).as_bool() == Some(true));
+    assert!(*value_at(&document, &[b"variables", b"value", b"n"]) == Value::Null);
+    assert!(document.at_path(&[b"variables", b"missing"]).is_none());
+    assert!(document.at_path(&[b"query", b"inside"]).is_none());
+}
+
+#[test]
+#[partial]
+fn keeps_the_first_of_repeated_keys() {
+    let document = parsed(b"{\"a\": 1, \"b\": {}, \"a\": 2}");
+    assert!(value_at(&document, &[b"a"]).as_u8() == Some(1));
+    let members = document.members(Document::ROOT);
+    assert!(members.len() == 2);
+    assert!(document.key(members[0]) == b"a" && document.key(members[1]) == b"b");
+}
+
+#[test]
+#[partial]
+fn decodes_every_escape() {
+    let document = parsed(b"\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20ac\"");
+    let expected: &[u8] = b"\"\\/\x08\x0c\n\r\tA\xc3\xa9\xe2\x82\xac";
+    assert!(value_at(&document, &[]).as_text() == Some(expected));
+}
+
+#[test]
+#[partial]
+fn refuses_what_is_not_json() {
+    let bad: [&[u8]; 12] = [
+        b"", b"{", b"{\"a\"}", b"{\"a\": }", b"{\"a\": 1,}", b"[1]", b"\"open", b"\"\x01\"", b"\"\\x\"",
+        b"\"\\u12\"", b"-", b"{\"a\": 1 \"b\": 2}",
+    ];
+    for &text in bad.as_slice() {
+        assert!(Document::parse(text).is_none());
+    }
+}
+
+#[test]
+#[partial]
+fn reads_numbers_as_cpp_checks_them() {
+    let document = parsed(b"{\"a\": 255, \"b\": 256, \"c\": 2147483647, \"d\": -2147483648, \"e\": 2147483648, \"f\": 5.0, \"g\": 5.5, \"h\": 1e3, \"i\": -0, \"j\": 18446744073709551615, \"k\": 18446744073709551616, \"l\": -9223372036854775808}");
+    assert!(value_at(&document, &[b"a"]).as_u8() == Some(255));
+    assert!(value_at(&document, &[b"b"]).as_u8().is_none());
+    assert!(value_at(&document, &[b"c"]).as_i32() == Some(2147483647));
+    assert!(value_at(&document, &[b"d"]).as_i32() == Some(-2147483648));
+    assert!(value_at(&document, &[b"e"]).as_i32().is_none());
+    assert!(value_at(&document, &[b"e"]).as_u32() == Some(2147483648));
+    assert!(value_at(&document, &[b"f"]).as_i32() == Some(5));
+    assert!(value_at(&document, &[b"g"]).as_i32().is_none());
+    assert!(value_at(&document, &[b"g"]).as_f64() == Some(5.5));
+    assert!(value_at(&document, &[b"h"]).as_i64().is_none());
+    assert!(value_at(&document, &[b"h"]).as_f32() == Some(1000.0));
+    assert!(value_at(&document, &[b"i"]).as_u8() == Some(0));
+    assert!(value_at(&document, &[b"j"]).as_u64() == Some(18446744073709551615));
+    assert!(value_at(&document, &[b"k"]).as_u64().is_none());
+    assert!(value_at(&document, &[b"l"]).as_i64() == Some(i64::MIN));
+    assert!(value_at(&document, &[b"a"]).as_bool().is_none());
+    assert!(value_at(&document, &[b"g"]).variable_text().as_slice() == b"5");
+}

@@ -1,0 +1,181 @@
+-- The answers to the goals of `dispatch` and the handlers' loops.
+from RattleGenerated.Prelude use ThisTarget
+mod Hooks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+use Rattle.jobs.crate.needs as needs
+from Rattle.jobs.specs use dispatched, dispatched_rounds, handled_by
+from Rattle.jobs.types use runner-Dispatch as Dispatch
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.registry.specs use is_entity
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?, set, take
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+pub append_nothing : {A : Type 0} (list : List A) → list ++ [] ≡ list
+append_nothing [] = refl
+append_nothing (first ∷ rest) = ap (λ it. first ∷ it) (append_nothing rest)
+
+pub append_assoc : {A : Type 0} (front middle back : List A) → (front ++ middle) ++ back ≡ front ++ (middle ++ back)
+append_assoc [] _ _ = refl
+append_assoc (first ∷ rest) middle back = ap (λ it. first ∷ it) (append_assoc rest middle back)
+
+pub take_all : {A : Type 0} (list : List A) (count : ℕ) → length list ≤ count → take count list ≡ list
+take_all [] _ _ = grind
+take_all (_ ∷ _) zero past = absurd (omega only past)
+take_all (first ∷ rest) (suc count) past = ap (λ it. first ∷ it) (take_all rest count (omega only past))
+
+pub get_mapped : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) (x : A) → get_elem? list place ≡ Some x
+    → get_elem? (map f list) place ≡ Some (f x)
+get_mapped f [] _ _ never = absurd (grind only never)
+get_mapped f (first ∷ rest) zero x at = ap (λ it. Some (f it)) (grind only at)
+get_mapped f (first ∷ rest) (suc place) x at = get_mapped f rest place x at
+
+-- Setting a place to something that `f` takes to what it took the old one to leaves the map alone.
+pub map_set : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) (old new : A) → get_elem? list place ≡ Some old
+    → f new ≡ f old → map f (set list place new) ≡ map f list
+map_set f [] _ _ _ never _ = absurd (grind only never)
+map_set f (first ∷ rest) zero old new at same = ap (λ it. it ∷ map f rest) (same ∙ ap f (grind only at))
+map_set f (first ∷ rest) (suc place) old new at same = ap (λ it. f first ∷ it) (map_set f rest place old new at same)
+
+pub length_mapped : {A B : Type 0} (f : A → B) (list : List A) → length list ≡ length (map f list)
+length_mapped f [] = refl
+length_mapped f (_ ∷ rest) = ap suc (length_mapped f rest)
+
+pub map_pushed : {A B : Type 0} (f : A → B) (list : List A) (x : A) → map f (list ++ (x ∷ [])) ≡ map f list ++ (f x ∷ [])
+map_pushed f [] x = refl
+map_pushed f (first ∷ rest) x = ap (λ it. f first ∷ it) (map_pushed f rest x)
+
+-- ---- One more handler, event or round
+
+abbrev handled_here : Entity → ComponentEvent → ℕ → List Dispatch
+handled_here component event at = cond (is_entity component event.component) (record { handler = at; event = event } ∷ []) []
+
+fired_here : (component : Entity) (event : ComponentEvent) (at : ℕ) → is_entity component event.component ≡ true
+    → handled_here component event at ≡ (record { handler = at; event = event } ∷ [])
+fired_here component event at is = ap (λ b. cond b (record { handler = at; event = event } ∷ []) []) is
+
+quiet_here : (component : Entity) (event : ComponentEvent) (at : ℕ) → is_entity component event.component ≡ false
+    → handled_here component event at ≡ []
+quiet_here component event at is = ap (λ b. cond b (record { handler = at; event = event } ∷ []) []) is
+
+pub handled_taken : (components : List Entity) (event : ComponentEvent) (start place : ℕ) (component : Entity)
+    → get_elem? components place ≡ Some component
+    → handled_by (take (suc place) components) event start
+      ≡ handled_by (take place components) event start ++ handled_here component event (start + place)
+handled_taken [] _ _ _ _ never = absurd (grind only never)
+handled_taken (first ∷ rest) event start zero component at =
+    let same : first ≡ component = grind only at in
+    let at_start : start + 0 ≡ start = omega in
+    append_nothing (handled_here first event start)
+    ∙ ap (λ it. handled_here it event start) same ∙ ap (handled_here component event) (sym at_start)
+handled_taken (first ∷ rest) event start (suc place) component at =
+    let shifted : suc start + place ≡ start + suc place = omega in
+    ap (λ it. handled_here first event start ++ it) (handled_taken rest event (suc start) place component at)
+    ∙ sym (append_assoc (handled_here first event start) (handled_by (take place rest) event (suc start))
+        (handled_here component event (suc start + place)))
+    ∙ ap (λ it. (handled_here first event start ++ handled_by (take place rest) event (suc start)) ++ handled_here component event it) shifted
+
+pub dispatched_taken : (handlers : List Entity) (events : List ComponentEvent) (place : ℕ) (event : ComponentEvent)
+    → get_elem? events place ≡ Some event
+    → dispatched handlers (take (suc place) events) ≡ dispatched handlers (take place events) ++ handled_by handlers event 0
+dispatched_taken _ [] _ _ never = absurd (grind only never)
+dispatched_taken handlers (first ∷ rest) zero event at =
+    let same : first ≡ event = grind only at in
+    append_nothing (handled_by handlers first 0) ∙ ap (λ it. handled_by handlers it 0) same
+dispatched_taken handlers (first ∷ rest) (suc place) event at =
+    ap (λ it. handled_by handlers first 0 ++ it) (dispatched_taken handlers rest place event at)
+    ∙ sym (append_assoc (handled_by handlers first 0) (dispatched handlers (take place rest)) (handled_by handlers event 0))
+
+pub rounds_pushed : (handlers : List Entity) (rounds : List (List ComponentEvent)) (round : List ComponentEvent)
+    → dispatched_rounds handlers (rounds ++ (round ∷ [])) ≡ dispatched_rounds handlers rounds ++ dispatched handlers round
+rounds_pushed handlers [] round = append_nothing (dispatched handlers round)
+rounds_pushed handlers (first ∷ rest) round =
+    ap (λ it. dispatched handlers first ++ it) (rounds_pushed handlers rest round)
+    ∙ sym (append_assoc (dispatched handlers first) (dispatched_rounds handlers rest) (dispatched handlers round))
+
+-- ---- The goals
+
+next_is : (next here : ℕ) → next ≡ here + 1 → suc here ≡ next
+next_is next here is = omega only is
+
+mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub runner-impl-Handlers-H-handle_all-loop-which-init : needs.runner-impl-Handlers-H-handle_all-loop-which-init-goal {𝓁}
+  runner-impl-Handlers-H-handle_all-loop-which-init _ known = (sym known.fields_of-self.is, sym (append_nothing known.args.trace.old))
+
+  pub runner-impl-Handlers-H-handle_all-loop-which-preserved :
+      needs.runner-impl-Handlers-H-handle_all-loop-which-preserved-goal {𝓁}
+  runner-impl-Handlers-H-handle_all-loop-which-preserved _ known =
+      let (same, so_far) = known.loop-which.invariant in
+      let components = known.args.self.old in
+      let event = known.args.event in
+      let here = known.loop-which.which in
+      let entries = known.loop-which.self-entries in
+      let entry = known.element-value.value in
+      let component = entry.0 in
+      let lent : known.deref_mut-component.result.old ≡ entries = known.deref_mut-component.ensures.before in
+      let at_entry : get_elem? entries here ≡ Some entry = subst (λ it. get_elem? it here ≡ Some entry) lent known.element-value.is in
+      let at : get_elem? components here ≡ Some component =
+        subst (λ it. get_elem? it here ≡ Some component) same (get_mapped (λ e. e.0) entries here entry at_entry) in
+      let written : known.borrow-deref_mut.new ≡ set entries here known.borrow-component.new =
+        sym known.deref_mut-component.ensures.after ∙ known.end-value ∙ ap (λ it. set it here known.borrow-component.new) lent in
+      let kept : known.borrow-component.new.0 ≡ component = ap (λ it. it.0) known.end-value-2 ∙ known.end-component in
+      let this : known.if-eq.trace ≡ known.loop-which.trace ++ handled_here component event (0 + here) = elim known.if-eq.branch [
+        | inl way ↦
+            let matched : is_entity component event.component ≡ true = grind only (known.eq.ensures.value, way.if-eq.is) in
+            let zero_plus : 0 + here ≡ here = omega in
+            way.trace-is ∙ way.push.ensures.value
+            ∙ ap (λ it. known.loop-which.trace ++ (record { handler = it; event = event } ∷ [])) (sym zero_plus)
+            ∙ ap (λ it. known.loop-which.trace ++ it) (sym (fired_here component event (0 + here) matched))
+        | inr way ↦
+            let unmatched : is_entity component event.component ≡ false = grind only (known.eq.ensures.value, way.if-eq.is) in
+            way.trace-is ∙ sym (append_nothing known.loop-which.trace)
+            ∙ ap (λ it. known.loop-which.trace ++ it) (sym (quiet_here component event (0 + here) unmatched))
+      ] in
+      (ap (map (λ e. e.0)) written ∙ map_set (λ e. e.0) entries here entry known.borrow-component.new at_entry kept ∙ same,
+        this ∙ ap (λ it. it ++ handled_here component event (0 + here)) so_far
+        ∙ append_assoc known.args.trace.old (handled_by (take here components) event 0) (handled_here component event (0 + here))
+        ∙ ap (λ it. known.args.trace.old ++ it) (sym (handled_taken components event 0 here component at))
+        ∙ ap (λ n. known.args.trace.old ++ handled_by (take n components) event 0) (next_is known.which.result here known.which.is))
+
+  pub runner-impl-Handlers-H-handle_all-returns-clause-traced :
+      needs.runner-impl-Handlers-H-handle_all-returns-clause-traced-goal {𝓁}
+  runner-impl-Handlers-H-handle_all-returns-clause-traced _ known =
+      let (same, so_far) = known.loop-which.invariant in
+      let lengths : length known.loop-which.self-entries ≡ length known.args.self.old = length_mapped (λ e. e.0) known.loop-which.self-entries ∙ ap length same in
+      known.end-trace ∙ so_far
+      ∙ ap (λ it. known.args.trace.old ++ handled_by it known.args.event 0)
+          (take_all known.args.self.old known.loop-which.which
+            (omega only (known.loop-which-test.is, known.len.ensures.value, lengths)))
+
+  pub runner-impl-Handlers-H-handle_each-loop-which-init : needs.runner-impl-Handlers-H-handle_each-loop-which-init-goal {𝓁}
+  runner-impl-Handlers-H-handle_each-loop-which-init _ known = (refl, sym (append_nothing known.args.trace.old))
+
+  pub runner-impl-Handlers-H-handle_each-loop-which-preserved :
+      needs.runner-impl-Handlers-H-handle_each-loop-which-preserved-goal {𝓁}
+  runner-impl-Handlers-H-handle_each-loop-which-preserved _ known =
+      let (same, so_far) = known.loop-which.invariant in
+      let handlers = known.args.self.old in
+      let events = known.args.events.now in
+      let here = known.loop-which.which in
+      let event = known.element-events.value in
+      let traced = known.handle_all.ensures.traced in
+      (known.handle_all.ensures.same ∙ same,
+        traced ∙ ap (λ it. known.loop-which.trace ++ handled_by it event 0) same
+        ∙ ap (λ it. it ++ handled_by handlers event 0) so_far
+        ∙ append_assoc known.args.trace.old (dispatched handlers (take here events)) (handled_by handlers event 0)
+        ∙ ap (λ it. known.args.trace.old ++ it) (sym (dispatched_taken handlers events here event known.element-events.is))
+        ∙ ap (λ n. known.args.trace.old ++ dispatched handlers (take n events)) (next_is known.which.result here known.which.is))
+
+  pub runner-impl-Handlers-H-handle_each-returns-clause-traced :
+      needs.runner-impl-Handlers-H-handle_each-returns-clause-traced-goal {𝓁}
+  runner-impl-Handlers-H-handle_each-returns-clause-traced _ known =
+      known.end-trace ∙ known.loop-which.invariant.1
+      ∙ ap (λ it. known.args.trace.old ++ dispatched known.args.self.old it)
+          (take_all known.args.events.now known.loop-which.which (omega only (known.loop-which-test.is, known.len.ensures.value)))
