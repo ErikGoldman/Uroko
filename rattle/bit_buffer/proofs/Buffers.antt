@@ -4,7 +4,8 @@ mod Buffers ⦃this_target : ThisTarget⦄ where
 
 
 from Rattle.bit_buffer.specs.Lemmas.Bits use bits_of-append, bits_of-little_endian, found, length-bits_of, length-low_bits
-from Rattle.bit_buffer.crate.proofs.Packed use cut_partly, cut_whole, loaded_more, mask_bits, merged, stored_more
+from Rattle.bit_buffer.crate.proofs.Packed use
+    appended_bytes, cut_partly, cut_whole, loaded_more, low_bits_kept, mask_bits, merged, stored_more
 from Prim.Native.Nat use suc
 from Rattle.alloc.specs.Vec use All
 from Rattle.bit_buffer.crate.needs use
@@ -27,7 +28,8 @@ from Rattle.bit_buffer.crate.needs use
     impl-BitBuffer-write_unsigned_bits-returns-clause-appends-goal,
     impl-PartialEq-for-BitBuffer-eq-returns-goal, packed-cut-returns-clause-bits-goal,
     packed-impl-ByteSpan-mask-returns-goal, packed-load-loop-at-init-goal, packed-load-loop-at-preserved-goal,
-    packed-load-returns-goal, packed-store-loop-at-preserved-goal,
+    packed-append-returns-clause-bits-goal, packed-load-returns-goal, packed-low_bits_of-returns-goal,
+    packed-store-loop-at-preserved-goal,
     scalars-impl-BitBuffer-read_u16_le-cast-result-goal, scalars-impl-BitBuffer-read_u32_le-cast-result-goal,
     scalars-impl-BitBuffer-write_u16_le-returns-goal, scalars-impl-BitBuffer-write_u32_le-returns-goal,
     scalars-impl-BitBuffer-write_u64_le-returns-goal
@@ -171,17 +173,10 @@ impl-BitBuffer-write_unsigned_bits-invariant_of-self known =
     let held = known.invariant_of-self in
     let size = known.fields_of-self.bit_size in
     let end_is : known.in-Some.field-0 ≡ size + known.args.num_bits = grind_qf in
-    let longer : length known.fields_of-self.bytes ≤ known.bytes_for.result = omega only
-        (held.exact_length, known.bytes_for.ensures.value, end_is) in
-    let stored = known.store.ensures in
-    let resized = known.deref_mut.ensures.before ∙ known.resize_with_copies.ensures.value in
     record {
-      exact_length = ap length (sym known.deref_mut.ensures.after) ∙ stored.size ∙ ap length resized
-          ∙ length-grown known.fields_of-self.bytes known.bytes_for.result longer ∙ known.bytes_for.ensures.value;
+      exact_length = known.append.ensures.size;
       zero_padding = λ i past.
-          let kept = ap (λ bytes. bit_at bytes i) resized ∙ grown_bits known.fields_of-self.bytes known.bytes_for.result i longer in
-          ap (λ bytes. bit_at bytes i) (sym known.deref_mut.ensures.after)
-          ∙ grind only (stored.bits i, kept, held.zero_padding i (omega only (past, end_is)), past);
+          grind only (known.append.ensures.bits i, held.zero_padding i (omega only (past, end_is)), past);
       cursor_within = omega only (held.cursor_within, end_is);
     }
 
@@ -192,18 +187,10 @@ impl-BitBuffer-write_unsigned_bits-returns-clause-appends known =
     let old = known.fields_of-self.bytes in
     let is = known.fields_of-self.is in
     let end_is : known.in-Some.field-0 ≡ size + known.args.num_bits = grind_qf in
-    let longer : length old ≤ known.bytes_for.result = omega only
-        (held.exact_length, known.bytes_for.ensures.value, end_is) in
-    let resized = known.deref_mut.ensures.before ∙ known.resize_with_copies.ensures.value in
-    let made : length known.deref_mut.result.new ≡ known.bytes_for.result =
-      known.store.ensures.size ∙ ap length resized ∙ length-grown old known.bytes_for.result longer in
     known.end-self ∙ same_buffer _ _
-      (ap (λ bytes. view bytes known.in-Some.field-0) (sym known.deref_mut.ensures.after)
-        ∙ appended old known.deref_mut.result.old known.deref_mut.result.new size known.in-Some.field-0
+      (appended old old known.borrow-append.new size known.in-Some.field-0
             known.args.value (omega only end_is) (covers _ _ held.exact_length)
-            (omega only (made, known.bytes_for.ensures.value))
-            (λ i _. ap (λ bytes. bit_at bytes i) resized ∙ grown_bits old known.bytes_for.result i longer)
-            known.store.ensures.bits
+            (covers _ _ known.append.ensures.size) (λ i _. refl) known.append.ensures.bits
         ∙ (λ i. ap (λ (it : Buffer). it.bits) (sym is) i ++ low_bits (count end_is i) known.args.value))
       (ap (λ (it : Buffer). it.cursor) (sym is))
   where
@@ -266,6 +253,34 @@ packed-store-loop-at-preserved known =
                   (known.at-span.result.shift + known.at-span.result.width) j)
                 (test_bit known.args.value (known.loop-at.at - known.args.start + (j - known.at-span.result.shift)))
                 (test_bit byte j)) (sym read))))
+
+pub packed-low_bits_of-returns {𝓁} : packed-low_bits_of-returns-goal {𝓁}
+packed-low_bits_of-returns known i = low_bits_kept known.args.value known.args.count i known.requires.1
+
+pub packed-append-returns-clause-bits {𝓁} : packed-append-returns-clause-bits-goal {𝓁}
+packed-append-returns-clause-bits known =
+    let start = known.args.start in
+    let end = known.args.end in
+    let value = known.args.value in
+    let old = known.args.bytes.old in
+    let filled = known.borrow-deref_mut-2.new in
+    let rest = known.low_bits_of-rest.result in
+    let before = known.deref_mut-2.ensures.before in
+    let after = known.deref_mut-2.ensures.after in
+    let left : known.width.result - known.room.result ≡ end - start - known.room.result = omega only known.width.is in
+    let tail : known.index.result.now ≡ take (bytes_for (end - start - known.room.result)) (little_endian 8 rest) =
+      known.index.ensures.value
+      ∙ (λ i. take ((known.bytes_for.ensures.value ∙ ap bytes_for left) i) (known.to_le_bytes.ensures.value i)) in
+    subst (Stored start end value old)
+      (sym (known.extend_from_bytes.ensures.value ∙ ap (λ bytes. filled ++ bytes) tail))
+      (appended_bytes old filled start end known.room.result value rest known.requires.ends
+        (ap length (sym after) ∙ known.store-2.ensures.size ∙ ap length before)
+        known.room.is (omega only (known.if-room-width.is, known.width.is)) known.requires.range.1
+        (subst (λ bytes. Stored start (start + known.room.result) value bytes filled) before
+          (subst (Stored start (start + known.room.result) value known.deref_mut-2.result.old) after
+            known.store-2.ensures.bits))
+        (λ i. known.low_bits_of-rest.ensures.value i
+          ∙ ap (λ count. ltb i count && test_bit (value / 2 ^ known.room.result) i) left))
 
 pub packed-load-loop-at-init {𝓁} : packed-load-loop-at-init-goal {𝓁}
 packed-load-loop-at-init known = (omega, known.requires.range.0, λ i. zero-test_bit i ∙ grind)

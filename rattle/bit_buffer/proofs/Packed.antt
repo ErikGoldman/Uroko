@@ -3,8 +3,11 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, [], bit_and, bit_or, cond, eqb, false, leb, length, ltb, refl, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌,
-    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
-from Rattle.bit_buffer.specs use Cut, Stored, between, bit_at, bytes_for
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.bit_buffer.specs use Cut, Stored, between, bit_at, bits_of, bytes_for, little_endian
+from Rattle.bit_buffer.specs.Lemmas.Bits use
+    bits_of-append, bits_of-little_endian, get_or-bits_of, get_or-joined, get_or-low_bits, length-bits_of
+from Rattle.bit_buffer.specs.Lemmas.Views use past_end
 from native.Bits use
     bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-div-two-pow,
     test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow-sub-one, zero-test_bit
@@ -146,3 +149,46 @@ cut_partly bytes size byte partly within read i =
         grind only (here, partly, at_last, bit_at-taken (bytes_for size) bytes i,
           test_bit-bit_and byte (2 ^ (size % 8) - 1) (i % 8), test_bit-two-pow-sub-one (size % 8) (i % 8))
     decide (no elsewhere) = grind only (elsewhere, partly, bit_at-taken (bytes_for size) bytes i)
+
+-- ---- `append`
+
+bit_at-joined : (front back : List ℕ) (i : ℕ)
+    → bit_at (front ++ back) i ≡ cond (ltb i (8 * length front)) (bit_at front i) (bit_at back (i - 8 * length front))
+bit_at-joined front back i =
+    sym (get_or-bits_of (front ++ back) i)
+    ∙ ap (λ bits. get_or bits i false) (bits_of-append front back)
+    ∙ get_or-joined (bits_of front) (bits_of back) i
+    ∙ ap (λ size. cond (ltb i size) (get_or (bits_of front) i false) (get_or (bits_of back) (i - size) false)) (length-bits_of front)
+    ∙ (λ k. cond (ltb i (8 * length front)) (get_or-bits_of front i k) (get_or-bits_of back (i - 8 * length front) k))
+
+bit_at-word : (n i : ℕ) → bit_at (little_endian 8 n) i ≡ (ltb i 64 && test_bit n i)
+bit_at-word n i =
+    sym (get_or-bits_of (little_endian 8 n) i)
+    ∙ ap (λ bits. get_or bits i false) (bits_of-little_endian 8 n)
+    ∙ get_or-low_bits 64 n i
+
+pub low_bits_kept : (value count i : ℕ) → count ≤ 64
+    → test_bit (value * 2 ^ (64 - count) % 2 ^ 64 / 2 ^ (64 - count)) i ≡ (ltb i count && test_bit value i)
+low_bits_kept value count i few =
+    grind only (test_bit-div-two-pow (64 - count) (value * 2 ^ (64 - count) % 2 ^ 64) i,
+      test_bit-mod-two-pow 64 (value * 2 ^ (64 - count)) (64 - count + i),
+      test_bit-mul-two-pow (64 - count) value (64 - count + i), few)
+
+-- The last byte's free bits are filled, and then the rest are added as whole bytes.
+pub appended_bytes : (old filled : List ℕ) (start end room value rest : ℕ)
+    → length old ≡ bytes_for start → length filled ≡ length old
+    → room ≡ (8 - start % 8) % 8 → start + room < end → end ≤ start + 64
+    → Stored start (start + room) value old filled
+    → ((i : ℕ) → test_bit rest i ≡ (ltb i (end - start - room) && test_bit (value / 2 ^ room) i))
+    → Stored start end value old (filled ++ take (bytes_for (end - start - room)) (little_endian 8 rest))
+appended_bytes old filled start end room value rest ends size room_is more few stored rests i =
+    let split : 8 * length filled ≡ start + room = omega only (ends, size, room_is) in
+    let j = i - 8 * length filled in
+    let tail = bit_at-taken (bytes_for (end - start - room)) (little_endian 8 rest) j in
+    let index : 8 * length filled ≤ i → room + j ≡ i - start = λ past. omega only (past, split) in
+    let same_bit : 8 * length filled ≤ i → test_bit value (room + j) ≡ test_bit value (i - start) =
+      λ past. ap (test_bit value) (index past) in
+    let empty_after : 8 * length old ≤ i → bit_at old i ≡ false = past_end old i in
+    bit_at-joined filled (take (bytes_for (end - start - room)) (little_endian 8 rest)) i
+    ∙ grind only (tail, bit_at-word rest j, rests j, test_bit-div-two-pow room value j, same_bit, empty_after, stored i,
+        split, size, more, few)

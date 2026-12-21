@@ -17,6 +17,33 @@ pub fn store(bytes: &mut [u8], start: usize, end: usize, value: u64)
     }
 }
 
+/// Adds the low bits of `value` at `start..end`, to bytes that end with the one that has the bit before `start`. The
+/// bits that this byte has no room for go in as whole bytes at once, which is many times as fast as `store`.
+pub fn append(bytes: &mut Vec<u8>, start: usize, end: usize, value: u64)
+    requires range { start ≤ end × end ≤ start + 64 }
+    requires ends { length bytes.old ≡ specs.bytes_for start }
+    ensures size { length bytes.new ≡ specs.bytes_for end }
+    ensures bits { specs.Stored start end value bytes.old bytes.new }
+{
+    let room = (8 - start % 8) % 8;
+    let width = end - start;
+    if room >= width {
+        store(bytes, start, end, value);
+        return;
+    }
+    store(bytes, start, start + room, value);
+    let rest = low_bits_of(value >> room, width - room);
+    bytes.extend_from_bytes(&rest.to_le_bytes()[..bytes_for(width - room)]);
+}
+
+/// The number that has only the lowest `count` bits of `value`.
+fn low_bits_of(value: u64, count: usize) -> u64
+    requires { 0 < count × count ≤ 64 }
+    ensures { (i : ℕ) → specs.test_bit result i ≡ (ltb i count && specs.test_bit value i) }
+{
+    (value << (64 - count)) >> (64 - count)
+}
+
 /// The number whose bits are at `start..end`.
 pub fn load(bytes: &[u8], start: usize, end: usize) -> u64
     requires range { start ≤ end × end ≤ start + 64 }

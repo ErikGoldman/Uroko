@@ -225,8 +225,7 @@ impl BitBuffer {
         assert!(num_bits <= MAX_BITS_PER_CALL);
         let start = self.bit_size;
         let Some(end) = start.checked_add(num_bits) else { out_of_memory() };
-        self.bytes.resize_with_copies(packed::bytes_for(end), 0);
-        packed::store(&mut self.bytes, start, end, value);
+        packed::append(&mut self.bytes, start, end, value);
         self.bit_size = end;
     }
 
