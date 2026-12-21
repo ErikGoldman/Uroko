@@ -11,9 +11,10 @@ from Rattle.registry.crate.given use
     registry-delta-prune-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
     registry-delta-remove_tags-given, registry-delta-insert_tags-given,
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
-    registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given
+    registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
+    registry-listing-impl-Registry-clear_every_change-given
 from Rattle.registry.specs use
-    AllAlive, IsComponent, IsIn, IsTag, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    AllAlive, IsComponent, IsIn, IsTag, Kept, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lists use is_some
@@ -220,4 +221,9 @@ registry-listing-impl-Registry-singleton_components = record {
 abbrev pub registry-listing-impl-Registry-tags {𝓁} : registry-listing-impl-Registry-tags-given {𝓁, _}
 registry-listing-impl-Registry-tags = record {
   loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsTag now.args.self.now id;
+}
+
+abbrev pub registry-listing-impl-Registry-clear_every_change {𝓁} : registry-listing-impl-Registry-clear_every_change-given {𝓁, _}
+registry-listing-impl-Registry-clear_every_change = record {
+  loop-id = λ now. Kept now.args.self.old now.self.old;
 }

@@ -1,9 +1,12 @@
 use bit_buffer::BitBuffer;
 use codec_example::Steps;
 use persist::{read_body, write_body};
-use registry::Registry;
+use registry::{DirtyFrames, Registry};
 
-use crate::{RestoreError, SerializerError, Singleton, Typed, apply_delta, capture, capture_delta, restore};
+use crate::{
+    DirtySnapshotTracker, FrameKind, RestoreError, SerializerError, Singleton, TrackerError, Typed, apply_delta, capture,
+    capture_delta, restore,
+};
 
 #[test]
 #[partial]
@@ -395,4 +398,50 @@ fn a_delta_of_another_state_is_refused() {
     let delta = capture_delta(&source, &serializers, &baseline, &full, 2).unwrap();
 
     assert!(apply_delta(receiver, &baseline, delta, &serializers, 7).err() == Some(RestoreError::NotNext));
+}
+
+#[test]
+#[partial]
+fn a_tracker_writes_a_full_snapshot_every_so_many_frames_and_deltas_between() {
+    let mut source = Registry::new();
+    let heights = sample_world(&mut source);
+    assert!(source.is_component(heights.key.id()));
+    assert!(!source.entities_with(heights.key.id()).members().is_empty());
+    let first = source.member_entity(heights.key.id(), 0);
+    let key = heights.key.clone();
+    let like = heights.key.clone();
+    let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = written.clone();
+    let schema = move || {
+        let mut schema = Registry::new();
+        let _ = schema.register_like("Height", &like);
+        let _ = schema.register_tag("Frozen");
+        schema
+    };
+    let write = move |frame: Result<(FrameKind, &persist::Body), TrackerError>| match frame {
+        Ok((kind, body)) => seen.lock().push(Ok((kind, body.state_token, body.storages.len()))),
+        Err(error) => seen.lock().push(Err(error)),
+    };
+    let mut frames = DirtyFrames::new();
+    let _ = frames.subscribe(Box::new(DirtySnapshotTracker::new((heights, ()), schema, 4, write)));
+
+    frames.broadcast(&mut source);
+    assert!(source.is_component(key.id()) && source.dirty_entities(key.id()).is_empty());
+    frames.broadcast(&mut source);
+    assert!(source.owns(&key));
+    *source.write(&key, first).unwrap() = 31;
+    frames.broadcast(&mut source);
+    frames.broadcast(&mut source);
+
+    // The second frame changed nothing, and the third only the height.
+    let written = written.lock();
+    assert!(
+        *written
+            == vec![
+                Ok((FrameKind::Full, 1, 2)),
+                Ok((FrameKind::Delta, 2, 0)),
+                Ok((FrameKind::Delta, 3, 1)),
+                Ok((FrameKind::Full, 4, 2)),
+            ]
+    );
 }

@@ -1,0 +1,111 @@
+//! C++'s `DirtySnapshotTracker`: a dirty frame's listener that writes a full snapshot every so many frames and a
+//! delta in between.
+
+use core::marker::Unconditional;
+
+use persist::Body;
+use registry::{DirtyFrameListener, Registry};
+
+use crate::{RestoreError, SerializerError, Serializers, capture, capture_delta, restore};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum FrameKind {
+    Full,
+    Delta,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+pub enum TrackerError {
+    Serializer(SerializerError),
+    /// The last full snapshot didn't restore into the schema, so the frames after it are full ones until one does.
+    Restore(RestoreError),
+}
+
+/// The last full snapshot, restored as the baseline that deltas are saved against, and the body that the next delta
+/// follows.
+#[partial]
+#[derive(Drop)]
+struct Tracked {
+    baseline: Registry,
+    previous: Body,
+}
+
+/// Writes each frame as a full snapshot or a delta of the one before. `schema` makes a registry with the components
+/// registered alike and nothing else, which the full snapshots are restored into as the deltas' baseline. A frame's
+/// state token is its count, from 1.
+#[partial]
+#[derive(Drop)]
+pub struct DirtySnapshotTracker<T, S, W> {
+    serializers: T,
+    schema: S,
+    write: W,
+    full_every: u64,
+    frames: u64,
+    tracked: Option<Tracked>,
+}
+
+impl<T, S, W> DirtySnapshotTracker<T, S, W>
+where
+    T: Serializers,
+    S: FnMut() -> Registry + Unconditional,
+    W: FnMut(Result<(FrameKind, &Body), TrackerError>) + Unconditional,
+{
+    /// A full snapshot is every `full_every` frames, and every frame if it is 0, as C++'s
+    /// `full_snapshot_interval_dirty_frames`.
+    pub fn new(serializers: T, schema: S, full_every: u64, write: W) -> DirtySnapshotTracker<T, S, W> {
+        DirtySnapshotTracker { serializers, schema, write, full_every, frames: 0, tracked: None }
+    }
+
+    fn is_full_frame(&self) -> bool {
+        self.tracked.is_none() || self.full_every == 0 || self.frames % self.full_every == 0
+    }
+
+    #[partial]
+    fn write_full(&mut self, registry: &Registry)
+        panics_only_if { ⊤ }
+    {
+        self.tracked = None;
+        let body = match capture(registry, &self.serializers, self.frames) {
+            Ok(body) => body,
+            Err(error) => return (self.write)(Err(TrackerError::Serializer(error))),
+        };
+        (self.write)(Ok((FrameKind::Full, &body)));
+        match restore((self.schema)(), body.clone(), &self.serializers) {
+            Ok(baseline) => self.tracked = Some(Tracked { baseline, previous: body }),
+            Err(error) => (self.write)(Err(TrackerError::Restore(error))),
+        }
+    }
+
+    #[partial]
+    fn write_delta(&mut self, registry: &Registry)
+        panics_only_if { ⊤ }
+    {
+        let Some(tracked) = &mut self.tracked else { return self.write_full(registry) };
+        match capture_delta(registry, &self.serializers, &tracked.baseline, &tracked.previous, self.frames) {
+            Ok(body) => {
+                (self.write)(Ok((FrameKind::Delta, &body)));
+                tracked.previous = body;
+            }
+            Err(error) => (self.write)(Err(TrackerError::Serializer(error))),
+        }
+    }
+}
+
+impl<T, S, W> DirtyFrameListener for DirtySnapshotTracker<T, S, W>
+where
+    T: Serializers,
+    S: FnMut() -> Registry + Unconditional,
+    W: FnMut(Result<(FrameKind, &Body), TrackerError>) + Unconditional,
+{
+    #[partial]
+    fn on_dirty_frame(&mut self, registry: &Registry)
+        panics_only_if { ⊤ }
+    {
+        self.frames = self.frames.wrapping_add(1);
+        if self.is_full_frame() {
+            self.write_full(registry)
+        } else {
+            self.write_delta(registry)
+        }
+    }
+}

@@ -8,9 +8,11 @@ mod tests;
 
 mod apply;
 mod restore;
+mod tracker;
 
 pub use apply::apply_delta;
 pub use restore::{RestoreError, restore};
+pub use tracker::{DirtySnapshotTracker, FrameKind, TrackerError};
 
 use bit_buffer::BitBuffer;
 use codec::Codec;

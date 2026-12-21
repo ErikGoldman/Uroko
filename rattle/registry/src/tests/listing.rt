@@ -59,3 +59,29 @@ fn ensure_adds_the_default_only_when_the_entity_has_none() {
     assert!(registry.destroy(entity));
     assert!(registry.owns(&position) && registry.ensure(&position, entity).is_none());
 }
+
+#[test]
+#[partial]
+fn the_registry_lists_what_changed_since_changes_were_cleared() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let kept = registry.create();
+    let written = registry.create();
+    let removed = registry.create();
+    for entity in [kept, written, removed] {
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x: 0 }).is_ok());
+    }
+    assert!(registry.owns(&position));
+    assert!(registry.added_entities(position.id()) == vec![kept, written, removed]);
+    registry.clear_all_dirty(position.id());
+    assert!(registry.dirty_entities(position.id()).is_empty());
+
+    assert!(registry.write(&position, written).is_some());
+    assert!(registry.remove(&position, removed).is_some());
+    let added = registry.create();
+    assert!(registry.add(&position, added, Position { x: 1 }).is_ok());
+    assert!(registry.dirty_entities(position.id()) == vec![written, added]);
+    assert!(registry.added_entities(position.id()) == vec![added]);
+    let removals = registry.removals(position.id());
+    assert!(removals.len() == 1 && removals[0].entity == removed && !removals[0].entity_destroyed);
+}

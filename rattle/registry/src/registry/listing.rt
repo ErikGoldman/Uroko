@@ -1,8 +1,14 @@
-use storage::Entity;
+use storage::{Entity, Removal};
 
 use super::Registry;
 
 ghost { from native.List use get_elem? };
+
+#[derive(Clone, Copy, Drop)]
+enum Change {
+    Dirty,
+    Added,
+}
 
 impl Registry {
     /// Every registered component, in the order of their ids.
@@ -31,6 +37,61 @@ impl Registry {
         for &id in all.as_slice() {
             if self.is_tag(id) {
                 found.push(id);
+            }
+        }
+        found
+    }
+
+    /// The entities whose values of the component were written or added since its changes were cleared, in the
+    /// order of its members, as C++'s `each_dirty`. A singleton's is its holder.
+    pub fn dirty_entities(&self, id: Entity) -> Vec<Entity>
+        requires { specs.IsComponent self.now id }
+    {
+        self.changed_entities(id, Change::Dirty)
+    }
+
+    /// The entities that got the component since its changes were cleared, as C++'s `each_added`.
+    pub fn added_entities(&self, id: Entity) -> Vec<Entity>
+        requires { specs.IsComponent self.now id }
+    {
+        self.changed_entities(id, Change::Added)
+    }
+
+    /// Each entity that lost the component since its changes were cleared, and whether it was destroyed, as C++'s
+    /// `each_removed`, in no lasting order.
+    pub fn removals(&self, id: Entity) -> &[Removal]
+        requires { specs.IsComponent self.now id }
+    {
+        self.entities_with(id).removals()
+    }
+
+    /// Clears what every component says has changed, as C++ does at the end of a dirty frame.
+    pub fn clear_every_change(&mut self)
+        ensures keys { specs.Kept self.old self.new }
+    {
+        let ids = self.component_ids();
+        for &id in ids.as_slice() {
+            if self.is_component(id) {
+                self.clear_all_dirty(id);
+            }
+        }
+    }
+
+    fn changed_entities(&self, id: Entity, change: Change) -> Vec<Entity>
+        requires { specs.IsComponent self.now id }
+    {
+        let set = self.entities_with(id);
+        let members = set.members();
+        let mut found: Vec<Entity> = Vec::new();
+        for position in 0..members.len() {
+            let changed = match change {
+                Change::Dirty => set.is_dirty_at(position),
+                Change::Added => set.is_added_at(position),
+            };
+            if changed {
+                if let Some(entity) = self.entities.at(members[position]) {
+                    found.push(entity);
+                }
             }
         }
         found

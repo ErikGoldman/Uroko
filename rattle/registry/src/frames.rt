@@ -1,0 +1,48 @@
+//! C++'s `RegistryDirtyFrameBroadcaster`: once a frame, every listener is shown what changed, and then the changes
+//! are cleared.
+
+use crate::Registry;
+
+/// Shown, once a frame, the registry, whose change state says what changed since the last frame: `dirty_entities`,
+/// `added_entities`, `removals` and `is_dirty`.
+pub trait DirtyFrameListener {
+    fn on_dirty_frame(&mut self, registry: &Registry);
+}
+
+/// The listeners that `broadcast` shows each frame to, in the order that they subscribed.
+#[derive(Drop)]
+pub struct DirtyFrames {
+    listeners: Vec<Option<Box<dyn DirtyFrameListener + Drop>>>,
+}
+
+/// Names a listener to `unsubscribe`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub struct Subscription(usize);
+
+impl DirtyFrames {
+    pub fn new() -> DirtyFrames {
+        DirtyFrames { listeners: Vec::new() }
+    }
+
+    pub fn subscribe(&mut self, listener: Box<dyn DirtyFrameListener + Drop>) -> Subscription {
+        self.listeners.push(Some(listener));
+        Subscription(self.listeners.len() - 1)
+    }
+
+    /// Gives the listener back, if it is still subscribed.
+    pub fn unsubscribe(&mut self, subscription: Subscription) -> Option<Box<dyn DirtyFrameListener + Drop>> {
+        self.listeners.get_mut(subscription.0)?.take()
+    }
+
+    /// Shows the frame to every listener, then clears what every component says has changed. A listener may panic.
+    #[partial]
+    pub fn broadcast(&mut self, registry: &mut Registry)
+        ensures keys { specs.Kept registry.old registry.new }
+        panics_only_if { ⊤ }
+    {
+        for listener in self.listeners.iter_mut().flatten() {
+            listener.on_dirty_frame(registry);
+        }
+        registry.clear_every_change();
+    }
+}

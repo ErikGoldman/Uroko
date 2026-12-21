@@ -33,7 +33,7 @@ impl Wire for u64 {
 
 /// One entity of a component: its index, whether its value changed, and the value's bits unless the
 /// component is a tag.
-#[derive(PartialEq, Drop)]
+#[derive(Clone, PartialEq, Drop)]
 pub struct Row {
     pub index: u32,
     pub dirty: bool,
@@ -111,7 +111,7 @@ impl Wire for Removal {
 }
 
 /// One component: its name's place in the name table, its kind, its rows and its removals.
-#[derive(PartialEq, Drop)]
+#[derive(Clone, PartialEq, Drop)]
 pub struct Storage {
     pub name: u32,
     pub tag: bool,
@@ -152,7 +152,7 @@ impl Wire for Storage {
     }
 }
 
-#[derive(PartialEq, Drop)]
+#[derive(Clone, PartialEq, Drop)]
 pub struct Body {
     pub state_token: u64,
     pub baseline_token: u64,
