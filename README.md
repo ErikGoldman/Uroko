@@ -1,34 +1,44 @@
 # Uroko
 
 A sparse-set entity component system written in [Rattle](https://github.com/anthropics/rattle) and formally
-verified. Building it checks a machine proof that every crate is memory safe and does what its contracts say: a
-component's column holds exactly the values that were written for its live members; a job changes only the
-components it declared; and a snapshot restores exactly the registry that was captured. Tests can only sample
-these properties; the proofs cover every input.
+verified.
 
-- **Entities and components:** typed components, tags and singletons in sparse sets with dense columns.
-  Component types are registered at run time behind one interface, so a plugin can add types the library never
-  saw.
-- **Change tracking:** each value has a dirty flag, and each component records its removals.
-- **Lifecycle events:** you watch a component, then drain the queue of add and remove events. Handlers act on them
-  with the whole registry.
-- **Jobs:** each job's access is derived from the types of its view. A scheduler groups jobs that don't conflict
-  into stages, and jobs are entities of the registry.
-- **Snapshots:** full and delta snapshots, with quantizing codecs that can send values as differences from a
-  baseline.
-- **Debugging:** a debug server that a Dear ImGui debugger browses and edits over HTTP.
+- **Proved, not just tested.** Building the library checks a machine proof that every crate is memory safe and
+  meets its contracts for every input. For example: a component's column holds exactly the values written for its
+  live members, a job changes only the components it declared, and a restore rebuilds exactly the world that was
+  captured.
+- **First-class deltas.** Every component tracks which values changed and which entities lost it. `capture_delta`
+  writes only those changes since a baseline, and `apply_delta` brings a copy up to date, which suits replication
+  and netcode. A delta is proved to hold exactly the changes, and applying it is proved to merge them as adds and
+  removes would.
+- **Snapshots for rewind and saving.** A snapshot of the whole world is one call, and so is restoring it, exactly,
+  into a registry with the same components. That gives rewind, replays, save games and state sent between
+  processes without any serialization code of your own beyond a codec per component.
+- **Quantizing codecs with baselines.** A codec may round values, for example positions to centimetres, and send
+  them as differences from a baseline. The codec laws prove that each value arrives as it was rounded, whatever
+  baseline each side holds.
+- **Jobs that can't overreach.** A job's access is derived from the types of its view, so the scheduler knows
+  which jobs conflict. A job is lent only the columns it declared, and the proof shows it changes nothing else.
+- **Components registered at run time, still typed.** Columns are type-erased, so a plugin can add component
+  types that the library never saw. A typed key reads its column at its type without copies.
+- **Lifecycle hooks as events.** Adds and removes on a watched component queue events. Handlers drain them after
+  each stage, with the whole registry in hand instead of a half-finished change.
+- **A live debugger.** A built-in debug server lets a Dear ImGui debugger browse a running world's entities,
+  components and jobs over HTTP, and edit their values.
 
 ## Usage
 
-[`rattle/example/src/main.rt`](rattle/example/src/main.rt) is a complete program. Run it with
-`cd rattle && bazel run //example`. These are its main steps:
+[`rattle/example/src/main.rt`](rattle/example/src/main.rt) is a complete program, proved like the library. Run it
+with `cd rattle && bazel run //example`. These are its main steps:
 
 ```rust
 // Component types are registered before the first tick. A key reads and writes its column at one type.
 let mut world = Registry::new();
-let position: Key<Vec2> = world.register("Position").unwrap();
-let velocity: Key<Vec2> = world.register("Velocity").unwrap();
-let health: Key<u32> = world.register("Health").unwrap();
+let Ok(position) = world.register::<Vec2>("Position") else { panic!("Position is taken") };
+let Ok(velocity) = world.register::<Vec2>("Velocity") else { panic!("Velocity is taken") };
+let Ok(health) = world.register::<u32>("Health") else { panic!("Health is taken") };
+// Lifecycle hooks are a queue of events: a watched component's adds and removes wait for the handlers.
+world.watch(health.id());
 let frozen = world.register_tag("Frozen").unwrap();
 let dead = world.register_tag("Dead").unwrap();
 
@@ -43,8 +53,7 @@ if jobs.add_pair(&mut world, "integrate", Job::new((position.clone(), velocity.c
     panic!("position and velocity are different components");
 }
 
-// Lifecycle hooks are a queue of events that handlers drain after each stage, with the whole registry.
-world.watch(health.id());
+// Handlers drain the events when the jobs start and after each stage, with the whole registry.
 let mut handlers = Handlers::new();
 let _ = handlers.add(health.id(), Mourner { dead });
 
@@ -89,6 +98,22 @@ let copy = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap()
 For later updates, `capture_delta` writes only what changed since a baseline, and `apply_delta` brings the copy up
 to date. Clear the sender's dirty flags right after each snapshot and at no other time, since a delta holds
 everything that changed since they were last cleared.
+
+### Proving your own code
+
+The example is proved the same way the library is, and it shows what that takes:
+
+- **A codec proves its laws.** `Vec2Codec` states what it writes (`specs/Lib.antt`: the two coordinates' 32 bits
+  each), and `proofs/Codec.antt` proves that it writes exactly that and reads it back. Writing `y` first, reading
+  31 bits, or reading `x` twice is each refused by the build.
+- **A loop states what it keeps.** `proofs/Invariants.antt` says that writing a position never changes which
+  entities the view has, which is what keeps `integrate`'s indexing in bounds.
+- **What the contracts don't promise is checked at run time.** `run_jobs` promises nothing about which components
+  exist afterwards, since a structural job or a handler may unregister one, so the example checks `owns` before it
+  uses a key again. In the restored copy, the sender's keys hold because both sides registered the same
+  components in the same order, which the example also checks.
+- **The tactic does the rest.** The registrations' `let … else` hands the tactic the facts it needs, so
+  `watch`, `add`, the jobs and the snapshot calls need no written proofs.
 
 ## Architecture
 
@@ -155,7 +180,7 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   system. Rattle's backend carries the proofs down to the executable. A proved program can still abort when it
   runs out of stack or heap.
 - **Not proved, only tested:**
-  - the usage example, the benchmarks and the differential test driver;
+  - the benchmarks and the differential test driver;
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
 - **Termination:** functions marked `#[partial]` may panic or fail to end. Event handlers that keep causing events

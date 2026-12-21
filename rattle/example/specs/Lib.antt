@@ -1,0 +1,6 @@
+from RattleGenerated.Prelude use Bool, List, ℕ, ◌++◌
+from Rattle.bit_buffer.specs use low_bits
+
+-- A `Vec2`'s bits: its two coordinates' 32 bits each, `x` first.
+abbrev pub vec2_bits : (x y : ℕ) → List Bool
+vec2_bits x y = low_bits 32 x ++ low_bits 32 y

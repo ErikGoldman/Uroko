@@ -1,0 +1,69 @@
+-- The proofs that `Vec2Codec` keeps the codec laws: it writes the two coordinates' bits, and reading them back gives
+-- the same `Vec2`, whatever comes after them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Codec ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Ok, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.bit_buffer.specs use append, low_bits, number
+from Rattle.codec.specs use IsNext, past
+from Rattle.codec.specs.Lemmas.Reading use first_then_second, number_fits, past_both, read_number, same_ok, still_there
+from Rattle.example.crate.needs use
+    impl-Codec-for-Vec2Codec-serialize-returns-goal, impl-Codec-for-Vec2Codec-deserialize-cast-x-goal,
+    impl-Codec-for-Vec2Codec-deserialize-cast-y-goal, impl-Codec-for-Vec2Codec-deserialize-returns-goal
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Two writes of 32 bits append both, `x` first.
+pub impl-Codec-for-Vec2Codec-serialize-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → impl-Codec-for-Vec2Codec-serialize-returns-goal {𝓁}
+impl-Codec-for-Vec2Codec-serialize-returns known =
+    let old = known.args.out.old in
+    let x = low_bits 32 known.args.value.now.x in
+    let y = low_bits 32 known.args.value.now.y in
+    known.write_unsigned_bits-2.ensures.appends
+      ∙ ap (λ buffer. append buffer y) known.write_unsigned_bits.ensures.appends
+      ∙ ap (λ bits. record old { bits = bits }) (append_assoc old.bits x y)
+
+pub impl-Codec-for-Vec2Codec-deserialize-cast-x {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → impl-Codec-for-Vec2Codec-deserialize-cast-x-goal {𝓁}
+impl-Codec-for-Vec2Codec-deserialize-cast-x known =
+    number_fits 32 known.in_ok-read_unsigned_bits.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub impl-Codec-for-Vec2Codec-deserialize-cast-y {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → impl-Codec-for-Vec2Codec-deserialize-cast-y-goal {𝓁}
+impl-Codec-for-Vec2Codec-deserialize-cast-y known =
+    number_fits 32 known.in_ok-read_unsigned_bits-2.field-0 known.borrow-read_unsigned_bits.new known.args.input.new
+      known.read_unsigned_bits-2.result known.read_unsigned_bits-2.ensures.reads known.in_ok-read_unsigned_bits-2.is
+
+-- Reading `x`'s bits leaves the reader at `y`'s, so the second read gives `y`, and the reader ends past both.
+pub impl-Codec-for-Vec2Codec-deserialize-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → impl-Codec-for-Vec2Codec-deserialize-returns-goal {𝓁}
+impl-Codec-for-Vec2Codec-deserialize-returns known =
+    let old = known.args.input.old in
+    let middle = known.borrow-read_unsigned_bits.new in
+    let new = known.args.input.new in
+    let first = known.read_unsigned_bits in
+    let second = known.read_unsigned_bits-2 in
+    let read_x = known.in_ok-read_unsigned_bits in
+    let read_y = known.in_ok-read_unsigned_bits-2 in
+    let small_x : read_x.field-0 < 2 ^ 32 = number_fits 32 read_x.field-0 old middle first.result first.ensures.reads read_x.is in
+    let small_y : read_y.field-0 < 2 ^ 32 = number_fits 32 read_y.field-0 middle new second.result second.ensures.reads read_y.is in
+    record {
+      fits = λ value is. grind only (is, known.x.is, known.y.is, small_x, small_y);
+      keeps_bits =
+          still_there (λ value bits. value ≡ number bits) 32 middle new second.result second.ensures.reads
+          ∙ still_there (λ value bits. value ≡ number bits) 32 old middle first.result first.ensures.reads;
+      reads_back = λ value fits next.
+        let x_bits = low_bits 32 value.x in
+        let y_bits = low_bits 32 value.y in
+        let split = first_then_second x_bits y_bits old next in
+        let (got_x, at_y) = read_number 32 value.x old middle first.result split.0 fits.0 omega first.ensures.reads in
+        let y_next = subst (λ buffer. IsNext y_bits buffer) (sym at_y) split.1 in
+        let (got_y, at_end) = read_number 32 value.y middle new second.result y_next fits.1 omega second.ensures.reads in
+        (grind only (same_ok read_x.field-0 value.x read_x.is got_x, same_ok read_y.field-0 value.y read_y.is got_y,
+           known.x.is, known.y.is),
+         at_end ∙ ap (λ buffer. past y_bits buffer) at_y ∙ past_both x_bits y_bits old);
+    }

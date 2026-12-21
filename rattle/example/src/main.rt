@@ -30,7 +30,7 @@ impl Codec for Vec2Codec {
     ghost restored = { λ _ value. value };
     ghost Fits = { λ _ value. (value.x < 2 ^ 32) × (value.y < 2 ^ 32) };
     ghost rounds_once = { λ _ _ _. refl };
-    ghost encoded = { λ _ _ value. specs.low_bits 32 value.x ++ specs.low_bits 32 value.y };
+    ghost encoded = { λ _ _ value. specs.vec2_bits value.x value.y };
 
     fn quantize(&self, value: &Vec2) -> Vec2 {
         *value
@@ -86,9 +86,11 @@ fn integrate(mut positions: Write<Vec2>, velocities: Write<Vec2>) {
 fn main() {
     // Component types are registered before the first tick. A key reads and writes its column at one type.
     let mut world = Registry::new();
-    let position: Key<Vec2> = world.register("Position").unwrap();
-    let velocity: Key<Vec2> = world.register("Velocity").unwrap();
-    let health: Key<u32> = world.register("Health").unwrap();
+    let Ok(position) = world.register::<Vec2>("Position") else { panic!("Position is taken") };
+    let Ok(velocity) = world.register::<Vec2>("Velocity") else { panic!("Velocity is taken") };
+    let Ok(health) = world.register::<u32>("Health") else { panic!("Health is taken") };
+    // Lifecycle hooks are a queue of events: a watched component's adds and removes wait for the handlers.
+    world.watch(health.id());
     let frozen = world.register_tag("Frozen").unwrap();
     let dead = world.register_tag("Dead").unwrap();
 
@@ -107,17 +109,21 @@ fn main() {
         panic!("position and velocity are different components");
     }
 
-    // Lifecycle hooks are a queue of events that handlers drain after each stage, with the whole registry.
-    world.watch(health.id());
+    // Handlers drain the events when the jobs start and after each stage, with the whole registry.
     let mut handlers = Handlers::new();
     let _ = handlers.add(health.id(), Mourner { dead });
 
     for _tick in 0..3 {
         let _ = jobs.run_jobs(&mut world, &mut handlers);
     }
-    let _ = world.remove(&health, rock);
+    // A structural job or a handler may unregister a component, so after jobs have run a key is checked again.
+    if world.owns(&health) {
+        let _ = world.remove(&health, rock);
+    }
     let _ = jobs.run_jobs(&mut world, &mut handlers);
-    println!("ball is at {:?}", world.get(&position, ball));
+    if world.owns(&position) {
+        println!("ball is at {:?}", world.get(&position, ball));
+    }
 
     // A snapshot goes through bytes into a registry with the same schema, here a fresh one.
     // Each component that holds values needs a serializer; a tag needs none.
@@ -135,6 +141,10 @@ fn main() {
     let _ = schema.register_tag("Frozen").unwrap();
     let _ = schema.register_tag("Dead").unwrap();
     let copy = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
-    println!("the copy's ball is at {:?} with health {:?}", copy.get(&position, ball), copy.get(&health, ball));
-    println!("the copy's rock is frozen: {}, dead: {}", copy.contains(frozen, rock), copy.contains(dead, rock));
+    // The keys and tags are the sender's. They name the copy's components too because both registries registered
+    // the same components in the same order, which is checked here rather than proved.
+    if copy.owns(&position) && copy.owns(&health) && copy.is_tag(frozen) && copy.is_tag(dead) {
+        println!("the copy's ball is at {:?} with health {:?}", copy.get(&position, ball), copy.get(&health, ball));
+        println!("the copy's rock is frozen: {}, dead: {}", copy.contains(frozen, rock), copy.contains(dead, rock));
+    }
 }
