@@ -16,6 +16,7 @@ from Rattle.registry.crate.given use
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
     registry-listing-impl-Registry-clear_every_change-given, registry-listing-impl-Registry-changed_entities-given, registry-groups-impl-Registry-pack-given,
+    query-each_listed-given, query-each_of-given, query-impl-View-a-A-each_reverse-given, query-impl-View-a-A-entities-given,
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
 from Rattle.registry.specs use IsPaired
 from Rattle.registry.specs use
@@ -31,6 +32,10 @@ from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hi
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
 from Rattle.registry.crate.proofs.Visits use Visited
+from Rattle.registry.crate.proofs.Walks use Called, backwards
+from Rattle.registry.specs use Calls, IsKept, KeepsSame, chosen, walk_at
+from RattleGenerated.Prelude use ◌&&◌
+from Rattle.registry.specs use Matches
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
 from RattleGenerated.Prelude use ◌++◌
 from Rattle.registry.specs use changed_upto, test_of, AllKept, AllLive, Component, Entity, IsCleared, IsWithout, contains, is_alive, removals_from
@@ -80,7 +85,7 @@ registry-views-impl-Registry-has_none = record {
 
 abbrev pub registry-views-impl-Registry-matching {𝓁} : registry-views-impl-Registry-matching-given {𝓁, _}
 registry-views-impl-Registry-matching = record {
-  loop-which = λ now. Visited now.self.now now.ids.now now.members.now now.which now.found;
+  loop-which = λ now. Visited (Matches now.self.now now.ids.now) (get_elem? now.members.now) now.which now.found;
   loop-which-measure = λ now. length now.members - now.which;
 }
 
@@ -277,4 +282,38 @@ abbrev pub registry-impl-Registry-show_valid {𝓁} : registry-impl-Registry-sho
 registry-impl-Registry-show_valid = record {
   loop-index = λ now. (place : ℕ) (component : Component) → place < now.index → get_elem? now.components.now place ≡ Some component
       → IsPaired component.entities component.values;
+}
+
+abbrev pub query-each_of {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → query-each_of-given {𝓁, _} generics
+query-each_of generics = record {
+  loop-position = λ now. Called generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once
+      now.args.body now.body now.args.query.old now.query.old
+      now.args.entities.now.entities (walk_at now.walk) now.position;
+}
+
+abbrev pub query-impl-View-a-A-each_reverse {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → query-impl-View-a-A-each_reverse-given {𝓁, _} generics
+query-impl-View-a-A-each_reverse generics = record {
+  loop-step = λ now. Called generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once
+      now.args.body now.body now.args.self.old.query now.self.old.query
+      now.args.self.old.entities.now.entities (backwards (walk_at now.walk) now.positions) now.step;
+}
+
+abbrev pub query-impl-View-a-A-entities {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → query-impl-View-a-A-entities-given {𝓁, _} generics
+query-impl-View-a-A-entities generics = record {
+  loop-position = λ now. Visited (IsKept now.args.self.now.entities.now.entities (generics.A-Ask.keeps now.args.self.now.query)) (walk_at now.walk) now.position now.found;
+}
+
+abbrev pub query-each_listed {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → query-each_listed-given {𝓁, _} generics
+query-each_listed generics = record {
+  loop-which = λ now. KeepsSame generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once now.args.query.old now.query.old
+      × Calls generics.F-FnMut.post now.args.body
+          (chosen (λ entity. is_alive now.args.entities.now.entities entity && generics.A-Ask.finds now.args.query.old entity) (take now.which now.args.listed.now)) now.body;
 }

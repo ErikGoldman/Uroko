@@ -1,5 +1,9 @@
 //! The terms of a request, which name components by key.
 
+ghost {
+    from Rattle.registry.specs.Lemmas.Queries use nothing_asked, pair_asked, part_asked, single_has_value, singleton_asked, tag_asked
+};
+
 use storage::{Entity, SparseSet};
 
 use crate::query::{Ask, Walk};
@@ -13,6 +17,16 @@ impl Ask for () {
     type Place<'a> = ();
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost required = { λ _. [] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ _ _ _. ⊤ };
+    ghost ready = { λ _. true };
+    ghost keeps = { λ _ _. true };
+    ghost finds = { λ _ _. true };
+    ghost walks_members = { λ _. false };
+    ghost is_called_once = { λ _. false };
+    ghost as_asked = { λ _ _ world _ _ _. nothing_asked world (λ _. refl) (λ _. refl) };
 
     fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
@@ -38,6 +52,10 @@ impl Ask for () {
         Some(())
     }
 
+    fn find_walked<'a>(_: &(), _: Walked) -> Option<()> {
+        Some(())
+    }
+
     fn take<'a: 'r, 'r>(_: &'r mut (), _: ()) {}
 }
 
@@ -47,6 +65,22 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     type Place<'a> = (A::Place<'a>, B::Place<'a>);
 
     ghost has_item = { λ query place. A-Ask.has_item query.0 place.0 × B-Ask.has_item query.1 place.1 };
+    ghost required = { λ pair. A-Ask.required pair.0 ++ B-Ask.required pair.1 };
+    ghost excluded = { λ pair. A-Ask.excluded pair.0 ++ B-Ask.excluded pair.1 };
+    ghost singletons = { λ pair. A-Ask.singletons pair.0 ++ B-Ask.singletons pair.1 };
+    ghost Filled = {
+        λ pair query world. A-Ask.Filled pair.0 query.0 world × B-Ask.Filled pair.1 query.1 world
+    };
+    ghost ready = { λ query. A-Ask.ready query.0 && B-Ask.ready query.1 };
+    ghost keeps = { λ query member. A-Ask.keeps query.0 member && B-Ask.keeps query.1 member };
+    ghost finds = { λ query entity. A-Ask.finds query.0 entity && B-Ask.finds query.1 entity };
+    ghost walks_members = { λ query. A-Ask.walks_members query.0 || B-Ask.walks_members query.1 };
+    ghost is_called_once = { λ query. A-Ask.is_called_once query.0 || B-Ask.is_called_once query.1 };
+    ghost as_asked = {
+        pair_asked A-Ask.required A-Ask.excluded A-Ask.singletons A-Ask.Filled A-Ask.ready A-Ask.keeps A-Ask.finds
+          A-Ask.walks_members A-Ask.is_called_once B-Ask.required B-Ask.excluded B-Ask.singletons B-Ask.Filled B-Ask.ready
+          B-Ask.keeps B-Ask.finds B-Ask.walks_members B-Ask.is_called_once A-Ask.as_asked B-Ask.as_asked
+    };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -131,6 +165,16 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     type Place<'a> = &'a T;
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost required = { λ term. [ term.field-0.id.index ] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ term query. specs.HoldsPart term.field-0.id.index (specs.part_shown query) };
+    ghost ready = { λ query. specs.is_some (specs.part_shown query) };
+    ghost keeps = { λ query. specs.part_has (specs.part_shown query) };
+    ghost finds = { λ query. specs.part_finds (specs.part_shown query) };
+    ghost walks_members = { λ query. specs.is_some (specs.part_shown query) };
+    ghost is_called_once = { λ query. not (specs.is_some (specs.part_shown query)) };
+    ghost as_asked = { λ term query world filled _. part_asked term.field-0.id.index (specs.part_shown query) world filled };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -184,6 +228,16 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
     type Place<'a> = usize;
 
     ghost has_item = { specs.HasPosition };
+    ghost required = { λ term. [ term.field-0.id.index ] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ term query. specs.HoldsPart term.field-0.id.index (specs.part_lent query) };
+    ghost ready = { λ query. specs.is_some (specs.part_lent query) };
+    ghost keeps = { λ query. specs.part_has (specs.part_lent query) };
+    ghost finds = { λ query. specs.part_finds (specs.part_lent query) };
+    ghost walks_members = { λ query. specs.is_some (specs.part_lent query) };
+    ghost is_called_once = { λ query. not (specs.is_some (specs.part_lent query)) };
+    ghost as_asked = { λ term query world filled _. part_asked term.field-0.id.index (specs.part_lent query) world filled };
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
@@ -262,6 +316,16 @@ impl Ask for Tag {
     type Place<'a> = ();
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost required = { λ tag. cond tag.has [ tag.id.index ] [] };
+    ghost excluded = { λ tag. cond tag.has [] [ tag.id.index ] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ tag query. specs.HoldsTag tag.id.index tag.has query };
+    ghost ready = { specs.is_some };
+    ghost keeps = { specs.tag_has };
+    ghost finds = { λ query entity. specs.tag_has query entity.index };
+    ghost walks_members = { specs.tag_walks };
+    ghost is_called_once = { λ query. not (specs.is_some query) };
+    ghost as_asked = { λ tag query world filled _. tag_asked tag.id.index tag.has query world filled };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.id.index());
@@ -306,6 +370,10 @@ impl Ask for Tag {
         if tagged.members.contains(entity.index()) == tagged.has { Some(()) } else { None }
     }
 
+    fn find_walked<'a>(query: &Option<Tagged<'a>>, walked: Walked) -> Option<()> {
+        Self::find(query, walked.entity())
+    }
+
     fn take<'a: 'r, 'r>(_: &'r mut Option<Tagged<'a>>, _: ()) {}
 }
 
@@ -323,6 +391,16 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     type Place<'a> = &'a T;
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost required = { λ _. [] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ term. [ term.field-0.id.index ] };
+    ghost Filled = { λ _ _ _. ⊤ };
+    ghost ready = { specs.is_some };
+    ghost keeps = { λ query _. specs.is_some query };
+    ghost finds = { λ query _. specs.is_some query };
+    ghost walks_members = { λ _. false };
+    ghost is_called_once = { λ _. true };
+    ghost as_asked = { λ term _ world _ _ ready. singleton_asked term.field-0.id.index world (λ _. ready) (λ _. ready) };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -358,6 +436,10 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
         *query
     }
 
+    fn find_walked<'a>(query: &Option<&'a T>, _: Walked) -> Option<&'a T> {
+        *query
+    }
+
     fn take<'a: 'r, 'r>(_: &'r mut Option<&'a T>, value: &'a T) -> &'r T {
         value
     }
@@ -378,6 +460,20 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
     type Place<'a> = ();
 
     ghost has_item = { λ query _. specs.HasPosition query 0 };
+    ghost required = { λ _. [] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ term. [ term.field-0.id.index ] };
+    ghost Filled = { λ term query. specs.HoldsSingle term.field-0.id.index (specs.part_lent query) };
+    ghost ready = { λ query. specs.is_some (specs.part_lent query) };
+    ghost keeps = { λ query _. specs.part_any (specs.part_lent query) };
+    ghost finds = { λ query _. specs.part_any (specs.part_lent query) };
+    ghost walks_members = { λ _. false };
+    ghost is_called_once = { λ _. true };
+    ghost as_asked = {
+        λ term query world filled held ready.
+          let has_value = single_has_value term.field-0.id.index (specs.part_lent query) world filled held ready in
+          singleton_asked term.field-0.id.index world (λ _. has_value) (λ _. has_value)
+    };
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
@@ -413,6 +509,10 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
         if query.as_ref()?.len() > 0 { Some(()) } else { None }
     }
 
+    fn find_walked<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<()> {
+        Self::find(query, walked.entity())
+    }
+
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> &'r mut T {
         let Some(single) = query else { unreachable!() };
         single.write_at(0)
@@ -435,6 +535,16 @@ impl<A: Ask> Ask for Maybe<A> {
     type Place<'a> = Option<A::Place<'a>>;
 
     ghost has_item = { λ query place. specs.IfSome (A-Ask.has_item query) place };
+    ghost required = { λ _. [] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ term. A-Ask.Filled term.field-0 };
+    ghost ready = { A-Ask.ready };
+    ghost keeps = { λ _ _. true };
+    ghost finds = { λ _ _. true };
+    ghost walks_members = { λ _. false };
+    ghost is_called_once = { λ _. false };
+    ghost as_asked = { λ _ _ world _ _ _. nothing_asked world (λ _. refl) (λ _. refl) };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -493,6 +603,16 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     type Place<'a> = Read<'a, T>;
 
     ghost has_item = { λ _ _. ⊤ };
+    ghost required = { λ _. [] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ _ _ _. ⊤ };
+    ghost ready = { specs.is_some };
+    ghost keeps = { λ query _. specs.is_some query };
+    ghost finds = { λ query _. specs.is_some query };
+    ghost walks_members = { λ _. false };
+    ghost is_called_once = { λ _. false };
+    ghost as_asked = { λ _ _ world _ _ ready. nothing_asked world (λ _. ready) (λ _. ready) };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -524,6 +644,10 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         *query
     }
 
+    fn find_walked<'a>(query: &Option<Read<'a, T>>, _: Walked) -> Option<Read<'a, T>> {
+        *query
+    }
+
     fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, column: Read<'a, T>) -> Read<'r, T> {
         column
     }
@@ -535,6 +659,16 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     type Place<'a> = ();
 
     ghost has_item = { λ query _. query ≢ None };
+    ghost required = { λ _. [] };
+    ghost excluded = { λ _. [] };
+    ghost singletons = { λ _. [] };
+    ghost Filled = { λ _ _ _. ⊤ };
+    ghost ready = { specs.is_some };
+    ghost keeps = { λ query _. specs.is_some query };
+    ghost finds = { λ query _. specs.is_some query };
+    ghost walks_members = { λ _. false };
+    ghost is_called_once = { λ _. false };
+    ghost as_asked = { λ _ _ world _ _ ready. nothing_asked world (λ _. ready) (λ _. ready) };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -562,6 +696,10 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
 
     fn find<'a>(query: &Option<Write<'a, T>>, _: Entity) -> Option<()> {
         if query.is_some() { Some(()) } else { None }
+    }
+
+    fn find_walked<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<()> {
+        Self::find(query, walked.entity())
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> Write<'r, T> {

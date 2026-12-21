@@ -1,0 +1,148 @@
+-- That a view keeps the entities that its request's filter keeps.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Viewing ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌||◌, ◌<◌, ◌≡◌, ◌∷◌, ◌↔◌
+use Rattle.registry.crate.needs as needs
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.registry.crate.proofs.Groups use member_of_same
+from Rattle.registry.specs use
+    AreHeld, Component, Entity, IsAsAsked, IsIn, IsKept, IsRegistry, Keeps, World, alive, component_at, has, has_any, has_at, has_member, if_is, is_alive, is_some,
+    is_walk, no_filter, place_of, with_terms
+from Rattle.registry.specs.Groups use Regrouped, SameRows
+from Rattle.registry.specs.Lemmas.Worlds use is_itself
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.storage.specs.Handles use Entities, Store
+from Rattle.storage.specs.Lemmas.Lists use has_place, is_in_if_placed
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Members
+
+same_answer : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same_answer true true _ _ = refl
+same_answer false false _ _ = refl
+same_answer true false to _ = sym (to refl)
+same_answer false true _ from = from refl
+
+placed_if_in : (list : List ℕ) (n : ℕ) → IsIn n list → is_some (place_of list n) ≡ true
+placed_if_in list n is_in = go (place_of list n) refl
+  where
+    go : (found : Option ℕ) → place_of list n ≡ found → is_some (place_of list n) ≡ true
+    go (Some _) placed = ap is_some placed
+    go None placed = absurd (has_place list n is_in placed)
+
+has_moved : (component moved : Component) (member : ℕ) → SameRows component moved → has moved member ≡ has component member
+has_moved component moved member same = same_answer (has moved member) (has component member)
+    (λ placed. placed_if_in component.entities.members member
+      (member_of_same component moved member (same.rows member) (is_in_if_placed moved.entities.members member placed)))
+    (λ placed. placed_if_in moved.entities.members member
+      (member_of_same moved component member (sym (same.rows member)) (is_in_if_placed component.entities.members member placed)))
+
+has_regrouped : (old new : World) → Regrouped old new → (index member : ℕ) → has_member new index member ≡ has_member old index member
+has_regrouped old new regrouped index member = go (old.components index) refl
+  where
+    HasIf : Option Component → Bool
+    HasIf at = elim at [ None ↦ false | Some component ↦ has component member ]
+    go : (at : Option Component) → old.components index ≡ at → HasIf (new.components index) ≡ HasIf (old.components index)
+    go None none = ap HasIf (regrouped.absent index none) ∙ sym (ap HasIf none)
+    go (Some component) found =
+        let (moved, at_moved, same) = regrouped.rows index component found in
+        ap HasIf at_moved ∙ has_moved component moved member same ∙ sym (ap HasIf found)
+
+-- For a live entity, whether the registry has it at an index is whether the component there does.
+has_at_is : (world : World) (index : ℕ) (entity : Entity)
+    → ((component : Component) → world.components index ≡ Some component → component.id.index ≡ index)
+    → alive world entity ≡ true → has_at world index entity ≡ has_member world index entity.index
+has_at_is world index entity own live = go (world.components index) refl
+  where
+    go : (at : Option Component) → world.components index ≡ at → has_at world index entity ≡ has_member world index entity.index
+    go None none = grind only none
+    go (Some component) found =
+        let itself : component_at world component.id ≡ Some component =
+          ap (if_is component.id) (ap world.components (own component found) ∙ found)
+          ∙ ap (λ is. cond is (Some component) None) (is_itself component.id) in
+        grind only (found, itself, live)
+
+-- ---- The whole filter
+
+walks_same : (required singletons : List ℕ) → is_walk (has_any required) (has_any singletons)
+    ≡ (not (eqb (length required) 0) || eqb (length singletons) 0)
+walks_same [] [] = refl
+walks_same [] (_ ∷ _) = grind
+walks_same (_ ∷ _) _ = grind
+
+mod _ (old packed : World) (regrouped : Regrouped old packed) (valid : IsRegistry packed) where
+  held : AreHeld packed
+  held index component found single = some component.entities.members (valid.singletons_held index component found single)
+    where
+      some : (members : List ℕ) → IsIn packed.holder.index members → 0 < length members
+      some [] never = absurd never
+      some (_ ∷ _) _ = omega
+
+  has_there : (index : ℕ) (entity : Entity) → alive old entity ≡ true → has_at old index entity ≡ has_member packed index entity.index
+  has_there index entity live = has_at_is old index entity own live ∙ sym (has_regrouped old packed regrouped index entity.index)
+    where
+      own : (component : Component) → old.components index ≡ Some component → component.id.index ≡ index
+      own component found =
+          let (moved, at_moved, same) = regrouped.rows index component found in
+          sym (ap (λ (it : Entity). it.index) same.same.id) ∙ (valid.registered index moved at_moved).0
+
+  pub kept_as_asked : (required excluded singletons : List ℕ) (keeps : ℕ → Bool) (finds : Entity → Bool) (walks once : Bool)
+      → IsAsAsked required excluded singletons keeps finds walks once packed → (entity : Entity)
+      → ((is_walk walks once ≡ true) × IsKept old.entities.entities keeps entity) ↔ Keeps old (with_terms no_filter required excluded singletons) entity
+  kept_as_asked required excluded singletons keeps finds walks once asked entity = (to, from)
+    where
+      walks_is : is_walk walks once ≡ (not (eqb (length required) 0) || eqb (length singletons) 0)
+      walks_is = (λ i. is_walk (asked.walks i) (asked.called_once i)) ∙ walks_same required singletons
+      to : (is_walk walks once ≡ true) × IsKept old.entities.entities keeps entity → Keeps old (with_terms no_filter required excluded singletons) entity
+      to (is_one, (live, keep)) =
+          let (requires, excludes) = asked.kept entity.index keep in
+          record {
+            alive = live;
+            walks = sym walks_is ∙ is_one;
+            required = λ place index at. has_there index entity live ∙ requires place index at;
+            excluded = λ place index at. has_there index entity live ∙ excludes place index at;
+          }
+      from : Keeps old (with_terms no_filter required excluded singletons) entity → (is_walk walks once ≡ true) × IsKept old.entities.entities keeps entity
+      from keep = (walks_is ∙ keep.walks, (keep.alive,
+          asked.all_kept entity.index
+            (λ place index at. sym (has_there index entity keep.alive) ∙ keep.required place index at)
+            (λ place index at. sym (has_there index entity keep.alive) ∙ keep.excluded place index at)))
+
+-- ---- `view`
+
+pub registry-views-impl-Registry-3-view-returns-clause-keeps {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
+    ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.registry-views-impl-Registry-3-view-returns-clause-keeps-goal {𝓁}
+registry-views-impl-Registry-3-view-returns-clause-keeps generics known view is =
+    let old = known.args.self.old in
+    let packed = known.borrow-pack_groups.new in
+    let ask = known.args.ask.now in
+    let query = known.borrow-lend_each.new.query in
+    let regrouped = known.pack_groups.ensures.value in
+    let valid = known.lend_each-entities.ensures.valid in
+    let required = generics.A-Ask.required ask in
+    let excluded = generics.A-Ask.excluded ask in
+    let singletons = generics.A-Ask.singletons ask in
+    let (_, filled) = known.lend_each-entities.ensures.held (refl, known.query.ensures.value packed) in
+    let asked = generics.A-Ask.as_asked ask query packed filled (held old packed regrouped valid) (sym known.is_ready.ensures.value ∙ known.if-not-is_ready.is) in
+    let same_entities : packed.entities.entities ≡ old.entities.entities = ap (λ (it : Store). it.entities) regrouped.entities in
+    let is_view : known.new.result ≡ view = grind only is in
+    let Answers = λ (entities : Entities) (query : generics.A-Query.Value). (entities ≡ old.entities.entities)
+          × ((entity : Entity) → ((is_walk (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) ≡ true)
+                × IsKept entities (generics.A-Ask.keeps query) entity) ↔ Keeps old (with_terms no_filter required excluded singletons) entity)
+          × ((entity : Entity) → is_alive entities entity ≡ true → generics.A-Ask.finds query entity ≡ generics.A-Ask.keeps query entity.index) in
+    let answer : Answers old.entities.entities query =
+      (refl,
+        kept_as_asked old packed regrouped valid required excluded singletons (generics.A-Ask.keeps query) (generics.A-Ask.finds query)
+          (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) asked,
+        λ entity live. asked.finds_same entity (ap (λ them. is_alive them entity) same_entities ∙ live)) in
+    let lent : known.new.result.entities.now.entities ≡ old.entities.entities =
+      ap (λ (it : _). it.now.entities) known.new.ensures.value.0 ∙ ap (λ (it : Store). it.entities) known.lend_each-entities.ensures.entities ∙ same_entities in
+    subst (λ (view : _). Answers view.entities.now.entities view.query) is_view
+      (subst (λ entities. Answers entities known.new.result.query) (sym lent)
+        (subst (Answers old.entities.entities) (sym known.new.ensures.value.1) answer))

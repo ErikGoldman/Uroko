@@ -129,7 +129,7 @@ same_rows_then a b c first second = record {
 }
 
 -- A member of one of two components with the same rows is a member of the other.
-member_of_same : (a b : Component) (n : ℕ) → row_of b n ≡ row_of a n → IsIn n b.entities.members → IsIn n a.entities.members
+pub member_of_same : (a b : Component) (n : ℕ) → row_of b n ≡ row_of a n → IsIn n b.entities.members → IsIn n a.entities.members
 member_of_same a b n rows is_in = from_place (place_of a.entities.members n) refl
   where
     unrowed : (found : Option ℕ) → place_of b.entities.members n ≡ found → row_of b n ≡ None → place_of b.entities.members n ≡ None

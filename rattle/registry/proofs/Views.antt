@@ -12,7 +12,7 @@ from Rattle.registry.specs use
     members_at
 from Rattle.registry.specs.Lemmas.Worlds use found_at, one_alive
 from Rattle.storage.specs.Sets use Set
-from Rattle.registry.crate.proofs.Visits use Visited, at_is_alive, at_is_dead, both, kept, matches_alive, skipped
+from Rattle.registry.crate.proofs.Visits use Visited, at_is_alive, at_is_dead, both, kept, matches_alive, no_earlier, skipped
 from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
 from Rattle.storage.specs.Lemmas.Lists use
     at_pushed, eqb_itself, is_in_at, is_in_if_placed, no_place, place_of_in, one_place, place_of_inverts, pushed_distinct
@@ -76,40 +76,41 @@ registry-views-impl-Registry-matching-loop-which-preserved known =
       known.at.ensures.value ∙ ap (λ it. entity_at it member) (sym entities_are) in
     let some = known.requires.some in
     let skip : ((entity : Entity) → Matches world ids entity → entity.index ≡ member → ⊥)
-        → Visited world ids members (known.loop-which.which + 1) known.loop-which.found =
-      skipped world ids members known.loop-which.which member known.loop-which.found visited at_member in
-    let result : Visited world ids members (known.loop-which.which + 1) known.after-match-at.found =
+        → Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1) known.loop-which.found =
+      λ none. skipped (Matches world ids) (get_elem? members) known.loop-which.which known.loop-which.found visited
+        (λ entity matches at. none entity matches (grind only (at, at_member))) in
+    let result : Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1) known.after-match-at.found =
       elim known.after-match-at.branch [
       | inl way ↦
           let entity = way.in-Some.field-0 in
           let (live, index_is) = at_is_alive world.entities.entities member entity (sym at_world ∙ way.in-Some.is) in
+          let at_entity = subst (λ it. get_elem? members known.loop-which.which ≡ Some it) (sym index_is) at_member in
           let only : (other : Entity) → Matches world ids other → other.index ≡ member → other ≡ entity =
             λ other matches same.
               one_alive world.entities.entities other entity (same ∙ sym index_is)
                 (matches_alive world ids other some matches) live in
           elim way.if-has_all.branch [
             | inl pushed ↦
-                subst (Visited world ids members (known.loop-which.which + 1))
+                subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1))
                   (sym (way.found-is ∙ pushed.found-is ∙ pushed.push.ensures.value))
-                  (kept world ids members known.loop-which.which known.loop-which.found entity
-                    known.members-members.ensures.distinct visited
-                    (subst (λ it. get_elem? members known.loop-which.which ≡ Some it) (sym index_is) at_member)
+                  (kept (Matches world ids) (get_elem? members) known.loop-which.which known.loop-which.found entity visited
+                    (no_earlier members known.loop-which.which entity.index known.members-members.ensures.distinct at_entity) at_entity
                     ((way.has_all.ensures.value).0 pushed.if-has_all.is)
                     (λ other matches same. only other matches (same ∙ index_is)))
             | inr not ↦
-                subst (Visited world ids members (known.loop-which.which + 1)) (sym (way.found-is ∙ not.found-is))
+                subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1)) (sym (way.found-is ∙ not.found-is))
                   (skip λ other matches same.
                     let is_it = only other matches same in
                     absurd (grind only (not.if-has_all.is,
                       (way.has_all.ensures.value).1 (subst (Matches world ids) is_it matches))))
           ]
       | inr way ↦
-          subst (Visited world ids members (known.loop-which.which + 1)) (sym way.found-is)
+          subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1)) (sym way.found-is)
             (skip λ other matches same.
               absurd (grind only (matches_alive world ids other some matches,
                 at_is_dead world.entities.entities member other (sym at_world ∙ way.in-None.is) same)))
     ] in
-    subst (λ which. Visited world ids members which known.after-match-at.found) (sym known.which.is) result
+    subst (λ which. Visited (Matches world ids) (get_elem? members) which known.after-match-at.found) (sym known.which.is) result
 
 pub registry-views-impl-Registry-matching-returns-clause-all {𝓁} :
     needs.registry-views-impl-Registry-matching-returns-clause-all-goal {𝓁}

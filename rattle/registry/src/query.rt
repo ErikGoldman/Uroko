@@ -25,51 +25,91 @@ pub trait Ask {
     /// Adds the indices of the components that it reads and that it writes.
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>);
 
-    /// Adds the components that an entity has to have, and has not to have, to be kept.
-    fn filter(&self, filter: &mut Filter);
+    /// The indices of the components that an entity has to have, and has not to have, to be kept, and of the singletons.
+    ghost required: { Self → List ℕ };
+    ghost excluded: { Self → List ℕ };
+    ghost singletons: { Self → List ℕ };
+
+    /// Adds those.
+    fn filter(&self, filter: &mut Filter)
+        ensures {
+            filter.new ≡ specs.with_terms filter.old (required self.now) (excluded self.now) (singletons self.now)
+        };
+
+    /// That whatever the query holds is this registry's.
+    ghost Filled: { Self → Self-Query → specs.World → Type 0 };
 
     /// The query, holding no component yet.
-    fn query<'a>(&self) -> Self::Query<'a>;
+    fn query<'a>(&self) -> Self::Query<'a>
+        ensures { (world : specs.World) → Filled self.now result world };
 
     /// Takes the component if the request writes it, and otherwise gives it back.
     fn offer<'a>(&self, query: &mut Self::Query<'a>, lent: Lent<'a>) -> Option<Lent<'a>>
         ensures kept { result ≡ None → specs.StaysLent lent.component.old lent.component.new }
-        ensures given_back { (rest : _) → result ≡ Some rest → rest ≡ lent };
+        ensures given_back { (rest : _) → result ≡ Some rest → rest ≡ lent }
+        ensures fills {
+            (world : specs.World) → specs.IsOf world lent.alive lent.component.old
+              → Filled self.now query.old world → Filled self.now query.new world
+        };
 
     /// Keeps the component if the request reads it.
-    fn show<'a>(&self, query: &mut Self::Query<'a>, shared: Shared<'a>);
+    fn show<'a>(&self, query: &mut Self::Query<'a>, shared: Shared<'a>)
+        ensures {
+            (world : specs.World) → specs.IsOf world shared.alive shared.component
+              → Filled self.now query.old world → Filled self.now query.new world
+        };
+
+    ghost ready: { Self-Query → Bool };
 
     /// Whether the query holds each component that the request names.
-    fn is_ready<'a>(query: &Self::Query<'a>) -> bool;
+    fn is_ready<'a>(query: &Self::Query<'a>) -> bool
+        ensures { result ≡ ready query.now };
+
+    /// Whether the query keeps the entity that has this index, and whether it finds an entity that may not be alive.
+    ghost keeps: { Self-Query → ℕ → Bool };
+    ghost finds: { Self-Query → specs.Entity → Bool };
+    /// Whether it requires a component, and whether it has a singleton.
+    ghost walks_members: { Self-Query → Bool };
+    ghost is_called_once: { Self-Query → Bool };
+    ghost as_asked: {
+        specs.KeepsAsAsked required excluded singletons Filled ready keeps finds walks_members is_called_once
+    };
 
     /// Which entities iteration walks.
-    fn driver<'a>(query: &Self::Query<'a>) -> Walk<'a>;
+    fn driver<'a>(query: &Self::Query<'a>) -> Walk<'a>
+        ensures { specs.Drives (walks_members query.now) (is_called_once query.now) (keeps query.now) result };
 
     /// Where the entity's item is, or None if the entity doesn't pass the query's filters. It changes nothing.
     fn find<'a>(query: &Self::Query<'a>, entity: Entity) -> Option<Self::Place<'a>>
-        ensures { (place : _) → result ≡ Some place → has_item query.now place };
+        ensures { (place : _) → result ≡ Some place → has_item query.now place }
+        ensures found { specs.is_some result ≡ finds query.now entity };
 
     /// `find`, for an entity that a walk found alive: a term need not check that again, and a term whose members
     /// the walk follows finds its value at the walk's position without looking it up.
     fn find_walked<'a>(query: &Self::Query<'a>, walked: Walked) -> Option<Self::Place<'a>>
         ensures { (place : _) → result ≡ Some place → has_item query.now place }
-    {
-        Self::find(query, walked.entity())
-    }
+        ensures found { specs.is_some result ≡ keeps query.now walked.entity.index };
 
     /// The item at a place that this query found, whose values it marks dirty if the request writes them. Apart from
     /// `find`, so that nothing is marked for an entity that a later term leaves out.
     fn take<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, place: Self::Place<'a>) -> Self::Item<'r>
-        requires { has_item query.old place };
+        requires { has_item query.old place }
+        ensures { specs.KeepsSame keeps finds walks_members is_called_once query.old query.new };
 
     /// The entity's item, or None if the entity doesn't pass the query's filters.
-    fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>> {
+    fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>>
+        ensures same { specs.KeepsSame keeps finds walks_members is_called_once query.old query.new }
+        ensures found { specs.is_some result ≡ finds query.old entity }
+    {
         let place = Self::find(query, entity)?;
         Some(Self::take(query, place))
     }
 
     /// `fetch`, for an entity that a walk found alive.
-    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, walked: Walked) -> Option<Self::Item<'r>> {
+    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, walked: Walked) -> Option<Self::Item<'r>>
+        ensures same { specs.KeepsSame keeps finds walks_members is_called_once query.old query.new }
+        ensures found { specs.is_some result ≡ keeps query.old walked.entity.index }
+    {
         let place = Self::find_walked(query, walked)?;
         Some(Self::take(query, place))
     }
@@ -84,11 +124,15 @@ pub struct Walked {
 }
 
 impl Walked {
-    pub(crate) fn new(entity: Entity, position: usize) -> Walked {
+    pub(crate) fn new(entity: Entity, position: usize) -> Walked
+        ensures { result.entity ≡ entity }
+    {
         Walked { entity, position }
     }
 
-    pub fn entity(&self) -> Entity {
+    pub fn entity(&self) -> Entity
+        ensures { result ≡ self.now.entity }
+    {
         self.entity
     }
 
@@ -98,7 +142,9 @@ impl Walked {
 }
 
 /// Which entities the request keeps, as its terms say.
-pub fn filter_of<A: Ask>(ask: &A) -> Filter {
+pub fn filter_of<A: Ask>(ask: &A) -> Filter
+    ensures { result ≡ specs.with_terms specs.no_filter (A-Ask.required ask.now) (A-Ask.excluded ask.now) (A-Ask.singletons ask.now) }
+{
     let mut filter = Filter::default();
     ask.filter(&mut filter);
     filter
@@ -126,7 +172,10 @@ pub enum Walk<'a> {
 
 impl<'a> Walk<'a> {
     /// How many positions it walks: one per member, or per entity slot. None if it is called once instead.
-    fn positions(&self, entities: &EntityStore) -> Option<usize> {
+    fn positions(&self, entities: &EntityStore) -> Option<usize>
+        ensures counts { (count : ℕ) → result ≡ Some count → specs.HasPositions entities.now.entities self.now count }
+        ensures once { result ≡ None → self.now ≡ types.Once }
+    {
         match self {
             Walk::Members(members) => Some(members.len()),
             Walk::Every => Some(entities.slots().len()),
@@ -135,19 +184,16 @@ impl<'a> Walk<'a> {
     }
 
     /// The live entity at a position, if there is one.
-    fn at(&self, entities: &EntityStore, position: usize) -> Option<Walked> {
-        let entity = match self {
-            Walk::Members(members) => entities.at(*members.get(position)?)?,
-            Walk::Every => {
-                let entity = *entities.slots().get(position)?;
-                if !entities.is_alive(entity) {
-                    return None;
-                }
-                entity
-            }
+    fn at(&self, entities: &EntityStore, position: usize) -> Option<Walked>
+        requires { (count : ℕ) × (position < count) × specs.HasPositions entities.now.entities self.now count }
+        ensures { specs.FindsAt entities.now.entities (specs.walk_at self.now position) (specs.entity_of result) }
+    {
+        let index = match self {
+            Walk::Members(members) => *members.get(position)?,
+            Walk::Every => position as u32,
             Walk::Once => return None,
         };
-        Some(Walked::new(entity, position))
+        Some(Walked::new(entities.at(index)?, position))
     }
 }
 
@@ -159,7 +205,9 @@ pub struct View<'a, A: Ask> {
 }
 
 impl<'a, A: Ask> View<'a, A> {
-    pub(crate) fn new(entities: &'a EntityStore, query: A::Query<'a>) -> View<'a, A> {
+    pub(crate) fn new(entities: &'a EntityStore, query: A::Query<'a>) -> View<'a, A>
+        ensures { (result.entities ≡ entities) × (result.query ≡ query) }
+    {
         View { entities, query }
     }
 
@@ -168,6 +216,15 @@ impl<'a, A: Ask> View<'a, A> {
     /// indices when it walks every live entity.
     #[partial]
     pub fn each<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, body: F)
+        ensures calls {
+            (called : List specs.Entity) × (after : F) × specs.Calls F-FnMut.post body called after
+            × specs.AreCalled (specs.is_walk (A-Ask.walks_members self.old.query) (A-Ask.is_called_once self.old.query))
+                (specs.IsKept self.old.entities.now.entities (A-Ask.keeps self.old.query)) (A-Ask.finds self.old.query specs.nobody) called
+        }
+        ensures same {
+            specs.KeepsSame A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once self.old.query self.new.query
+        }
+        ensures entities { self.new.entities ≡ self.old.entities }
         panics_only_if { ⊤ }
     {
         each_of::<A, F>(self.entities, &mut self.query, body);
@@ -176,6 +233,15 @@ impl<'a, A: Ask> View<'a, A> {
     /// `each`, in the opposite order, as C++'s `each_reverse`.
     #[partial]
     pub fn each_reverse<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, mut body: F)
+        ensures calls {
+            (called : List specs.Entity) × (after : F) × specs.Calls F-FnMut.post body called after
+            × specs.AreCalled (specs.is_walk (A-Ask.walks_members self.old.query) (A-Ask.is_called_once self.old.query))
+                (specs.IsKept self.old.entities.now.entities (A-Ask.keeps self.old.query)) (A-Ask.finds self.old.query specs.nobody) called
+        }
+        ensures same {
+            specs.KeepsSame A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once self.old.query self.new.query
+        }
+        ensures entities { self.new.entities ≡ self.old.entities }
         panics_only_if { ⊤ }
     {
         let walk = A::driver(&self.query);
@@ -193,7 +259,13 @@ impl<'a, A: Ask> View<'a, A> {
 
     /// The live entities that the request's filters keep, in the order that `each` walks them. None if it is called
     /// once instead.
-    pub fn entities(&self) -> Vec<Entity> {
+    pub fn entities(&self) -> Vec<Entity>
+        ensures {
+            specs.IsEach
+              (specs.Visits A-Ask.keeps A-Ask.walks_members A-Ask.is_called_once self.now.entities.now.entities self.now.query)
+              result
+        }
+    {
         let mut found = Vec::new();
         let walk = A::driver(&self.query);
         let Some(positions) = walk.positions(self.entities) else { return found };
@@ -208,7 +280,14 @@ impl<'a, A: Ask> View<'a, A> {
     }
 
     /// The entity's item, if it is alive and passes the request's filters.
-    pub fn get<'r>(&'r mut self, entity: Entity) -> Option<A::Item<'r>> {
+    pub fn get<'r>(&'r mut self, entity: Entity) -> Option<A::Item<'r>>
+        ensures {
+            specs.is_some result ≡ (specs.is_alive self.old.entities.now.entities entity && A-Ask.finds self.old.query entity)
+        }
+        ensures same {
+            specs.KeepsSame A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once self.old.query self.new.query
+        }
+    {
         if !self.entities.is_alive(entity) {
             return None;
         }
@@ -224,6 +303,13 @@ pub fn each_listed<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Uncondit
     listed: &[Entity],
     mut body: F,
 )
+    ensures calls {
+        (after : F) × specs.Calls F-FnMut.post body
+            (specs.chosen (λ entity. specs.is_alive entities.now.entities entity && A-Ask.finds query.old entity) listed.now) after
+    }
+    ensures same {
+        specs.KeepsSame A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once query.old query.new
+    }
     panics_only_if { ⊤ }
 {
     for which in 0..listed.len() {
@@ -243,6 +329,14 @@ pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditiona
     query: &mut A::Query<'a>,
     mut body: F,
 )
+    ensures calls {
+        (called : List specs.Entity) × (after : F) × specs.Calls F-FnMut.post body called after
+        × specs.AreCalled (specs.is_walk (A-Ask.walks_members query.old) (A-Ask.is_called_once query.old))
+            (specs.IsKept entities.now.entities (A-Ask.keeps query.old)) (A-Ask.finds query.old specs.nobody) called
+    }
+    ensures same {
+        specs.KeepsSame A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once query.old query.new
+    }
     panics_only_if { ⊤ }
 {
     let walk = A::driver(query);

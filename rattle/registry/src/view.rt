@@ -64,12 +64,15 @@ impl<'a, T> Write<'a, T> {
     /// Every member's entity index, by position.
     pub fn indices(&self) -> &'a [u32]
         ensures { result.now ≡ self.now.members }
+        ensures distinct { specs.NoneTwice result.now }
     {
         self.changes.lent_members()
     }
 
     /// Lends the same values again, for a shorter time.
-    pub fn reborrow<'r>(&'r mut self) -> Write<'r, T> {
+    pub fn reborrow<'r>(&'r mut self) -> Write<'r, T>
+        ensures same { (self.new.alive ≡ self.old.alive) × (self.new.members ≡ self.old.members) }
+    {
         Write { entities: self.entities, values: &mut *self.values, changes: self.changes.reborrow() }
     }
 
@@ -118,6 +121,7 @@ impl<'a, T> Write<'a, T> {
 
     /// Where the entity's value is, if it is alive and has one.
     pub fn position_of_live(&self, entity: Entity) -> Option<usize>
+        ensures { result ≡ cond (specs.is_alive self.now.alive entity) (specs.place_of self.now.members entity.index) None }
         ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
     {
         if !self.entities.is_alive(entity) {
@@ -128,6 +132,7 @@ impl<'a, T> Write<'a, T> {
 
     /// `position_of_live`, for an entity that a walk found alive: it looks first at the walk's position.
     pub fn position_walked(&self, walked: Walked) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members walked.entity.index }
         ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
     {
         self.changes.position_hinted(walked.entity().index(), walked.position())
@@ -270,6 +275,9 @@ impl<'a, T> Read<'a, T> {
 
     pub fn get(&self, entity: Entity) -> Option<&'a T>
         ensures { specs.now_of result ≡ specs.shown_value self.now entity }
+        ensures found {
+            specs.is_some result ≡ (specs.is_alive self.now.alive entity && specs.is_some (specs.place_of self.now.members entity.index))
+        }
     {
         if !self.entities.is_alive(entity) {
             return None;
@@ -279,7 +287,9 @@ impl<'a, T> Read<'a, T> {
     }
 
     /// `get`, for an entity that a walk found alive: it looks first at the walk's position.
-    pub fn get_walked(&self, walked: Walked) -> Option<&'a T> {
+    pub fn get_walked(&self, walked: Walked) -> Option<&'a T>
+        ensures { specs.is_some result ≡ specs.is_some (specs.place_of self.now.members walked.entity.index) }
+    {
         let position = self.members.position_hinted(walked.entity().index(), walked.position())?;
         Some(&self.values[position])
     }
@@ -300,6 +310,7 @@ impl<'a, T> Read<'a, T> {
     /// Every member's entity index, by position, as `values` has them.
     pub fn indices(&self) -> &'a [u32]
         ensures { result.now ≡ self.now.members }
+        ensures distinct { specs.NoneTwice result.now }
     {
         self.members.members()
     }

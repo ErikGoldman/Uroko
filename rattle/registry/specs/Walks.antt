@@ -1,0 +1,87 @@
+-- Which entities a request's iteration goes through, and what it does with each.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, not, true, ⊤, ℕ, ◌||◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌, length
+from Rattle.registry.specs.Views use indices_of
+from Rattle.registry.types use query-Walk as Walk, query-Walked as Walked, Members, Once, Every
+from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.storage.specs.Lists use IsIn, NoneTwice
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from native.List use get_elem?
+from std.Logic use Lift
+
+-- What a walk goes through: every member that the query keeps, no one twice, or once for none, or every entity.
+abbrev pub Drives : (walks_members is_called_once : Bool) → (keeps : ℕ → Bool) → Walk → Type 0
+Drives walks_members is_called_once keeps (Members members) =
+    (walks_members ≡ true) × NoneTwice members.now × ((member : ℕ) → keeps member ≡ true → IsIn member members.now)
+Drives walks_members is_called_once keeps Once = (walks_members ≡ false) × (is_called_once ≡ true)
+Drives walks_members is_called_once keeps Every = (walks_members ≡ false) × (is_called_once ≡ false)
+
+-- The entity index at each of the walk's positions.
+abbrev pub walk_at : Walk → (position : ℕ) → Option ℕ
+walk_at (Members members) position = get_elem? members.now position
+walk_at Once _ = None
+walk_at Every position = Some position
+
+-- How many positions it has. A walk of every entity gets to each live one.
+abbrev pub HasPositions : Entities → Walk → ℕ → Type 0
+HasPositions entities (Members members) count = count ≡ length members.now
+HasPositions entities Once count = ⊥
+HasPositions entities Every count = (count ≤ NO_INDEX) × ((index : ℕ) → (entities index).is_live ≡ true → index < count)
+
+-- What a walk finds at a position: the live entity whose index is there, or that there is none.
+abbrev pub FindsAt : Entities → Option ℕ → Option Entity → Type 0
+FindsAt entities at (Some entity) = (at ≡ Some entity.index) × (is_alive entities entity ≡ true)
+FindsAt entities at None = (index : ℕ) → at ≡ Some index → entity_at entities index ≡ None
+
+abbrev pub entity_of : Option Walked → Option Entity
+entity_of None = None
+entity_of (Some walked) = Some walked.entity
+
+-- ---- What the walk's entities are given to
+
+-- That giving out an item doesn't change what the query keeps.
+pub record KeepsSame {Query : Type 0} (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool)
+    (walks_members is_called_once : Query → Bool) (old new : Query) : Type 0 where
+  pub keeps_same : (member : ℕ) → keeps new member ≡ keeps old member
+  pub finds_same : (entity : Entity) → finds new entity ≡ finds old entity
+  pub walks_same : walks_members new ≡ walks_members old
+  pub called_once_same : is_called_once new ≡ is_called_once old
+
+abbrev pub IsKept : Entities → (keeps : ℕ → Bool) → Entity → Type 0
+IsKept entities keeps entity = (is_alive entities entity ≡ true) × (keeps entity.index ≡ true)
+
+-- Whether it walks entities, rather than being called once for none.
+abbrev pub is_walk : (walks_members is_called_once : Bool) → Bool
+is_walk walks_members is_called_once = walks_members || not is_called_once
+
+-- That a query's walk gets to the entity, which none does if it is called once for none.
+abbrev pub Visits : {Query : Type 0} (keeps : Query → ℕ → Bool) (walks_members is_called_once : Query → Bool) → Entities → Query → Entity → Type 0
+Visits keeps walks_members is_called_once entities query entity =
+    (is_walk (walks_members query) (is_called_once query) ≡ true) × IsKept entities (keeps query) entity
+
+-- The list has exactly the entities that `Keeps` says, each once.
+pub record IsEach (Keeps : Entity → Type 0) (list : List Entity) : Type 0 where
+  pub found : (place : ℕ) (entity : Entity) → get_elem? list place ≡ Some entity → Keeps entity
+  pub all : (entity : Entity) → Keeps entity → (place : ℕ) × (get_elem? list place ≡ Some entity)
+  pub once : NoneTwice (indices_of list)
+
+-- Those of the list that pass the test, in their order.
+abbrev pub chosen : {A : Type 0} → (A → Bool) → List A → List A
+chosen test [] = []
+chosen test (item ∷ rest) = cond (test item) (item ∷ chosen test rest) (chosen test rest)
+
+abbrev pub nobody : Entity
+nobody = record { version = 0; index = 0 }
+
+-- What a body is called for: each entity that is kept, or once, for `nobody`, if the query has an item then.
+abbrev pub AreCalled : (walks : Bool) (Keeps : Entity → Type 0) (finds_nobody : Bool) → List Entity → Type 0
+AreCalled true Keeps _ list = IsEach Keeps list
+AreCalled false _ finds_nobody list = list ≡ cond finds_nobody [ nobody ] []
+
+mod _ {𝓁} {State Item : Type 0} where
+  -- Calls of a body for these entities in turn, each with an item, which leave it as `after`.
+  abbrev pub Calls : (gives : State → Entity × Item → ⊤ → State → Type 𝓁) → State → List Entity → (after : State) → Type 𝓁
+  Calls _ state [] after = Lift {0, 𝓁} (after ≡ state)
+  Calls gives state (entity ∷ rest) after =
+      (item : Item) × (next : State) × gives state (entity, item) tt next × Calls gives next rest after

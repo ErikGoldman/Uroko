@@ -1,0 +1,164 @@
+-- That a request's iteration gets to exactly the entities that its query keeps, each once.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Walks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, not, refl, true, ⊤, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌
+from Rattle.registry.crate.proofs.Visits use InPrefix, Visited, at_is_alive, at_is_dead, kept, skipped, visited_none
+from Rattle.registry.specs use Calls, Drives, Entity, FindsAt, HasPositions, IsEach, IsIn, IsKept, KeepsSame, NoneTwice, chosen, is_alive, is_walk, place_of, walk_at
+from Rattle.registry.specs.Lemmas.Worlds use is_live_of, one_alive
+from Rattle.registry.types use Every, Members, Once, query-Walk as Walk
+from Rattle.storage.specs.Handles use Entities, entity_at
+from Rattle.storage.specs.Lemmas.Lists use one_place, place_of_in, place_of_inverts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_next
+from native.List use get_elem?, take
+from std.Logic use Lift
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One position after another
+
+-- No two of the first `count` places have the same index.
+abbrev pub AreApart : (at : ℕ → Option ℕ) (count : ℕ) → Type 0
+AreApart at count = (one other index : ℕ) → one < count → other < count → at one ≡ Some index → at other ≡ Some index → one ≡ other
+
+mod _ (entities : Entities) (keeps : ℕ → Bool) (at : ℕ → Option ℕ) (which : ℕ) (found : List Entity)
+    (visited : Visited (IsKept entities keeps) at which found) where
+  pub past_nobody : FindsAt entities (at which) None → Visited (IsKept entities keeps) at (which + 1) found
+  past_nobody none = skipped (IsKept entities keeps) at which found visited
+      (λ entity (live, _) here. absurd (grind only (live, at_is_dead entities entity.index entity (none entity.index here) refl)))
+
+  pub past_left_out : (entity : Entity) → FindsAt entities (at which) (Some entity) → keeps entity.index ≡ false
+      → Visited (IsKept entities keeps) at (which + 1) found
+  past_left_out entity (here, _) out = skipped (IsKept entities keeps) at which found visited
+      (λ other (_, keep) there. (let same : Some entity.index ≡ Some other.index = sym here ∙ there in absurd (grind only (same, keep, out))))
+
+  pub past_kept : (count : ℕ) (entity : Entity) → which < count → AreApart at count → FindsAt entities (at which) (Some entity)
+      → keeps entity.index ≡ true → Visited (IsKept entities keeps) at (which + 1) (found ++ [ entity ])
+  past_kept count entity inside apart (here, live) keep = kept (IsKept entities keeps) at which found entity visited
+      (λ place before there. (let same = apart place which entity.index (omega only (before, inside)) inside there here in absurd (omega only (before, same))))
+      here (live, keep) (λ other (live', _) same. one_alive entities other entity same live' live)
+
+-- ---- A whole walk
+
+pub walk_apart : (walks once : Bool) (keeps : ℕ → Bool) (walk : Walk) (count : ℕ) → Drives walks once keeps walk → AreApart (walk_at walk) count
+walk_apart walks once keeps (Members members) count (_, distinct, _) one other index _ _ at_one at_other =
+    one_place members.now (place_of members.now) (place_of_inverts members.now distinct) index one other at_one at_other
+walk_apart walks once keeps Once count _ one other index _ _ at_one _ = absurd (grind only at_one)
+walk_apart walks once keeps Every count _ one other index _ _ at_one at_other = grind only (at_one, at_other)
+
+-- Every entity that the query keeps is at one of the positions.
+pub gets_to_all : (entities : Entities) (walks once : Bool) (keeps : ℕ → Bool) (walk : Walk) (count : ℕ) → Drives walks once keeps walk
+    → HasPositions entities walk count → (entity : Entity) → IsKept entities keeps entity → InPrefix (walk_at walk) count entity.index
+gets_to_all entities walks once keeps (Members members) count (_, _, has) counts entity (_, keep) =
+    let (place, there) = place_of_in members.now entity.index (has entity.index keep) in
+    (place, omega only (at_bound members.now place there, counts), there)
+gets_to_all entities walks once keeps Once count _ never _ _ = absurd never
+gets_to_all entities walks once keeps Every count _ (_, reaches) entity (live, _) =
+    (entity.index, reaches entity.index (is_live_of entities entity live), refl)
+
+pub walks_if_counted : (entities : Entities) (walks once : Bool) (keeps : ℕ → Bool) (walk : Walk) (count : ℕ) → Drives walks once keeps walk
+    → HasPositions entities walk count → is_walk walks once ≡ true
+walks_if_counted entities walks once keeps (Members _) count (is, _, _) _ = grind only is
+walks_if_counted entities walks once keeps Once count _ never = absurd never
+walks_if_counted entities walks once keeps Every count (_, is) _ = grind only is
+
+pub finished : (Keeps : Entity → Type 0) (at : ℕ → Option ℕ) (count : ℕ) (found : List Entity) → Visited Keeps at count found
+    → ((entity : Entity) → Keeps entity → InPrefix at count entity.index) → IsEach Keeps found
+finished Keeps at count found visited reaches = record {
+  found = λ place entity is. (visited.found_match place entity is).0;
+  all = λ entity keep. visited.found_all entity keep (reaches entity keep);
+  once = visited.once;
+}
+
+-- ---- Backwards
+
+abbrev pub backwards : (at : ℕ → Option ℕ) (count : ℕ) → ℕ → Option ℕ
+backwards at count step = at (count - 1 - step)
+
+pub backwards_apart : (at : ℕ → Option ℕ) (count : ℕ) → AreApart at count → AreApart (backwards at count) count
+backwards_apart at count apart one other index inside inside' at_one at_other =
+    let same = apart (count - 1 - one) (count - 1 - other) index (omega only inside) (omega only inside') at_one at_other in
+    omega only (same, inside, inside')
+
+pub backwards_reaches : (at : ℕ → Option ℕ) (count index : ℕ) → InPrefix at count index → InPrefix (backwards at count) count index
+backwards_reaches at count index (place, inside, there) =
+    let back : count - 1 - (count - 1 - place) ≡ place = omega only inside in
+    (count - 1 - place, omega only inside, ap at back ∙ there)
+
+-- ---- Calls
+
+pub called_too {𝓁} : {State Item : Type 0} (gives : State → Entity × Item → ⊤ → State → Type 𝓁) (state now next : State) (called : List Entity)
+    (entity : Entity) (item : Item) → Calls gives state called now → gives now (entity, item) tt next
+    → Calls gives state (called ++ [ entity ]) next
+called_too gives state now next [] entity item same call =
+    (item, next, subst (λ it. gives it (entity, item) tt next) same.lower call, record { lower = refl })
+called_too gives state now next (first ∷ rest) entity item (its, then, gave, later) call =
+    (its, then, gave, called_too gives then now next rest entity item later call)
+
+mod _ {𝓁} {State Item Query : Type 0} (gives : State → Entity × Item → ⊤ → State → Type 𝓁)
+    (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool) (walks once : Query → Bool) where
+  -- What the body has been called for, part way through a walk, by a query that still keeps what it did.
+  abbrev pub Called : (body now : State) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ) → Type 𝓁
+  Called body now query query' entities at which = KeepsSame keeps finds walks once query query'
+      × (called : List Entity) × Calls gives body called now × Visited (IsKept entities (keeps query)) at which called
+
+  pub still_same : (first then last : Query) → KeepsSame keeps finds walks once first then → KeepsSame keeps finds walks once then last
+      → KeepsSame keeps finds walks once first last
+  still_same first then last one two = record {
+    keeps_same = λ member. two.keeps_same member ∙ one.keeps_same member;
+    finds_same = λ entity. two.finds_same entity ∙ one.finds_same entity;
+    walks_same = two.walks_same ∙ one.walks_same;
+    called_once_same = two.called_once_same ∙ one.called_once_same;
+  }
+
+  mod _ (body now : State) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ)
+      (called : Called body now query query' entities at which) where
+    pub on_past_nobody : FindsAt entities (at which) None → Called body now query query' entities at (which + 1)
+    on_past_nobody none =
+        let (same, list, calls, visited) = called in
+        (same, list, calls, past_nobody entities (keeps query) at which list visited none)
+
+    pub on_past_left_out : (entity : Entity) (query'' : Query) → FindsAt entities (at which) (Some entity)
+        → keeps query' entity.index ≡ false → KeepsSame keeps finds walks once query' query''
+        → Called body now query query'' entities at (which + 1)
+    on_past_left_out entity query'' here out then =
+        let (same, list, calls, visited) = called in
+        (still_same query query' query'' same then,
+          list, calls, past_left_out entities (keeps query) at which list visited entity here (sym (same.keeps_same entity.index) ∙ out))
+
+    pub on_past_kept : (count : ℕ) (entity : Entity) (item : Item) (query'' : Query) (next : State) → which < count → AreApart at count
+        → FindsAt entities (at which) (Some entity) → keeps query' entity.index ≡ true → KeepsSame keeps finds walks once query' query''
+        → gives now (entity, item) tt next → Called body next query query'' entities at (which + 1)
+    on_past_kept count entity item query'' next inside apart here keep then call =
+        let (same, list, calls, visited) = called in
+        (still_same query query' query'' same then,
+          list ++ [ entity ],
+            called_too gives body now next list entity item calls call,
+              past_kept entities (keeps query) at which list visited count entity inside apart here (sym (same.keeps_same entity.index) ∙ keep))
+
+-- ---- A list
+
+chosen_with : {A : Type 0} (test : A → Bool) (list : List A) (item : A)
+    → chosen test (list ++ [ item ]) ≡ cond (test item) (chosen test list ++ [ item ]) (chosen test list)
+chosen_with test [] item = refl
+chosen_with {A} test (first ∷ rest) item = go (test first) (test item) (chosen test (rest ++ [ item ])) (chosen_with test rest item)
+  where
+    go : (takes_first takes_item : Bool) (later : List A) → later ≡ cond takes_item (chosen test rest ++ [ item ]) (chosen test rest)
+        → cond takes_first (first ∷ later) later
+          ≡ cond takes_item (cond takes_first (first ∷ chosen test rest) (chosen test rest) ++ [ item ]) (cond takes_first (first ∷ chosen test rest) (chosen test rest))
+    go true true later is = ap (λ later. first ∷ later) is
+    go true false later is = ap (λ later. first ∷ later) is
+    go false true later is = is
+    go false false later is = is
+
+pub chosen_next : {A : Type 0} (test : A → Bool) (list : List A) (which : ℕ) (item : A) → get_elem? list which ≡ Some item
+    → chosen test (take (which + 1) list) ≡ cond (test item) (chosen test (take which list) ++ [ item ]) (chosen test (take which list))
+chosen_next test list which item at = ap (chosen test) (take_next list which at) ∙ chosen_with test (take which list) item
+
+pub all_taken : {A : Type 0} (list : List A) (count : ℕ) → length list ≤ count → take count list ≡ list
+all_taken [] zero _ = refl
+all_taken [] (suc _) _ = refl
+all_taken (_ ∷ _) zero short = absurd (omega only short)
+all_taken (first ∷ rest) (suc count) short = ap (λ later. first ∷ later) (all_taken rest count (omega only short))

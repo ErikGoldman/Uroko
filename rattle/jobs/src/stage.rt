@@ -337,6 +337,12 @@ fn one_per_job(pieces: Vec<Receipt>) -> Vec<Receipt> {
 /// The entities that the request keeps, or none if it names a component of another registry.
 #[partial]
 pub(crate) fn matching_of<A: Ask>(registry: &mut Registry, ask: &A) -> Vec<Entity>
+    ensures {
+        (result ≡ []) ⊎ specs.IsEach
+          (specs.Keeps registry.old
+            (specs.with_terms specs.no_filter (A-Ask.required ask.now) (A-Ask.excluded ask.now) (A-Ask.singletons ask.now)))
+          result
+    }
     panics_only_if { ⊤ }
 {
     match registry.view(ask) {

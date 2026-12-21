@@ -187,6 +187,17 @@ impl Registry {
     #[partial]
     pub fn view<'a, A: Ask>(&'a mut self, ask: &A) -> Option<View<'a, A>>
         ensures keys { specs.Kept self.old self.new }
+        ensures keeps {
+            (view : _) → result ≡ Some view
+            → (view.entities.now.entities ≡ self.old.entities.entities)
+              × ((entity : specs.Entity)
+                  → specs.Visits A-Ask.keeps A-Ask.walks_members A-Ask.is_called_once view.entities.now.entities view.query entity
+                    ↔ specs.Keeps self.old
+                        (specs.with_terms specs.no_filter (A-Ask.required ask.now) (A-Ask.excluded ask.now) (A-Ask.singletons ask.now))
+                        entity)
+              × ((entity : specs.Entity) → specs.is_alive view.entities.now.entities entity ≡ true
+                  → A-Ask.finds view.query entity ≡ A-Ask.keeps view.query entity.index)
+        }
         panics_only_if { ⊤ }
     {
         self.pack_groups();
@@ -209,6 +220,7 @@ struct Asking<'k, 'a, A: Ask> {
 
 impl<'k, 'a, A: Ask> Borrower<'a> for Asking<'k, 'a, A> {
     ghost leaves = { λ _ _ _. ⊤ };
+    ghost holds = { λ first asking world. (asking.ask ≡ first.ask) × A-Ask.Filled first.ask.now asking.query world };
 
     #[partial]
     fn offer(&mut self, lent: Lent<'a>)

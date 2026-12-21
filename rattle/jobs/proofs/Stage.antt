@@ -99,6 +99,7 @@ stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write known =
         (subst (λ it. get_elem? it here ≡ Some known.element-value.value.1.now) known.loop-which.invariant
           (get_mapped (λ it. it.1.now) takers here known.element-value.value at)) writes_it);
       keeps = λ old new leaves none. leaves (subst (λ it. NoneWrites it old.id.index) (sym kept) none);
+      held = λ _ _ _ _. record {};
     }
 
 -- ---- `run_stage`

@@ -1,0 +1,180 @@
+-- That each term's query keeps what the term asks for.
+
+mod Queries where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, not, refl, true, ⊤, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌
+from Rattle.registry.specs.Components use Component, has, is_singleton
+from Rattle.registry.specs.Queries use
+    AllAnswer, AreHeld, HoldsPart, HoldsSingle, HoldsTag, IsAsAsked, KeepsAsAsked, Part, has_any, has_member, part_any,
+    part_finds, part_has, tag_has, tag_walks
+from Rattle.registry.specs.Worlds use World
+from Rattle.registry.types use ask-Tagged as Tagged
+from Rattle.storage.specs.Handles use is_alive
+from Rattle.storage.specs.Lists use is_some, place_of
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists of what is asked
+
+pub none_answer : (world : World) (member : ℕ) (answer : Bool) → AllAnswer world [] member answer
+none_answer world member answer place index at = absurd (grind only at)
+
+pub one_answers : (world : World) (index member : ℕ) (answer : Bool) → has_member world index member ≡ answer
+    → AllAnswer world [ index ] member answer
+one_answers world index member answer it zero other at = grind only (it, at)
+one_answers world index member answer it (suc place) other at = absurd (grind only at)
+
+both_answer : (world : World) (first second : List ℕ) (member : ℕ) (answer : Bool)
+    → AllAnswer world first member answer → AllAnswer world second member answer → AllAnswer world (first ++ second) member answer
+both_answer world [] second member answer _ it place = it place
+both_answer world (index ∷ first) second member answer one other zero = one 0
+both_answer world (index ∷ first) second member answer one other (suc place) =
+    both_answer world first second member answer (λ place. one (suc place)) other place
+
+first_answer : (world : World) (first second : List ℕ) (member : ℕ) (answer : Bool)
+    → AllAnswer world (first ++ second) member answer → AllAnswer world first member answer
+first_answer world [] second member answer _ place = none_answer world member answer place
+first_answer world (index ∷ first) second member answer all zero = all 0
+first_answer world (index ∷ first) second member answer all (suc place) =
+    first_answer world first second member answer (λ place. all (suc place)) place
+
+second_answer : (world : World) (first second : List ℕ) (member : ℕ) (answer : Bool)
+    → AllAnswer world (first ++ second) member answer → AllAnswer world second member answer
+second_answer world [] second member answer all = all
+second_answer world (index ∷ first) second member answer all =
+    second_answer world first second member answer (λ place. all (suc place))
+
+any_of_both : (first second : List ℕ) → has_any (first ++ second) ≡ (has_any first || has_any second)
+any_of_both [] second = refl
+any_of_both (_ ∷ _) second = refl
+
+has_there : (world : World) (index : ℕ) (component : Component) → world.components index ≡ Some component
+    → (member : ℕ) → has_member world index member ≡ has component member
+has_there world index component there member =
+    ap (λ (it : Option Component). elim it [ None ↦ false | Some component ↦ has component member ]) there
+
+-- ---- Each term
+
+-- One that asks for nothing.
+pub nothing_asked : {keeps : ℕ → Bool} {finds : Entity → Bool} (world : World) → ((member : ℕ) → keeps member ≡ true)
+    → ((entity : Entity) → finds entity ≡ true) → IsAsAsked [] [] [] keeps finds false false world
+nothing_asked world keeps finds = record {
+  walks = refl;
+  called_once = refl;
+  kept = λ member _. (none_answer world member true, none_answer world member false);
+  all_kept = λ member _ _. keeps member;
+  finds_same = λ entity _. finds entity ∙ sym (keeps entity.index);
+}
+
+-- One that names a singleton, which leaves no entity out.
+pub singleton_asked : {keeps : ℕ → Bool} {finds : Entity → Bool} (index : ℕ) (world : World) → ((member : ℕ) → keeps member ≡ true)
+    → ((entity : Entity) → finds entity ≡ true) → IsAsAsked [] [] [ index ] keeps finds false true world
+singleton_asked index world keeps finds = record {
+  walks = refl;
+  called_once = refl;
+  kept = λ member _. (none_answer world member true, none_answer world member false);
+  all_kept = λ member _ _. keeps member;
+  finds_same = λ entity _. finds entity ∙ sym (keeps entity.index);
+}
+
+pub part_asked : (index : ℕ) (part : Option Part) (world : World)
+    → HoldsPart index part world → is_some part ≡ true
+    → IsAsAsked [ index ] [] [] (part_has part) (part_finds part) (is_some part) (not (is_some part)) world
+part_asked index None world _ ready = absurd (grind only ready)
+part_asked index (Some part) world (alive, (component, there, same)) _ = record {
+  walks = refl;
+  called_once = refl;
+  kept = λ member kept. (one_answers world index member true (has_it member ∙ kept), none_answer world member false);
+  all_kept = λ member all _. sym (has_it member) ∙ all 0 index refl;
+  finds_same = λ entity live. ap (λ it. it && is_some (place_of part.members entity.index)) (ap (λ them. is_alive them entity) alive ∙ live);
+}
+  where
+    has_it : (member : ℕ) → has_member world index member ≡ is_some (place_of part.members member)
+    has_it member = has_there world index component there member ∙ ap (λ them. is_some (place_of them member)) (sym same)
+
+-- A singleton's component has its holder.
+pub single_has_value : (index : ℕ) (part : Option Part) (world : World)
+    → HoldsSingle index part world → AreHeld world → is_some part ≡ true → part_any part ≡ true
+single_has_value index None world _ _ ready = absurd (grind only ready)
+single_has_value index (Some part) world (component, there, (same, single)) held _ =
+    any part.members (subst (λ them. 0 < length them) (sym same) (held index component there single))
+  where
+    any : (members : List ℕ) → 0 < length members → has_any members ≡ true
+    any [] some = absurd (omega only some)
+    any (_ ∷ _) _ = refl
+
+pub tag_asked : (index : ℕ) (keeps_members : Bool) (tagged : Option Tagged) (world : World)
+    → HoldsTag index keeps_members tagged world → is_some tagged ≡ true
+    → IsAsAsked (cond keeps_members [ index ] []) (cond keeps_members [] [ index ]) [] (tag_has tagged)
+        (λ entity. tag_has tagged entity.index) (tag_walks tagged) (not (is_some tagged)) world
+tag_asked index keeps_members None world _ ready = absurd (grind only ready)
+tag_asked index keeps_members (Some tagged) world (is_has, (component, there, same)) _ = go keeps_members is_has
+  where
+    has_it : (member : ℕ) → has_member world index member ≡ is_some (place_of tagged.members.now.members member)
+    has_it member = has_there world index component there member
+        ∙ ap (λ set. is_some (place_of set.members member)) (sym same)
+    go : (keeps_members : Bool) → tagged.has ≡ keeps_members
+        → IsAsAsked (cond keeps_members [ index ] []) (cond keeps_members [] [ index ]) [] (tag_has (Some tagged))
+            (λ entity. tag_has (Some tagged) entity.index) tagged.has false world
+    go true is = record {
+      walks = is;
+      called_once = refl;
+      kept = λ member kept. (one_answers world index member true (grind only (has_it member, kept, is)), none_answer world member false);
+      all_kept = λ member all _. (let it = all 0 index refl in grind only (it, has_it member, is));
+      finds_same = λ _ _. refl;
+    }
+    go false is = record {
+      walks = is;
+      called_once = refl;
+      kept = λ member kept. (none_answer world member true, one_answers world index member false (grind only (has_it member, kept, is)));
+      all_kept = λ member _ all. (let it = all 0 index refl in grind only (it, has_it member, is));
+      finds_same = λ _ _. refl;
+    }
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ it = absurd (grind only it)
+
+pub both_asked : (required excluded singletons required' excluded' singletons' : List ℕ) (keeps keeps' : ℕ → Bool) (finds finds' : Entity → Bool)
+    (walks once walks' once' : Bool) (world : World)
+    → IsAsAsked required excluded singletons keeps finds walks once world
+    → IsAsAsked required' excluded' singletons' keeps' finds' walks' once' world
+    → IsAsAsked (required ++ required') (excluded ++ excluded') (singletons ++ singletons') (λ member. keeps member && keeps' member)
+        (λ entity. finds entity && finds' entity) (walks || walks') (once || once') world
+both_asked required excluded singletons required' excluded' singletons' keeps keeps' finds finds' walks once walks' once' world first second = record {
+  walks = grind only (first.walks, second.walks, any_of_both required required');
+  called_once = grind only (first.called_once, second.called_once, any_of_both singletons singletons');
+  kept = λ member kept.
+    let (one, two) = both (keeps member) (keeps' member) kept in
+    let (requires, excludes) = first.kept member one in
+    let (requires', excludes') = second.kept member two in
+    (both_answer world required required' member true requires requires', both_answer world excluded excluded' member false excludes excludes');
+  all_kept = λ member requires excludes.
+    let one = first.all_kept member (first_answer world required required' member true requires) (first_answer world excluded excluded' member false excludes) in
+    let two = second.all_kept member (second_answer world required required' member true requires) (second_answer world excluded excluded' member false excludes) in
+    grind only (one, two);
+  finds_same = λ entity live. (let one = first.finds_same entity live in let two = second.finds_same entity live in grind only (one, two));
+}
+
+pub pair_asked : {Asks Query Asks' Query' : Type 0}
+    (required excluded singletons : Asks → List ℕ) (Filled : Asks → Query → World → Type 0) (ready : Query → Bool)
+    (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool) (walks once : Query → Bool)
+    (required' excluded' singletons' : Asks' → List ℕ) (Filled' : Asks' → Query' → World → Type 0) (ready' : Query' → Bool)
+    (keeps' : Query' → ℕ → Bool) (finds' : Query' → Entity → Bool) (walks' once' : Query' → Bool)
+    → KeepsAsAsked required excluded singletons Filled ready keeps finds walks once
+    → KeepsAsAsked required' excluded' singletons' Filled' ready' keeps' finds' walks' once'
+    → (pair : Asks × Asks') (query : Query × Query') (world : World)
+    → Filled pair.0 query.0 world × Filled' pair.1 query.1 world
+    → AreHeld world → (ready query.0 && ready' query.1) ≡ true
+    → IsAsAsked (required pair.0 ++ required' pair.1) (excluded pair.0 ++ excluded' pair.1) (singletons pair.0 ++ singletons' pair.1)
+        (λ member. keeps query.0 member && keeps' query.1 member) (λ entity. finds query.0 entity && finds' query.1 entity)
+        (walks query.0 || walks' query.1) (once query.0 || once' query.1) world
+pair_asked required excluded singletons Filled ready keeps finds walks once required' excluded' singletons' Filled' ready' keeps' finds' walks' once'
+    first second pair query world (filled, filled') held are_ready =
+        let (is_ready, is_ready') = both (ready query.0) (ready' query.1) are_ready in
+        both_asked (required pair.0) (excluded pair.0) (singletons pair.0) (required' pair.1) (excluded' pair.1) (singletons' pair.1)
+          (keeps query.0) (keeps' query.1) (finds query.0) (finds' query.1) (walks query.0) (once query.0) (walks' query.1) (once' query.1) world
+          (first pair.0 query.0 world filled held is_ready) (second pair.1 query.1 world filled' held is_ready')

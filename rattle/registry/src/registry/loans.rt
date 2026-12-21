@@ -42,7 +42,7 @@ impl<'a> Lent<'a> {
 
     /// Gives it up for reading only, which several borrowers may then share.
     pub fn share(self) -> Shared<'a>
-        ensures id { result ≡ self.component.old.id }
+        ensures shares { result ≡ record { alive = self.alive; component = self.component.old } }
         ensures stays { self.component.new ≡ self.component.old }
     {
         let Lent { entities, component } = self;
@@ -71,6 +71,10 @@ impl<'a> Lent<'a> {
     /// Its value for writing, if it is the key's singleton.
     pub fn view_single<T>(self, key: &SingletonKey<T>) -> Option<Write<'a, T>>
         ensures stays { specs.StaysLent self.component.old self.component.new }
+        ensures lends {
+            (view : _) → result ≡ Some view
+              → (view.members ≡ self.component.old.entities.members) × (specs.is_singleton self.component.old.role ≡ true)
+        }
     {
         if self.component.role() != Role::Singleton {
             self.decline();
@@ -88,19 +92,24 @@ pub struct Shared<'a> {
 }
 
 impl<'a> Model for Shared<'a> {
-    ghost Value = { specs.Entity };
-    ghost Shared = { λ _ component. component.now.id };
+    ghost Value = { specs.Sharing };
+    ghost Shared = { λ entities component. record { alive = entities.now.entities; component = component.now } };
 }
 
 impl<'a> Shared<'a> {
     pub fn id(&self) -> Entity
-        ensures { result ≡ self.now }
+        ensures { result ≡ self.now.component.id }
     {
         self.component.id()
     }
 
     /// Its values for reading, if it is the key's component.
-    pub fn values<T>(&self, key: &Key<T>) -> Option<Read<'a, T>> {
+    pub fn values<T>(&self, key: &Key<T>) -> Option<Read<'a, T>>
+        ensures {
+            (read : _) → result ≡ Some read
+              → (read.alive ≡ self.now.alive) × (read.members ≡ self.now.component.entities.members)
+        }
+    {
         if self.component.id() != key.id || !self.component.is_of(&key.type_key) {
             return None;
         }
@@ -109,7 +118,9 @@ impl<'a> Shared<'a> {
     }
 
     /// Which entities have it.
-    pub fn members(&self) -> &'a SparseSet {
+    pub fn members(&self) -> &'a SparseSet
+        ensures { result.now ≡ self.now.component.entities }
+    {
         self.component.entities()
     }
 
@@ -127,11 +138,17 @@ impl<'a> Shared<'a> {
 pub trait Borrower<'a> {
     /// What it may make of a component, on top of what `specs.StaysLent` says of all of them. No offer widens it.
     ghost leaves: { Self → (old new : specs.Component) → Type 0 };
+    /// That whatever it holds, having started as the first, is this registry's.
+    ghost holds: { (first now : Self) → specs.World → Type 0 } = { λ _ _ _. ⊤ };
 
     fn offer(&mut self, lent: Lent<'a>)
         ensures stays { specs.StaysLent lent.component.old lent.component.new }
         ensures leaves { leaves self.old lent.component.old lent.component.new }
-        ensures keeps { (old new : specs.Component) → leaves self.new old new → leaves self.old old new };
+        ensures keeps { (old new : specs.Component) → leaves self.new old new → leaves self.old old new }
+        ensures held {
+            (first : Self) (world : specs.World) → specs.IsOf world lent.alive lent.component.old
+              → holds first self.old world → holds first self.new world
+        };
 }
 
 impl Registry {
@@ -142,6 +159,8 @@ impl Registry {
     pub fn lend_each<'a, B: Borrower<'a>>(&'a mut self, borrower: &mut B) -> &'a EntityStore
         ensures { specs.LentEach (B-Borrower.leaves borrower.old) self.old self.new }
         ensures entities { result.now ≡ self.old.entities }
+        ensures held { B-Borrower.holds borrower.old borrower.old self.old → B-Borrower.holds borrower.old borrower.new self.old }
+        ensures valid { specs.IsRegistry self.old }
         panics_only_if { ⊤ }
     {
         offer_all(&self.entities, self.components.values_mut(), borrower);
@@ -152,6 +171,10 @@ impl Registry {
 #[partial]
 fn offer_all<'a, B: Borrower<'a>>(entities: &'a EntityStore, components: &'a mut [Component], borrower: &mut B)
     ensures { specs.AreChanged (specs.LeftBy (B-Borrower.leaves borrower.old)) components.old components.new }
+    ensures held {
+        (first : B) (world : specs.World) → specs.AreOf world entities.now.entities components.old
+        → B-Borrower.holds first borrower.old world → B-Borrower.holds first borrower.new world
+    }
     panics_only_if { ⊤ }
 {
     if let Some((component, rest)) = components.split_first_mut() {

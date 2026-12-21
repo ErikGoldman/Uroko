@@ -144,6 +144,19 @@ pub record Loan : Type 0 where
   pub alive : Entities
   pub component : MutValue Component
 
+-- One shared for reading.
+pub record Sharing : Type 0 where
+  pub alive : Entities
+  pub component : Component
+
+-- The component is the world's, at its own index, and these are its entities.
+abbrev pub IsOf : World → Entities → Component → Type 0
+IsOf world entities component = (world.entities.entities ≡ entities) × (world.components component.id.index ≡ Some component)
+
+abbrev pub AreOf : World → Entities → List Component → Type 0
+AreOf world entities components = (place : ℕ) (component : Component) → get_elem? components place ≡ Some component
+    → IsOf world entities component
+
 -- The component at an index, if there is one, has changed as `Holds` says. None comes or goes.
 abbrev pub ChangedAt : (Holds : (old new : Component) → Type 0) → Option Component → Option Component → Type 0
 ChangedAt _ None new = new ≡ None

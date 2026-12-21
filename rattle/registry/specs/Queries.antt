@@ -1,0 +1,117 @@
+-- What a request asks for, as its terms say, and what its query keeps once it holds the components.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, not, true, ⊤, ℕ, ◌&&◌, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌
+from Rattle.registry.specs.Components use Component, has, is_singleton
+from Rattle.registry.specs.Lending use Lent, Shown
+from Rattle.registry.specs.Worlds use World
+from Rattle.registry.types use registry-jobs-Filter as Filter, ask-Tagged as Tagged
+from Rattle.storage.specs.Handles use Entities, is_alive
+from Rattle.storage.specs.Lists use is_some, place_of
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?
+
+abbrev pub has_any : List ℕ → Bool
+has_any [] = false
+has_any (_ ∷ _) = true
+
+abbrev pub no_filter : Filter
+no_filter = record { required = []; excluded = []; singletons = [] }
+
+-- The filter once a term's are added.
+abbrev pub with_terms : Filter → (required excluded singletons : List ℕ) → Filter
+with_terms filter required excluded singletons = record {
+  required = filter.required ++ required;
+  excluded = filter.excluded ++ excluded;
+  singletons = filter.singletons ++ singletons;
+}
+
+-- ---- What a request asks of the components that it was offered
+
+-- The registry's component at the index is as `Holds` says.
+abbrev pub ThereIs : World → (index : ℕ) → (Holds : Component → Type 0) → Type 0
+ThereIs world index Holds = (component : Component) × (world.components index ≡ Some component) × Holds component
+
+abbrev pub has_member : World → (index member : ℕ) → Bool
+has_member world index member = elim (world.components index) [ None ↦ false | Some component ↦ has component member ]
+
+abbrev pub AllAnswer : World → List ℕ → (member : ℕ) → Bool → Type 0
+AllAnswer world indices member answer = (place index : ℕ) → get_elem? indices place ≡ Some index → has_member world index member ≡ answer
+
+-- Each singleton has its value.
+abbrev pub AreHeld : World → Type 0
+AreHeld world = (index : ℕ) (component : Component) → world.components index ≡ Some component
+    → is_singleton component.role ≡ true → 0 < length component.entities.members
+
+-- That a query keeps what its request says: a member of each component that it requires and of none that it excludes,
+-- whichever way it looks the entity up. It walks a component's members if it requires any, and is called once if it
+-- doesn't but has a singleton.
+pub record IsAsAsked
+    (required excluded singletons : List ℕ) (keeps : ℕ → Bool) (finds : Entity → Bool) (walks_members is_called_once : Bool)
+    (world : World) : Type 0 where
+  pub walks : walks_members ≡ has_any required
+  pub called_once : is_called_once ≡ has_any singletons
+  pub kept : (member : ℕ) → keeps member ≡ true
+      → AllAnswer world required member true × AllAnswer world excluded member false
+  pub all_kept : (member : ℕ) → AllAnswer world required member true → AllAnswer world excluded member false
+      → keeps member ≡ true
+  pub finds_same : (entity : Entity) → is_alive world.entities.entities entity ≡ true → finds entity ≡ keeps entity.index
+
+-- The same of a query that holds each of the registry's components that its request names.
+abbrev pub KeepsAsAsked : {Asks Query : Type 0} → (required excluded singletons : Asks → List ℕ)
+    → (Filled : Asks → Query → World → Type 0) → (ready : Query → Bool) → (keeps : Query → ℕ → Bool)
+    → (finds : Query → Entity → Bool) → (walks_members is_called_once : Query → Bool) → Type 0
+KeepsAsAsked {Asks} {Query} required excluded singletons Filled ready keeps finds walks_members is_called_once =
+    (ask : Asks) (query : Query) (world : World) → Filled ask query world → AreHeld world → ready query ≡ true
+    → IsAsAsked (required ask) (excluded ask) (singletons ask) (keeps query) (finds query) (walks_members query) (is_called_once query) world
+
+-- ---- What the terms hold of a component
+
+-- What lets a term find an entity's value.
+pub record Part : Type 0 where
+  pub alive : Entities
+  pub members : List ℕ
+
+abbrev pub part_shown : {T : Type 0} → Option (Shown T) → Option Part
+part_shown None = None
+part_shown (Some shown) = Some (record { alive = shown.alive; members = shown.members })
+
+abbrev pub part_lent : {T : Type 0} → Option (Lent T) → Option Part
+part_lent None = None
+part_lent (Some lent) = Some (record { alive = lent.alive; members = lent.members })
+
+abbrev pub part_has : Option Part → (member : ℕ) → Bool
+part_has None _ = false
+part_has (Some part) member = is_some (place_of part.members member)
+
+abbrev pub part_finds : Option Part → Entity → Bool
+part_finds None _ = false
+part_finds (Some part) entity = is_alive part.alive entity && is_some (place_of part.members entity.index)
+
+abbrev pub part_any : Option Part → Bool
+part_any None = false
+part_any (Some part) = has_any part.members
+
+abbrev pub HoldsPart : (index : ℕ) → Option Part → World → Type 0
+HoldsPart _ None _ = ⊤
+HoldsPart index (Some part) world =
+    (part.alive ≡ world.entities.entities) × ThereIs world index (λ component. part.members ≡ component.entities.members)
+
+abbrev pub HoldsSingle : (index : ℕ) → Option Part → World → Type 0
+HoldsSingle _ None _ = ⊤
+HoldsSingle index (Some part) world =
+    ThereIs world index (λ component. (part.members ≡ component.entities.members) × (is_singleton component.role ≡ true))
+
+abbrev pub tag_has : Option Tagged → (member : ℕ) → Bool
+tag_has None _ = false
+tag_has (Some tagged) member = cond tagged.has (is_some (place_of tagged.members.now.members member))
+    (not (is_some (place_of tagged.members.now.members member)))
+
+abbrev pub tag_walks : Option Tagged → Bool
+tag_walks None = false
+tag_walks (Some tagged) = tagged.has
+
+abbrev pub HoldsTag : (index : ℕ) (keeps_members : Bool) → Option Tagged → World → Type 0
+HoldsTag _ _ None _ = ⊤
+HoldsTag index keeps_members (Some tagged) world =
+    (tagged.has ≡ keeps_members) × ThereIs world index (λ component. tagged.members.now ≡ component.entities)

@@ -2,16 +2,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Loans ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use ℕ, ◌≡◌
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Some, inl, inr, length, refl, ℕ, ◌<◌, ◌≡◌
+from Rattle.core.specs.Sequences.Slice use GetsOr, IsKept, LendsFirst
 use Rattle.registry.crate.needs as needs
-from Rattle.registry.crate.proofs.Worlds use changed_by, lent, lent_each, lent_valid
+from Rattle.registry.crate.proofs.Worlds use changed_by, lent, lent_each, lent_valid, value_at_place
 from Rattle.registry.specs.Components use Component
-from Rattle.registry.specs.Worlds use ChangedAt, LeftBy, LentEach, World
+from Rattle.registry.specs.Worlds use AreOf, ChangedAt, LeftBy, IsRegistry, LentEach, World
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.storage.specs.Columns use AreValuesOf
-from std.Path use subst, sym
+from std.Path use ap, subst, sym, ◌∙◌
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
@@ -45,3 +47,27 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       subst (λ new. LentEach (Leaves before) known.args.self.old new) (sym known.end-self)
         (subst (λ old. LentEach (Leaves before) old (lent (Leaves before) (world before) before.borrow-values_mut.new.value (changed before))) (sym known.fields_of-self.is)
           (lent_each (Leaves before) (world before) before.borrow-values_mut.new.value (changed before)))
+
+  -- Each component that is lent is the registry's.
+  pub registry-loans-impl-Registry-lend_each-returns-clause-held : needs.registry-loans-impl-Registry-lend_each-returns-clause-held-goal {𝓁}
+  registry-loans-impl-Registry-lend_each-returns-clause-held generics known =
+      known.offer_all.ensures.held known.args.borrower.old known.args.self.old λ place component at.
+        let (index, is) = value_at_place known.fields_of-self.components known.values_mut.result.old known.values_mut.ensures.lends place component at in
+        let is_there : known.args.self.old.components index ≡ Some component = (λ i. (known.fields_of-self.is i).components index) ∙ is in
+        let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+        (ap (λ (it : World). it.entities.entities) known.fields_of-self.is,
+          ap known.args.self.old.components (valid.registered index component is_there).0 ∙ is_there)
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub registry-loans-offer_all-returns-clause-held : needs.registry-loans-offer_all-returns-clause-held-goal {𝓁}
+  registry-loans-offer_all-returns-clause-held generics known first world are_of holds = elim known.after-match-split_first_mut.branch [
+    | inl way ↦
+        let lends = subst (GetsOr (0 < length known.args.components.old)
+              (λ it. LendsFirst (record { old = known.args.components.old; new = known.borrow-split_first_mut.new }) it.0 it.1)
+              (IsKept (record { old = known.args.components.old; new = known.borrow-split_first_mut.new }))) way.in-Some.is known.split_first_mut.ensures.value in
+        let each = subst (AreOf world known.args.entities.now.entities) (lends.1.0) are_of in
+        way.offer_all.ensures.held first world (λ place. each (suc place))
+          (way.offer.ensures.held first world (each 0 way.in-Some.field-0.0.old refl) holds)
+    | inr way ↦ subst (λ it. generics.B-Borrower.holds first it world) (sym way.end-borrower) holds
+  ]

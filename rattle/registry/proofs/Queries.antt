@@ -1,0 +1,171 @@
+-- What the terms of a request add to its filter, and which entities their queries have a walk go through.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Queries ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, not, refl, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌
+use Rattle.registry.crate.needs as needs
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.registry.specs use Drives, Entity, IsIn, NoneTwice, is_some, part_has, part_lent, part_shown, place_of, tag_has, tag_walks, with_terms
+from Rattle.registry.types use Every, Members, Once, ask-Tagged as Tagged, query-Walk as Walk, registry-jobs-Filter as Filter
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.storage.specs.Lemmas.Lists use is_in_if_placed
+from RattleOwnership.References use RefValue
+from std.List use append_assoc, append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Filters
+
+with_nothing : (filter : Filter) → with_terms filter [] [] [] ≡ filter
+with_nothing filter = λ i. record {
+  required = append-nil filter.required i;
+  excluded = append-nil filter.excluded i;
+  singletons = append-nil filter.singletons i;
+}
+
+with_required : (filter : Filter) (index : ℕ) (required : List ℕ) → required ≡ filter.required ++ [ index ]
+    → record filter { required = required } ≡ with_terms filter [ index ] [] []
+with_required filter index required is = λ i. record {
+  required = is i;
+  excluded = sym (append-nil filter.excluded) i;
+  singletons = sym (append-nil filter.singletons) i;
+}
+
+with_excluded : (filter : Filter) (index : ℕ) (excluded : List ℕ) → excluded ≡ filter.excluded ++ [ index ]
+    → record filter { excluded = excluded } ≡ with_terms filter [] [ index ] []
+with_excluded filter index excluded is = λ i. record {
+  required = sym (append-nil filter.required) i;
+  excluded = is i;
+  singletons = sym (append-nil filter.singletons) i;
+}
+
+with_singleton : (filter : Filter) (index : ℕ) (singletons : List ℕ) → singletons ≡ filter.singletons ++ [ index ]
+    → record filter { singletons = singletons } ≡ with_terms filter [] [] [ index ]
+with_singleton filter index singletons is = λ i. record {
+  required = sym (append-nil filter.required) i;
+  excluded = sym (append-nil filter.excluded) i;
+  singletons = is i;
+}
+
+pub ask-impl-Ask-for-filter-returns {𝓁} : needs.ask-impl-Ask-for-filter-returns-goal {𝓁}
+ask-impl-Ask-for-filter-returns known = known.end-value ∙ sym (with_nothing known.args.parameter-1.old)
+
+pub ask-impl-Ask-for-Tag-filter-returns {𝓁} : needs.ask-impl-Ask-for-Tag-filter-returns-goal {𝓁}
+ask-impl-Ask-for-Tag-filter-returns known =
+    let old = known.args.filter.old in
+    let tag = known.args.self.now in
+    let Added = λ (has : Bool). known.args.filter.new ≡ with_terms old (cond has [ tag.id.index ] []) (cond has [] [ tag.id.index ]) [] in
+    elim known.if-has.branch [
+      | inl way ↦ subst Added (sym way.if-has.is)
+          (known.end-filter
+            ∙ (λ i. record { required = way.filter-required-is i; excluded = way.filter-excluded-is i; singletons = old.singletons })
+            ∙ with_required old tag.id.index _ (way.push.ensures.value ∙ ap (λ index. old.required ++ [ index ]) way.index.ensures.value))
+      | inr way ↦ subst Added (sym way.if-has.is)
+          (known.end-filter
+            ∙ (λ i. record { required = way.filter-required-is i; excluded = way.filter-excluded-is i; singletons = old.singletons })
+            ∙ with_excluded old tag.id.index _ (way.push-else-has.ensures.value ∙ ap (λ index. old.excluded ++ [ index ]) way.index-else-has.ensures.value))
+    ]
+
+mod _ {𝓁} ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-Reads-T-filter-returns : needs.ask-impl-Ask-for-Reads-T-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-Reads-T-filter-returns generics known =
+      let old = known.args.filter.old in
+      let named : known.index.result ≡ known.args.self.now.field-0.id.index = known.index.ensures.value ∙ ap (λ (id : Entity). id.index) known.id.ensures.value in
+      known.end-filter ∙ with_required old _ _ (known.push.ensures.value ∙ ap (λ index. old.required ++ [ index ]) named)
+
+  pub ask-impl-Ask-for-Writes-T-filter-returns : needs.ask-impl-Ask-for-Writes-T-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-Writes-T-filter-returns generics known =
+      let old = known.args.filter.old in
+      let named : known.index.result ≡ known.args.self.now.field-0.id.index = known.index.ensures.value ∙ ap (λ (id : Entity). id.index) known.id.ensures.value in
+      known.end-filter ∙ with_required old _ _ (known.push.ensures.value ∙ ap (λ index. old.required ++ [ index ]) named)
+
+  pub ask-impl-Ask-for-Singleton-T-filter-returns : needs.ask-impl-Ask-for-Singleton-T-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-Singleton-T-filter-returns generics known =
+      let old = known.args.filter.old in
+      let named : known.index.result ≡ known.args.self.now.field-0.id.index = known.index.ensures.value ∙ ap (λ (id : Entity). id.index) known.id.ensures.value in
+      known.end-filter ∙ with_singleton old _ _ (known.push.ensures.value ∙ ap (λ index. old.singletons ++ [ index ]) named)
+
+  pub ask-impl-Ask-for-WritesSingleton-T-filter-returns : needs.ask-impl-Ask-for-WritesSingleton-T-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-WritesSingleton-T-filter-returns generics known =
+      let old = known.args.filter.old in
+      let named : known.index.result ≡ known.args.self.now.field-0.id.index = known.index.ensures.value ∙ ap (λ (id : Entity). id.index) known.id.ensures.value in
+      known.end-filter ∙ with_singleton old _ _ (known.push.ensures.value ∙ ap (λ index. old.singletons ++ [ index ]) named)
+
+  pub ask-impl-Ask-for-Lookup-Reads-T-filter-returns : needs.ask-impl-Ask-for-Lookup-Reads-T-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-Lookup-Reads-T-filter-returns generics known = known.end-value ∙ sym (with_nothing known.args.parameter-1.old)
+
+  pub ask-impl-Ask-for-Lookup-Writes-T-filter-returns : needs.ask-impl-Ask-for-Lookup-Writes-T-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-Lookup-Writes-T-filter-returns generics known = known.end-value ∙ sym (with_nothing known.args.parameter-1.old)
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-Maybe-A-filter-returns : needs.ask-impl-Ask-for-Maybe-A-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-Maybe-A-filter-returns generics known = known.end-value ∙ sym (with_nothing known.args.parameter-1.old)
+
+  pub ask-impl-Ask-for-A-B-filter-returns : needs.ask-impl-Ask-for-A-B-filter-returns-goal {𝓁}
+  ask-impl-Ask-for-A-B-filter-returns generics known =
+      let old = known.args.filter.old in
+      let first = known.args.self.now.0 in
+      let second = known.args.self.now.1 in
+      known.filter-2.ensures.value
+      ∙ ap (λ filter. with_terms filter (generics.B-Ask.required second) (generics.B-Ask.excluded second) (generics.B-Ask.singletons second))
+          known.filter.ensures.value
+      ∙ (λ i. record {
+          required = append_assoc old.required (generics.A-Ask.required first) (generics.B-Ask.required second) i;
+          excluded = append_assoc old.excluded (generics.A-Ask.excluded first) (generics.B-Ask.excluded second) i;
+          singletons = append_assoc old.singletons (generics.A-Ask.singletons first) (generics.B-Ask.singletons second) i;
+        })
+
+-- ---- Walks
+
+members_drive : (members : List ℕ) (shown : RefValue (List ℕ)) → shown.now ≡ members → NoneTwice shown.now
+    → Drives true false (λ member. is_some (place_of members member)) (Members shown)
+members_drive members shown same distinct =
+    (refl, distinct, λ member kept. is_in_if_placed shown.now member (ap (λ them. is_some (place_of them member)) same ∙ kept))
+
+tag_members_drive : (tagged : Tagged) (shown : RefValue (List ℕ)) → tagged.has ≡ true → shown.now ≡ tagged.members.now.members → NoneTwice shown.now
+    → Drives tagged.has false (tag_has (Some tagged)) (Members shown)
+tag_members_drive tagged shown has same distinct =
+    (has, distinct, λ member kept. is_in_if_placed shown.now member
+      (ap (λ them. is_some (place_of them member)) same
+        ∙ sym (ap (λ (has : Bool). cond has (is_some (place_of tagged.members.now.members member)) (not (is_some (place_of tagged.members.now.members member)))) has)
+        ∙ kept))
+
+pub ask-impl-Ask-for-Tag-driver-returns {𝓁} : needs.ask-impl-Ask-for-Tag-driver-returns-goal {𝓁}
+ask-impl-Ask-for-Tag-driver-returns known = elim known.after-match-query.branch [
+    | inl way ↦ is_so (Some way.in-Some.field-0) (Members way.members.result) way.in-Some.is way.value-is
+        (tag_members_drive way.in-Some.field-0 way.members.result way.if-has.is way.members.ensures.value way.members.ensures.distinct)
+    | inr (inl way) ↦ is_so (Some way.in-Some.field-0) Every way.in-Some.is way.value-is (way.if-has.is, refl)
+    | inr (inr way) ↦ is_so None Once way.in-None.is way.value-is (refl, refl)
+  ]
+  where
+    Goes : Option Tagged → Walk → Type 0
+    Goes query walk = Drives (tag_walks query) (not (is_some query)) (tag_has query) walk
+    is_so : (query : Option Tagged) (walk : Walk) → known.args.query.now ≡ query → known.after-match-query.value ≡ walk → Goes query walk
+        → Goes known.args.query.now known.after-match-query.value
+    is_so query walk is value goes = subst (λ query. Goes query known.after-match-query.value) (sym is) (subst (Goes query) (sym value) goes)
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-Reads-T-driver-returns : needs.ask-impl-Ask-for-Reads-T-driver-returns-goal {𝓁}
+  ask-impl-Ask-for-Reads-T-driver-returns generics known = elim known.match-query.branch [
+    | inl way ↦
+        subst (λ query. Drives (is_some (part_shown query)) (not (is_some (part_shown query))) (part_has (part_shown query)) known.match-query.value) (sym way.in-Some.is)
+          (subst (Drives true false (part_has (part_shown (Some way.in-Some.field-0)))) (sym way.value-is)
+            (members_drive way.in-Some.field-0.members way.indices.result way.indices.ensures.value way.indices.ensures.distinct))
+    | inr way ↦
+        subst (λ query. Drives (is_some (part_shown query)) (not (is_some (part_shown query))) (part_has (part_shown query)) known.match-query.value) (sym way.in-None.is)
+          (subst (Drives false true (λ _. false)) (sym way.value-is) (refl, refl))
+  ]
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-Writes-T-driver-returns : needs.ask-impl-Ask-for-Writes-T-driver-returns-goal {𝓁}
+  ask-impl-Ask-for-Writes-T-driver-returns generics known = elim known.match-query.branch [
+    | inl way ↦
+        subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value) (sym way.in-Some.is)
+          (subst (Drives true false (part_has (part_lent (Some way.in-Some.field-0)))) (sym way.value-is)
+            (members_drive way.in-Some.field-0.members way.indices.result way.indices.ensures.value way.indices.ensures.distinct))
+    | inr way ↦
+        subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value) (sym way.in-None.is)
+          (subst (Drives false true (λ _. false)) (sym way.value-is) (refl, refl))
+  ]
