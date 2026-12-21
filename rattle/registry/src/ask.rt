@@ -69,6 +69,10 @@ impl Ask for Every {
         Walk::Every
     }
 
+    fn keeps_every(&self) -> bool {
+        true
+    }
+
     fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
         Some(())
     }
@@ -86,6 +90,10 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>) {
         self.0.filter(required, excluded);
         self.1.filter(required, excluded);
+    }
+
+    fn keeps_every(&self) -> bool {
+        self.0.keeps_every() || self.1.keeps_every()
     }
 
     fn query<'a>(&self) -> (A::Query<'a>, B::Query<'a>) {

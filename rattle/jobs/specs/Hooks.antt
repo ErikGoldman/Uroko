@@ -50,12 +50,12 @@ pub record Dispatches (handlers : List Entity) (first : List ComponentEvent) (do
 -- ---- Jobs
 
 abbrev pub declared_of : {T : Type 0} → KeyValue T → Declared
-declared_of key = record { reads = []; writes = key.id.index ∷ []; structural = false; required = key.id.index ∷ []; excluded = []; reaches_any = false }
+declared_of key = record { reads = []; writes = key.id.index ∷ []; structural = false; required = key.id.index ∷ []; excluded = []; reaches_any = false; keeps_every = false }
 
 abbrev pub declared_of_pair : {A B : Type 0} → KeyValue A × KeyValue B → Declared
 declared_of_pair keys = record {
     reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ []; structural = false;
-    required = keys.0.id.index ∷ keys.1.id.index ∷ []; excluded = []; reaches_any = false;
+    required = keys.0.id.index ∷ keys.1.id.index ∷ []; excluded = []; reaches_any = false; keeps_every = false;
 }
 
 abbrev pub record_of : Job → Declared → JobRecord
@@ -70,10 +70,11 @@ record_of job declared = record {
     required = declared.required;
     excluded = declared.excluded;
     reaches_any = declared.reaches_any;
+    keeps_every = declared.keeps_every;
 }
 
 abbrev pub structural : Declared
-structural = record { reads = []; writes = []; structural = true; required = []; excluded = []; reaches_any = true }
+structural = record { reads = []; writes = []; structural = true; required = []; excluded = []; reaches_any = true; keeps_every = false }
 
 -- The registry has a new entity, which is a job with this record, and keeps every key and user entity.
 abbrev pub IsJob : Ends → MutValue Registry → Job → Declared → Entity → Type 0

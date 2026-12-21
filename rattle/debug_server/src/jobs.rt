@@ -69,7 +69,7 @@ pub fn write_matching_jobs(out: &mut Vec<u8>, registry: &Registry, entity: Entit
 /// Whether the job's view has the entity: it has each component that the job reads or writes, and the job
 /// reads or writes at least one that isn't a singleton, which is all that a singleton's holder has.
 fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
-    let mut constrained = false;
+    let mut constrained = record.keeps_every;
     for &index in record.required.as_slice() {
         if let Some(id) = registry.component_at_index(index) {
             if !registry.is_singleton(id) {

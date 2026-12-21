@@ -1,7 +1,7 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
 use parallel::Workers;
-use registry::{ComponentEvent, EntityKind, Entry, EventKind, JobRecord, Registry, read, write};
+use registry::{ComponentEvent, EntityKind, Entry, EventKind, JobRecord, Registry, every, read, without, write};
 use storage::Entity;
 
 use crate::receipt::are_of;
@@ -227,6 +227,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 required: vec![index],
                 excluded: vec![],
                 reaches_any: false,
+                keeps_every: false,
             })
     );
     assert!(
@@ -242,6 +243,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 required: vec![],
                 excluded: vec![],
                 reaches_any: true,
+                keeps_every: false,
             })
     );
     assert!(registry.job(user).is_none());
@@ -486,4 +488,27 @@ fn a_split_job_takes_as_many_threads_as_cpp_does() {
     assert!(job.threads_for(35) == 4);
     assert!(job.threads_for(1000) == 4);
     assert!(Job::named("one").threads_for(1 << 20) == 1);
+}
+
+#[test]
+#[partial]
+fn a_job_of_every_entity_runs_for_each_live_one_that_its_filter_keeps() {
+    let mut registry = Registry::new();
+    let disabled = tag(&mut registry, "Disabled");
+    let Ok(seen) = registry.register_tag("Seen") else { panic!() };
+    let kept = registry.create();
+    let skipped = registry.create();
+    assert!(registry.is_tag(disabled) && registry.add_tag(disabled, skipped));
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let visited = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let visits = visited.clone();
+    let job = jobs.each(&mut registry, Job::named("count"), (every(), (without(disabled), ())), move |entity, _| {
+        visits.lock().push(entity);
+    });
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
+    let visited = visited.lock();
+    assert!(visited.contains(&kept) && !visited.contains(&skipped) && visited.contains(&seen));
+    assert!(registry.job(job).is_some_and(|record| record.keeps_every && record.excluded == vec![disabled.index()]));
 }

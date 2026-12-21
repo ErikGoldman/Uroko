@@ -107,6 +107,7 @@ fn world() -> World
         required: vec![clock.id().index(), position.id().index()],
         excluded: Vec::new(),
         reaches_any: false,
+        keeps_every: false,
     });
     if !registry.owns(&position) || !registry.owns(&names) || !registry.is_tag(marked) {
         panic!();
@@ -239,6 +240,7 @@ fn a_job_matches_only_the_entities_that_its_filter_keeps() {
         required: vec![position.index()],
         excluded: vec![marked.index()],
         reaches_any: false,
+        keeps_every: false,
     });
     let mut query: Vec<u8> = Vec::new();
     query.extend_from_bytes(b"{\"query\":\"{ job(id: ");
@@ -317,4 +319,34 @@ fn debug_print_shows_a_value_as_cpp_does() {
     assert!(debug_print(registry, &world.inspectors, ball, position) == "Position{x=5, y=6}");
     assert!(debug_print(registry, &world.inspectors, ball, marked) == "Marked{}");
     assert!(debug_print(registry, &world.inspectors, plain, position) == "<missing>");
+}
+
+#[test]
+#[partial]
+fn a_job_that_keeps_every_entity_matches_each_live_one_its_filter_keeps() {
+    let mut world = world();
+    let registry = &mut world.registry;
+    let Some(marked) = registry.find("Marked") else { panic!() };
+    let unmarked = registry.create_job(JobRecord {
+        name: String::from("every unmarked"),
+        order: 0,
+        reads: vec![marked.index()],
+        writes: Vec::new(),
+        structural: false,
+        max_threads: 1,
+        min_entities_per_thread: 1024,
+        required: Vec::new(),
+        excluded: vec![marked.index()],
+        reaches_any: false,
+        keeps_every: true,
+    });
+    let mut query: Vec<u8> = Vec::new();
+    query.extend_from_bytes(b"{\"query\":\"{ job(id: ");
+    query.extend_from_bytes(unmarked.to_bits().to_string().as_bytes());
+    query.extend_from_bytes(b") { id } }\"}");
+    let answer = ask(&mut world, query.as_slice());
+    // The ball has the tag; the other user entities don't.
+    assert!(!contains(answer.as_slice(), b"{\"id\":\"4294967302\""));
+    assert!(contains(answer.as_slice(), b"{\"id\":\"4294967303\""));
+    assert!(contains(answer.as_slice(), b"{\"id\":\"4294967304\""));
 }

@@ -13,6 +13,8 @@ pub record Declared : Type 0 where
   pub excluded : List ℕ
   -- Whether a structural job may edit entities other than the one that it is called for.
   pub reaches_any : Bool
+  -- Whether the job runs for entities that have none of the components that it requires, as `every()` makes it.
+  pub keeps_every : Bool
 
 -- The components, by their entities' indices.
 abbrev pub Components : Type 0
