@@ -101,6 +101,7 @@ fn record(name: &str) -> JobRecord {
         min_entities_per_thread: 1024,
         required: Vec::new(),
         excluded: Vec::new(),
+        reaches_any: true,
     }
 }
 

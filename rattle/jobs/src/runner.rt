@@ -274,7 +274,7 @@ impl Jobs {
         }
         panics_only_if { ⊤ }
     {
-        let access = Access::structural_of(&ask, declared);
+        let access = Access::structural_of(&ask, reach, declared);
         let structural = Structural { ask, body, edits: Edits::new(reach, declared.to_vec()) };
         self.push(registry, job, access, Body::Structural(Box::new(structural)))
     }

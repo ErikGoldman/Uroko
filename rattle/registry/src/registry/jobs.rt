@@ -23,6 +23,9 @@ pub struct JobRecord {
     /// The components that an entity has to have, and has not to have, for the job to run for it.
     pub required: Vec<u32>,
     pub excluded: Vec<u32>,
+    /// Whether a structural job may edit entities other than the one that it is called for, as C++'s
+    /// `structural_any`. A job that is given the whole registry may.
+    pub reaches_any: bool,
 }
 
 /// What an entity is to the registry. `System` is the holder of singletons, as C++ has its own.

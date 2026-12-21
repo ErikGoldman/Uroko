@@ -3,7 +3,7 @@ use std::marker::Model;
 use registry::{Ask, JobRecord, Key};
 use storage::Entity;
 
-use crate::Job;
+use crate::{Job, Reach};
 use schedule::JobAccess;
 
 /// The components that a job reads and writes, named by keys, so that each entry is a registered component's.
@@ -14,28 +14,30 @@ pub struct Access {
     structural: bool,
     required: Vec<u32>,
     excluded: Vec<u32>,
+    reaches_any: bool,
 }
 
 impl Model for Access {
     ghost Value = { specs.Declared };
     ghost Access = {
-        λ reads writes structural required excluded.
-            record { reads = reads; writes = writes; structural = structural; required = required; excluded = excluded }
+        λ reads writes structural required excluded reaches_any. record {
+            reads = reads; writes = writes; structural = structural; required = required; excluded = excluded; reaches_any = reaches_any
+        }
     };
 }
 
 impl Access {
     pub fn new() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = false; required = []; excluded = [] } }
+        ensures { result ≡ record { reads = []; writes = []; structural = false; required = []; excluded = []; reaches_any = false } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: false, required: Vec::new(), excluded: Vec::new() }
+        Access { reads: Vec::new(), writes: Vec::new(), structural: false, required: Vec::new(), excluded: Vec::new(), reaches_any: false }
     }
 
-    /// For a job that is given the registry itself, so that nothing may run beside it.
+    /// For a job that is given the registry itself, so that nothing may run beside it, and that may edit any entity.
     pub fn structural() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = true; required = []; excluded = [] } }
+        ensures { result ≡ record { reads = []; writes = []; structural = true; required = []; excluded = []; reaches_any = true } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: true, required: Vec::new(), excluded: Vec::new() }
+        Access { reads: Vec::new(), writes: Vec::new(), structural: true, required: Vec::new(), excluded: Vec::new(), reaches_any: true }
     }
 
     pub fn read<T>(mut self, key: &Key<T>) -> Access
@@ -84,11 +86,11 @@ impl Access {
         let mut writes = Vec::new();
         ask.declare(&mut reads, &mut writes);
         let (required, excluded) = filter_of(ask);
-        Access { reads, writes, structural: false, required, excluded }
+        Access { reads, writes, structural: false, required, excluded, reaches_any: false }
     }
 
     /// The access of a structural job that the request filters, and that adds and removes the declared components.
-    pub fn structural_of<A: Ask>(ask: &A, declared: &[Entity]) -> Access
+    pub fn structural_of<A: Ask>(ask: &A, reach: Reach, declared: &[Entity]) -> Access
         ensures { result.structural ≡ true }
     {
         let mut reads = Vec::new();
@@ -98,7 +100,7 @@ impl Access {
             writes.push(declared[which].index());
         }
         let (required, excluded) = filter_of(ask);
-        Access { reads, writes, structural: true, required, excluded }
+        Access { reads, writes, structural: true, required, excluded, reaches_any: reach == Reach::Any }
     }
 
     /// What the registry records of the job.
@@ -115,6 +117,7 @@ impl Access {
             min_entities_per_thread: job.min_entities_per_thread,
             required: self.required.clone(),
             excluded: self.excluded.clone(),
+            reaches_any: self.reaches_any,
         }
     }
 

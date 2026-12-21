@@ -226,6 +226,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 min_entities_per_thread: 1024,
                 required: vec![index],
                 excluded: vec![],
+                reaches_any: false,
             })
     );
     assert!(
@@ -240,6 +241,7 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
                 min_entities_per_thread: 1024,
                 required: vec![],
                 excluded: vec![],
+                reaches_any: true,
             })
     );
     assert!(registry.job(user).is_none());
@@ -384,7 +386,7 @@ fn a_structural_any_job_skips_entities_that_stop_matching() {
     let visited = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = visited.clone();
     let removed = velocity.clone();
-    let _ = jobs.each_structural(
+    let prune = jobs.each_structural(
         &mut registry,
         Job::named("prune"),
         Reach::Any,
@@ -401,6 +403,7 @@ fn a_structural_any_job_skips_entities_that_stop_matching() {
     let visited = visited.lock();
     assert!(visited.len() == 3 && !visited.contains(&third));
     assert!(registry.owns(&velocity) && registry.get(&velocity, third).is_none());
+    assert!(registry.job(prune).is_some_and(|record| record.reaches_any));
 }
 
 #[test]
