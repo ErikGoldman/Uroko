@@ -2,6 +2,7 @@ use storage::{Entity, SparseSet};
 ghost { from Rattle.storage.types use NO_INDEX };
 
 use super::{Registry, component_mut};
+use crate::component::Role;
 
 /// The name of the component that has each job's record. No other component may have it.
 pub(super) const JOBS: &str = "uroko.Job";
@@ -133,7 +134,7 @@ impl Registry {
         ensures { result ≡ specs.internal_at self.now id }
     {
         match self.component_at(id) {
-            Some(component) => component.is_internal(),
+            Some(component) => component.role() == Role::Internal,
             None => unreachable!(),
         }
     }

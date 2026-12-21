@@ -1,5 +1,6 @@
 -- What follows from the contracts of the registry's methods, for code that calls them.
 
+from Rattle.registry.types use Ordinary
 from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.registry.specs.Components use Component, IsSame, typed
@@ -85,8 +86,8 @@ pub one_type : {T U : Type 0} (world : World) (key : KeyValue T) (other : KeyVal
     → IsKeyOf world key → IsKeyOf world other → key.id ≡ other.id
     → key.reading.component ≡ other.reading.component
 one_type world key other is is_other same =
-    let both : Some (record { values = Some key.reading.component; singleton = false; internal = false })
-          ≡ Some (record { values = Some other.reading.component; singleton = false; internal = false }) =
+    let both : Some (record { values = Some key.reading.component; role = Ordinary })
+          ≡ Some (record { values = Some other.reading.component; role = Ordinary }) =
       sym is ∙ ap (kind_at world) same ∙ is_other in
     grind only both
 
@@ -209,7 +210,7 @@ lent_nothing Leaves leaves world = record {
     unchanged : (component : Option Component) → ChangedAt (LeftBy Leaves) component component
     unchanged None = refl
     unchanged (Some component) = (component, refl, (record {
-      same = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl };
+      same = record { id = refl; name = refl; kind = refl; role = refl; watched = refl };
       members = refl;
     }, leaves component))
 
@@ -231,9 +232,8 @@ lent_twice First Second Both both old between new first second = record {
         id = two.same.id ∙ one.same.id;
         name = two.same.name ∙ one.same.name;
         kind = two.same.kind ∙ one.same.kind;
-        singleton = two.same.singleton ∙ one.same.singleton;
+        role = two.same.role ∙ one.same.role;
         watched = two.same.watched ∙ one.same.watched;
-        internal = two.same.internal ∙ one.same.internal;
       };
       members = two.members ∙ one.members;
     }

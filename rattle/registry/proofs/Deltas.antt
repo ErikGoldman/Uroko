@@ -1,4 +1,5 @@
 -- The answers to the goals of applying a delta snapshot.
+from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use ThisTarget
 mod Deltas ⦃this_target : ThisTarget⦄ where
 
@@ -40,21 +41,20 @@ same_trans first second = record {
   id = second.id ∙ first.id;
   name = second.name ∙ first.name;
   kind = second.kind ∙ first.kind;
-  singleton = second.singleton ∙ first.singleton;
+  role = second.role ∙ first.role;
   watched = second.watched ∙ first.watched;
-  internal = second.internal ∙ first.internal;
 }
 
 pub same_self : (a : Component) → IsSame a a
-same_self a = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl }
+same_self a = record { id = refl; name = refl; kind = refl; role = refl; watched = refl }
 
 row_gone_same : (component : Component) (entity : _) (destroyed : Bool) → IsSame component (without_row component entity destroyed)
 row_gone_same component entity destroyed = record {
-  id = refl; name = refl; kind = same_kind component.values; singleton = refl; watched = refl; internal = refl;
+  id = refl; name = refl; kind = same_kind component.values; role = refl; watched = refl;
 }
 
 tagged_same : (component : Component) (entity : _) → IsSame component (with_tagged component entity)
-tagged_same component entity = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl }
+tagged_same component entity = record { id = refl; name = refl; kind = refl; role = refl; watched = refl }
 
 tag_removed : (component : Component) (removal : _) → removal.entity_destroyed ≡ false
     → tag_removal component removal ≡ without_row component removal.entity false
@@ -568,7 +568,7 @@ pruned_valid old column store new list valid is_column are survive changed = rec
     let (was, old_at, (is, _)) = was_of _ old.components new index component changed at in
     let same = pruned_same old.entities.entities store.entities was was.entities.members in
     ap (λ it. it.id) is ∙ same.id
-    ∙ valid.jobs_only index was old_at (sym same.internal ∙ sym (ap (λ it. it.internal) is) ∙ internal);
+    ∙ valid.jobs_only index was old_at (sym (ap is_internal same.role) ∙ sym (ap (λ it. is_internal it.role) is) ∙ internal);
   jobs_kind = kind_pruned old.components new old.entities store changed old.jobs.id ∙ valid.jobs_kind;
   members_live = λ index member component at is_in.
     let (_, _, (_, live)) = was_of _ old.components new index component changed at in
@@ -581,7 +581,7 @@ pruned_valid old column store new list valid is_column are survive changed = rec
   singletons_held = λ index component at single.
     let (was, old_at, (is, _)) = was_of _ old.components new index component changed at in
     let same = pruned_same old.entities.entities store.entities was was.entities.members in
-    let held = valid.singletons_held index was old_at (sym (ap (λ it. it.singleton) is ∙ same.singleton) ∙ single) in
+    let held = valid.singletons_held index was old_at (sym (ap (λ it. is_singleton it.role) is ∙ ap is_singleton same.role) ∙ single) in
     let stays : Stays old.entities.entities store.entities old.holder.index = λ entity at_holder.
           let (index_is, _) = live_at old.entities.entities old.holder.index entity at_holder in
           let same_holder : entity ≡ old.holder = grind only (at_holder, valid.holder_alive, index_is) in

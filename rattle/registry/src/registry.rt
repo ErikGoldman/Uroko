@@ -7,7 +7,7 @@ use storage::{Column, Entity, EntityStore, SparseSet};
 use crate::{Key, SingletonKey};
 
 ghost { from Rattle.storage.types use NO_INDEX };
-use crate::component::Component;
+use crate::component::{Component, Role};
 
 mod delta;
 mod events;
@@ -86,7 +86,7 @@ impl Registry {
         let id = entities.create();
         let type_key = TypeKey::new();
         let mut components = Column::new();
-        match components.insert(id, Component::new(id, JOBS, Some(ErasedColumn::new(&type_key)), true)) {
+        match components.insert(id, Component::new(id, JOBS, Some(ErasedColumn::new(&type_key)), Role::Internal)) {
             None => Registry { entities, components, holder, events: Vec::new(), jobs: Key { id, type_key }, groups: Vec::new() },
             Some(_) => unreachable!(),
         }
@@ -332,7 +332,7 @@ impl Registry {
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
         let id = self.entities.create();
-        match self.components.insert(id, Component::new(id, name, values, false)) {
+        match self.components.insert(id, Component::new(id, name, values, Role::Ordinary)) {
             None => id,
             Some(_) => unreachable!(),
         }
@@ -363,7 +363,7 @@ impl Registry {
         ensures { result ≡ true → specs.IsKeyOf self.now key.now }
     {
         match self.component_at(key.id) {
-            Some(component) => component.is_of(&key.type_key) && !component.is_singleton() && !component.is_internal(),
+            Some(component) => component.is_of(&key.type_key) && component.role() == Role::Ordinary,
             None => false,
         }
     }
@@ -372,7 +372,7 @@ impl Registry {
         ensures { result ≡ true → specs.IsSingletonOf self.now key.now }
     {
         match self.component_at(key.0.id) {
-            Some(component) => component.is_of(&key.0.type_key) && component.is_singleton() && !component.is_internal(),
+            Some(component) => component.is_of(&key.0.type_key) && component.role() == Role::Singleton,
             None => false,
         }
     }
@@ -387,7 +387,7 @@ impl Registry {
         ensures { result ≡ true ↔ specs.IsTag self.now id }
     {
         match self.component_at(id) {
-            Some(component) => component.is_tag() && !component.is_internal(),
+            Some(component) => component.is_tag(),
             None => false,
         }
     }
@@ -407,7 +407,7 @@ impl Registry {
         ensures { Some result ≡ specs.singleton_at self.now id }
     {
         match self.component_at(id) {
-            Some(component) => component.is_singleton(),
+            Some(component) => component.role() == Role::Singleton,
             None => unreachable!(),
         }
     }

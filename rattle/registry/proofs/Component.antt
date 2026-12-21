@@ -195,9 +195,8 @@ component-impl-Component-3-remove_untyped-returns-clause-unnamed-2 known =
         name = self.name;
         entities = known.swap_remove-position.ensures.set i;
         values = (values ∙ ap (λ at. changed_items (without_item at) self.values) (sym placed)) i;
-        singleton = self.singleton;
+        role = self.role;
         watched = self.watched;
-        internal = self.internal;
       })
     ∙ ap (λ old. without_row old entity known.args.entity_destroyed) (sym self.is)
 

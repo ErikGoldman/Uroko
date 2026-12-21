@@ -1,4 +1,6 @@
 -- The answers to the goals of `Registry`'s methods.
+from Rattle.registry.specs.Components use is_singleton
+from Rattle.registry.types use Singleton, component-Role as Role
 from RattleGenerated.Prelude use ThisTarget
 mod Registry ⦃this_target : ThisTarget⦄ where
 
@@ -340,21 +342,23 @@ on_fields {world} {world'} {id} {id'} {kind} is is_id held =
 
 -- Of a component that isn't a singleton, so that whether the holder of singletons is a member doesn't matter.
 still_valid : {entities : Store} {holder : Entity} {events : List ComponentEvent} {jobs : KeyValue JobRecord} {old new : (index : ℕ) → Option Component} {id : Entity}
-    {component : MutValue Component} {values : Option Concrete} {internal : Bool}
+    {component : MutValue Component} {values : Option Concrete} {role : Role}
     → IsRegistry (record { entities = entities; components = old; holder = holder; events = events; jobs = jobs })
     → if_is id (old id.index) ≡ Some component.old
     → kind_at (record { entities = entities; components = old; holder = holder; events = events; jobs = jobs }) id
-        ≡ Some (record { values = values; singleton = false; internal = internal })
+        ≡ Some (record { values = values; role = role })
     → new ≡ updated old id.index (Some component.new)
     → IsSame component.old component.new
     → ((n : ℕ) → IsIn n component.new.entities.members
         → IsIn n component.old.entities.members ⊎ ((entities.entities n).is_live ≡ true))
+    → is_singleton role ≡ false
     → IsRegistry (record { entities = entities; components = new; holder = holder; events = events; jobs = jobs })
-still_valid {entities} {holder} {events} {jobs} {old} {new} {id} {component} valid found kind is_new same members =
-    let ordinary : component.old.singleton ≡ false = grind only (sym (ap kind_if_some found) ∙ kind) in
+still_valid {entities} {holder} {events} {jobs} {old} {new} {id} {component} {values} {role} valid found kind is_new same members not_single =
+    let same_role : component.old.role ≡ role = grind only (sym (ap kind_if_some found) ∙ kind) in
+    let ordinary : is_singleton component.old.role ≡ false = ap is_singleton same_role ∙ not_single in
     subst (λ all. IsRegistry (record { entities = entities; components = all; holder = holder; events = events; jobs = jobs })) (sym is_new)
       (changed_valid (record { entities = entities; components = old; holder = holder; events = events; jobs = jobs }) id component.old component.new
-        valid found same members λ single. absurd (grind only (sym single ∙ same.singleton ∙ ordinary)))
+        valid found same members λ single. absurd (grind only (sym single ∙ ap is_singleton same.role ∙ ordinary)))
 
 mod _ {entities : Store} {entity : Entity} {is_alive? : Bool} {old new : Set}
     (is_was : is_alive? ≡ is_alive entities.entities entity) (live : is_alive? ≡ true) where
@@ -384,11 +388,10 @@ registry-impl-Registry-4-add_tag-invariant_of-self known =
             id = ap (λ it. it.id) is_new;
             name = ap (λ it. it.name) is_new;
             kind = ap (λ it. kind_of it.values) is_new;
-            singleton = ap (λ it. it.singleton) is_new;
+            role = ap (λ it. it.role) is_new;
             watched = ap (λ it. it.watched) is_new;
-            internal = ap (λ it. it.internal) is_new;
           })
-          (after_adding {entities = known.fields_of-self.entities} known.is_alive.ensures.value known.if-not-is_alive.is (ap (λ it. it.entities) is_new));
+          (after_adding {entities = known.fields_of-self.entities} known.is_alive.ensures.value known.if-not-is_alive.is (ap (λ it. it.entities) is_new)) refl;
     }
 
 pub registry-impl-Registry-4-remove_by_id-invariant_of-self {𝓁} :
@@ -404,11 +407,10 @@ registry-impl-Registry-4-remove_by_id-invariant_of-self known =
             id = ap (λ it. it.id) is_new;
             name = ap (λ it. it.name) is_new;
             kind = ap (λ it. kind_of it.values) is_new ∙ same_kind old.values;
-            singleton = ap (λ it. it.singleton) is_new;
+            role = ap (λ it. it.role) is_new;
             watched = ap (λ it. it.watched) is_new;
-            internal = ap (λ it. it.internal) is_new;
           })
-          (after_removing {entities = known.fields_of-self.entities} (ap (λ it. it.entities) is_new));
+          (after_removing {entities = known.fields_of-self.entities} (ap (λ it. it.entities) is_new)) refl;
     }
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄
@@ -420,7 +422,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           (on_fields known.fields_of-self.is (ap (λ key. key.id) known.fields_of-key.is) known.requires)
         known.component_mut-component.ensures.writes_back known.insert-replaced.ensures.same
         (after_adding {entities = known.fields_of-self.entities} known.is_alive.ensures.value known.if-not-is_alive.is
-          (ap (λ it. it.entities) known.insert-replaced.ensures.inserts));
+          (ap (λ it. it.entities) known.insert-replaced.ensures.inserts)) refl;
   }
 
   pub registry-jobs-impl-Registry-put_job-invariant_of-self : needs.registry-jobs-impl-Registry-put_job-invariant_of-self-goal {𝓁}
@@ -433,7 +435,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           (on_fields {world = world} {world' = world} refl (ap (λ key. key.id) known.fields_of-self-jobs.is) known.invariant_of-self.valid.jobs_kind)
         known.component_mut.ensures.writes_back known.insert.ensures.same
         (after_adding {entities = known.fields_of-self.entities} refl alive_now
-          (ap (λ it. it.entities) known.insert.ensures.inserts));
+          (ap (λ it. it.entities) known.insert.ensures.inserts)) refl;
     }
 
   pub registry-impl-Registry-3-remove-invariant_of-self : needs.registry-impl-Registry-3-remove-invariant_of-self-goal {𝓁}
@@ -442,14 +444,14 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           (on_fields known.fields_of-self.is (ap (λ key. key.id) known.fields_of-key.is) known.requires)
         known.component_mut-component.ensures.writes_back known.remove-removed.ensures.same
         (after_removing {entities = known.fields_of-self.entities}
-          (ap (λ it. it.entities) known.remove-removed.ensures.removes));
+          (ap (λ it. it.entities) known.remove-removed.ensures.removes)) refl;
   }
 
 -- ---- Singletons
 
 holder_has : {world : World} {id : Entity} {component : Component} {kind : Option Concrete} → IsRegistry world
     → component_at world id ≡ Some component
-    → kind_at world id ≡ Some (record { values = kind; singleton = true; internal = false })
+    → kind_at world id ≡ Some (record { values = kind; role = Singleton })
     → IsIn world.holder.index component.entities.members
 holder_has {world} {id} {component} valid found kind =
     let (at, _) = found_at world id component found in

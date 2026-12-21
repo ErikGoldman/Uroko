@@ -1,3 +1,4 @@
+from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
@@ -116,8 +117,8 @@ registry-restore-survive = record {
   loop-which = λ now. (is_alive now.entities.now.entities now.holder ≡ true)
       × ((place : ℕ) (component : Component) → place < now.which → get_elem? now.components.now place ≡ Some component
         → (is_alive now.entities.now.entities component.id ≡ true)
-          × (component.singleton ≡ true → AllLive now.entities.now component.entities.members)
-          × (component.internal ≡ true → AllKept now.old.now now.entities.now component.entities.members));
+          × (is_singleton component.role ≡ true → AllLive now.entities.now component.entities.members)
+          × (is_internal component.role ≡ true → AllKept now.old.now now.entities.now component.entities.members));
   loop-which-measure = λ now. length now.components - now.which;
 }
 

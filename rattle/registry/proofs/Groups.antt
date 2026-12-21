@@ -1,5 +1,7 @@
 -- A swap of two rows, and so any number of them, moves rows but changes none.
 
+from Rattle.registry.specs.Components use is_internal, is_singleton
+from Rattle.registry.types use Internal
 from RattleGenerated.Prelude use ThisTarget
 mod Groups ⦃this_target : ThisTarget⦄ where
 
@@ -58,7 +60,7 @@ pub swapped_same_rows : (component : Component) (left right : ℕ)
     → SameRows component (with_swapped_rows component left right)
 swapped_same_rows component left right in_left in_right changes paired =
     record {
-      same = record { id = refl; name = refl; kind = same_kind component.values; singleton = refl; watched = refl; internal = refl };
+      same = record { id = refl; name = refl; kind = same_kind component.values; role = refl; watched = refl };
       removals = refl;
       rows = λ n. rows_from n (place_of members n) refl;
       count = length-swapped members left right;
@@ -106,7 +108,7 @@ some_same {A = A} a b same = ap (or_else a) same
 
 pub same_rows_itself : (component : Component) → SameRows component component
 same_rows_itself component = record {
-    same = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl };
+    same = record { id = refl; name = refl; kind = refl; role = refl; watched = refl };
     removals = refl;
     rows = λ _. refl;
     count = refl;
@@ -118,9 +120,8 @@ same_rows_then a b c first second = record {
       id = second.same.id ∙ first.same.id;
       name = second.same.name ∙ first.same.name;
       kind = second.same.kind ∙ first.same.kind;
-      singleton = second.same.singleton ∙ first.same.singleton;
+      role = second.same.role ∙ first.same.role;
       watched = second.same.watched ∙ first.same.watched;
-      internal = second.same.internal ∙ first.same.internal;
     };
     removals = second.removals ∙ first.removals;
     rows = λ n. second.rows n ∙ first.rows n;
@@ -187,7 +188,7 @@ same_kind_at old new regrouped id = from (old.components id.index) refl
     from (Some component) at =
         let (moved, at_moved, same) = regrouped.rows id.index component at in
         ap kind_in at_moved
-        ∙ grind only (same.same.id, same.same.kind, same.same.singleton, same.same.internal)
+        ∙ grind only (same.same.id, same.same.kind, same.same.role)
         ∙ sym (ap kind_in at)
 
 pub regrouped_kept : (old new : World) → Regrouped old new → Kept old new
@@ -215,16 +216,16 @@ regrouped_registry old new regrouped valid = record {
         (regrouped.absent old.holder.index valid.holder_no_component);
     singletons_held = λ index moved found single.
       let (component, at, same) = was old new regrouped index moved found in
-      let held = valid.singletons_held index component at (sym same.same.singleton ∙ single) in
+      let held = valid.singletons_held index component at (sym (ap is_singleton same.same.role) ∙ single) in
       subst (λ (it : Entity). IsIn it.index moved.entities.members) (sym regrouped.holder)
         (member_of_same moved component old.holder.index (sym (same.rows old.holder.index)) held);
     jobs_only = λ index moved found internal.
       let (component, at, same) = was old new regrouped index moved found in
-      same.same.id ∙ valid.jobs_only index component at (sym same.same.internal ∙ internal)
+      same.same.id ∙ valid.jobs_only index component at (sym (ap is_internal same.same.role) ∙ internal)
       ∙ ap (λ (it : KeyValue JobRecord). it.id) (sym regrouped.jobs);
     jobs_kind =
       subst (λ (it : KeyValue JobRecord).
-          kind_at new it.id ≡ Some (record { values = Some it.reading.component; singleton = false; internal = true }))
+          kind_at new it.id ≡ Some (record { values = Some it.reading.component; role = Internal }))
         (sym regrouped.jobs)
         (same_kind_at old new regrouped old.jobs.id ∙ valid.jobs_kind);
     names_differ = λ index index' moved moved' found found' named same_name.

@@ -3,6 +3,7 @@
 use storage::Entity;
 
 use super::{Registry, component_mut};
+use crate::component::Role;
 
 /// Why components can't be an owned group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +147,7 @@ impl Registry {
 
     fn is_ownable(&self, id: Entity) -> bool {
         match self.component_at(id) {
-            Some(component) => !component.is_singleton() && !component.is_internal(),
+            Some(component) => component.role() == Role::Ordinary,
             None => false,
         }
     }

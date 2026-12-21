@@ -1,5 +1,6 @@
 -- The proofs that a capture is exactly the registry: its rows, removals, names and storages.
 
+from Rattle.registry.specs use is_internal, is_singleton
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Capture ⦃this_target : ThisTarget⦄ where
 
@@ -188,11 +189,11 @@ capture-loop-index-preserved generics known =
                   ap (λ e. e.index) found.2 ∙ (known.component_at_index.ensures.component id way.in-Some.is).1 in
               let own : component_at world id ≡ Some component =
                   subst (λ e. component_at world e ≡ Some component) found.2 (own_component world index component found.1 at_index) in
-              let saved_is : way.is_saved.result ≡ (not component.internal && selected component.id) =
+              let saved_is : way.is_saved.result ≡ (not (is_internal component.role) && selected component.id) =
                   grind only (way.is_saved.ensures.value, own, found.2) in
               elim way.if-is_saved.branch [
                 | inl inner ↦
-                    let saved : (not component.internal && selected component.id) ≡ true = sym saved_is ∙ inner.if-is_saved.is in
+                    let saved : (not (is_internal component.role) && selected component.id) ≡ true = sym saved_is ∙ inner.if-is_saved.is in
                     let grown : components_below selected world (index + 1) ≡ below ++ [ component ] =
                         next_below ∙ ap (λ it. below ++ listed selected it) found.1 ∙ ap (λ it. below ++ it) (listed_saved selected component saved) in
                     let named : IsNamed (length below) component inner.from.result =
@@ -211,7 +212,7 @@ capture-loop-index-preserved generics known =
                          (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-is_saved-2.ensures.value))
                          (paired_next Stored below known.loop-index.storages component storage so_far.3 stored)))
                 | inr inner ↦
-                    let left_out : (not component.internal && selected component.id) ≡ false = sym saved_is ∙ inner.if-is_saved.is in
+                    let left_out : (not (is_internal component.role) && selected component.id) ≡ false = sym saved_is ∙ inner.if-is_saved.is in
                     let same : components_below selected world (index + 1) ≡ below =
                         next_below ∙ ap (λ it. below ++ listed selected it) found.1 ∙ ap (λ it. below ++ it) (listed_skipped selected component left_out)
                         ∙ append-nil below in

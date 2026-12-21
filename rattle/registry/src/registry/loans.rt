@@ -3,7 +3,7 @@ use std::marker::Model;
 use storage::{Entity, EntityStore, SparseSet};
 
 use super::Registry;
-use crate::component::Component;
+use crate::component::{Component, Role};
 use crate::{Key, SingletonKey, Values, Write};
 
 /// One component, lent to whoever `Registry::lend_each` offers it to. All that can be done with it is to view its
@@ -104,7 +104,7 @@ impl<'a> Shared<'a> {
 
     /// Its value, if it is the key's singleton.
     pub fn single<T>(&self, key: &SingletonKey<T>) -> Option<&'a T> {
-        if self.component.id() != key.0.id || !self.component.is_singleton() || !self.component.is_of(&key.0.type_key) {
+        if self.component.id() != key.0.id || self.component.role() != Role::Singleton || !self.component.is_of(&key.0.type_key) {
             return None;
         }
         let (values, _) = self.component.values(&key.0.type_key);

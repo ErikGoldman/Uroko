@@ -2,6 +2,7 @@
 
 mod Pairs where
 
+from Rattle.registry.specs use is_internal
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use not, ◌&&◌,
     Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
@@ -142,12 +143,12 @@ listed_count selected (Some component) = grind
 
 -- A selected component that the registry doesn't keep for itself is listed.
 pub listed_saved : (selected : Entity → Bool) (component : Component)
-    → (not component.internal && selected component.id) ≡ true → listed selected (Some component) ≡ [ component ]
+    → (not (is_internal component.role) && selected component.id) ≡ true → listed selected (Some component) ≡ [ component ]
 listed_saved selected component saved = grind only saved
 
 -- Any other isn't.
 pub listed_skipped : (selected : Entity → Bool) (component : Component)
-    → (not component.internal && selected component.id) ≡ false → listed selected (Some component) ≡ []
+    → (not (is_internal component.role) && selected component.id) ≡ false → listed selected (Some component) ≡ []
 listed_skipped selected component skipped = grind only skipped
 
 pub below_count : (selected : Entity → Bool) (world : World) (count : ℕ) → length (components_below selected world count) ≤ count

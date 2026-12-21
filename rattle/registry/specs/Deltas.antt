@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌
-from Rattle.registry.specs.Components use Component, IsSame, with_tagged, without_row
+from Rattle.registry.specs.Components use Component, IsSame, is_internal, is_singleton, with_tagged, without_row
 from Rattle.registry.types use registry-restore-Row as Row
 from Rattle.storage.specs.Columns use Values, with_value, without_value
 from Rattle.storage.specs.Handles use Entities, Store, entity_at, is_alive
@@ -86,8 +86,8 @@ with_tag_rows entities component (row ∷ rows) = with_tag_rows entities (with_t
 abbrev pub Survives : Store → World → Type 0
 Survives store world = (is_alive store.entities world.holder ≡ true)
     × ((index : ℕ) (component : Component) → world.components index ≡ Some component
-        → (is_alive store.entities component.id ≡ true) × (component.singleton ≡ true → AllLive store component.entities.members)
-          × (component.internal ≡ true → AllKept world.entities store component.entities.members))
+        → (is_alive store.entities component.id ≡ true) × (is_singleton component.role ≡ true → AllLive store component.entities.members)
+          × (is_internal component.role ≡ true → AllKept world.entities store component.entities.members))
 
 -- The removals that apply: each that isn't of a destroyed entity has an index that an entity can have, and that
 -- no earlier such removal has. One of an entity that isn't a member changes nothing, as in C++: a delta records

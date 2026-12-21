@@ -1,5 +1,6 @@
 -- What a snapshot holds of its registry.
 
+from Rattle.registry.specs use is_internal, is_singleton
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
@@ -59,7 +60,7 @@ selects include exclude id = (eqb (length include) 0 || lists include id) && not
 -- itself, as it keeps its jobs.
 abbrev pub listed : (Entity → Bool) → Option Component → List Component
 listed selected None = []
-listed selected (Some component) = cond (not component.internal && selected component.id) [ component ] []
+listed selected (Some component) = cond (not (is_internal component.role) && selected component.id) [ component ] []
 
 -- The registry's selected components whose entities' indices are below the count, in the order of those indices.
 abbrev pub components_below : (Entity → Bool) → World → ℕ → List Component
@@ -196,7 +197,7 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
   pub record IsStorageOf (serializers : List S) (component : Component) (name : ℕ) (storage : Storage) : Type 0 where
     pub name_is : storage.name ≡ name
     pub tag : storage.tag ≡ true ↔ IsTag world component.id
-    pub singleton : storage.singleton ≡ component.singleton
+    pub singleton : storage.singleton ≡ is_singleton component.role
     pub rows : Pairwise (IsRow (serializer_if storage.tag serializers component.id) component.entities) component.entities.members storage.rows
     pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
 
@@ -204,7 +205,7 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
   -- for a delta. The name is the body's to give.
   pub record IsKeptStorageOf (keeps : Bool → Bool) (serializers : List S) (component : Component) (storage : Storage) : Type 0 where
     pub tag : storage.tag ≡ true ↔ IsTag world component.id
-    pub singleton : storage.singleton ≡ component.singleton
+    pub singleton : storage.singleton ≡ is_singleton component.role
     pub every : List Row
     pub rows_of : Pairwise (IsRow (serializer_if storage.tag serializers component.id) component.entities) component.entities.members every
     pub rows : storage.rows ≡ kept_rows keeps every

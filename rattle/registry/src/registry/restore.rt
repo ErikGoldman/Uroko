@@ -1,7 +1,7 @@
 use storage::{Entity, EntityStore, NO_INDEX, Removal, SparseSet};
 
 use super::{Registry, component_mut};
-use crate::component::Component;
+use crate::component::{Component, Role};
 use crate::{Key, SingletonKey};
 
 /// Why a snapshot can't be installed.
@@ -188,10 +188,10 @@ pub(super) fn survive(old: &EntityStore, entities: &EntityStore, holder: Entity,
         if !entities.is_alive(component.id()) {
             return false;
         }
-        if component.is_singleton() && !all_live(entities, component.entities().members()) {
+        if component.role() == Role::Singleton && !all_live(entities, component.entities().members()) {
             return false;
         }
-        if component.is_internal() && !all_kept(old, entities, component.entities().members()) {
+        if component.role() == Role::Internal && !all_kept(old, entities, component.entities().members()) {
             return false;
         }
         which += 1;

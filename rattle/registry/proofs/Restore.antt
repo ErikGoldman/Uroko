@@ -1,6 +1,7 @@
 -- The answers to the goals of restoring a snapshot's entities.
 
-from RattleGenerated.Prelude use ThisTarget
+from Rattle.registry.specs.Components use is_internal, is_singleton
+from RattleGenerated.Prelude use ◌||◌, ThisTarget
 mod Restore ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, inl, inr, length, refl, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
@@ -154,20 +155,20 @@ old_of old new index component cleared found = go (old index) refl
 
 -- What clearing keeps of a component.
 kept_parts : (old new : Component) → IsCleared old new
-    → (new.id ≡ old.id) × (new.name ≡ old.name) × (new.singleton ≡ old.singleton) × (new.internal ≡ old.internal)
+    → (new.id ≡ old.id) × (new.name ≡ old.name) × (new.role ≡ old.role)
 kept_parts old new (if_kept, if_not) = go (keeps old) refl
   where
     go : (kept : Bool) → keeps old ≡ kept
-        → (new.id ≡ old.id) × (new.name ≡ old.name) × (new.singleton ≡ old.singleton) × (new.internal ≡ old.internal)
+        → (new.id ≡ old.id) × (new.name ≡ old.name) × (new.role ≡ old.role)
     go true is = let same = if_kept is in
-        (ap (λ it. it.id) same, ap (λ it. it.name) same, ap (λ it. it.singleton) same, ap (λ it. it.internal) same)
-    go false is = let (kept, _) = if_not is in (kept.id, kept.name, kept.singleton, kept.internal)
+        (ap (λ it. it.id) same, ap (λ it. it.name) same, ap (λ it. it.role) same)
+    go false is = let (kept, _) = if_not is in (kept.id, kept.name, kept.role)
 
 -- What restoring keeps stays as it was.
 kept_whole : (old new : Component) → IsCleared old new → keeps new ≡ true → new ≡ old
 kept_whole old new cleared kept =
-    let (_, _, single, internal) = kept_parts old new cleared in
-    cleared.0 (grind only (kept, single, internal))
+    let (_, _, role) = kept_parts old new cleared in
+    cleared.0 (sym (ap (λ it. is_singleton it || is_internal it) role) ∙ kept)
 
 kind_kept_values : (was component : Component) → IsCleared was component → kind_of component.values ≡ kind_of was.values
 kind_kept_values was component (if_kept, if_not) = by_kept (keeps was) refl
@@ -188,20 +189,19 @@ kind_cleared old new cleared world world' is is' id =
         ap (λ it. kind_if_some (if_is id it)) (gone ∙ sym none)
     go (Some was) some =
         let (component, at, kept) = subst (λ it. ClearedAt it (new id.index)) some (cleared id.index) in
-        let (same_id, _, single, internal) = kept_parts was component kept in
+        let (same_id, _, role) = kept_parts was component kept in
         ap (λ it. kind_if_some (if_is id it)) at
         ∙ ap (λ i. kind_if_some (cond (is_entity i id) (Some component) None)) same_id
-        ∙ by_test (is_entity was.id id) component was single internal (kind_kept_values was component kept)
+        ∙ by_test (is_entity was.id id) component was role (kind_kept_values was component kept)
         ∙ ap (λ it. kind_if_some (if_is id it)) (sym some)
       where
-        by_test : (test : Bool) (a b : Component) → a.singleton ≡ b.singleton → a.internal ≡ b.internal
+        by_test : (test : Bool) (a b : Component) → a.role ≡ b.role
             → kind_of a.values ≡ kind_of b.values
             → kind_if_some (cond test (Some a) None) ≡ kind_if_some (cond test (Some b) None)
-        by_test true a b single internal values =
-            ap (λ k. Some (record { values = k; singleton = a.singleton; internal = a.internal })) values
-            ∙ ap (λ it. Some (record { values = kind_of b.values; singleton = it; internal = a.internal })) single
-            ∙ ap (λ it. Some (record { values = kind_of b.values; singleton = b.singleton; internal = it })) internal
-        by_test false _ _ _ _ _ = refl
+        by_test true a b role values =
+            ap (λ k. Some (record { values = k; role = a.role })) values
+            ∙ ap (λ it. Some (record { values = kind_of b.values; role = it })) role
+        by_test false _ _ _ _ = refl
 
 
 pub restored_valid : (old : World) (column : Values Component) (store : Store) (new : ℕ → Option Component)
@@ -211,7 +211,7 @@ pub restored_valid : (old : World) (column : Values Component) (store : Store) (
 restored_valid old column store new list valid is_column are survive cleared = record {
   registered = λ index component at.
     let (was, old_at, kept) = old_of old.components new index component cleared at in
-    let (same_id, _, _, _) = kept_parts was component kept in
+    let (same_id, _, _) = kept_parts was component kept in
     let (place, in_list) = place_of_value column list are index was (sym (ap (λ it. it index) is_column) ∙ old_at) in
     let (alive_now, _, _) = survive.1 place was in_list in
     (ap (λ it. it.index) same_id ∙ (valid.registered index was old_at).0,
@@ -229,7 +229,7 @@ restored_valid old column store new list valid is_column are survive cleared = r
     let (was, old_at, kept) = old_of old.components new index component cleared at in
     let same = kept_whole was component kept (grind only single) in
     subst (λ it. IsIn old.holder.index it.entities.members) (sym same)
-      (valid.singletons_held index was old_at (sym (ap (λ it. it.singleton) same) ∙ single));
+      (valid.singletons_held index was old_at (sym (ap (λ it. is_singleton it.role) same) ∙ single));
   names_differ = λ index index' component component' at at' named same_name.
     let (was, old_at, kept) = old_of old.components new index component cleared at in
     let (was', old_at', kept') = old_of old.components new index' component' cleared at' in
@@ -239,8 +239,8 @@ restored_valid old column store new list valid is_column are survive cleared = r
       (λ empty. named (name_is ∙ empty)) (sym name_is ∙ same_name ∙ name_is');
   jobs_only = λ index component at internal.
     let (was, old_at, kept) = old_of old.components new index component cleared at in
-    let (same_id, _, _, same_internal) = kept_parts was component kept in
-    same_id ∙ valid.jobs_only index was old_at (sym same_internal ∙ internal);
+    let (same_id, _, same_role) = kept_parts was component kept in
+    same_id ∙ valid.jobs_only index was old_at (sym (ap is_internal same_role) ∙ internal);
   jobs_kind = kind_cleared old.components new cleared old
       (record { entities = store; components = new; holder = old.holder; events = old.events; jobs = old.jobs }) refl refl
       old.jobs.id ∙ valid.jobs_kind;
@@ -248,8 +248,8 @@ restored_valid old column store new list valid is_column are survive cleared = r
   where
     by_kind : (index : ℕ) (was component : Component) → old.components index ≡ Some was → IsCleared was component
         → (member : ℕ) → IsIn member component.entities.members
-        → (was.singleton ≡ true → AllLive store was.entities.members)
-        → (was.internal ≡ true → AllKept old.entities store was.entities.members)
+        → (is_singleton was.role ≡ true → AllLive store was.entities.members)
+        → (is_internal was.role ≡ true → AllKept old.entities store was.entities.members)
         → (store.entities member).is_live ≡ true
     by_kind index was component old_at kept member is_in live jobs_kept = go (keeps was) refl
       where
@@ -257,13 +257,13 @@ restored_valid old column store new list valid is_column are survive cleared = r
         go true is =
           let same = kept.0 is in
           let in_was = subst (λ it. IsIn member it.entities.members) same is_in in
-          by_single was.singleton refl in_was
+          by_single (is_singleton was.role) refl in_was
           where
-            by_single : (single : Bool) → was.singleton ≡ single → IsIn member was.entities.members
+            by_single : (single : Bool) → is_singleton was.role ≡ single → IsIn member was.entities.members
                 → (store.entities member).is_live ≡ true
             by_single true single in_was = live single member in_was
             by_single false single in_was =
-              let internal : was.internal ≡ true = grind only (is, single) in
+              let internal : is_internal was.role ≡ true = grind only (is, single) in
               let was_live = valid.members_live index member was old_at in_was in
               let at_old : entity_at old.entities.entities member
                     ≡ Some (record { version = (old.entities.entities member).version; index = member }) =

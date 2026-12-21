@@ -1,6 +1,6 @@
 -- What a component knows, and what each of its methods does to that.
 
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], ℕ, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌≡◌
 from Rattle.erased.specs.Raw use Contents, Reading, seen_by
 from Rattle.storage.specs.Columns use ArePaired, Values, column_of, with_entity_at
 from Rattle.storage.specs.Lists use NoneTwice, is_some, place_of, swapped, without_place
@@ -9,6 +9,7 @@ from Rattle.storage.types use entity-Entity as Entity
 from RattleLanguage.Types use Concrete
 from RattleOwnership.Ends use Ends
 from RattleOwnership.Model use Model
+from Rattle.registry.types use Ordinary, Singleton, Internal, component-Role as Role
 
 pub record Component : Type 0 where
   pub id : Entity
@@ -16,12 +17,19 @@ pub record Component : Type 0 where
   pub entities : Set
   -- Each member's value, by position and as the logic has it, or `None` for a tag.
   pub values : Option Contents
-  -- One value, which the registry's holder of singletons has.
-  pub singleton : Bool
+  pub role : Role
   -- Whether the registry records when an entity gets it or loses it.
   pub watched : Bool
-  -- Whether only the registry itself may change it, as it does the component of its jobs.
-  pub internal : Bool
+
+abbrev pub is_singleton : Role → Bool
+is_singleton Ordinary = false
+is_singleton Singleton = true
+is_singleton Internal = false
+
+abbrev pub is_internal : Role → Bool
+is_internal Ordinary = false
+is_internal Singleton = false
+is_internal Internal = true
 
 abbrev pub kind_of : Option Contents → Option Concrete
 kind_of None = None
@@ -51,9 +59,8 @@ pub record IsSame (old new : Component) : Type 0 where
   pub id : new.id ≡ old.id
   pub name : new.name ≡ old.name
   pub kind : kind_of new.values ≡ kind_of old.values
-  pub singleton : new.singleton ≡ old.singleton
+  pub role : new.role ≡ old.role
   pub watched : new.watched ≡ old.watched
-  pub internal : new.internal ≡ old.internal
 
 abbrev pub has : Component → (index : ℕ) → Bool
 has component index = is_some (place_of component.entities.members index)
