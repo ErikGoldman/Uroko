@@ -242,11 +242,7 @@ fn iterate_write_same_component(n: usize) {
 }
 
 fn sum_of(values: &Read<C0>) -> i64 {
-    let mut total: i64 = 0;
-    for position in 0..values.len() {
-        total = total.wrapping_add(values.value_at(position).value);
-    }
-    total
+    values.values().iter().fold(0i64, |total, value| total.wrapping_add(value.value))
 }
 
 /// Walks the smaller component and finds each of its members in the other.

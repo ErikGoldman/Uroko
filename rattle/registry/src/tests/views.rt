@@ -110,6 +110,21 @@ fn writes_by_position_and_marks_only_that_value_dirty() {
 
 #[test]
 #[partial]
+fn reads_every_value_as_a_slice() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let first = registry.create();
+    let second = registry.create();
+    assert!(registry.add(&position, first, Position { x: 1, y: 2 }).is_ok());
+    assert!(registry.add(&position, second, Position { x: 3, y: 4 }).is_ok());
+    let positions = registry.read(&position);
+    let total = positions.values().iter().fold(0i32, |total, value| total.wrapping_add(value.x).wrapping_add(value.y));
+    assert_eq!(total, 10);
+    assert_eq!(positions.indices(), &[first.index(), second.index()]);
+}
+
+#[test]
+#[partial]
 fn reads_each_shared_member_by_position() {
     let mut registry = Registry::new();
     let position = registered::<Position>(&mut registry, "position");

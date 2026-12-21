@@ -157,6 +157,20 @@ impl<'a, T> Read<'a, T> {
         &self.values[position]
     }
 
+    /// Every member's value, by position, for a loop that needs no other component.
+    pub fn values(&self) -> &'a [T]
+        ensures { result.now ≡ self.now.values }
+    {
+        self.values
+    }
+
+    /// Every member's entity index, by position, as `values` has them.
+    pub fn indices(&self) -> &'a [u32]
+        ensures { result.now ≡ self.now.members }
+    {
+        self.members.members()
+    }
+
     /// Where the entity index's value is, if it is a member.
     pub fn position_of(&self, index: u32) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members index }
