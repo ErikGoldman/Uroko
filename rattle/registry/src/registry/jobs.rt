@@ -17,6 +17,9 @@ pub struct JobRecord {
     pub writes: Vec<u32>,
     /// Whether it may add, remove, create and destroy, so that nothing runs beside it.
     pub structural: bool,
+    /// How many threads it may walk its entities on at once, and the least number of entities that each is given.
+    pub max_threads: usize,
+    pub min_entities_per_thread: usize,
 }
 
 /// What an entity is to the registry. `System` is the holder of singletons, as C++ has its own.

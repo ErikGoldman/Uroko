@@ -409,3 +409,51 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         Some(query.as_mut()?.reborrow())
     }
 }
+
+// ---- Requests that threads can share
+
+/// A request whose terms only read, so that each of several threads may hold a copy of its query, as the pieces of a
+/// job split across threads do.
+pub trait Shareable: Ask {
+    fn copied<'a>(query: &Self::Query<'a>) -> Self::Query<'a>;
+}
+
+impl Shareable for () {
+    fn copied<'a>(_: &()) {}
+}
+
+impl<A: Shareable, B: Shareable> Shareable for (A, B) {
+    fn copied<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> (A::Query<'a>, B::Query<'a>) {
+        (A::copied(&query.0), B::copied(&query.1))
+    }
+}
+
+impl<T: Send + Sync + 'static> Shareable for Reads<T> {
+    fn copied<'a>(query: &Option<Values<'a, T>>) -> Option<Values<'a, T>> {
+        *query
+    }
+}
+
+impl<T: Send + Sync + 'static> Shareable for Lookup<Reads<T>> {
+    fn copied<'a>(query: &Option<Values<'a, T>>) -> Option<Values<'a, T>> {
+        *query
+    }
+}
+
+impl Shareable for Tag {
+    fn copied<'a>(query: &Option<Tagged<'a>>) -> Option<Tagged<'a>> {
+        *query
+    }
+}
+
+impl<T: Send + Sync + 'static> Shareable for Singleton<T> {
+    fn copied<'a>(query: &Option<&'a T>) -> Option<&'a T> {
+        *query
+    }
+}
+
+impl<A: Shareable> Shareable for Maybe<A> {
+    fn copied<'a>(query: &A::Query<'a>) -> A::Query<'a> {
+        A::copied(query)
+    }
+}

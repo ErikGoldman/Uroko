@@ -2,6 +2,8 @@ use std::marker::Model;
 
 use registry::{Ask, JobRecord, Key};
 use storage::Entity;
+
+use crate::Job;
 use schedule::JobAccess;
 
 /// The components that a job reads and writes, named by keys, so that each entry is a registered component's.
@@ -86,16 +88,18 @@ impl Access {
         Access { reads, writes, structural: true }
     }
 
-    /// What the registry records of the job, which has this name and is at this position among the jobs.
-    pub fn record(&self, name: &str, order: i32) -> JobRecord
-        ensures { result ≡ specs.record_of name.now order self.now }
+    /// What the registry records of the job.
+    pub fn record(&self, job: &Job) -> JobRecord
+        ensures { result ≡ specs.record_of job.now self.now }
     {
         JobRecord {
-            name: String::from(name),
-            order,
+            name: job.name.clone(),
+            order: job.order,
             reads: self.reads.clone(),
             writes: self.writes.clone(),
             structural: self.structural,
+            max_threads: job.max_threads,
+            min_entities_per_thread: job.min_entities_per_thread,
         }
     }
 

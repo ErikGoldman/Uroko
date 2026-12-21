@@ -1,0 +1,172 @@
+//! Jobs that walk the component that they write on several threads at once, as C++'s `max_threads` jobs.
+
+use core::marker::Unconditional;
+
+use registry::{Ask, Entry, Lent, Shareable, Shared, Write, Writes, each_listed};
+use storage::{Entity, EntityStore};
+
+use crate::Job;
+use crate::receipt::Receipt;
+use crate::stage::{Run, Scope, Taker, Turn, Typed, matching_of};
+
+/// A job whose request writes the component that it walks, and only reads others, so that the members of that
+/// component can be cut into runs for threads to walk at once.
+pub(crate) struct ForEachSplit<T, B, F> {
+    pub(crate) ask: (Writes<T>, B),
+    pub(crate) body: F,
+    pub(crate) job: Job,
+}
+
+impl<T, B: Drop, F: Drop> Drop for ForEachSplit<T, B, F> {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ };
+}
+
+impl<T, B, F> Typed for ForEachSplit<T, B, F>
+where
+    T: Send + Sync + 'static,
+    B: Shareable + Drop + 'static,
+    F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
+{
+    fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
+        Box::new(TakesSplit::<'a, T, B, F> {
+            ask: &self.ask,
+            query: Some(self.ask.query()),
+            body: &self.body,
+            job: &self.job,
+        })
+    }
+
+    #[partial]
+    fn matching(&self, registry: &mut registry::Registry) -> Vec<Entity>
+        panics_only_if { ⊤ }
+    {
+        matching_of(registry, &self.ask)
+    }
+}
+
+#[derive_where(Drop)]
+struct TakesSplit<'a, T, B: Ask, F> {
+    ask: &'a (Writes<T>, B),
+    query: Option<(Option<Write<'a, T>>, B::Query<'a>)>,
+    body: &'a F,
+    job: &'a Job,
+}
+
+impl<'a, T, B, F> Taker<'a> for TakesSplit<'a, T, B, F>
+where
+    T: Send + Sync + 'static,
+    B: Shareable + 'static,
+    F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
+{
+    fn offer(&mut self, lent: Lent<'a>) {
+        let Some(query) = &mut self.query else { return lent.decline() };
+        if let Some(rest) = self.ask.offer(query, lent) {
+            rest.decline();
+        }
+    }
+
+    fn show(&mut self, shared: Shared<'a>) {
+        if let Some(query) = &mut self.query {
+            self.ask.show(query, shared);
+        }
+    }
+
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>> {
+        let query = self.query.take()?;
+        if !<(Writes<T>, B)>::is_ready(&query) {
+            return None;
+        }
+        let (write, rest) = query;
+        let write = write?;
+        let body = self.body;
+        let mut pieces: Vec<Turn<'a>> = Vec::new();
+        match scope {
+            Scope::All => {
+                let threads = self.job.threads_for(write.len());
+                for run in write.into_runs(threads) {
+                    pieces.push(Box::new(Piece::<'a, T, B, F> { job, run: Some(run), rest: B::copied(&rest), body }));
+                }
+            }
+            Scope::Listed(listed) => {
+                let query = (Some(write), rest);
+                pieces.push(Box::new(Listed::<'a, T, B, F> { job, entities, query, listed, body: Some(body) }));
+            }
+            Scope::Skipped => {
+                let query = (Some(write), rest);
+                pieces.push(Box::new(Listed::<'a, T, B, F> { job, entities, query, listed: &[], body: Some(body) }));
+            }
+        }
+        Some(pieces)
+    }
+}
+
+/// One run of the job's members, for one thread.
+#[derive_where(Drop)]
+struct Piece<'a, T, B: Ask, F> {
+    job: usize,
+    run: Option<registry::Run<'a, T>>,
+    rest: B::Query<'a>,
+    body: &'a F,
+}
+
+impl<'a, T, B, F> Run for Piece<'a, T, B, F>
+where
+    T: Send + Sync + 'static,
+    B: Shareable + 'static,
+    F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
+{
+    #[partial]
+    fn run(&mut self) -> Option<Receipt>
+        panics_only_if { ⊤ }
+    {
+        let mut run = self.run.take()?;
+        let (rest, body) = (&mut self.rest, self.body);
+        Some(Receipt::of_call(self.job, || walk::<T, B, F>(&mut run, rest, body)))
+    }
+}
+
+#[partial]
+fn walk<'a, T, B, F>(run: &mut registry::Run<'a, T>, rest: &mut B::Query<'a>, body: &F)
+where
+    T: Send + Sync + 'static,
+    B: Shareable + 'static,
+    F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional,
+    panics_only_if { ⊤ }
+{
+    for position in 0..run.len() {
+        let Some(entity) = run.entity(position) else { continue };
+        let Some(item) = B::fetch(rest, entity) else { continue };
+        let Some(value) = run.write(position) else { continue };
+        body(entity, Entry((value, item)));
+    }
+}
+
+/// The job for only the listed entities, on one thread.
+#[derive_where(Drop)]
+struct Listed<'a, T, B: Ask, F> {
+    job: usize,
+    entities: &'a EntityStore,
+    query: (Option<Write<'a, T>>, B::Query<'a>),
+    listed: &'a [Entity],
+    body: Option<&'a F>,
+}
+
+impl<'a, T, B, F> Run for Listed<'a, T, B, F>
+where
+    T: Send + Sync + 'static,
+    B: Shareable + 'static,
+    F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
+{
+    #[partial]
+    fn run(&mut self) -> Option<Receipt>
+        panics_only_if { ⊤ }
+    {
+        let body = self.body.take()?;
+        let (entities, query, listed) = (self.entities, &mut self.query, self.listed);
+        Some(Receipt::of_call(self.job, || {
+            each_listed::<(Writes<T>, B), _>(entities, query, listed, |entity, entry| body(entity, entry))
+        }))
+    }
+}

@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use None, Some, true, length, ℕ, ◌-◌, ◌<◌
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
-    registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, component-impl-Component-3-clear-given,
+    registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, view-Run-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
     registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
     registry-delta-prune-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
@@ -68,6 +68,9 @@ registry-views-impl-Registry-matching = record {
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
   pub view-Write-is_parametric : view-Write-is_parametric-goal {𝓁}
   view-Write-is_parametric = grind length-map
+
+pub view-Run-is_parametric {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → view-Run-is_parametric-goal {𝓁}
+view-Run-is_parametric = grind length-map
 
 pub view-Read-is_parametric {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
     → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ → view-Read-is_parametric-goal {𝓁}

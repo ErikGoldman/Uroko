@@ -60,7 +60,7 @@ pub(crate) trait Run: Send {
     fn run(&mut self) -> Option<Receipt>;
 }
 
-type Turn<'a> = Box<dyn Run + Drop + 'a>;
+pub(crate) type Turn<'a> = Box<dyn Run + Drop + 'a>;
 
 /// Takes the views that a job's request names, and then gives the job's turn.
 pub(crate) trait Taker<'a> {
@@ -71,8 +71,9 @@ pub(crate) trait Taker<'a> {
     /// Keeps a component that the job reads.
     fn show(&mut self, shared: Shared<'a>);
 
-    /// None if a component that the request names was not lent, or was another registry's.
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Turn<'a>>;
+    /// The job's turn, as one piece or as several that may run at once. None if a component that the request names
+    /// was not lent, or was another registry's.
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>>;
 }
 
 /// A job that calls its body for each entity that its request keeps.
@@ -128,13 +129,14 @@ where
     }
 
     #[partial]
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Turn<'a>> {
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>> {
         let query = self.query.take()?;
         if !A::is_ready(&query) {
             return None;
         }
         let body = self.body.take()?;
-        Some(Box::new(EachTurn::<'a, A, F> { job, entities, scope, query, body: Some(body) }))
+        let turn: Turn<'a> = Box::new(EachTurn::<'a, A, F> { job, entities, scope, query, body: Some(body) });
+        Some(vec![turn])
     }
 }
 
@@ -253,20 +255,37 @@ pub(crate) fn run_stage<P: Pool>(
     let mut turns = Vec::new();
     let Takers { takers, values } = takers;
     for (job, _, mut taker) in takers {
-        let Some(turn) = taker.turn(job, entities, scope_of(scopes, job)) else {
+        let Some(pieces) = taker.turn(job, entities, scope_of(scopes, job)) else {
             panic!("a job's request names the registry's components")
         };
-        turns.push(turn);
+        turns.extend(pieces);
     }
+    let mut pieces = Vec::new();
     if values >= min_shared_values {
-        run_on_pool(turns, pool, &mut receipts);
+        run_on_pool(turns, pool, &mut pieces);
     } else {
         for mut turn in turns {
             let Some(receipt) = turn.run() else { panic!("a turn runs once") };
+            pieces.push(receipt);
+        }
+    }
+    receipts.extend(one_per_job(pieces));
+    assert!(are_of(&receipts, jobs), "a stage runs each of its jobs once");
+    receipts
+}
+
+/// The receipts of a job's pieces, which run one after the other, as one.
+fn one_per_job(pieces: Vec<Receipt>) -> Vec<Receipt> {
+    let mut receipts: Vec<Receipt> = Vec::new();
+    for receipt in pieces {
+        let is_next = match receipts.last() {
+            Some(last) => last.job() != receipt.job(),
+            None => true,
+        };
+        if is_next {
             receipts.push(receipt);
         }
     }
-    assert!(are_of(&receipts, jobs), "a stage runs each of its jobs once");
     receipts
 }
 

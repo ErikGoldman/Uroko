@@ -8,13 +8,14 @@ mod access;
 mod job;
 mod receipt;
 mod runner;
+mod split;
 mod structural;
 mod stage;
 #[cfg(test)]
 mod tests;
 
 pub use access::Access;
-pub use job::Job;
+pub use job::{Job, MIN_ENTITIES_PER_THREAD};
 pub use receipt::Receipt;
 pub use structural::{Edits, Reach};
 pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_SHARED_VALUES, Ran, RunOptions, Stage, dispatch};

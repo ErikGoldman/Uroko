@@ -102,6 +102,8 @@ fn world() -> World
         reads: vec![clock.id().index()],
         writes: vec![position.id().index()],
         structural: false,
+        max_threads: 1,
+        min_entities_per_thread: 1024,
     });
     if !registry.owns(&position) || !registry.owns(&names) || !registry.is_tag(marked) {
         panic!();

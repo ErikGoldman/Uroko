@@ -91,7 +91,15 @@ fn restores_a_singleton() {
 }
 
 fn record(name: &str) -> JobRecord {
-    JobRecord { name: String::from(name), order: 0, reads: Vec::new(), writes: Vec::new(), structural: true }
+    JobRecord {
+        name: String::from(name),
+        order: 0,
+        reads: Vec::new(),
+        writes: Vec::new(),
+        structural: true,
+        max_threads: 1,
+        min_entities_per_thread: 1024,
+    }
 }
 
 #[test]

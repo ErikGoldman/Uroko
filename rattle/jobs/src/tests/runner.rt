@@ -216,11 +216,11 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
     let index = position.id().index();
     assert!(
         registry.job(moves)
-            == Some(&JobRecord { name: String::from("Move"), order: 0, reads: vec![], writes: vec![index], structural: false })
+            == Some(&JobRecord { name: String::from("Move"), order: 0, reads: vec![], writes: vec![index], structural: false, max_threads: 1, min_entities_per_thread: 1024 })
     );
     assert!(
         registry.job(rebuilds)
-            == Some(&JobRecord { name: String::from("Rebuild"), order: 0, reads: vec![], writes: vec![], structural: true })
+            == Some(&JobRecord { name: String::from("Rebuild"), order: 0, reads: vec![], writes: vec![], structural: true, max_threads: 1, min_entities_per_thread: 1024 })
     );
     assert!(registry.job(user).is_none());
     assert!(registry.jobs().contains(moves.index()) && registry.jobs().contains(rebuilds.index()));
@@ -380,4 +380,58 @@ fn a_job_lists_the_entities_that_its_request_matches_and_a_subset_has_its_own_sc
     // Without `integrate`, which reads what `damp` writes, `reset` and `damp` share a stage.
     assert!(jobs.schedule_of(&[reset, damp]) == vec![vec![reset, damp]]);
     assert!(jobs.schedule_of(&[integrate, damp]) == vec![vec![integrate], vec![damp]]);
+}
+
+#[test]
+#[partial]
+fn a_split_job_walks_its_written_component_on_several_threads_and_marks_each_value_dirty() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let Ok(velocity) = registry.register::<Velocity>("Velocity") else { panic!() };
+    let mut all = Vec::new();
+    let mut moving = Vec::new();
+    let mut expected = Vec::new();
+    for which in 0..10 {
+        let entity = registry.create();
+        all.push(entity);
+        assert!(registry.owns(&position) && registry.owns(&velocity));
+        assert!(registry.add(&position, entity, Position { x: which }).is_ok());
+        if which == 3 {
+            expected.push(which);
+        } else {
+            assert!(registry.add(&velocity, entity, Velocity { dx: 100 }).is_ok());
+            moving.push(entity);
+            expected.push(which + 100);
+        }
+    }
+    assert!(registry.is_component(position.id()));
+    registry.clear_all_dirty(position.id());
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let job = Job::named("move").max_threads(4).min_entities_per_thread(2);
+    let _ = jobs.each_split(&mut registry, job, (write(&position), (read(&velocity), ())), |_, entry| {
+        let Entry((at, (speed, ()))) = entry;
+        at.x = at.x.wrapping_add(speed.dx);
+    });
+    let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
+    assert!(ran.stages.len() == 1 && ran.stages[0].jobs.len() == 1);
+    assert!(registry.is_component(position.id()) && registry.dirty_entities(position.id()) == moving);
+    for which in 0..all.len() {
+        assert!(registry.owns(&position));
+        let Some(at) = registry.get(&position, all[which]) else { panic!() };
+        assert!(Some(&at.x) == expected.get(which));
+    }
+}
+
+#[test]
+#[partial]
+fn a_split_job_takes_as_many_threads_as_cpp_does() {
+    let job = Job::named("move").max_threads(4).min_entities_per_thread(10);
+    assert!(job.threads_for(0) == 1);
+    assert!(job.threads_for(10) == 1);
+    assert!(job.threads_for(11) == 2);
+    assert!(job.threads_for(35) == 4);
+    assert!(job.threads_for(1000) == 4);
+    assert!(Job::named("one").threads_for(1 << 20) == 1);
 }

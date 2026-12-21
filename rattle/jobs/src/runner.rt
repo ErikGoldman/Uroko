@@ -2,12 +2,13 @@ use core::marker::Unconditional;
 use std::marker::Model;
 
 use parallel::Pool;
-use registry::{Ask, ComponentEvent, Entry, Registry};
+use registry::{Ask, ComponentEvent, Entry, Registry, Shareable, Writes};
 use schedule::{JobAccess, schedule};
 use storage::Entity;
 
 use crate::receipt::Receipt;
 use crate::stage::{Body, ForEach, Scope, run_stage};
+use crate::split::ForEachSplit;
 use crate::structural::{Edits, Reach, Structural, WholeRegistry};
 use crate::{Access, Job};
 
@@ -201,6 +202,26 @@ impl Jobs {
         self.push(registry, job, access, Body::Typed(Box::new(ForEach { ask, body })))
     }
 
+    /// `each` for a request whose first term writes the component that the job walks and whose others only read,
+    /// so that the job can walk that component's members on up to `job`'s `max_threads` threads at once, each given
+    /// at least its `min_entities_per_thread`, as C++'s threaded jobs. The body is called from those threads at
+    /// once, so it is `Fn` and `Sync`. Each thread is lent only its own run of the written values.
+    #[partial]
+    pub fn each_split<T, B, F>(&mut self, registry: &mut Registry, job: Job, ask: (Writes<T>, B), body: F) -> Entity
+    where
+        T: Send + Sync + 'static,
+        B: Shareable + Drop + 'static,
+        F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
+        ensures adds {
+            (access : specs.Declared) × (access.structural ≡ false) × specs.Inserted self.old access self.new
+        }
+        panics_only_if { ⊤ }
+    {
+        let access = Access::of(&ask);
+        let split = ForEachSplit { ask, body, job: job.clone() };
+        self.push(registry, job, access, Body::Typed(Box::new(split)))
+    }
+
     /// A job that is given the registry itself, so that it may add, remove, create and destroy. Its access is
     /// structural, so nothing runs beside it. It is given the whole registry even when the options list entities.
     #[partial]
@@ -211,7 +232,7 @@ impl Jobs {
         body: F,
     ) -> Entity
         ensures adds { specs.Inserted self.old specs.structural self.new }
-        ensures records { specs.IsJob this-call.ends registry job.name job.order specs.structural result }
+        ensures records { specs.IsJob this-call.ends registry job specs.structural result }
         panics_only_if { ⊤ }
     {
         self.push(registry, job, Access::structural(), Body::Structural(Box::new(WholeRegistry(body))))
@@ -248,10 +269,10 @@ impl Jobs {
     #[partial]
     fn push(&mut self, registry: &mut Registry, job: Job, access: Access, body: Body) -> Entity
         ensures adds { specs.Inserted self.old access self.new }
-        ensures records { specs.IsJob this-call.ends registry job.name job.order access result }
+        ensures records { specs.IsJob this-call.ends registry job access result }
         panics_only_if { ⊤ }
     {
-        let entity = registry.create_job(access.record(&job.name, job.order));
+        let entity = registry.create_job(access.record(&job));
         let place = self.place_for(job.order);
         self.accesses.insert(place, access);
         self.bodies.insert(place, body);

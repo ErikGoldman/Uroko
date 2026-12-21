@@ -13,7 +13,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub use ask::{
+pub use ask::{Shareable, 
     Lookup, Maybe, Reads, Singleton, Tag, Writes, lookup, optional, read, singleton, with, without, write,
 };
 pub use key::{Key, SingletonKey};
@@ -23,4 +23,4 @@ pub use registry::{
 };
 pub use frames::{DirtyFrameListener, DirtyFrames, Subscription};
 pub use query::{Ask, Entry, View, each_listed, each_of};
-pub use view::{Read, Values, Write};
+pub use view::{Read, Run, Values, Write};

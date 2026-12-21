@@ -3,17 +3,41 @@
 pub struct Job {
     pub(crate) name: String,
     pub(crate) order: i32,
+    pub(crate) max_threads: usize,
+    pub(crate) min_entities_per_thread: usize,
 }
+
+/// C++'s least number of entities that a job gives each thread.
+pub const MIN_ENTITIES_PER_THREAD: usize = 1024;
 
 impl Job {
     /// A job of order 0.
     pub fn named(name: &str) -> Job {
-        Job { name: String::from(name), order: 0 }
+        Job { name: String::from(name), order: 0, max_threads: 1, min_entities_per_thread: MIN_ENTITIES_PER_THREAD }
     }
 
     /// Jobs are scheduled in the order of this number, and those of one number in the order that they were added.
     /// A job may run before an earlier one that it doesn't conflict with.
     pub fn order(self, order: i32) -> Job {
         Job { order, ..self }
+    }
+
+    /// How many threads a job that `Jobs::each_split` adds may walk its entities on at once, as C++'s
+    /// `max_threads`. Other jobs run on one thread.
+    pub fn max_threads(self, max_threads: usize) -> Job {
+        Job { max_threads, ..self }
+    }
+
+    /// The least number of entities that each of those threads is given, as C++'s `min_entities_per_thread`.
+    pub fn min_entities_per_thread(self, min_entities_per_thread: usize) -> Job {
+        Job { min_entities_per_thread, ..self }
+    }
+
+    /// How many threads to walk this many entities on: enough that none has fewer than the least, if there are
+    /// that many, but no more than the most.
+    pub(crate) fn threads_for(&self, entities: usize) -> usize {
+        let least = self.min_entities_per_thread.max(1);
+        let wanted = entities / least + if entities % least == 0 { 0 } else { 1 };
+        wanted.min(self.max_threads).max(1)
     }
 }

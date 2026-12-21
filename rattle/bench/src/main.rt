@@ -389,6 +389,64 @@ fn run_jobs_stage<P: Pool>(n: usize, name: &str, pool: &P) {
     });
 }
 
+/// The pool that C++'s threaded benchmarks use has four threads. Here the calling thread runs tasks too, so three
+/// workers make four.
+const SPLIT_WORKERS: usize = 3;
+const SPLIT_THREADS: usize = SPLIT_WORKERS + 1;
+
+#[unconfined]
+fn split_job(name: &str) -> Job {
+    Job::named(name).max_threads(SPLIT_THREADS).min_entities_per_thread(1024)
+}
+
+/// As C++'s: four jobs, one after another, that each add one to every C0 on up to four threads.
+#[unconfined]
+fn run_jobs_parallel(n: usize) {
+    let mut jobs = Jobs::sharing_from(0);
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    for order in 0..4 {
+        let job = split_job("step").order(order);
+        let _ = jobs.each_split(&mut registry, job, (write(&keys.c0), ()), |_, Entry((it, ()))| {
+            it.value = it.value.wrapping_add(1);
+        });
+    }
+    let mut handlers: Handlers<Unused> = Handlers::new();
+    let pool = Workers::new(SPLIT_WORKERS);
+    measure(&format!("BM_RunJobsParallelThreadPool/{n}"), 4 * n as u64, || {
+        let _ = jobs.run_jobs(&mut registry, &mut handlers, &pool);
+    });
+}
+
+/// As C++'s: one stage of four jobs, each adding one to every value of its own component on up to four threads.
+#[unconfined]
+fn run_jobs_parallel_overlapping(n: usize) {
+    let mut jobs = Jobs::sharing_from(0);
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 4);
+    let _ = jobs.each_split(&mut registry, split_job("c0"), (write(&keys.c0), ()), |_, Entry((it, ()))| {
+        it.value = it.value.wrapping_add(1);
+    });
+    let _ = jobs.each_split(&mut registry, split_job("c1"), (write(&keys.c1), ()), |_, Entry((it, ()))| {
+        it.value = it.value.wrapping_add(1);
+    });
+    let _ = jobs.each_split(&mut registry, split_job("c2"), (write(&keys.c2), ()), |_, Entry((it, ()))| {
+        it.value = it.value.wrapping_add(1);
+    });
+    let _ = jobs.each_split(&mut registry, split_job("c3"), (write(&keys.c3), ()), |_, Entry((it, ()))| {
+        it.value = it.value.wrapping_add(1);
+    });
+    let mut handlers: Handlers<Unused> = Handlers::new();
+    let pool = Workers::new(SPLIT_WORKERS);
+    measure(&format!("BM_RunJobsParallelOverlappingWritesThreadPool/{n}"), 4 * n as u64, || {
+        let _ = jobs.run_jobs(&mut registry, &mut handlers, &pool);
+    });
+}
+
 #[unconfined]
 fn main() {
     let filter: Option<String> = std::env::args().nth(1);
@@ -407,6 +465,8 @@ fn main() {
         if wants(&format!("BM_IterateTwoComponentsUngroupedView/{n}")) { iterate_ungrouped_view(n, 2); }
         if wants(&format!("BM_AccessViewReadWrite/{n}")) { access_view_read_write(n); }
         if wants(&format!("BM_RunJobsSingleThread/{n}")) { run_jobs_single_thread(n); }
+        if wants(&format!("BM_RunJobsParallelThreadPool/{n}")) { run_jobs_parallel(n); }
+        if wants(&format!("BM_RunJobsParallelOverlappingWritesThreadPool/{n}")) { run_jobs_parallel_overlapping(n); }
         if wants(&format!("BM_Snapshot/{n}")) { snapshot(n); }
         if wants(&format!("BM_DeltaSnapshotDirtyValues/{n}")) { delta_snapshot_dirty_values(n); }
         if wants(&format!("BM_DeltaSnapshotStructuralChanges/{n}")) { delta_snapshot_structural_changes(n); }

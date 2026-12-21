@@ -117,7 +117,12 @@ fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, reco
     write_signed(out, record.order as i64);
     out.extend_from_bytes(b",\"structural\":");
     write_bool(out, record.structural);
-    out.extend_from_bytes(b",\"singleThread\":true,\"maxThreads\":1,\"minEntitiesPerThread\":1024");
+    out.extend_from_bytes(b",\"singleThread\":");
+    write_bool(out, record.max_threads <= 1);
+    out.extend_from_bytes(b",\"maxThreads\":");
+    write_number(out, record.max_threads as u64);
+    out.extend_from_bytes(b",\"minEntitiesPerThread\":");
+    write_number(out, record.min_entities_per_thread as u64);
     out.extend_from_bytes(b",\"matchingEntityCount\":");
     write_number(out, matching_count(registry, record) as u64);
     out.extend_from_bytes(b",\"reads\":[");

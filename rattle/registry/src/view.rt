@@ -1,6 +1,6 @@
 use std::marker::Model;
 
-use storage::{Changing, Entity, EntityStore, SparseSet};
+use storage::{Changes, Changing, Entity, EntityStore, SparseSet};
 
 ghost { from native.List use get_elem? };
 
@@ -119,6 +119,89 @@ impl<'a, T> Write<'a, T> {
         let position = self.changes.position_hinted(entity.index(), hint)?;
         self.changes.mark_dirty(position);
         Some(&mut self.values[position])
+    }
+}
+
+impl<'a, T> Write<'a, T> {
+    /// The component's members cut, by position, into `count` runs, in order, whose lengths differ by at most one,
+    /// for as many threads to walk at once. Each run reaches only its own members' values.
+    pub fn into_runs(self, count: usize) -> Vec<Run<'a, T>> {
+        let (members, changes) = self.changes.into_parts();
+        let mut rest = Run { entities: self.entities, members, values: self.values, changes };
+        let count = count.max(1);
+        let (shortest, longer) = (rest.len() / count, rest.len() % count);
+        let mut runs = Vec::new();
+        for which in 1..count {
+            let length = if which <= longer { shortest + 1 } else { shortest };
+            if length > rest.len() {
+                break;
+            }
+            let (front, back) = rest.split(length);
+            runs.push(front);
+            rest = back;
+        }
+        runs.push(rest);
+        runs
+    }
+}
+
+/// Some of a lent component's members, by position, with their values: a walk of them can write each and mark it
+/// dirty, but can't reach the others'.
+#[derive_where(Drop)]
+pub struct Run<'a, T> {
+    entities: &'a EntityStore,
+    members: &'a [u32],
+    values: &'a mut [T],
+    changes: &'a mut [Changes],
+    ghost paired: { (length values.old ≡ length members.now) × (length changes.old ≡ length members.now) },
+}
+
+impl<'a, T> Model for Run<'a, T> {
+    ghost Value = { specs.Lent T };
+    ghost Run = {
+        λ entities members values changes. record {
+          alive = entities.now.entities;
+          members = members.now;
+          values = values;
+          changes = changes;
+        }
+    };
+}
+
+impl<'a, T> Run<'a, T> {
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.members }
+    {
+        self.members.len()
+    }
+
+    /// The live entity at the position.
+    pub fn entity(&self, position: usize) -> Option<Entity> {
+        if position >= self.members.len() {
+            return None;
+        }
+        self.entities.at(self.members[position])
+    }
+
+    /// The value at the position, which is marked dirty.
+    pub fn write(&mut self, position: usize) -> Option<&mut T> {
+        if position >= self.members.len() {
+            return None;
+        }
+        self.changes[position].dirty = true;
+        Some(&mut self.values[position])
+    }
+
+    fn split(self, middle: usize) -> (Run<'a, T>, Run<'a, T>)
+        requires { middle ≤ length self.members }
+    {
+        let (front_members, back_members) = self.members.split_at(middle);
+        let (front_values, back_values) = self.values.split_at_mut(middle);
+        let (front_changes, back_changes) = self.changes.split_at_mut(middle);
+        (
+            Run { entities: self.entities, members: front_members, values: front_values, changes: front_changes },
+            Run { entities: self.entities, members: back_members, values: back_values, changes: back_changes },
+        )
     }
 }
 
