@@ -1,0 +1,30 @@
+-- The shape of a request's document: nodes, each either a root or a member of an object that comes before it, so
+-- that following parents always ends.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, length, true, ⊤, ℕ, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.debug_server.types use document-Node as Node, document-Tree as Tree, document-Value as Value
+from native.List use get_elem?
+
+abbrev pub is_object : Value → Bool
+is_object Value.Object = true
+is_object _ = false
+
+-- The node at the place is an object.
+abbrev pub IsObjectAt : List Node → ℕ → Type 0
+IsObjectAt nodes place = (node : Node) → get_elem? nodes place ≡ Some node → is_object node.value ≡ true
+
+-- A node with a parent is that object's member, and comes after it.
+abbrev pub HasParent : List Node → ℕ → Option ℕ → Type 0
+HasParent _ _ None = ⊤
+HasParent nodes place (Some parent) = (parent < place) × IsObjectAt nodes parent
+
+abbrev pub IsTree : List Node → Type 0
+IsTree nodes = (place : ℕ) (node : Node) → get_elem? nodes place ≡ Some node → HasParent nodes place node.parent
+
+-- The objects that are open while a document is parsed, the innermost last: each is a node, and an object.
+abbrev pub AreOpen : List Node → List ℕ → Type 0
+AreOpen nodes objects = (k place : ℕ) → get_elem? objects k ≡ Some place → (place < length nodes) × IsObjectAt nodes place
+
+-- One more node, with the value, and the same objects open.
+abbrev pub Adds : Value → Tree → Tree → Type 0
+Adds value old new = (new.unclosed ≡ old.unclosed) × (node : Node) × (new.nodes ≡ old.nodes ++ [ node ]) × (node.value ≡ value)

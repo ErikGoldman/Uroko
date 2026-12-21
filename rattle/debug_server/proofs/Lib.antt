@@ -4,6 +4,10 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Lists
 pub mod Json
 pub mod Names
+pub mod Grammar
+pub mod Writer
+pub mod Http
+pub mod Document
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -19,13 +23,15 @@ from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Lists use at_pushed, before_pushed
 from Rattle.debug_server.crate.proofs.Lists use each_snoc
 from Rattle.debug_server.crate.proofs.Json use reads_back
 from Rattle.debug_server.crate.needs use
     respond-live_entities-loop-place-preserved-goal
 from Rattle.debug_server.specs use IsComponent, IsTag, alive, contains, singleton_at
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, at_front, at_back, at_bound, reads_back)
+pub ruleset default_tactic =
+    (auto, append-nil, append_assoc, at_front, at_back, at_bound, at_pushed, before_pushed, reads_back)
 
 pub respond-live_entities-loop-place-preserved {𝓁} : respond-live_entities-loop-place-preserved-goal {𝓁}
 respond-live_entities-loop-place-preserved known = elim known.after-if-index-place.branch [

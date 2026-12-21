@@ -1,0 +1,14 @@
+-- C++'s answer carries the body after a line with its length.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Http ⦃this_target : ThisTarget⦄ where
+
+from std.List use append_assoc
+from Rattle.debug_server.crate.needs use http-json_response-returns-goal
+
+-- The head is what the first write leaves.
+pub http-json_response-returns {𝓁} : http-json_response-returns-goal {𝓁}
+http-json_response-returns known = (known.borrow-extend_from_bytes.new,
+  grind only (append_assoc, known.extend_from_bytes-2.ensures.value, known.extend_from_bytes-3.ensures.value,
+    known.extend_from_bytes-4.ensures.value, known.extend_from_bytes-5.ensures.value, known.to_string.ensures.value,
+    known.as_bytes.ensures.same, known.len.ensures.value))

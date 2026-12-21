@@ -3,6 +3,8 @@
 
 use crate::bytes::digit_value;
 
+ghost { from native.List use get_elem? };
+
 /// A number as it was written, so that a whole number keeps every digit.
 #[derive(Clone, PartialEq, Debug, Drop)]
 pub struct Number {
@@ -30,6 +32,7 @@ struct Node {
 #[derive(Drop)]
 pub struct Document {
     nodes: Vec<Node>,
+    ghost tree: { specs.IsTree nodes },
 }
 
 /// What the parser reads next.
@@ -51,8 +54,7 @@ impl Document {
     /// Parses the JSON value at the start of the text, which has no arrays, as the debugger's requests have none.
     /// Text after the value is ignored, as C++ ignores it.
     pub fn parse(text: &[u8]) -> Option<Document> {
-        let mut nodes: Vec<Node> = Vec::new();
-        let mut open: Vec<usize> = Vec::new();
+        let mut tree = Tree::new();
         let mut key: Vec<u8> = Vec::new();
         let mut expect = Expect::Value;
         let mut at = 0;
@@ -62,24 +64,22 @@ impl Document {
                 return None;
             }
             let byte = text[at];
-            let parent = innermost(&open);
             if expect == Expect::Value && byte == b'{' {
-                open.push(nodes.len());
-                nodes.push(Node { parent, key: core::mem::take(&mut key), value: Value::Object });
+                tree.open_object(core::mem::take(&mut key));
                 at += 1;
                 expect = Expect::KeyOrEnd;
             } else if expect == Expect::Value {
                 let (value, end) = scalar_at(text, at)?;
-                nodes.push(Node { parent, key: core::mem::take(&mut key), value });
-                if open.is_empty() {
-                    return Some(Document { nodes });
+                tree.add(core::mem::take(&mut key), value);
+                if tree.is_whole() {
+                    return Some(tree.into_document());
                 }
                 at = end;
                 expect = Expect::CommaOrEnd;
             } else if byte == b'}' && (expect == Expect::KeyOrEnd || expect == Expect::CommaOrEnd) {
-                let _closed = open.pop();
-                if open.is_empty() {
-                    return Some(Document { nodes });
+                tree.close();
+                if tree.is_whole() {
+                    return Some(tree.into_document());
                 }
                 at += 1;
                 expect = Expect::CommaOrEnd;
@@ -143,7 +143,55 @@ impl Document {
     }
 }
 
-fn innermost(open: &[usize]) -> Option<usize> {
+/// The nodes of a document as they are parsed, with the objects that are still open.
+#[derive(Drop)]
+struct Tree {
+    nodes: Vec<Node>,
+    /// The innermost last.
+    unclosed: Vec<usize>,
+    ghost tree: { specs.IsTree nodes },
+    ghost objects: { specs.AreOpen nodes unclosed },
+}
+
+impl Tree {
+    fn new() -> Tree {
+        Tree { nodes: Vec::new(), unclosed: Vec::new() }
+    }
+
+    /// An object as the innermost open object's member, or as the root.
+    fn open_object(&mut self, key: Vec<u8>) {
+        let place = self.nodes.len();
+        self.add(key, Value::Object);
+        self.unclosed.push(place);
+    }
+
+    /// A value as the innermost open object's member, or as the root.
+    fn add(&mut self, key: Vec<u8>, value: Value)
+        ensures { specs.Adds value self.old self.new }
+    {
+        let parent = innermost(&self.unclosed);
+        self.nodes.push(Node { parent, key, value });
+    }
+
+    /// Ends the innermost open object.
+    fn close(&mut self) {
+        let _closed = self.unclosed.pop();
+    }
+
+    /// Whether no object is open.
+    fn is_whole(&self) -> bool {
+        self.unclosed.is_empty()
+    }
+
+    fn into_document(self) -> Document {
+        let Tree { nodes, unclosed: _ } = self;
+        Document { nodes }
+    }
+}
+
+fn innermost(open: &[usize]) -> Option<usize>
+    ensures { result ≡ get_elem? open.now (length open.now - 1) }
+{
     match open.last() {
         Some(&object) => Some(object),
         None => None,

@@ -19,8 +19,12 @@ from Rattle.debug_server.crate.given use
     document-digits_end-given, document-impl-Document-parse-given, document-impl-Number-whole-given,
     document-skip_space-given, document-string_at-given, http-decimal_at-given, json-write_quoted-given,
     respond-live_entities-given,
-    respond-without_spaces-given
-from Rattle.debug_server.specs use IsComponent, IsTag, alive, contains, escaped, singleton_at
+    respond-without_spaces-given,
+    inspect-impl-Fields-write_json-given, jobs-jobs-given, jobs-write_component_refs-given,
+    jobs-write_matching_entities-given, jobs-write_matching_jobs-given, respond-entities-given,
+    respond-entity_detail-given, respond-registered_tags-given, respond-schema-given, respond-singletons-given
+from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
+from Rattle.debug_server.specs use IsComponent, IsTag, Within, alive, contains, escaped, singleton_at
 
 -- A walk over text from a start, which stays at or before its end.
 abbrev pub Walks : (start at size : ℕ) → Type 0
@@ -90,4 +94,59 @@ respond-live_entities = record {
 abbrev pub inspect-printable_start {𝓁} : inspect-printable_start-given {𝓁, _}
 inspect-printable_start = record {
   loop-place = λ now. length now.shown ≡ now.place;
+}
+
+-- ---- Writing JSON: each loop writes the items of an array that it opened.
+
+abbrev pub inspect-impl-Fields-write_json {𝓁} : inspect-impl-Fields-write_json-given {𝓁, _}
+inspect-impl-Fields-write_json = record {
+  loop-place = λ now. Within (now.args.json.old.closers ++ [ 93 ]) now.json.old;
+}
+
+abbrev pub jobs-write_matching_jobs {𝓁} : jobs-write_matching_jobs-given {𝓁, _}
+jobs-write_matching_jobs = record {
+  loop-job = λ now. Within (now.args.json.old.closers ++ [ 93 ]) now.json.old;
+}
+
+abbrev pub jobs-write_matching_entities {𝓁} : jobs-write_matching_entities-given {𝓁, _}
+jobs-write_matching_entities = record {
+  loop-place = λ now. Within (now.args.json.old.closers ++ [ 93 ]) now.json.old;
+}
+
+abbrev pub jobs-write_component_refs {𝓁} : jobs-write_component_refs-given {𝓁, _}
+jobs-write_component_refs = record {
+  loop-index = λ now. Within (now.args.json.old.closers ++ [ 93 ]) now.json.old;
+}
+
+abbrev pub jobs-jobs {𝓁} : jobs-jobs-given {𝓁, _}
+jobs-jobs = record {
+  loop-entity = λ now. Within [ 125, 125, 93 ] now.json;
+}
+
+abbrev pub respond-entities {𝓁} : respond-entities-given {𝓁, _}
+respond-entities = record {
+  loop-place = λ now. Within [ 125, 125, 93 ] now.json;
+}
+
+abbrev pub respond-singletons {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → (generics : _) → respond-singletons-given {𝓁, _} generics
+respond-singletons _ = record {
+  loop-place = λ now. Within [ 125, 125, 93 ] now.json;
+}
+
+abbrev pub respond-registered_tags {𝓁} : respond-registered_tags-given {𝓁, _}
+respond-registered_tags = record {
+  loop-place = λ now. Within [ 125, 125, 93 ] now.json;
+}
+
+abbrev pub respond-entity_detail {𝓁} : ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → (generics : _) → respond-entity_detail-given {𝓁, _} generics
+respond-entity_detail _ = record {
+  loop-place = λ now. Within [ 125, 125, 125, 93 ] now.json;
+}
+
+abbrev pub respond-schema {𝓁} : respond-schema-given {𝓁, _}
+respond-schema = record {
+  loop-place = λ now. Within [ 125, 125, 125, 93 ] now.json;
 }

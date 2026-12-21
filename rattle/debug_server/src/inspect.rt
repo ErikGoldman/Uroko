@@ -6,7 +6,7 @@ use registry::{Key, Registry, SingletonKey};
 use storage::Entity;
 
 use crate::document::{Document, Value};
-use crate::json::{write_bool, write_quoted};
+use crate::json::{JsonWriter, write_bool};
 
 /// Shows a type's values as fields, and sets them.
 pub trait Inspect {
@@ -16,10 +16,9 @@ pub trait Inspect {
     fn set(&mut self, field: &[u8], value: &Value) -> bool;
 }
 
-/// The types of field that C++'s debugger can edit, by the names that it gives them.
+/// The types of field that C++'s debugger can edit, but `bool`, by the names that it gives them.
 #[derive(Clone, Copy, PartialEq, Debug, Drop)]
 enum FieldType {
-    Bool,
     Text,
     U8,
     I32,
@@ -33,7 +32,6 @@ enum FieldType {
 impl FieldType {
     fn name(self) -> &'static [u8] {
         match self {
-            FieldType::Bool => b"bool",
             FieldType::Text => b"string",
             FieldType::U8 => b"u8",
             FieldType::I32 => b"i32",
@@ -49,9 +47,24 @@ impl FieldType {
 #[derive(Drop)]
 struct Field {
     name: Vec<u8>,
-    kind: FieldType,
-    /// As C++ shows it: a number's digits, `true` or `false`, or text with only printable ASCII.
-    shown: Vec<u8>,
+    value: FieldValue,
+}
+
+#[derive(Drop)]
+enum FieldValue {
+    /// Shown as `true` or `false`, and written to JSON as that.
+    Bool(bool),
+    /// As C++ shows it: a number's digits, or text with only printable ASCII. JSON has it as a string.
+    Shown(FieldType, Vec<u8>),
+}
+
+impl FieldValue {
+    fn type_name(&self) -> &'static [u8] {
+        match self {
+            FieldValue::Bool(_) => b"bool",
+            FieldValue::Shown(kind, _) => kind.name(),
+        }
+    }
 }
 
 /// The fields that `Inspect::show` gives, in order.
@@ -65,73 +78,71 @@ impl Fields {
         Fields { list: Vec::new() }
     }
 
-    fn add(&mut self, name: &str, kind: FieldType, shown: Vec<u8>) {
+    fn add(&mut self, name: &str, value: FieldValue) {
         let mut owned: Vec<u8> = Vec::new();
         owned.extend_from_bytes(name.as_bytes());
-        self.list.push(Field { name: owned, kind, shown });
+        self.list.push(Field { name: owned, value });
     }
 
     pub fn bool(&mut self, name: &str, value: bool) {
-        let mut shown: Vec<u8> = Vec::new();
-        write_bool(&mut shown, value);
-        self.add(name, FieldType::Bool, shown);
+        self.add(name, FieldValue::Bool(value));
     }
 
     /// Each byte outside printable ASCII shows as `?`, as C++ shows it.
     pub fn text(&mut self, name: &str, value: &[u8]) {
-        self.add(name, FieldType::Text, printable(value));
+        self.add(name, FieldValue::Shown(FieldType::Text, printable(value)));
     }
 
     pub fn u8(&mut self, name: &str, value: u8) {
-        self.add(name, FieldType::U8, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::U8, digits(value.to_string())));
     }
 
     pub fn i32(&mut self, name: &str, value: i32) {
-        self.add(name, FieldType::I32, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::I32, digits(value.to_string())));
     }
 
     pub fn u32(&mut self, name: &str, value: u32) {
-        self.add(name, FieldType::U32, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::U32, digits(value.to_string())));
     }
 
     pub fn i64(&mut self, name: &str, value: i64) {
-        self.add(name, FieldType::I64, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::I64, digits(value.to_string())));
     }
 
     pub fn u64(&mut self, name: &str, value: u64) {
-        self.add(name, FieldType::U64, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::U64, digits(value.to_string())));
     }
 
     /// The shortest text that reads back as the value, where C++ shows six significant digits.
     pub fn f32(&mut self, name: &str, value: f32) {
-        self.add(name, FieldType::F32, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::F32, digits(value.to_string())));
     }
 
     pub fn f64(&mut self, name: &str, value: f64) {
-        self.add(name, FieldType::F64, digits(value.to_string()));
+        self.add(name, FieldValue::Shown(FieldType::F64, digits(value.to_string())));
     }
 
     /// `[{"name":..,"type":..,"value":..},..]`, where only a bool's value has no quotes.
-    pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
-        out.push(b'[');
+    pub(crate) fn write_json(&self, json: &mut JsonWriter)
+        requires { specs.WantsValue json.old }
+        ensures { specs.Wrote json.old json.new }
+    {
+        json.open_array();
         for place in 0..self.list.len() {
             let field = &self.list[place];
-            if place != 0 {
-                out.push(b',');
+            json.open_object();
+            json.key(b"name");
+            json.string(field.name.as_slice());
+            json.key(b"type");
+            json.string(field.value.type_name());
+            json.key(b"value");
+            match &field.value {
+                FieldValue::Bool(value) => json.bool(*value),
+                FieldValue::Shown(_, shown) => json.string(shown.as_slice()),
             }
-            out.extend_from_bytes(b"{\"name\":");
-            write_quoted(out, field.name.as_slice());
-            out.extend_from_bytes(b",\"type\":");
-            write_quoted(out, field.kind.name());
-            out.extend_from_bytes(b",\"value\":");
-            if field.kind == FieldType::Bool {
-                out.extend_from_bytes(field.shown.as_slice());
-            } else {
-                write_quoted(out, field.shown.as_slice());
-            }
-            out.push(b'}');
+            json.close();
         }
-        out.push(b']');
+        json.close();
     }
 
     /// C++'s `debug_print`: `Name{x=5, label="text"}`.
@@ -146,12 +157,14 @@ impl Fields {
             }
             text.extend_from_bytes(field.name.as_slice());
             text.push(b'=');
-            if field.kind == FieldType::Text {
-                text.push(b'"');
-                text.extend_from_bytes(field.shown.as_slice());
-                text.push(b'"');
-            } else {
-                text.extend_from_bytes(field.shown.as_slice());
+            match &field.value {
+                FieldValue::Bool(value) => write_bool(&mut text, *value),
+                FieldValue::Shown(FieldType::Text, shown) => {
+                    text.push(b'"');
+                    text.extend_from_bytes(shown.as_slice());
+                    text.push(b'"');
+                }
+                FieldValue::Shown(_, shown) => text.extend_from_bytes(shown.as_slice()),
             }
         }
         text.push(b'}');

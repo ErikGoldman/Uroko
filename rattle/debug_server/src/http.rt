@@ -85,7 +85,9 @@ Connection: close\r\n\
 Content-Length: 0\r\n\r\n";
 
 /// The whole answer that carries this JSON, as C++ sends it.
-pub fn json_response(body: &[u8]) -> Vec<u8> {
+pub fn json_response(body: &[u8]) -> Vec<u8>
+    ensures { specs.Carries result body.now }
+{
     let mut bytes: Vec<u8> = Vec::new();
     bytes.extend_from_bytes(
         b"HTTP/1.1 200 OK\r\n\
@@ -93,9 +95,9 @@ Content-Type: application/json\r\n\
 Access-Control-Allow-Origin: *\r\n\
 Access-Control-Allow-Methods: POST, OPTIONS\r\n\
 Access-Control-Allow-Headers: Content-Type\r\n\
-Connection: close\r\n\
-Content-Length: ",
+Connection: close\r\n",
     );
+    bytes.extend_from_bytes(b"Content-Length: ");
     bytes.extend_from_bytes(body.len().to_string().as_bytes());
     bytes.extend_from_bytes(b"\r\n\r\n");
     bytes.extend_from_bytes(body);

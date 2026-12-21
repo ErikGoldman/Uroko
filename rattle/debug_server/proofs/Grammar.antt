@@ -1,0 +1,200 @@
+-- How the scanner reads what a `JsonWriter` writes: a value from wherever one may start, a key, and the brackets.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, take, true, ℕ,
+    ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_integer, of_natural
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+from Rattle.debug_server.crate.proofs.Json use high_digit, hex_value_digit
+from Rattle.debug_server.specs.Json use escaped, escaped_byte, plain, quoted
+from Rattle.debug_server.specs use bool_text
+from native.List use get_elem?
+from Rattle.debug_server.specs.Grammar use
+    Scan, after, closes, closes_with, colon, failed, follows, in_array, in_object, init, is_space, key, last, minus, number,
+    opened, run, scan, settled, starts, step, text, value, whole, word, zero
+from Rattle.debug_server.specs.Writer use position, separator, wants_value
+from Rattle.debug_server.types use json-Next as Next
+
+pub run_append : (state : Scan) (front back : List ℕ) → run state (front ++ back) ≡ run (run state front) back
+run_append _ [] _ = refl
+run_append state (b ∷ rest) back = run_append (step state b) rest back
+
+pub scan_append : (front back : List ℕ) → scan (front ++ back) ≡ run (scan front) back
+scan_append front back = run_append (value []) front back
+
+-- ---- What a settled state was
+
+pub settled_value : (state : Scan) (s : List ℕ) → settled state ≡ value s → state ≡ value s
+settled_value (value _) _ is = is
+settled_value (opened _) _ is = is
+settled_value (key _) _ is = is
+settled_value (colon _) _ is = is
+settled_value (after _) _ is = is
+settled_value (text _ _ _) _ is = is
+settled_value (number _ _) _ is = absurd (grind_qf only is)
+settled_value (word _ _) _ is = is
+settled_value failed _ is = is
+
+pub settled_opened : (state : Scan) (s : List ℕ) → settled state ≡ opened s → state ≡ opened s
+settled_opened (value _) _ is = is
+settled_opened (opened _) _ is = is
+settled_opened (key _) _ is = is
+settled_opened (colon _) _ is = is
+settled_opened (after _) _ is = is
+settled_opened (text _ _ _) _ is = is
+settled_opened (number _ _) _ is = absurd (grind_qf only is)
+settled_opened (word _ _) _ is = is
+settled_opened failed _ is = is
+
+-- A comma or a closing bracket ends a number, so the scanner reads one as it would after the number had ended.
+pub settled_after : (state : Scan) (s : List ℕ) (b : ℕ) → settled state ≡ after s → (b ≡ 44) ⊎ ((b ≡ 93) ⊎ (b ≡ 125))
+    → step state b ≡ follows s b
+settled_after (value _) _ _ is _ = absurd (grind_qf only is)
+settled_after (opened _) _ _ is _ = absurd (grind_qf only is)
+settled_after (key _) _ _ is _ = absurd (grind_qf only is)
+settled_after (colon _) _ _ is _ = absurd (grind_qf only is)
+settled_after (after _) _ b is _ = grind_qf only is
+settled_after (text _ _ _) _ _ is _ = absurd (grind_qf only is)
+settled_after (number _ _) _ _ is ends = grind_qf only (is, ends)
+settled_after (word _ _) _ _ is _ = absurd (grind_qf only is)
+settled_after failed _ _ is _ = absurd (grind_qf only is)
+
+-- ---- Strings
+
+-- One escaped byte leaves the scanner in the string, whatever follows it.
+pub text_byte : (is_key : Bool) (s : List ℕ) (b : ℕ) (rest : List ℕ)
+    → run (text is_key plain s) (escaped_byte b ++ rest) ≡ run (text is_key plain s) rest
+text_byte is_key s b rest = grind_qf (high_digit b, hex_value_digit (b % 16) omega)
+
+pub text_bytes : (is_key : Bool) (s : List ℕ) (t rest : List ℕ)
+    → run (text is_key plain s) (escaped t ++ rest) ≡ run (text is_key plain s) rest
+text_bytes _ _ [] _ = refl
+text_bytes is_key s (b ∷ t) rest =
+  ap (run (text is_key plain s)) (append_assoc (escaped_byte b) (escaped t) rest)
+  ∙ text_byte is_key s b (escaped t ++ rest)
+  ∙ text_bytes is_key s t rest
+
+-- A quoted string, from its opening quote on, is a value.
+pub reads_string : (s t : List ℕ) → run (starts s 34) (escaped t ++ [ 34 ]) ≡ after s
+reads_string s t = text_bytes false s t [ 34 ]
+
+-- A quoted string, from its opening quote on, and then a colon, are a key.
+pub reads_key : (s t : List ℕ) → run (text true plain s) ((escaped t ++ [ 34 ]) ++ [ 58 ]) ≡ value s
+reads_key s t =
+  ap (run (text true plain s)) (append_assoc (escaped t) [ 34 ] [ 58 ]) ∙ text_bytes true s t (34 ∷ [ 58 ])
+
+-- ---- Numbers
+
+-- The scanner reads a value's first byte at `start` as it does where a value may start, inside what `s` closes.
+abbrev pub StartsValue : Scan → List ℕ → Type 0
+StartsValue start s = (b : ℕ) → is_space b ≡ false → b ≢ 93 → step start b ≡ starts s b
+
+-- Digits that don't start with a zero are a whole number.
+pub reads_digits : (start : Scan) (s : List ℕ)
+    → ((d : ℕ) → 1 ≤ d → d ≤ 9 → step start (48 + d) ≡ number whole s)
+    → (fuel n : ℕ) → 1 ≤ n → n ≤ fuel → run start (digits_within fuel n) ≡ number whole s
+reads_digits start s first zero n low high = absurd (omega only (low, high))
+reads_digits start s first (suc fuel) n low high =
+  let cases : (n < 10) ⊎ (10 ≤ n) = omega in
+  elim cases [
+    inl small ↦ grind_qf only (small, first (n % 10) (omega only (low, small)) (omega only small))
+  | inr big ↦
+      let front = digits_within fuel (n / 10) in
+      grind_qf only (big, run_append start front [ digit (n % 10) ],
+        reads_digits start s first fuel (n / 10) (omega only big) (omega only (big, high)))
+  ]
+
+-- A number from where a value may start.
+pub reads_natural : (start : Scan) (s : List ℕ) → StartsValue start s → (n : ℕ)
+    → settled (run start (of_natural n)) ≡ after s
+reads_natural start s starting zero = grind_qf only (starting 48 refl (λ is. absurd (omega only is)))
+reads_natural start s starting (suc n) =
+  let first : (d : ℕ) → 1 ≤ d → d ≤ 9 → step start (48 + d) ≡ number whole s =
+        λ d low high. starting (48 + d) (grind_qf only high) (λ is. absurd (omega only (is, high))) ∙ grind_qf only (low, high) in
+  grind_qf only (reads_digits start s first (suc n) (suc n) (omega) (omega))
+
+pub reads_integer : (start : Scan) (s : List ℕ) → StartsValue start s → (n : ℤ)
+    → settled (run start (of_integer n)) ≡ after s
+reads_integer start s starting (pos n) = reads_natural start s starting n
+reads_integer start s starting (negsuc n) =
+  let first : (d : ℕ) → 1 ≤ d → d ≤ 9 → step (number minus s) (48 + d) ≡ number whole s = λ d low high. grind_qf only (low, high) in
+  grind_qf only (starting 45 refl (λ is. absurd (omega only is)),
+    reads_digits (number minus s) s first (suc n) (suc n) (omega) (omega))
+
+-- ---- Where a `JsonWriter` is
+
+-- The innermost open value is the one that the bracket closes.
+top_of_found : (found : Option ℕ) (closer : ℕ) → closes_with found closer ≡ true → found ≡ Some closer
+top_of_found None _ is = absurd (grind_qf only is)
+top_of_found (Some top) closer is = grind_qf only is
+
+pub top_of : (closers : List ℕ) (closer : ℕ) → closes closers closer ≡ true → last closers ≡ Some closer
+top_of closers closer is = top_of_found (last closers) closer is
+
+-- Where a value may start, after the comma that it needs if any, the scanner reads the value's first byte as it reads
+-- one at the start of the text.
+pub value_starts : (bytes closers : List ℕ) (next : Next)
+    → settled (scan bytes) ≡ position closers next → wants_value closers next ≡ true
+    → StartsValue (scan (bytes ++ separator next)) closers
+value_starts bytes closers Next.Value at _ b space _ =
+  grind_qf only (append-nil bytes, settled_value (scan bytes) closers at, space)
+value_starts bytes closers Next.Opened at wants b space not_closer =
+  grind_qf only (append-nil bytes, settled_opened (scan bytes) closers at, top_of closers 93 wants, space, not_closer)
+value_starts bytes closers Next.After at wants b space _ =
+  grind_qf only (scan_append bytes [ 44 ], settled_after (scan bytes) closers 44 at (inl refl), top_of closers 93 wants, space)
+
+pub writes_value : (bytes closers : List ℕ) (next : Next) (b : ℕ) (rest : List ℕ) (ends : Scan)
+    → settled (scan bytes) ≡ position closers next → wants_value closers next ≡ true
+    → is_space b ≡ false → b ≢ 93 → run (starts closers b) rest ≡ ends
+    → scan ((bytes ++ separator next) ++ b ∷ rest) ≡ ends
+writes_value bytes closers next b rest ends at wants space not_closer reads =
+  scan_append (bytes ++ separator next) (b ∷ rest)
+  ∙ ap (λ state. run state rest) (value_starts bytes closers next at wants b space not_closer)
+  ∙ reads
+
+-- Where a member may start, after the comma that it needs if any, the scanner reads a quote as a key's.
+pub key_starts : (bytes closers : List ℕ) (next : Next)
+    → settled (scan bytes) ≡ position closers next → in_object closers ≡ true → next ≢ Next.Value
+    → step (scan (bytes ++ separator next)) 34 ≡ text true plain closers
+key_starts bytes closers Next.Value _ _ not_value = absurd (not_value refl)
+key_starts bytes closers Next.Opened at inside _ =
+  grind_qf only (append-nil bytes, settled_opened (scan bytes) closers at, top_of closers 125 inside)
+key_starts bytes closers Next.After at inside _ =
+  grind_qf only (scan_append bytes [ 44 ], settled_after (scan bytes) closers 44 at (inl refl), top_of closers 125 inside)
+
+-- Where a member or an item may come, or the end, the innermost bracket ends what is open.
+pub closes_at : (bytes closers : List ℕ) (next : Next) (closer : ℕ)
+    → settled (scan bytes) ≡ position closers next → next ≢ Next.Value
+    → last closers ≡ Some closer → (closer ≡ 125) ⊎ (closer ≡ 93)
+    → step (scan bytes) closer ≡ after (init closers)
+closes_at bytes closers Next.Value _ _ not_value _ _ = absurd (not_value refl)
+closes_at bytes closers Next.Opened closer at _ top bracket =
+  grind_qf only (settled_opened (scan bytes) closers at, top, bracket)
+closes_at bytes closers Next.After closer at _ top bracket =
+  elim bracket [
+    inl object ↦ grind_qf only (settled_after (scan bytes) closers closer at (inr (inr object)), top, object)
+  | inr array ↦ grind_qf only (settled_after (scan bytes) closers closer at (inr (inl array)), top, array)
+  ]
+
+pub writes_bool : (bytes closers : List ℕ) (next : Next)
+    → settled (scan bytes) ≡ position closers next → wants_value closers next ≡ true
+    → (it : Bool) → scan ((bytes ++ separator next) ++ bool_text it) ≡ after closers
+writes_bool bytes closers next at wants true =
+  writes_value bytes closers next 116 [ 114, 117, 101 ] (after closers) at wants refl (λ is. absurd (omega only is)) refl
+writes_bool bytes closers next at wants false =
+  writes_value bytes closers next 102 [ 97, 108, 115, 101 ] (after closers) at wants refl (λ is. absurd (omega only is))
+    refl
+
+-- A key, from where a member may start, leaves the scanner expecting the member's value.
+pub writes_key : (bytes closers : List ℕ) (next : Next) (name : List ℕ)
+    → settled (scan bytes) ≡ position closers next → in_object closers ≡ true → next ≢ Next.Value
+    → scan (((bytes ++ separator next) ++ quoted name) ++ [ 58 ]) ≡ value closers
+writes_key bytes closers next name at inside not_value =
+  let start = bytes ++ separator next in
+  ap scan (append_assoc start (quoted name) [ 58 ])
+  ∙ scan_append start (quoted name ++ [ 58 ])
+  ∙ ap (λ state. run state ((escaped name ++ [ 34 ]) ++ [ 58 ])) (key_starts bytes closers next at inside not_value)
+  ∙ reads_key closers name

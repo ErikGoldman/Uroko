@@ -31,3 +31,11 @@ each_snoc P xs x every last p y found =
       let rest : get_elem? [ x ] (p - length xs) ≡ Some y = sym (at_back xs [ x ] p (p - length xs) omega) ∙ found in
       subst P (single_at x y (p - length xs) rest) last
   ]
+
+-- What a prefix of a list holds at a place, the list holds there too.
+pub taken_at : {A : Type 0} (list : List A) (count place : ℕ) (found : A) → get_elem? (take count list) place ≡ Some found
+    → get_elem? list place ≡ Some found
+taken_at _ zero _ _ is = absurd (grind_qf only is)
+taken_at [] (suc _) _ _ is = absurd (grind_qf only is)
+taken_at (_ ∷ _) (suc _) zero _ is = is
+taken_at (_ ∷ rest) (suc count) (suc place) found is = taken_at rest count place found is

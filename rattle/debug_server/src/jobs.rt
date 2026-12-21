@@ -6,9 +6,9 @@
 use registry::{JobRecord, Key, Registry};
 use storage::Entity;
 
-use crate::json::{write_bool, write_number, write_signed, write_quoted, write_quoted_number};
+use crate::json::JsonWriter;
 use crate::names::{DebugName, display_names};
-use crate::respond::{Context, live_entities, write_entity};
+use crate::respond::{Context, end_answer, live_entities, start_answer, write_entity};
 
 /// The job entities, in the order that they were added.
 pub fn job_entities(registry: &Registry) -> Vec<Entity> {
@@ -22,105 +22,112 @@ pub fn job_entities(registry: &Registry) -> Vec<Entity> {
     found
 }
 
-pub fn jobs(registry: &Registry) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"jobs\":[");
-    let mut first = true;
+pub fn jobs(registry: &Registry) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
+    let mut json = start_answer(b"jobs");
+    json.open_array();
     for &entity in job_entities(registry).as_slice() {
         if let Some(record) = registry.job(entity) {
-            if !first {
-                out.push(b',');
-            }
-            first = false;
-            write_job(&mut out, registry, entity, record);
+            write_job(&mut json, registry, entity, record);
         }
     }
-    out.extend_from_bytes(b"]}}");
-    out
+    json.close();
+    end_answer(json)
 }
 
-pub fn job_detail(registry: &Registry, context: &Context, entity: Entity) -> Vec<u8> {
-    let Some(record) = registry.job(entity) else { return b"{\"data\":{\"job\":null}}".to_vec() };
-    let mut out: Vec<u8> = Vec::new();
-    out.extend_from_bytes(b"{\"data\":{\"job\":{");
-    write_job_fields(&mut out, registry, entity, record);
-    out.extend_from_bytes(b",\"matchingEntities\":[");
-    write_matching_entities(&mut out, registry, &context.names, record);
-    out.extend_from_bytes(b"]}}}");
-    out
+pub fn job_detail(registry: &Registry, context: &Context, entity: Entity) -> Vec<u8>
+    ensures { specs.IsJson result }
+{
+    let mut json = start_answer(b"job");
+    let Some(record) = registry.job(entity) else {
+        json.null();
+        return end_answer(json);
+    };
+    json.open_object();
+    write_job_fields(&mut json, registry, entity, record);
+    json.key(b"matchingEntities");
+    write_matching_entities(&mut json, registry, &context.names, record);
+    json.close();
+    end_answer(json)
 }
 
 /// The jobs that would run on the entity, each as `jobs` lists it.
-pub fn write_matching_jobs(out: &mut Vec<u8>, registry: &Registry, entity: Entity) {
-    let mut first = true;
+pub fn write_matching_jobs(json: &mut JsonWriter, registry: &Registry, entity: Entity)
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.open_array();
     for &job in job_entities(registry).as_slice() {
         if let Some(record) = registry.job(job) {
             if matches(registry, record, entity) {
-                if !first {
-                    out.push(b',');
-                }
-                first = false;
-                write_job(out, registry, job, record);
+                write_job(json, registry, job, record);
             }
         }
     }
+    json.close();
 }
 
 fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
     registry.keeps(&record.filter, entity)
 }
 
-fn write_matching_entities(out: &mut Vec<u8>, registry: &Registry, names: &Key<DebugName>, record: &JobRecord) {
+fn write_matching_entities(json: &mut JsonWriter, registry: &Registry, names: &Key<DebugName>, record: &JobRecord)
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
     let live = live_entities(registry);
     let shown = display_names(registry, names, live.as_slice());
-    let mut first = true;
+    json.open_array();
     for place in 0..live.len() {
         if matches(registry, record, live[place]) {
-            if !first {
-                out.push(b',');
-            }
-            first = false;
             let name: &[u8] = match shown.get(place) {
                 Some(name) => name.as_slice(),
                 None => &[],
             };
-            write_entity(out, registry, live[place], name);
+            write_entity(json, registry, live[place], name);
         }
     }
+    json.close();
 }
 
-fn write_job(out: &mut Vec<u8>, registry: &Registry, entity: Entity, record: &JobRecord) {
-    out.push(b'{');
-    write_job_fields(out, registry, entity, record);
-    out.push(b'}');
+fn write_job(json: &mut JsonWriter, registry: &Registry, entity: Entity, record: &JobRecord)
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.open_object();
+    write_job_fields(json, registry, entity, record);
+    json.close();
 }
 
-fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, record: &JobRecord) {
-    out.extend_from_bytes(b"\"id\":");
-    write_quoted_number(out, entity.to_bits());
-    out.extend_from_bytes(b",\"name\":");
-    write_quoted(out, record.name.as_bytes());
-    out.extend_from_bytes(b",\"order\":");
-    write_signed(out, record.order as i64);
-    out.extend_from_bytes(b",\"structural\":");
-    write_bool(out, record.kind.is_structural());
-    out.extend_from_bytes(b",\"singleThread\":");
-    write_bool(out, record.max_threads <= 1);
-    out.extend_from_bytes(b",\"maxThreads\":");
-    write_number(out, record.max_threads as u64);
-    out.extend_from_bytes(b",\"minEntitiesPerThread\":");
-    write_number(out, record.min_entities_per_thread as u64);
-    out.extend_from_bytes(b",\"matchingEntityCount\":");
-    write_number(out, matching_count(registry, record) as u64);
-    out.extend_from_bytes(b",\"reads\":[");
-    write_component_refs(out, registry, record.reads.as_slice());
-    out.extend_from_bytes(b"],\"writes\":[");
-    write_component_refs(out, registry, record.writes.as_slice());
-    out.extend_from_bytes(b"],\"accesses\":[");
-    write_component_refs(out, registry, unrequired(record).as_slice());
-    out.extend_from_bytes(b"],\"without\":[");
-    write_component_refs(out, registry, record.filter.excluded.as_slice());
-    out.push(b']');
+fn write_job_fields(json: &mut JsonWriter, registry: &Registry, entity: Entity, record: &JobRecord)
+    requires { specs.TakesMember json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.key(b"id");
+    json.quoted_number(entity.to_bits());
+    json.key(b"name");
+    json.string(record.name.as_bytes());
+    json.key(b"order");
+    json.signed(record.order as i64);
+    json.key(b"structural");
+    json.bool(record.kind.is_structural());
+    json.key(b"singleThread");
+    json.bool(record.max_threads <= 1);
+    json.key(b"maxThreads");
+    json.number(record.max_threads as u64);
+    json.key(b"minEntitiesPerThread");
+    json.number(record.min_entities_per_thread as u64);
+    json.key(b"matchingEntityCount");
+    json.number(matching_count(registry, record) as u64);
+    json.key(b"reads");
+    write_component_refs(json, registry, record.reads.as_slice());
+    json.key(b"writes");
+    write_component_refs(json, registry, record.writes.as_slice());
+    json.key(b"accesses");
+    write_component_refs(json, registry, unrequired(record).as_slice());
+    json.key(b"without");
+    write_component_refs(json, registry, record.filter.excluded.as_slice());
 }
 
 /// The components that the job reads or writes but that its filter doesn't name, each once.
@@ -149,21 +156,22 @@ fn matching_count(registry: &Registry, record: &JobRecord) -> usize {
 }
 
 /// `{"component":..,"name":..,"singleton":..}` for each component that is still registered.
-fn write_component_refs(out: &mut Vec<u8>, registry: &Registry, indices: &[u32]) {
-    let mut first = true;
+fn write_component_refs(json: &mut JsonWriter, registry: &Registry, indices: &[u32])
+    requires { specs.WantsValue json.old }
+    ensures { specs.Wrote json.old json.new }
+{
+    json.open_array();
     for &index in indices {
         if let Some(id) = registry.component_at_index(index) {
-            if !first {
-                out.push(b',');
-            }
-            first = false;
-            out.extend_from_bytes(b"{\"component\":");
-            write_quoted_number(out, id.to_bits());
-            out.extend_from_bytes(b",\"name\":");
-            write_quoted(out, registry.name_of(id).as_bytes());
-            out.extend_from_bytes(b",\"singleton\":");
-            write_bool(out, registry.is_singleton(id));
-            out.push(b'}');
+            json.open_object();
+            json.key(b"component");
+            json.quoted_number(id.to_bits());
+            json.key(b"name");
+            json.string(registry.name_of(id).as_bytes());
+            json.key(b"singleton");
+            json.bool(registry.is_singleton(id));
+            json.close();
         }
     }
+    json.close();
 }
