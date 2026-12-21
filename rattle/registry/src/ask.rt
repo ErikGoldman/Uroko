@@ -2,7 +2,7 @@
 
 use storage::{Entity, SparseSet};
 
-use crate::query::Ask;
+use crate::query::{Ask, Walk};
 use crate::{Key, Lent, Shared, SingletonKey, Values, Write};
 
 // ---- Pairs
@@ -27,8 +27,46 @@ impl Ask for () {
         true
     }
 
-    fn driver<'a>(_: &()) -> Option<&'a [u32]> {
-        None
+    fn driver<'a>(_: &()) -> Walk<'a> {
+        Walk::Once
+    }
+
+    fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
+        Some(())
+    }
+}
+
+/// A term that keeps every live entity, so that a request of it and of `without` terms walks every live entity
+/// that they keep, as C++'s `view<>().without_tags<X>()` does.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct Every;
+
+pub fn every() -> Every {
+    Every
+}
+
+impl Ask for Every {
+    type Item<'r> = ();
+    type Query<'a> = ();
+
+    fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+
+    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+
+    fn query<'a>(&self) {}
+
+    fn offer<'a>(&self, _: &mut (), lent: Lent<'a>) -> Option<Lent<'a>> {
+        Some(lent)
+    }
+
+    fn show<'a>(&self, _: &mut (), _: Shared<'a>) {}
+
+    fn is_ready<'a>(_: &()) -> bool {
+        true
+    }
+
+    fn driver<'a>(_: &()) -> Walk<'a> {
+        Walk::Every
     }
 
     fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
@@ -68,12 +106,17 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         A::is_ready(&query.0) && B::is_ready(&query.1)
     }
 
-    /// The shorter of the two, which is the fewer entities to walk.
-    fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Option<&'a [u32]> {
+    /// The shorter of two member lists, which is the fewer entities to walk; then every live entity, if either
+    /// asks for that.
+    fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Walk<'a> {
         match (A::driver(&query.0), B::driver(&query.1)) {
-            (Some(first), Some(second)) => Some(if second.len() < first.len() { second } else { first }),
-            (Some(first), None) => Some(first),
-            (None, second) => second,
+            (Walk::Members(first), Walk::Members(second)) => {
+                Walk::Members(if second.len() < first.len() { second } else { first })
+            }
+            (Walk::Members(first), _) => Walk::Members(first),
+            (_, Walk::Members(second)) => Walk::Members(second),
+            (Walk::Every, _) | (_, Walk::Every) => Walk::Every,
+            (Walk::Once, Walk::Once) => Walk::Once,
         }
     }
 
@@ -149,8 +192,11 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Values<'a, T>>) -> Option<&'a [u32]> {
-        Some(query.as_ref()?.indices())
+    fn driver<'a>(query: &Option<Values<'a, T>>) -> Walk<'a> {
+        match query {
+            Some(column) => Walk::Members(column.indices()),
+            None => Walk::Once,
+        }
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, entity: Entity) -> Option<&'r T> {
@@ -192,8 +238,11 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Write<'a, T>>) -> Option<&'a [u32]> {
-        Some(query.as_ref()?.indices())
+    fn driver<'a>(query: &Option<Write<'a, T>>) -> Walk<'a> {
+        match query {
+            Some(column) => Walk::Members(column.indices()),
+            None => Walk::Once,
+        }
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, entity: Entity) -> Option<&'r mut T> {
@@ -263,9 +312,11 @@ impl Ask for Tag {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Tagged<'a>>) -> Option<&'a [u32]> {
-        let tagged = (*query)?;
-        if tagged.has { Some(tagged.members.members()) } else { None }
+    fn driver<'a>(query: &Option<Tagged<'a>>) -> Walk<'a> {
+        match *query {
+            Some(tagged) if tagged.has => Walk::Members(tagged.members.members()),
+            _ => Walk::Once,
+        }
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Tagged<'a>>, entity: Entity) -> Option<()> {
@@ -310,8 +361,8 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<&'a T>) -> Option<&'a [u32]> {
-        None
+    fn driver<'a>(_: &Option<&'a T>) -> Walk<'a> {
+        Walk::Once
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<&'a T>, _: Entity) -> Option<&'r T> {
@@ -355,8 +406,8 @@ impl<A: Ask> Ask for Maybe<A> {
         A::is_ready(query)
     }
 
-    fn driver<'a>(_: &A::Query<'a>) -> Option<&'a [u32]> {
-        None
+    fn driver<'a>(_: &A::Query<'a>) -> Walk<'a> {
+        Walk::Once
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut A::Query<'a>, entity: Entity) -> Option<Option<A::Item<'r>>> {
@@ -399,8 +450,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<Values<'a, T>>) -> Option<&'a [u32]> {
-        None
+    fn driver<'a>(_: &Option<Values<'a, T>>) -> Walk<'a> {
+        Walk::Once
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, _: Entity) -> Option<Values<'r, T>> {
@@ -432,8 +483,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<Write<'a, T>>) -> Option<&'a [u32]> {
-        None
+    fn driver<'a>(_: &Option<Write<'a, T>>) -> Walk<'a> {
+        Walk::Once
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: Entity) -> Option<Write<'r, T>> {
@@ -450,6 +501,10 @@ pub trait Shareable: Ask {
 }
 
 impl Shareable for () {
+    fn copied<'a>(_: &()) {}
+}
+
+impl Shareable for Every {
     fn copied<'a>(_: &()) {}
 }
 
