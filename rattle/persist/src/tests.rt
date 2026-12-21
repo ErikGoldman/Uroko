@@ -78,6 +78,19 @@ fn names_read_back_in_order() {
 
 #[test]
 #[partial]
+fn names_that_would_not_read_back_are_not_written() {
+    for names in [names_of(&["A", ""]), names_of(&["A", "B", "A"])] {
+        let mut buffer = BitBuffer::new();
+        assert!(write_names(&names, &mut buffer).is_err());
+        assert!(buffer.is_empty());
+        let mut body = sample_body();
+        body.names = names;
+        assert!(write_body(&body, &mut buffer).is_err() && buffer.is_empty());
+    }
+}
+
+#[test]
+#[partial]
 fn names_are_laid_out_as_cpp_writes_them() {
     let mut buffer = BitBuffer::new();
     assert!(write_names(&names_of(&["AB"]), &mut buffer).is_ok());

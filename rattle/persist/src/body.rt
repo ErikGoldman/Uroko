@@ -136,12 +136,12 @@ pub enum BodyError {
 /// Why a body can't be written: what is in it wouldn't read back as it.
 #[derive(Clone, Copy, PartialEq, Debug, Drop)]
 pub enum WriteError {
-    NameTooLong,
+    Names,
     Invalid,
 }
 
 pub fn write_body(body: &Body, out: &mut BitBuffer) -> Result<(), WriteError>
-    ensures { specs.Writes (specs.body_bits body.now) (specs.BodyFits body.now × specs.Fit body.now.names) out.old out.new result }
+    ensures { specs.Writes (specs.body_bits body.now) (specs.BodyFits body.now × specs.AreNames body.now.names) out.old out.new result }
 {
     if !are_valid(&(), &body.entities) || !are_valid(&body.names.len(), &body.storages) {
         return Err(WriteError::Invalid);
@@ -149,7 +149,7 @@ pub fn write_body(body: &Body, out: &mut BitBuffer) -> Result<(), WriteError>
     // The names go first, though they come later in the bits, so that a failure writes nothing.
     let mut names = BitBuffer::new();
     if let Err(_) = write_names(&body.names, &mut names) {
-        return Err(WriteError::NameTooLong);
+        return Err(WriteError::Names);
     }
     out.write_unsigned_bits(body.state_token, 64);
     out.write_unsigned_bits(body.baseline_token, 64);

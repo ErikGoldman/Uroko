@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use List, Some, drop, length, take, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.persist.crate.given use
     rows-impl-Wire-for-Rows-is_valid-given, rows-impl-Wire-for-Rows-read-given, rows-impl-Wire-for-Rows-write-given,
-    wire-are_valid-given, wire-read_list-given, wire-write_list-given, names-all_fit-given, names-contains-given, names-read_names-given, names-write_names-given
+    wire-are_valid-given, wire-read_list-given, wire-write_list-given, names-are_names-given, names-contains-given, names-read_names-given, names-write_names-given
 from Rattle.persist.specs use AreWithin, RowValid, row_bits, row_in, rows_in, each_item, AreNames, Buffer, IsName, IsNext, append, each_name, low_bits, past
 from Rattle.persist.specs use Row
 from native.List use get_elem?
@@ -12,10 +12,12 @@ from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.persist.crate.proofs.Names use ReadSoFar
 from Rattle.persist.crate.proofs.Lists use ListSoFar
 
-abbrev pub names-all_fit {𝓁} : names-all_fit-given {𝓁, _}
-names-all_fit = record {
+abbrev pub names-are_names {𝓁} : names-are_names-given {𝓁, _}
+names-are_names = record {
   loop-index = λ now. (length now.args.names.now < 2 ^ 32)
-      × ((place : ℕ) (name : List ℕ) → place < now.index → get_elem? now.args.names.now place ≡ Some name → length name < 2 ^ 32);
+      × ((place : ℕ) (name : List ℕ) → place < now.index → get_elem? now.args.names.now place ≡ Some name → IsName name)
+      × ((one other : ℕ) (name : List ℕ) → one < other → other < now.index → get_elem? now.args.names.now one ≡ Some name
+          → get_elem? now.args.names.now other ≡ Some name → ⊥);
 }
 
 abbrev pub names-contains {𝓁} : names-contains-given {𝓁, _}

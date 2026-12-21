@@ -13,15 +13,16 @@ pub enum NameError {
 /// A name's size and at least one byte, so that a table can refuse a count that the bits left couldn't hold.
 const FEWEST_NAME_BITS: usize = 40;
 
-/// A name, or the table, is longer than 32 bits can count.
+/// The names wouldn't read back: one is empty or repeated, or there are more of them, or of one's bytes, than 32 bits
+/// can count.
 #[derive(Clone, Copy, PartialEq, Debug, Drop)]
-pub struct TooLong;
+pub struct NotNames;
 
-pub fn write_names(names: &[String], out: &mut BitBuffer) -> Result<(), TooLong>
-    ensures { specs.Writes (specs.names_bits names.now) (specs.Fit names.now) out.old out.new result }
+pub fn write_names(names: &[String], out: &mut BitBuffer) -> Result<(), NotNames>
+    ensures { specs.Writes (specs.names_bits names.now) (specs.AreNames names.now) out.old out.new result }
 {
-    if !all_fit(names) {
-        return Err(TooLong);
+    if !are_names(names) {
+        return Err(NotNames);
     }
     out.write_unsigned_bits(names.len() as u64, 32);
     for index in 0..names.len() {
@@ -31,14 +32,17 @@ pub fn write_names(names: &[String], out: &mut BitBuffer) -> Result<(), TooLong>
     Ok(())
 }
 
-fn all_fit(names: &[String]) -> bool
-    ensures { (result ≡ true) ↔ specs.Fit names.now }
+/// Whether they would read back: none is empty or repeated, and 32 bits can count them and each one's bytes.
+fn are_names(names: &[String]) -> bool
+    ensures { (result ≡ true) ↔ specs.AreNames names.now }
 {
     if names.len() > u32::MAX as usize {
         return false;
     }
     for index in 0..names.len() {
-        if names[index].len() > u32::MAX as usize {
+        let name = &names[index];
+        let size = name.as_bytes().len();
+        if size == 0 || size > u32::MAX as usize || contains(&names[..index], name) {
             return false;
         }
     }

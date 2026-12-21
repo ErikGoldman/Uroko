@@ -52,9 +52,6 @@ each_name (name ∷ rest) = name_bits name ++ each_name rest
 abbrev pub names_bits : List (List ℕ) → List Bool
 names_bits names = low_bits 32 (length names) ++ each_name names
 
-abbrev pub Fit : List (List ℕ) → Type 0
-Fit names = (length names < 2 ^ 32) × ((place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name → length name < 2 ^ 32)
-
 abbrev pub IsIn : List ℕ → List (List ℕ) → Type 0
 IsIn name names = (place : ℕ) × (get_elem? names place ≡ Some name)
 

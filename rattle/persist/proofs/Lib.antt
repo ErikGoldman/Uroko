@@ -9,8 +9,10 @@ pub mod RowLists
 pub mod Rows
 pub from Rows use *
 
-from RattleGenerated.Prelude use Err, List, Ok, Option, Result, Some, false, inl, inr, refl, true, ◌<◌, drop, length, take, ℕ, ◌++◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≡◌
+from RattleGenerated.Prelude use ◌⊎◌, Err, List, Ok, Option, Result, Some, false, inl, inr, refl, true, ◌<◌, drop, length, take, ℕ, ◌++◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≡◌
 from Bytes use back_of, front_of, joined_again, length_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
+from native.List use get_elem?
 from Names use
     all_names, append_nothing, append_twice, bounded, count_fits, each_name_snoc, eq_itself, finished, name_failed, name_repeated,
     next_name, same_when_eq, started
@@ -27,10 +29,10 @@ from native.Nat use mod-eq_of_lt
 from RattleLanguage.Target use address_space
 use Rattle.persist.crate.needs as needs
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
-from Rattle.persist.specs use AreValid, each_item, AreNames, Fit, IsIn, IsName, IsNext, MAGIC, name_bits, past, VERSION, append, each_name, header, low_bits, names_bits
+from Rattle.persist.specs use AreValid, each_item, AreNames, IsIn, IsName, IsNext, MAGIC, name_bits, past, VERSION, append, each_name, header, low_bits, names_bits
 from Rattle.bit_buffer.specs use Buffer, Loaded, bits_of, bytes_for
 from Rattle.core.specs.Sequences.Slice use Gets
-from native.List use get_or, length-append, length-replicate, replicate
+from native.List use get_or, length-append, length-take, length-replicate, replicate
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from std.List use append-nil, append_assoc
 from Rattle.bit_buffer.specs.Lemmas.Views use length-slice
@@ -145,12 +147,82 @@ names-contains-returns known =
       λ (place, found). absurd (known.loop-index.invariant place
         (omega only (at_bound known.args.names.now place found, known.len.ensures.value, known.loop-index-test.is)) found))
 
-pub names-all_fit-returns {𝓁} : needs.names-all_fit-returns-goal {𝓁}
-names-all_fit-returns known =
-    (λ _. (known.loop-index.invariant.0,
-        λ place name found. known.loop-index.invariant.1 place name
-          (omega only (at_bound known.args.names.now place found, known.len-2.ensures.value, known.loop-index-test.is)) found),
+pub names-are_names-returns-then-contains {𝓁} : needs.names-are_names-returns-then-contains-goal {𝓁}
+names-are_names-returns-then-contains known =
+    (λ never. absurd (grind only never), λ are. absurd (refused are))
+  where
+    refused : AreNames known.args.names.now → ⊥
+    refused are =
+        let names = known.args.names.now in
+        let index = known.loop-index.index in
+        let name = known.element-names.value in
+        let (some, few, _, _) = are.each index name known.element-names.is in
+        let size : known.len-size.result ≡ length name = known.len-size.ensures.value ∙ ap length known.as_bytes.ensures.same in
+        elim known.after-if-size-eq0-2.branch [
+          | inl way ↦ elim way.after-if-size-eq0-3.branch [
+              | inl empty ↦ omega only (empty.if-size-eq0.is, size, some)
+              | inr long ↦ omega only (long.if-size.is, size, few)
+            ]
+          | inr way ↦
+              let (place, found) = way.contains.ensures.value.0 way.if-contains.is in
+              let found : get_elem? (take index names) place ≡ Some name =
+                ap (λ list. get_elem? list place) (sym way.index.ensures.value) ∙ found in
+              let before : place < index = omega only (at_bound (take index names) place found, length-take index names) in
+              omega only (before, are.distinct place index name (sym (at_take names index place before) ∙ found) known.element-names.is)
+        ]
+
+pub names-are_names-loop-index-preserved {𝓁} : needs.names-are_names-loop-index-preserved-goal {𝓁}
+names-are_names-loop-index-preserved known =
+    let names = known.args.names.now in
+    let index = known.loop-index.index in
+    let name = known.element-names.value in
+    let (few, each, distinct) = known.loop-index.invariant in
+    let next : (index + 1) % address_space known.target ≡ index + 1 =
+      mod-eq_of_lt (omega only (known.loop-index-test.is, known.len-2.range)) in
+    let bytes = known.as_bytes.ensures.same in
+    let size : known.len-size.result ≡ length name = known.len-size.ensures.value ∙ ap length bytes in
+    let here : IsName name =
+      (omega only (known.if-size-eq0.is, size), omega only (known.if-size.is, size),
+        bounded name (subst (λ it. (k x : ℕ) → get_elem? it k ≡ Some x → x < 2 ^ 8) bytes known.as_bytes.range-items),
+        known.as_bytes.ensures.is_utf8) in
+    subst (λ k. (length names < 2 ^ 32)
+        × ((place : ℕ) (name : List ℕ) → place < k → get_elem? names place ≡ Some name → IsName name)
+        × ((one other : ℕ) (name : List ℕ) → one < other → other < k → get_elem? names one ≡ Some name
+            → get_elem? names other ≡ Some name → ⊥)) (sym next)
+      (few,
+        λ place it below found. elim (same_or_not place index) [
+          | inl is ↦ subst IsName (grind only (is, found, known.element-names.is)) here
+          | inr apart ↦ each place it (omega only (below, apart)) found
+        ],
+        λ one other it order below found found'. elim (same_or_not other index) [
+          | inl is ↦
+              let same : it ≡ name = grind only (is, found', known.element-names.is) in
+              let before : one < index = omega only (order, is) in
+              let in_prefix : get_elem? known.index.result.now one ≡ Some name =
+                ap (λ list. get_elem? list one) known.index.ensures.value ∙ at_take names index one before ∙ found ∙ ap Some same in
+              grind only (known.if-contains.is, known.contains.ensures.value.1 (one, in_prefix))
+          | inr apart ↦ distinct one other it order (omega only (below, apart)) found found'
+        ])
+
+pub names-are_names-returns {𝓁} : needs.names-are_names-returns-goal {𝓁}
+names-are_names-returns known =
+    let names = known.args.names.now in
+    let (few, each, distinct) = known.loop-index.invariant in
+    let inside : (place : ℕ) (name : List ℕ) → get_elem? names place ≡ Some name → place < known.loop-index.index =
+      λ place name found. omega only (at_bound names place found, known.loop-index-test.is, known.len-2.ensures.value) in
+    (λ _. record {
+        few = few;
+        each = λ place name found. each place name (inside place name found) found;
+        distinct = λ one other name found found'. elim (order one other) [
+          | inl same ↦ same
+          | inr (inl before) ↦ absurd (distinct one other name before (inside other name found') found found')
+          | inr (inr after) ↦ absurd (distinct other one name after (inside one name found) found' found)
+        ];
+      },
       λ _. refl)
+  where
+    order : (one other : ℕ) → (one ≡ other) ⊎ ((one < other) ⊎ (other < one))
+    order one other = omega
 
 pub names-write_names-loop-index-init {𝓁} : needs.names-write_names-loop-index-init-goal {𝓁}
 names-write_names-loop-index-init known = sym (append_nothing known.borrow-write_unsigned_bits.new)
@@ -184,7 +256,7 @@ names-write_names-returns known =
       ∙ ap (λ it. append it (each_name names)) known.write_unsigned_bits.ensures.appends
       ∙ append_twice known.args.out.old (low_bits 32 known.len.result) (each_name names)
       ∙ ap (λ it. append known.args.out.old (low_bits 32 it ++ each_name names)) known.len.ensures.value in
-    (written, known.all_fit.ensures.value.0 known.if-not-all_fit.is)
+    (written, known.are_names.ensures.value.0 known.if-not-are_names.is)
 
 -- What `from_utf8` says, once it is known whether it succeeded.
 utf8_of : {E : Type 0} (bytes : List ℕ) (result : Result (List ℕ) E)
@@ -610,7 +682,7 @@ body-write_body-returns known =
     let entities = list_bits slot_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-    let (written, fit) = subst (λ it. Writes (names_bits known.deref-2.result.now) (Fit known.deref-2.result.now)
+    let (written, fit) = subst (λ it. Writes (names_bits known.deref-2.result.now) (AreNames known.deref-2.result.now)
           known.new-names.result known.borrow-write_names.new it) known.in-Ok.is known.write_names.ensures.value in
     let names_are : known.borrow-write_names.new.bits ≡ names =
       ap (λ it. it.bits) (written ∙ ap (λ it. append it (names_bits known.deref-2.result.now)) known.new-names.ensures.value)
@@ -643,7 +715,7 @@ body-write_body-returns known =
       ∙ append_twice known.borrow-write_unsigned_bits.new (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))
       ∙ ap (λ it. append it (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))))) (known.write_unsigned_bits.ensures.appends)
       ∙ append_twice known.args.out.old (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))),
-      (fits, subst Fit known.deref-2.ensures.value fit))
+      (fits, subst AreNames known.deref-2.ensures.value fit))
 
 -- Each early return of read_body: the step there would have read its field, had the bits been a body's.
 

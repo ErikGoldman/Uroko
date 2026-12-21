@@ -11,7 +11,7 @@ mod wire;
 mod tests;
 
 pub use body::{Body, BodyError, WriteError, Removal, Storage, read_body, write_body};
-pub use names::{NameError, TooLong, read_names, write_names};
+pub use names::{NameError, NotNames, read_names, write_names};
 pub use rows::{Payload, Row, Rows};
 pub use wire::{Wire, WireError, are_valid, read_list, write_list};
 
