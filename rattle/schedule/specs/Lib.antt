@@ -2,9 +2,10 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, length, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, List, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.schedule.types use JobAccess
-from native.List use get_or
+from native.List use get_elem?, get_or
+pub from Rattle.core.specs.Traits.Cmp use IsSorted, nat_cmp
 
 pub mod Threads
 pub from Threads use Even, Tiles, threads
@@ -114,3 +115,15 @@ pub record Tracks (jobs : List JobAccess) (stages : List (List ℕ)) (writes rea
   pub written : (component : ℕ) → Latest stages (writes_of jobs component) (get_or writes component 0)
   pub read : (component : ℕ) → Latest stages (reads_of jobs component) (get_or reads component 0)
   pub barrier : Latest stages (structural_of jobs) structural
+
+-- ---- Renaming components to dense ones
+
+-- Each element is less than the next.
+abbrev pub Increasing : List ℕ → Type 0
+Increasing list = (i j x y : ℕ) → i < j → get_elem? list i ≡ Some x → get_elem? list j ≡ Some y → x < y
+
+-- Each renamed component is the place of the component in `ids`.
+abbrev pub Renames : List ℕ → (components renamed : List ℕ) → Type 0
+Renames ids components renamed = (length renamed ≡ length components)
+    × ((place component : ℕ) → get_elem? components place ≡ Some component
+        → (id : ℕ) × (get_elem? renamed place ≡ Some id) × (get_elem? ids id ≡ Some component))

@@ -1,0 +1,504 @@
+-- Renaming the jobs' components to dense ones keeps which jobs conflict.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Compact ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌^◌
+use Rattle.schedule.crate.needs as needs
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.core.specs.Traits.Clone use Appends, all_equal, same
+from std.List use Permᴰ
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less
+from Rattle.core.specs.Sequences.Search use Finds
+from Rattle.schedule.crate.proofs.Lists use at_member, member_at
+from Rattle.schedule.crate.proofs.Marks use overlapping, shared
+from Rattle.schedule.crate.proofs.Stages use found
+from Rattle.schedule.specs use Increasing, Renames, conflict, conflict_at, idle, member, nat_cmp, overlap
+from Rattle.schedule.types use JobAccess
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, get_or
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+counts_up : (counter end space : ℕ) → counter < end → end < space → (counter + 1) % space ≡ suc counter
+counts_up counter end space before fits = ap (λ it. it % space) (omega) ∙ mod-eq_of_lt (omega only (before, fits))
+
+bool_eq : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+bool_eq true true _ _ = refl
+bool_eq false false _ _ = refl
+bool_eq true false to _ = absurd (grind only (to refl))
+bool_eq false true _ from = absurd (grind only (from refl))
+
+pub member_left : (x : ℕ) (front back : List ℕ) → member x front ≡ true → member x (front ++ back) ≡ true
+member_left _ [] _ never = absurd (grind only never)
+member_left x (first ∷ rest) back is = grind (member_left x rest back)
+
+pub member_right : (x : ℕ) (front back : List ℕ) → member x back ≡ true → member x (front ++ back) ≡ true
+member_right _ [] _ is = is
+member_right x (first ∷ rest) back is = grind (member_right x rest back is)
+
+at_end : {A : Type 0} (list : List A) (x : A) → get_elem? (list ++ (x ∷ [])) (length list) ≡ Some x
+at_end [] _ = refl
+at_end (_ ∷ rest) x = at_end rest x
+
+at_before : {A : Type 0} (list : List A) (x : A) (place : ℕ) (y : A) → place < length list → get_elem? list place ≡ Some y
+    → get_elem? (list ++ (x ∷ [])) place ≡ Some y
+at_before [] _ _ _ below _ = absurd (omega only below)
+at_before (_ ∷ _) _ zero _ _ at = at
+at_before (_ ∷ rest) x (suc place) y below at = at_before rest x place y (omega only below) at
+
+pushed_at : {A : Type 0} (list : List A) (x y : A) (place : ℕ) → get_elem? (list ++ (x ∷ [])) place ≡ Some y
+    → (get_elem? list place ≡ Some y) ⊎ ((place ≡ length list) × (y ≡ x))
+pushed_at [] x y zero at = inr (refl, grind only at)
+pushed_at [] x y (suc _) never = absurd (grind only never)
+pushed_at (first ∷ rest) x y zero at = inl at
+pushed_at (first ∷ rest) x y (suc place) at = elim (pushed_at rest x y place at) [
+  | inl before ↦ inl before
+  | inr (is, same) ↦ inr (ap suc is, same)
+]
+
+length_pushed : {A : Type 0} (list : List A) (x : A) → length (list ++ (x ∷ [])) ≡ suc (length list)
+length_pushed [] _ = refl
+length_pushed (_ ∷ rest) x = ap suc (length_pushed rest x)
+
+less_or_same : (a b : ℕ) → a < suc b → (a < b) ⊎ (a ≡ b)
+less_or_same a b below = omega
+
+-- ---- An increasing list has each value once, and fits under a bound on its values
+
+pub one_place : (ids : List ℕ) → Increasing ids → (a b x : ℕ) → get_elem? ids a ≡ Some x → get_elem? ids b ≡ Some x → a ≡ b
+one_place ids increasing a b x at at' = elim (same_or_not a b) [
+  | inl same ↦ same
+  | inr apart ↦ elim (less_or_more a b apart) [
+      | inl below ↦ absurd (omega only (increasing a b x x below at at'))
+      | inr above ↦ absurd (omega only (increasing b a x x above at' at))
+    ]
+]
+  where
+    less_or_more : (a b : ℕ) → a ≢ b → (a < b) ⊎ (b < a)
+    less_or_more a b apart = omega
+
+at_least_place : (ids : List ℕ) → Increasing ids → (place x : ℕ) → get_elem? ids place ≡ Some x → place ≤ x
+at_least_place ids increasing zero x at = omega
+at_least_place ids increasing (suc place) x at =
+    let (before, at_before) = has_some ids place (omega only (at_bound ids (suc place) at)) in
+    omega only (at_least_place ids increasing place before at_before, increasing place (suc place) before x (omega) at_before at)
+
+pub fits_under : (ids : List ℕ) (bound : ℕ) → Increasing ids
+    → ((place x : ℕ) → get_elem? ids place ≡ Some x → x < bound) → length ids ≤ bound
+fits_under [] bound _ _ = omega
+fits_under (first ∷ rest) bound increasing each =
+    let last_place : ℕ = length rest in
+    let (last, at) = has_some (first ∷ rest) last_place (omega) in
+    omega only (at_least_place (first ∷ rest) increasing last_place last at, each last_place last at)
+
+-- ---- Renaming keeps membership and overlap
+
+mod _ (ids : List ℕ) (increasing : Increasing ids) where
+  -- The component that a place stands for.
+  pub stands_for : (components renamed : List ℕ) → Renames ids components renamed → (id : ℕ) → member id renamed ≡ true
+      → (component : ℕ) × (get_elem? ids id ≡ Some component) × (member component components ≡ true)
+  stands_for components renamed (lengths, each) id is =
+      let (place, at) = member_at id renamed is in
+      let (component, at_component) = has_some components place (omega only (at_bound renamed place at, lengths)) in
+      let (id', at', named) = each place component at_component in
+      let same : id' ≡ id = grind only (sym at' ∙ at) in
+      (component, subst (λ it. get_elem? ids it ≡ Some component) same named, at_member component components place at_component)
+
+  pub renamed_to : (components renamed : List ℕ) → Renames ids components renamed → (component : ℕ)
+      → member component components ≡ true → (id : ℕ) × (get_elem? ids id ≡ Some component) × (member id renamed ≡ true)
+  renamed_to components renamed (_, each) component is =
+      let (place, at) = member_at component components is in
+      let (id, at', named) = each place component at in
+      (id, named, at_member id renamed place at')
+
+  pub overlap_renamed : (left right left' right' : List ℕ) → Renames ids left left' → Renames ids right right'
+      → overlap left' right' ≡ overlap left right
+  overlap_renamed left right left' right' renames renames' = bool_eq _ _
+    (λ both.
+      let (id, in_left, in_right) = shared left' right' both in
+      let (component, at, named) = stands_for left left' renames id in_left in
+      let (component', at', named') = stands_for right right' renames' id in_right in
+      let same : component' ≡ component = grind only (sym at' ∙ at) in
+      overlapping component left right named (subst (λ it. member it right ≡ true) same named'))
+    (λ both.
+      let (component, in_left, in_right) = shared left right both in
+      let (id, at, renamed) = renamed_to left left' renames component in_left in
+      let (id', at', renamed') = renamed_to right right' renames' component in_right in
+      let same : id' ≡ id = one_place ids increasing id' id component at' at in
+      overlapping id left' right' renamed (subst (λ it. member it right' ≡ true) same renamed'))
+
+  -- A job and its renamed one.
+  abbrev pub Alike : JobAccess → JobAccess → Type 0
+  Alike original renamed = Renames ids original.reads renamed.reads × Renames ids original.writes renamed.writes
+      × (renamed.structural ≡ original.structural)
+
+  pub conflict_renamed : (a b a' b' : JobAccess) → Alike a a' → Alike b b' → conflict a' b' ≡ conflict a b
+  conflict_renamed a b a' b' (reads, writes, structural) (reads', writes', structural') =
+      let both_written = overlap_renamed a.writes b.writes a'.writes b'.writes writes writes' in
+      let written_read = overlap_renamed a.writes b.reads a'.writes b'.reads writes reads' in
+      let read_written = overlap_renamed a.reads b.writes a'.reads b'.writes reads writes' in
+      grind only (structural, structural', both_written, written_read, read_written)
+
+  pub idle_alike : Alike idle idle
+  idle_alike = ((refl, λ _ _ never. absurd (grind only never)), (refl, λ _ _ never. absurd (grind only never)), refl)
+
+-- ---- `distinct`
+
+pub distinct-loop-which-preserved {𝓁} : needs.distinct-loop-which-preserved-goal {𝓁}
+distinct-loop-which-preserved known =
+    let (increasing, kept, last, empty) = known.loop-which.invariant in
+    let sorted = known.args.sorted.now in
+    let ids = known.loop-which.ids in
+    let here = known.loop-which.which in
+    let x = known.element-sorted.value in
+    let next : (here + 1) % address_space known.target ≡ suc here =
+      counts_up here known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
+    let at_x = known.element-sorted.is in
+    -- Kept so far, and this one.
+    let keeps : (list : List ℕ) → ((place y : ℕ) → place < here → get_elem? sorted place ≡ Some y → member y list ≡ true)
+          → member x list ≡ true
+          → ((place y : ℕ) → place < suc here → get_elem? sorted place ≡ Some y → member y list ≡ true) =
+      λ list before this place y below at. elim (less_or_same place here below) [
+        | inl earlier ↦ before place y earlier at
+        | inr same ↦ subst (λ it. member it list ≡ true) (grind only (sym at ∙ ap (get_elem? sorted) same ∙ at_x)) this
+      ] in
+    subst (λ n. Increasing known.after-if-is_empty.ids
+        × ((place y : ℕ) → place < n → get_elem? sorted place ≡ Some y → member y known.after-if-is_empty.ids ≡ true)
+        × ((y : ℕ) → 0 < n → get_elem? sorted (n - 1) ≡ Some y
+            → get_elem? known.after-if-is_empty.ids (length known.after-if-is_empty.ids - 1) ≡ Some y)
+        × (n ≡ 0 → known.after-if-is_empty.ids ≡ [])) (sym next)
+      (elim known.after-if-is_empty.branch [
+        | inl way ↦
+            let pushed : known.after-if-is_empty.ids ≡ ids ++ (x ∷ []) = way.ids-is ∙ way.push.ensures.value in
+            -- Each one kept is less than this one.
+            let below_x : (i y : ℕ) → get_elem? ids i ≡ Some y → y < x = λ i y at. elim way.after-if-is_empty-2.branch [
+              | inl empty_now ↦ absurd (grind only (empty_now.if-is_empty.is, known.is_empty.ensures.value, at_bound ids i at))
+              | inr full ↦
+                  let size = length ids in
+                  let last_place : full.len-else-is_empty.result - 1 ≡ size - 1 = ap (λ n. n - 1) full.len-else-is_empty.ensures.value in
+                  let at_last : get_elem? ids (size - 1) ≡ Some full.element-value.value =
+                    subst (λ n. get_elem? ids n ≡ Some full.element-value.value) last_place
+                      (subst (λ it. get_elem? it (full.len-else-is_empty.result - 1) ≡ Some full.element-value.value)
+                        full.deref.ensures.value full.element-value.is) in
+                  let has_some_ids : length ids ≢ 0 = λ none. grind only (full.if-is_empty.is, known.is_empty.ensures.value, none) in
+                  let not_first : here ≢ 0 = λ zero_now. has_some_ids (ap length (empty zero_now)) in
+                  let started : 0 < here = omega only not_first in
+                  let (previous, at_previous) = has_some sorted (here - 1) (omega only (started, at_bound sorted here at_x)) in
+                  let previous_is : full.element-value.value ≡ previous = grind only (sym at_last ∙ last previous started at_previous) in
+                  let ordered = known.requires (here - 1) here previous x (omega only started) at_previous at_x in
+                  let at_most : previous ≤ x = grind only ordered in
+                  let less : previous < x = omega only (at_most, full.if-deref-x.is, previous_is) in
+                  let inside = at_bound ids i at in
+                  elim (less_or_same i (size - 1) (omega only inside)) [
+                    | inl earlier ↦ omega only (increasing i (size - 1) y full.element-value.value earlier at at_last, previous_is, less)
+                    | inr same ↦
+                        let is_last : y ≡ full.element-value.value = grind only (sym at ∙ ap (get_elem? ids) same ∙ at_last) in
+                        omega only (is_last, previous_is, less)
+                  ]
+            ] in
+            (subst Increasing (sym pushed) (λ i j a b below at at'. elim (pushed_at ids x a i at) [
+                | inl at_old ↦ elim (pushed_at ids x b j at') [
+                    | inl at_old' ↦ increasing i j a b below at_old at_old'
+                    | inr (_, is) ↦ subst (λ it. a < it) (sym is) (below_x i a at_old)
+                  ]
+                | inr (is_end, _) ↦ elim (pushed_at ids x b j at') [
+                    | inl at_old' ↦ absurd (omega only (below, is_end, at_bound ids j at_old'))
+                    | inr (is_end', _) ↦ absurd (omega only (below, is_end, is_end'))
+                  ]
+              ]),
+              keeps known.after-if-is_empty.ids
+                (λ place y below at. subst (λ it. member y it ≡ true) (sym pushed) (member_left y ids (x ∷ []) (kept place y below at)))
+                (subst (λ it. member x it ≡ true) (sym pushed) (member_right x ids (x ∷ []) (grind))),
+              λ y _ at. let is : y ≡ x = grind only (sym at ∙ ap (get_elem? sorted) (omega) ∙ at_x) in
+                subst (λ it. get_elem? it (length it - 1) ≡ Some y) (sym pushed)
+                  (subst (λ n. get_elem? (ids ++ (x ∷ [])) n ≡ Some y) (sym (ap (λ n. n - 1) (length_pushed ids x) ∙ omega))
+                    (at_end ids x ∙ ap Some (sym is))),
+              λ zero_now. absurd (omega only zero_now))
+        | inr way ↦
+            let at_last : get_elem? ids (length ids - 1) ≡ Some x =
+              subst (λ n. get_elem? ids (n - 1) ≡ Some x) way.len-else-is_empty.ensures.value
+                (subst (λ it. get_elem? it (way.len-else-is_empty.result - 1) ≡ Some x) way.deref.ensures.value
+                  (way.element-value.is ∙ ap Some way.if-deref-x.is)) in
+            (subst Increasing (sym way.ids-is) increasing,
+              keeps known.after-if-is_empty.ids
+                (λ place y below at. subst (λ it. member y it ≡ true) (sym way.ids-is) (kept place y below at))
+                (subst (λ it. member x it ≡ true) (sym way.ids-is) (at_member x ids (length ids - 1) at_last)),
+              λ y _ at. let is : y ≡ x = grind only (sym at ∙ ap (get_elem? sorted) (omega) ∙ at_x) in
+                subst (λ it. get_elem? it (length it - 1) ≡ Some y) (sym way.ids-is) (at_last ∙ ap Some (sym is)),
+              λ zero_now. absurd (omega only zero_now))
+      ])
+
+pub distinct-returns-clause-keeps {𝓁} : needs.distinct-returns-clause-keeps-goal {𝓁}
+distinct-returns-clause-keeps known place x at =
+    known.loop-which.invariant.1 place x
+      (omega only (at_bound known.args.sorted.now place at, known.loop-which-test.is, known.len.ensures.value)) at
+
+-- ---- `renamed`
+
+pub renamed-unreachable!abort-allowed {𝓁} : needs.renamed-unreachable!abort-allowed-goal {𝓁}
+renamed-unreachable!abort-allowed known _ =
+    let ids = known.args.ids.now in
+    let component = known.element-components.value in
+    let named = known.requires.named component (at_member component known.args.components.now known.loop-which.which
+          known.element-components.is) in
+    let (place, at) = member_at component ids named in
+    let ordered : (i j x y : ℕ) → i < j → get_elem? ids i ≡ Some x → get_elem? ids j ≡ Some y → nat_cmp x y ≢ Greater =
+      λ i j x y below at_i at_j. grind only (known.requires.increasing i j x y below at_i at_j) in
+    let (before, after) = subst (λ r. Finds (λ x. nat_cmp x component) ids r) known.in-Err.is
+          (known.binary_search.ensures.finds ordered) in
+    elim (less_or_not place known.in-Err.field-0) [
+      | inl below ↦ absurd (grind only (before place component below at))
+      | inr above ↦ absurd (grind only (after place component above at))
+    ]
+  where
+    less_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    less_or_not a b = omega
+
+mod _ {𝓁} (known : needs.renamed-known-10 {𝓁}) where
+  -- What the search found: the place of this component.
+  pub found_place : get_elem? known.args.ids.now known.in-Ok.field-0 ≡ Some known.element-components.value
+  found_place =
+      let ids = known.args.ids.now in
+      let component = known.element-components.value in
+      let ordered : (i j x y : ℕ) → i < j → get_elem? ids i ≡ Some x → get_elem? ids j ≡ Some y → nat_cmp x y ≢ Greater =
+        λ i j x y below at_i at_j. grind only (known.requires.increasing i j x y below at_i at_j) in
+      let ((x, at, equal), _) = subst (λ r. Finds (λ x. nat_cmp x component) ids r) known.in-Ok.is
+            (known.binary_search.ensures.finds ordered) in
+      let same : x ≡ component = grind only equal in
+      subst (λ it. get_elem? ids known.in-Ok.field-0 ≡ Some it) same at
+
+pub renamed-cast-place {𝓁} : needs.renamed-cast-place-goal {𝓁}
+renamed-cast-place known =
+    let ids = known.args.ids.now in
+    let inside : known.in-Ok.field-0 < length ids =
+      subst (λ r. elim r [ Ok index ↦ index < length ids | Err index ↦ index ≤ length ids ]) known.in-Ok.is
+        known.binary_search.ensures.in_bounds in
+    let fits = fits_under ids (2 ^ 32) known.requires.increasing (λ place x at. known.ranges.ids-items place x at) in
+    omega only (inside, fits)
+
+pub renamed-loop-which-preserved {𝓁} : needs.renamed-loop-which-preserved-goal {𝓁}
+renamed-loop-which-preserved known =
+    let (lengths, each) = known.loop-which.invariant in
+    let places = known.loop-which.places in
+    let here = known.loop-which.which in
+    let place_found = found_place known in
+    let pushed : known.borrow-push.new ≡ places ++ (known.in-Ok.field-0 ∷ []) = known.push.ensures.value in
+    let next : (here + 1) % address_space known.target ≡ suc here =
+      counts_up here known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
+    subst (λ n. (length known.borrow-push.new ≡ n)
+        × ((place component : ℕ) → place < n → get_elem? known.args.components.now place ≡ Some component
+            → (id : ℕ) × (get_elem? known.borrow-push.new place ≡ Some id) × (get_elem? known.args.ids.now id ≡ Some component)))
+      (sym next)
+      (ap length pushed ∙ length_pushed places _ ∙ ap suc lengths,
+        λ place component below at. elim (less_or_same place here below) [
+          | inl earlier ↦
+              let (id, at_id, named) = each place component earlier at in
+              (id, subst (λ it. get_elem? it place ≡ Some id) (sym pushed) (at_before places _ place id (omega only (earlier, lengths)) at_id), named)
+          | inr same ↦
+              let is : component ≡ known.element-components.value =
+                grind only (sym at ∙ ap (get_elem? known.args.components.now) same ∙ known.element-components.is) in
+              (known.in-Ok.field-0,
+                subst (λ it. get_elem? it place ≡ Some known.in-Ok.field-0) (sym pushed)
+                  (subst (λ n. get_elem? (places ++ (known.in-Ok.field-0 ∷ [])) n ≡ Some known.in-Ok.field-0) (sym (same ∙ sym lengths))
+                    (at_end places _)),
+                subst (λ it. get_elem? known.args.ids.now known.in-Ok.field-0 ≡ Some it) (sym is) place_found)
+        ])
+
+pub renamed-returns {𝓁} : needs.renamed-returns-goal {𝓁}
+renamed-returns known =
+    let (lengths, each) = known.loop-which.invariant in
+    let all : known.loop-which.which ≡ length known.args.components.now =
+      omega only (known.loop-which-test.is, known.loop-which.is-between, known.len.ensures.value) in
+    (lengths ∙ all, λ place component at. each place component (omega only (at_bound known.args.components.now place at, all)) at)
+
+-- ---- `compacted`
+
+-- A component that was named is among the distinct ids.
+pub named_kept : (named sorted ids : List ℕ) → Permᴰ named sorted
+    → ((place x : ℕ) → get_elem? sorted place ≡ Some x → member x ids ≡ true)
+    → (component : ℕ) → member component named ≡ true → member component ids ≡ true
+named_kept named sorted ids moves keeps component is =
+    let (place, at) = member_at component named is in
+    let (place', at') = moves_to moves place component at in
+    keeps place' component at'
+
+-- What extending by a slice gives, when its clones are itself.
+appended : (old items new : List ℕ) → Appends (λ a b. b ≡ a) old items new → new ≡ old ++ items
+appended old items new (clones, are, is) = is ∙ ap (λ it. old ++ it) (all_equal same items clones are)
+
+pub compacted-loop-job-preserved {𝓁} : needs.compacted-loop-job-preserved-goal {𝓁}
+compacted-loop-job-preserved known =
+    let jobs = known.args.jobs.now in
+    let here = known.loop-job.job in
+    let access = known.element-jobs.value in
+    let reads_are : known.deref.result.now ≡ access.reads = known.deref.ensures.value in
+    let writes_are : known.deref-2.result.now ≡ access.writes = known.deref-2.ensures.value in
+    let first = appended known.loop-job.named known.deref.result.now known.borrow-extend_from_slice.new known.extend_from_slice.ensures.value in
+    let second = appended known.borrow-extend_from_slice.new known.deref-2.result.now known.borrow-extend_from_slice-2.new
+          known.extend_from_slice-2.ensures.value in
+    let named = known.borrow-extend_from_slice-2.new in
+    let kept_old : (c : ℕ) → member c known.loop-job.named ≡ true → member c named ≡ true = λ c is.
+          subst (λ it. member c it ≡ true) (sym second)
+            (member_left c known.borrow-extend_from_slice.new known.deref-2.result.now
+              (subst (λ it. member c it ≡ true) (sym first) (member_left c known.loop-job.named known.deref.result.now is))) in
+    let next : (here + 1) % address_space known.target ≡ suc here =
+      counts_up here known.len.result (address_space known.target) known.loop-job-test.is known.len.range in
+    subst (λ n. (job component : ℕ) → job < n
+        → (member component (get_or jobs job idle).reads ≡ true ⊎ member component (get_or jobs job idle).writes ≡ true)
+        → member component named ≡ true) (sym next)
+      (λ job component below uses. elim (less_or_same job here below) [
+        | inl earlier ↦ kept_old component (known.loop-job.invariant job component earlier uses)
+        | inr same ↦
+            let is : get_or jobs job idle ≡ access =
+              found jobs job access idle (subst (λ it. get_elem? jobs it ≡ Some access) (sym same) known.element-jobs.is) in
+            elim uses [
+              | inl reading ↦
+                  let in_reads : member component known.deref.result.now ≡ true =
+                    subst (λ it. member component it ≡ true) (sym reads_are) (subst (λ it. member component it.reads ≡ true) is reading) in
+                  subst (λ it. member component it ≡ true) (sym second)
+                    (member_left component known.borrow-extend_from_slice.new known.deref-2.result.now
+                      (subst (λ it. member component it ≡ true) (sym first)
+                        (member_right component known.loop-job.named known.deref.result.now in_reads)))
+              | inr writing ↦
+                  let in_writes : member component known.deref-2.result.now ≡ true =
+                    subst (λ it. member component it ≡ true) (sym writes_are) (subst (λ it. member component it.writes ≡ true) is writing) in
+                  subst (λ it. member component it ≡ true) (sym second)
+                    (member_right component known.borrow-extend_from_slice.new known.deref-2.result.now in_writes)
+            ]
+      ])
+
+-- Each component of a job is among the ids, once every job's components were named and those were sorted and kept.
+pub named_here : (jobs : List JobAccess) (job : ℕ) (access : JobAccess) → get_elem? jobs job ≡ Some access
+    → (named sorted ids : List ℕ) → (count : ℕ) → job < count
+    → ((job' component : ℕ) → job' < count
+        → (member component (get_or jobs job' idle).reads ≡ true ⊎ member component (get_or jobs job' idle).writes ≡ true)
+        → member component named ≡ true)
+    → Permᴰ named sorted → ((place x : ℕ) → get_elem? sorted place ≡ Some x → member x ids ≡ true)
+    → (component : ℕ) → (member component access.reads ≡ true ⊎ member component access.writes ≡ true)
+    → member component ids ≡ true
+named_here jobs job access at named sorted ids count below all moves keeps component uses =
+    let is : get_or jobs job idle ≡ access = found jobs job access idle at in
+    let uses' : (member component (get_or jobs job idle).reads ≡ true) ⊎ (member component (get_or jobs job idle).writes ≡ true) =
+      elim uses [
+        | inl reading ↦ inl (subst (λ it. member component it.reads ≡ true) (sym is) reading)
+        | inr writing ↦ inr (subst (λ it. member component it.writes ≡ true) (sym is) writing)
+      ] in
+    named_kept named sorted ids moves keeps component (all job component below uses')
+
+mod _ {𝓁} (known : needs.compacted-known-18 {𝓁}) where
+  pub named_now : (component : ℕ)
+      → (member component known.element-jobs.value.reads ≡ true ⊎ member component known.element-jobs.value.writes ≡ true)
+      → member component known.distinct-ids.result ≡ true
+  named_now component uses =
+      let moves : Permᴰ known.loop-job.named known.borrow-deref_mut.new =
+        subst (λ it. Permᴰ it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+          (subst (λ it. Permᴰ known.deref_mut.result.old it) known.deref_mut.ensures.after known.sort_unstable.ensures.moves) in
+      let keeps : (place x : ℕ) → get_elem? known.borrow-deref_mut.new place ≡ Some x → member x known.distinct-ids.result ≡ true =
+        λ place x at. known.distinct-ids.ensures.keeps place x (subst (λ it. get_elem? it place ≡ Some x) (sym known.deref-3.ensures.value) at) in
+      named_here known.args.jobs.now known.loop-job-2.job known.element-jobs.value known.element-jobs.is known.loop-job.named
+        known.borrow-deref_mut.new known.distinct-ids.result known.loop-job.job
+        (omega only (known.loop-job-2-test.is, known.len-2.ensures.value, known.loop-job-test.is, known.len.ensures.value))
+        known.loop-job.invariant moves keeps component uses
+
+pub compacted-renamed-requires-clause-named {𝓁} : needs.compacted-renamed-requires-clause-named-goal {𝓁}
+compacted-renamed-requires-clause-named known component is =
+    subst (λ it. member component it ≡ true) (sym known.deref-4.ensures.value)
+      (named_now known component (inl (subst (λ it. member component it ≡ true) known.deref-5.ensures.value is)))
+
+mod _ {𝓁} (known : needs.compacted-known-20 {𝓁}) where
+  pub named_now_2 : (component : ℕ)
+      → (member component known.element-jobs.value.reads ≡ true ⊎ member component known.element-jobs.value.writes ≡ true)
+      → member component known.distinct-ids.result ≡ true
+  named_now_2 component uses =
+      let moves : Permᴰ known.loop-job.named known.borrow-deref_mut.new =
+        subst (λ it. Permᴰ it known.borrow-deref_mut.new) known.deref_mut.ensures.before
+          (subst (λ it. Permᴰ known.deref_mut.result.old it) known.deref_mut.ensures.after known.sort_unstable.ensures.moves) in
+      let keeps : (place x : ℕ) → get_elem? known.borrow-deref_mut.new place ≡ Some x → member x known.distinct-ids.result ≡ true =
+        λ place x at. known.distinct-ids.ensures.keeps place x (subst (λ it. get_elem? it place ≡ Some x) (sym known.deref-3.ensures.value) at) in
+      named_here known.args.jobs.now known.loop-job-2.job known.element-jobs.value known.element-jobs.is known.loop-job.named
+        known.borrow-deref_mut.new known.distinct-ids.result known.loop-job.job
+        (omega only (known.loop-job-2-test.is, known.len-2.ensures.value, known.loop-job-test.is, known.len.ensures.value))
+        known.loop-job.invariant moves keeps component uses
+
+pub compacted-renamed-2-requires-clause-named {𝓁} : needs.compacted-renamed-2-requires-clause-named-goal {𝓁}
+compacted-renamed-2-requires-clause-named known component is =
+    subst (λ it. member component it ≡ true) (sym known.deref-6.ensures.value)
+      (named_now_2 known component (inr (subst (λ it. member component it ≡ true) known.deref-7.ensures.value is)))
+
+pub compacted-loop-job-2-preserved {𝓁} : needs.compacted-loop-job-2-preserved-goal {𝓁}
+compacted-loop-job-2-preserved known =
+    let (lengths, each) = known.loop-job-2.invariant in
+    let ids = known.distinct-ids.result in
+    let dense = known.loop-job-2.dense in
+    let here = known.loop-job-2.job in
+    let access = known.element-jobs.value in
+    let pushed = known.push.ensures.value in
+    let reads : Renames ids access.reads known.renamed.result =
+      subst (λ it. Renames ids it known.renamed.result) known.deref-5.ensures.value
+        (subst (λ it. Renames it known.deref-5.result.now known.renamed.result) known.deref-4.ensures.value known.renamed.ensures.value) in
+    let writes : Renames ids access.writes known.renamed-2.result =
+      subst (λ it. Renames ids it known.renamed-2.result) known.deref-7.ensures.value
+        (subst (λ it. Renames it known.deref-7.result.now known.renamed-2.result) known.deref-6.ensures.value known.renamed-2.ensures.value) in
+    let next : (here + 1) % address_space known.target ≡ suc here =
+      counts_up here known.len-2.result (address_space known.target) known.loop-job-2-test.is known.len-2.range in
+    subst (λ n. (length known.borrow-push.new ≡ n)
+        × ((job : ℕ) (renamed : JobAccess) → get_elem? known.borrow-push.new job ≡ Some renamed
+            → (original : JobAccess) × (get_elem? known.args.jobs.now job ≡ Some original)
+              × Renames ids original.reads renamed.reads × Renames ids original.writes renamed.writes
+              × (renamed.structural ≡ original.structural))) (sym next)
+      (ap length pushed ∙ length_pushed dense _ ∙ ap suc lengths,
+        λ job renamed at. elim (pushed_at dense _ renamed job (subst (λ it. get_elem? it job ≡ Some renamed) pushed at)) [
+          | inl before ↦ each job renamed before
+          | inr (is_end, is) ↦
+              let at_job : get_elem? known.args.jobs.now job ≡ Some access =
+                subst (λ n. get_elem? known.args.jobs.now n ≡ Some access) (sym (is_end ∙ lengths)) known.element-jobs.is in
+              subst (λ (it : JobAccess). (original : JobAccess) × (get_elem? known.args.jobs.now job ≡ Some original)
+                  × Renames ids original.reads it.reads × Renames ids original.writes it.writes × (it.structural ≡ original.structural))
+                (sym is) (access, at_job, reads, writes, refl)
+        ])
+
+past_or : {A : Type 0} (list : List A) (place : ℕ) (otherwise : A) → length list ≤ place → get_or list place otherwise ≡ otherwise
+past_or [] _ _ _ = refl
+past_or (_ ∷ _) zero _ past = absurd (omega only past)
+past_or (_ ∷ rest) (suc place) otherwise past = past_or rest place otherwise (omega only past)
+
+mod _ {𝓁} (known : needs.compacted-known-23 {𝓁}) where
+  pub alike_at : (job : ℕ) → Alike known.distinct-ids.result known.distinct-ids.ensures.increasing
+      (get_or known.args.jobs.now job idle) (get_or known.loop-job-2.dense job idle)
+  alike_at job =
+      let (lengths, each) = known.loop-job-2.invariant in
+      let all : length known.loop-job-2.dense ≡ length known.args.jobs.now =
+        lengths ∙ omega only (known.loop-job-2-test.is, known.loop-job-2.is-between, known.len-2.ensures.value) in
+      elim (less_or_not job (length known.loop-job-2.dense)) [
+        | inl inside ↦
+            let (renamed, at) = has_some known.loop-job-2.dense job inside in
+            let (original, at', reads, writes, structural) = each job renamed at in
+            let alike : Alike known.distinct-ids.result known.distinct-ids.ensures.increasing original renamed = (reads, writes, structural) in
+            subst (λ it. Alike known.distinct-ids.result known.distinct-ids.ensures.increasing it (get_or known.loop-job-2.dense job idle))
+              (sym (found known.args.jobs.now job original idle at'))
+              (subst (λ it. Alike known.distinct-ids.result known.distinct-ids.ensures.increasing original it)
+                (sym (found known.loop-job-2.dense job renamed idle at)) alike)
+        | inr past ↦
+            subst (λ it. Alike known.distinct-ids.result known.distinct-ids.ensures.increasing it (get_or known.loop-job-2.dense job idle))
+              (sym (past_or known.args.jobs.now job idle (omega only (past, all))))
+              (subst (λ it. Alike known.distinct-ids.result known.distinct-ids.ensures.increasing idle it)
+                (sym (past_or known.loop-job-2.dense job idle past)) (idle_alike known.distinct-ids.result known.distinct-ids.ensures.increasing))
+      ]
+    where
+      less_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+      less_or_not a b = omega
+
+pub compacted-returns-clause-structural {𝓁} : needs.compacted-returns-clause-structural-goal {𝓁}
+compacted-returns-clause-structural known job = (alike_at known job).2
+
+pub compacted-returns-clause-conflicts {𝓁} : needs.compacted-returns-clause-conflicts-goal {𝓁}
+compacted-returns-clause-conflicts known early late =
+    conflict_renamed known.distinct-ids.result known.distinct-ids.ensures.increasing _ _ _ _ (alike_at known early) (alike_at known late)
+

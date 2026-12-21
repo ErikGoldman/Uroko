@@ -3,11 +3,51 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, false, length, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, min
 from Rattle.schedule.crate.given use
-    fit-given, latest_of-given, raise-given, schedule-given, table_size-given, threading-impl-Threading-split-given
+    compacted-given, distinct-given, ids_are_sparse-given, fit-given, latest_of-given, raise-given, renamed-given, schedule_dense-given,
+    table_size-given, threading-impl-Threading-split-given
 from native.List use get_elem?, get_or, take
-from RattleGenerated.Prelude use Option, Some, cond, ◌-◌, ◌⊎◌
+from RattleGenerated.Prelude use Option, Some, [], cond, ◌-◌, ◌⊎◌
 use Rattle.schedule.specs as specs
 from Rattle.schedule.types use JobAccess
+
+-- ---- Renaming components
+
+abbrev pub compacted {𝓁} : compacted-given {𝓁, _}
+compacted = record {
+  -- Every component of the jobs so far has been named.
+  loop-job = λ now. (job component : ℕ) → job < now.job
+      → (specs.member component (get_or now.jobs.now job specs.idle).reads ≡ true
+          ⊎ specs.member component (get_or now.jobs.now job specs.idle).writes ≡ true)
+      → specs.member component now.named ≡ true;
+  -- Each job so far is renamed.
+  loop-job-2 = λ now. (length now.dense ≡ now.job)
+      × ((job : ℕ) (renamed : JobAccess) → get_elem? now.dense job ≡ Some renamed
+          → (original : JobAccess) × (get_elem? now.jobs.now job ≡ Some original)
+            × specs.Renames now.ids original.reads renamed.reads × specs.Renames now.ids original.writes renamed.writes
+            × (renamed.structural ≡ original.structural));
+}
+
+abbrev pub ids_are_sparse {𝓁} : ids_are_sparse-given {𝓁, _}
+ids_are_sparse = record {
+  loop-job = λ now. now.mentions ≤ now.half;
+}
+
+abbrev pub distinct {𝓁} : distinct-given {𝓁, _}
+distinct = record {
+  loop-which = λ now. specs.Increasing now.ids
+      × ((place x : ℕ) → place < now.which → get_elem? now.sorted.now place ≡ Some x → specs.member x now.ids ≡ true)
+      -- The last one kept is the last one seen.
+      × ((x : ℕ) → 0 < now.which → get_elem? now.sorted.now (now.which - 1) ≡ Some x
+          → get_elem? now.ids (length now.ids - 1) ≡ Some x)
+      × (now.which ≡ 0 → now.ids ≡ []);
+}
+
+abbrev pub renamed {𝓁} : renamed-given {𝓁, _}
+renamed = record {
+  loop-which = λ now. (length now.places ≡ now.which)
+      × ((place component : ℕ) → place < now.which → get_elem? now.components.now place ≡ Some component
+          → (id : ℕ) × (get_elem? now.places place ≡ Some id) × (get_elem? now.ids.now id ≡ Some component));
+}
 
 -- What holds of the stages once the jobs `0..placed` are in them.
 pub record Placed (jobs : List JobAccess) (placed : ℕ) (stages : List (List ℕ)) : Type 0 where
@@ -16,8 +56,8 @@ pub record Placed (jobs : List JobAccess) (placed : ℕ) (stages : List (List �
   pub earliest : specs.Earliest jobs stages
   pub no_idle_stage : specs.NoIdleStage stages
 
-abbrev pub schedule {𝓁} : schedule-given {𝓁, _}
-schedule = record {
+abbrev pub schedule_dense {𝓁} : schedule_dense-given {𝓁, _}
+schedule_dense = record {
   loop-job = λ now. Placed now.jobs.now now.job now.stages
       × specs.Tracks now.jobs.now now.stages now.latest.writes now.latest.reads now.latest.structural
       × (length now.latest.writes ≡ now.size) × (length now.latest.reads ≡ now.size)

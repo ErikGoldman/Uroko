@@ -9,7 +9,7 @@ mod tests;
 
 pub use threading::Threading;
 
-ghost { from native.List use get_or };
+ghost { from native.List use get_elem?, get_or };
 
 /// What scheduling needs to know of a job. Components are named by their entities' indices.
 #[derive(Drop)]
@@ -30,6 +30,104 @@ pub fn schedule(jobs: &[JobAccess]) -> Vec<Vec<usize>>
     ensures structural_alone { specs.StructuralAlone jobs.now result }
 {
     let size = table_size(jobs);
+    if ids_are_sparse(jobs, size) {
+        let dense = compacted(jobs);
+        let dense_size = table_size(&dense);
+        schedule_dense(&dense, dense_size)
+    } else {
+        schedule_dense(jobs, size)
+    }
+}
+
+/// Whether tables indexed by the components themselves would be large next to the jobs, so that renaming the
+/// components to dense ones is worth sorting them. Both ways give the same schedule; this only picks the faster.
+fn ids_are_sparse(jobs: &[JobAccess], size: usize) -> bool {
+    let half = size / 2;
+    let mut mentions = 0;
+    for job in 0..jobs.len() {
+        let access = &jobs[job];
+        if access.reads.len() >= half - mentions {
+            return false;
+        }
+        mentions += access.reads.len();
+        if access.writes.len() >= half - mentions {
+            return false;
+        }
+        mentions += access.writes.len();
+    }
+    true
+}
+
+/// The jobs, with each component renamed to its place among the distinct components that they name, in order.
+/// The tables that `schedule_dense` keeps then have an entry for each such component, rather than one for each
+/// entity index up to the largest. Renaming keeps which jobs conflict, so the schedule is the same.
+fn compacted(jobs: &[JobAccess]) -> Vec<JobAccess>
+    ensures lengths { length result ≡ length jobs.now }
+    ensures conflicts { (early late : ℕ) → specs.conflict_at result early late ≡ specs.conflict_at jobs.now early late }
+    ensures structural {
+        (job : ℕ) → (get_or result job specs.idle).structural ≡ (get_or jobs.now job specs.idle).structural
+    }
+{
+    let mut named = Vec::new();
+    for job in 0..jobs.len() {
+        named.extend_from_slice(&jobs[job].reads);
+        named.extend_from_slice(&jobs[job].writes);
+    }
+    named.sort_unstable();
+    let ids = distinct(&named);
+    let mut dense = Vec::new();
+    for job in 0..jobs.len() {
+        let access = &jobs[job];
+        dense.push(JobAccess {
+            reads: renamed(&ids, &access.reads),
+            writes: renamed(&ids, &access.writes),
+            structural: access.structural,
+        });
+    }
+    dense
+}
+
+/// The sorted values, each once.
+fn distinct(sorted: &[u32]) -> Vec<u32>
+    requires { specs.IsSorted specs.nat_cmp sorted.now }
+    ensures increasing { specs.Increasing result }
+    ensures keeps { (place : ℕ) (x : ℕ) → get_elem? sorted.now place ≡ Some x → specs.member x result ≡ true }
+{
+    let mut ids: Vec<u32> = Vec::new();
+    for which in 0..sorted.len() {
+        let x = sorted[which];
+        if ids.is_empty() || ids[ids.len() - 1] != x {
+            ids.push(x);
+        }
+    }
+    ids
+}
+
+/// Each component's place in `ids`, which has each component once and in order.
+fn renamed(ids: &[u32], components: &[u32]) -> Vec<u32>
+    requires increasing { specs.Increasing ids.now }
+    requires named { (component : ℕ) → specs.member component components.now ≡ true → specs.member component ids.now ≡ true }
+    ensures { specs.Renames ids.now components.now result }
+{
+    let mut places = Vec::new();
+    for which in 0..components.len() {
+        match ids.binary_search(&components[which]) {
+            Ok(place) => places.push(place as u32),
+            Err(_) => unreachable!(),
+        }
+    }
+    places
+}
+
+/// `schedule`, with tables of `size` entries, one past the largest component.
+fn schedule_dense(jobs: &[JobAccess], size: usize) -> Vec<Vec<usize>>
+    requires fits { specs.Fits jobs.now size }
+    ensures once { specs.EachOnce (length jobs.now) result }
+    ensures ordered { specs.Ordered jobs.now result }
+    ensures earliest { specs.Earliest jobs.now result }
+    ensures no_idle_stage { specs.NoIdleStage result }
+    ensures structural_alone { specs.StructuralAlone jobs.now result }
+{
     let mut latest = Latest { writes: vec![0; size], reads: vec![0; size], structural: 0 };
     let mut stages = Vec::new();
     for job in 0..jobs.len() {

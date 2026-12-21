@@ -7,6 +7,7 @@ pub mod Ranges
 pub mod Lists
 pub mod Marks
 pub mod Tables
+pub mod Compact
 
 from Lists use zeros
 from Marks use nothing_tracked, tracks_placed
@@ -16,9 +17,9 @@ from Ranges use even-append, tiles-append
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.schedule.crate.invariants use Placed
 from Rattle.schedule.crate.needs use
-    place-returns-goal, place-returns-then-stage-len-goal, schedule-loop-job-init-goal, schedule-loop-job-preserved-goal,
-    schedule-record-requires-clause-fits-goal,
-    schedule-returns-clause-structural_alone-goal, threading-impl-Threading-split-loop-thread-preserved-goal
+    place-returns-goal, place-returns-then-stage-len-goal, schedule_dense-loop-job-init-goal, schedule_dense-loop-job-preserved-goal,
+    schedule_dense-record-requires-clause-fits-goal,
+    schedule_dense-returns-clause-structural_alone-goal, threading-impl-Threading-split-loop-thread-preserved-goal
 from Rattle.schedule.specs use Even, Raised, Tiles, Tracks, idle, meets, member, place, raised, stage_at
 from RattleLanguage.Target use address_space
 from RattleGenerated.Prelude use Bool, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
@@ -49,8 +50,8 @@ place-returns-then-stage-len known =
     grind only (known_place, known.push-then-stage-len.ensures.value, known.push.ensures.value,
       known.new-fresh.ensures.value, known.if-stage-len.is, known.len.ensures.value)
 
-pub schedule-loop-job-preserved {𝓁} : schedule-loop-job-preserved-goal {𝓁}
-schedule-loop-job-preserved known =
+pub schedule_dense-loop-job-preserved {𝓁} : schedule_dense-loop-job-preserved-goal {𝓁}
+schedule_dense-loop-job-preserved known =
     let jobs = known.args.jobs.now in
     let job = known.loop-job.job in
     let stage = known.earliest_stage-stage.result in
@@ -78,10 +79,10 @@ schedule-loop-job-preserved known =
         new.writes new.reads new.structural writes reads barrier) in
     (placed, tracked, writes.lengths ∙ written_length, reads.lengths ∙ read_length, fits)
 
-pub schedule-loop-job-init {𝓁} : schedule-loop-job-init-goal {𝓁}
-schedule-loop-job-init known =
+pub schedule_dense-loop-job-init {𝓁} : schedule_dense-loop-job-init-goal {𝓁}
+schedule_dense-loop-job-init known =
     let jobs = known.args.jobs.now in
-    let size = known.table_size-size.result in
+    let size = known.args.size in
     let writes = known.vec!from_zero.ensures in
     let reads = known.vec!from_zero-2.ensures in
     let none = known.new-stages.ensures.value in
@@ -92,10 +93,10 @@ schedule-loop-job-init known =
     (subst (λ stages. Placed jobs 0 stages) (sym none) (nothing_placed jobs),
       subst (λ stages. Tracks jobs stages known.vec!from_zero.result known.vec!from_zero-2.result 0) (sym none)
         (nothing_tracked jobs _ _ unwritten unread),
-      writes.len, reads.len, known.table_size-size.ensures.value)
+      writes.len, reads.len, known.requires.fits)
 
-pub schedule-record-requires-clause-fits {𝓁} : schedule-record-requires-clause-fits-goal {𝓁}
-schedule-record-requires-clause-fits known component uses =
+pub schedule_dense-record-requires-clause-fits {𝓁} : schedule_dense-record-requires-clause-fits-goal {𝓁}
+schedule_dense-record-requires-clause-fits known component uses =
     let jobs = known.args.jobs.now in
     let job = known.loop-job.job in
     let (_, _, written_length, read_length, fits) = known.loop-job.invariant in
@@ -108,8 +109,8 @@ schedule-record-requires-clause-fits known component uses =
     let inside = fits job component below used in
     (omega only (inside, written_length), omega only (inside, read_length))
 
-pub schedule-returns-clause-structural_alone {𝓁} : schedule-returns-clause-structural_alone-goal {𝓁}
-schedule-returns-clause-structural_alone known = structural_alone _ _ known.loop-job.invariant.0.ordered
+pub schedule_dense-returns-clause-structural_alone {𝓁} : schedule_dense-returns-clause-structural_alone-goal {𝓁}
+schedule_dense-returns-clause-structural_alone known = structural_alone _ _ known.loop-job.invariant.0.ordered
 
 pub threading-impl-Threading-split-loop-thread-preserved {𝓁} : threading-impl-Threading-split-loop-thread-preserved-goal {𝓁}
 threading-impl-Threading-split-loop-thread-preserved known =
