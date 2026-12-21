@@ -138,7 +138,7 @@ fn reads_each_shared_member_by_position() {
     let velocities = registry.read(&velocity);
     assert_eq!(velocities.len(), 1);
     if velocities.len() == 0 { panic!() }
-    assert_eq!(velocities.entity_at(0), moving);
+    assert_eq!(velocities.entity_at(0), Some(moving));
     let Some(found) = positions.position_of(velocities.index_at(0)) else { panic!() };
     assert_eq!(positions.value_at(found), &Position { x: 1, y: 1 });
     assert_eq!(velocities.value_at(0), &Velocity { dx: 2, dy: 3 });

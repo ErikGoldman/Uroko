@@ -156,32 +156,6 @@ registry-impl-Registry-2-member_entity-unreachable!abort-allowed known _ =
 
 -- ---- `Read`
 
-pub view-impl-Read-a-T-entity_at-unreachable!abort-allowed {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    → needs.view-impl-Read-a-T-entity_at-unreachable!abort-allowed-goal {𝓁}
-view-impl-Read-a-T-entity_at-unreachable!abort-allowed generics known _ =
-    let members = known.fields_of-self.members.now.members in
-    let is_member : IsIn known.element-value.value members =
-        is_in_at members known.args.position (grind only (known.members.ensures.value, known.element-value.is)) in
-    let live = known.invariant_of-self.live known.element-value.value is_member in
-    absurd (grind only (known.at.ensures.value, known.in-None.is, live))
-
--- Every member of a registered component is alive, so the members that `read` shows are too.
-pub registry-views-impl-Registry-2-read-new-requires-clause-live {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
-    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    → needs.registry-views-impl-Registry-2-read-new-requires-clause-live-goal {𝓁}
-registry-views-impl-Registry-2-read-new-requires-clause-live generics known member is_member =
-    let world = known.args.self.now in
-    let id = known.fields_of-key.id in
-    let component = known.in-Some.field-0.now in
-    let is : component_at world id ≡ Some component =
-        grind only (known.component_at-component.ensures.value, known.in-Some.is) in
-    let (stored, _) = found_at world id component is in
-    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
-    let in_component : IsIn member component.entities.members =
-        grind only (is_member, known.values-values.ensures.members) in
-    let live = valid.members_live id.index member component stored in_component in
-    grind only (live, ap (λ it. it.entities.entities) known.fields_of-self.is)
 
 -- A member's place is one of its positions.
 pub view-impl-Read-a-T-position_of-returns-clause-inside {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
@@ -199,3 +173,14 @@ view-impl-Write-a-T-position_of-returns-clause-inside generics known place is =
     let members = known.fields_of-self.changes.members in
     let placed = at_place_of members known.args.index place (grind only (known.position.ensures.value, is)) in
     grind only (at_bound members place placed, known.fields_of-self.is)
+
+-- A walked entity's place is one of the positions, and each position has a value.
+pub view-impl-Read-a-T-get_walked-in_bounds-self-values {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.view-impl-Read-a-T-get_walked-in_bounds-self-values-goal {𝓁}
+view-impl-Read-a-T-get_walked-in_bounds-self-values generics known =
+    let members = known.fields_of-self.members.now.members in
+    let place = known.in_ok-position.field-0 in
+    let placed = at_place_of members known.index.result place
+          (grind only (known.position_hinted-position.ensures.value, known.in_ok-position.is)) in
+    grind only (at_bound members place placed, known.invariant_of-self.paired)

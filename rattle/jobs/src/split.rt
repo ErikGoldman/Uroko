@@ -118,10 +118,10 @@ where
     panics_only_if { ⊤ }
 {
     for position in 0..run.len() {
-        let Some(entity) = run.entity(position) else { continue };
-        let Some(item) = B::fetch(rest, entity) else { continue };
-        let Some(value) = run.write(position) else { continue };
-        body(entity, Entry((value, item)));
+        let Some(walked) = run.walked(position) else { continue };
+        let Some(item) = B::fetch_walked(rest, walked) else { continue };
+        let Some(value) = run.write_at(position) else { continue };
+        body(walked.entity(), Entry((value, item)));
     }
 }
 

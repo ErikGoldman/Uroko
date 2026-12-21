@@ -42,11 +42,32 @@ pub trait Ask {
     /// The entity's item, or None if the entity doesn't pass the query's filters.
     fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>>;
 
-    /// `fetch`, where `hint` is the entity's position in the driver's members: a term that walks them finds its
-    /// value there without looking it up.
-    fn fetch_hinted<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity, hint: usize) -> Option<Self::Item<'r>> {
-        let _ = hint;
-        Self::fetch(query, entity)
+    /// `fetch`, for an entity that a walk found alive: a term need not check that again, and a term whose members
+    /// the walk follows finds its value at the walk's position without looking it up.
+    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, walked: Walked) -> Option<Self::Item<'r>> {
+        Self::fetch(query, walked.entity())
+    }
+}
+
+/// A live entity that a walk found, and its position in the walk. Only a walk makes one, so a term can trust that the
+/// entity is alive. The position is a hint: a term whose members aren't the ones walked looks the entity up.
+#[derive(Clone, Copy, Drop)]
+pub struct Walked {
+    entity: Entity,
+    position: usize,
+}
+
+impl Walked {
+    pub(crate) fn new(entity: Entity, position: usize) -> Walked {
+        Walked { entity, position }
+    }
+
+    pub fn entity(&self) -> Entity {
+        self.entity
+    }
+
+    pub fn position(&self) -> usize {
+        self.position
     }
 }
 
@@ -88,15 +109,19 @@ impl<'a> Walk<'a> {
     }
 
     /// The live entity at a position, if there is one.
-    fn at(&self, entities: &EntityStore, position: usize) -> Option<Entity> {
-        match self {
-            Walk::Members(members) => entities.at(*members.get(position)?),
+    fn at(&self, entities: &EntityStore, position: usize) -> Option<Walked> {
+        let entity = match self {
+            Walk::Members(members) => entities.at(*members.get(position)?)?,
             Walk::Every => {
                 let entity = *entities.slots().get(position)?;
-                if entities.is_alive(entity) { Some(entity) } else { None }
+                if !entities.is_alive(entity) {
+                    return None;
+                }
+                entity
             }
-            Walk::Once => None,
-        }
+            Walk::Once => return None,
+        };
+        Some(Walked::new(entity, position))
     }
 }
 
@@ -132,10 +157,9 @@ impl<'a, A: Ask> View<'a, A> {
             return each_of::<A, F>(self.entities, &mut self.query, body);
         };
         for step in 0..positions {
-            let position = positions - 1 - step;
-            if let Some(entity) = walk.at(self.entities, position) {
-                if let Some(item) = A::fetch_hinted(&mut self.query, entity, position) {
-                    body(entity, Entry(item));
+            if let Some(walked) = walk.at(self.entities, positions - 1 - step) {
+                if let Some(item) = A::fetch_walked(&mut self.query, walked) {
+                    body(walked.entity(), Entry(item));
                 }
             }
         }
@@ -148,9 +172,9 @@ impl<'a, A: Ask> View<'a, A> {
         let walk = A::driver(&self.query);
         let Some(positions) = walk.positions(self.entities) else { return found };
         for position in 0..positions {
-            if let Some(entity) = walk.at(self.entities, position) {
-                if A::fetch_hinted(&mut self.query, entity, position).is_some() {
-                    found.push(entity);
+            if let Some(walked) = walk.at(self.entities, position) {
+                if A::fetch_walked(&mut self.query, walked).is_some() {
+                    found.push(walked.entity());
                 }
             }
         }
@@ -203,9 +227,9 @@ pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditiona
         return;
     };
     for position in 0..positions {
-        if let Some(entity) = walk.at(entities, position) {
-            if let Some(item) = A::fetch_hinted(query, entity, position) {
-                body(entity, Entry(item));
+        if let Some(walked) = walk.at(entities, position) {
+            if let Some(item) = A::fetch_walked(query, walked) {
+                body(walked.entity(), Entry(item));
             }
         }
     }

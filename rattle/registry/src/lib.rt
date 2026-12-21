@@ -23,5 +23,5 @@ pub use registry::{
     SameComponent, Shared,
 };
 pub use frames::{DirtyFrameListener, DirtyFrames, Subscription};
-pub use query::{Ask, Entry, View, Walk, each_listed, each_of, filter_of};
-pub use view::{Read, Run, Values, Write};
+pub use query::{Ask, Entry, View, Walk, Walked, each_listed, each_of, filter_of};
+pub use view::{Read, Run, Write};

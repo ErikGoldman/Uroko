@@ -3,7 +3,7 @@
 use storage::{Entity, SparseSet};
 
 use crate::query::{Ask, Walk};
-use crate::{Filter, Key, Lent, Shared, SingletonKey, Values, Write};
+use crate::{Filter, Key, Lent, Read, Shared, SingletonKey, Walked, Write};
 
 // ---- Pairs
 
@@ -91,13 +91,12 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         Some((first, second))
     }
 
-    fn fetch_hinted<'a: 'r, 'r>(
+    fn fetch_walked<'a: 'r, 'r>(
         query: &'r mut (A::Query<'a>, B::Query<'a>),
-        entity: Entity,
-        hint: usize,
+        walked: Walked,
     ) -> Option<(A::Item<'r>, B::Item<'r>)> {
-        let first = A::fetch_hinted(&mut query.0, entity, hint)?;
-        let Some(second) = B::fetch_hinted(&mut query.1, entity, hint) else {
+        let first = A::fetch_walked(&mut query.0, walked)?;
+        let Some(second) = B::fetch_walked(&mut query.1, walked) else {
             drop(first);
             return None;
         };
@@ -126,7 +125,7 @@ pub fn write<T>(key: &Key<T>) -> Writes<T> {
 
 impl<T: Send + Sync + 'static> Ask for Reads<T> {
     type Item<'r> = &'r T;
-    type Query<'a> = Option<Values<'a, T>>;
+    type Query<'a> = Option<Read<'a, T>>;
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -136,37 +135,37 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         filter.required.push(self.0.id().index());
     }
 
-    fn query<'a>(&self) -> Option<Values<'a, T>> {
+    fn query<'a>(&self) -> Option<Read<'a, T>> {
         None
     }
 
-    fn offer<'a>(&self, _: &mut Option<Values<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+    fn offer<'a>(&self, _: &mut Option<Read<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
         Some(lent)
     }
 
-    fn show<'a>(&self, query: &mut Option<Values<'a, T>>, shared: Shared<'a>) {
+    fn show<'a>(&self, query: &mut Option<Read<'a, T>>, shared: Shared<'a>) {
         if query.is_none() && shared.id() == self.0.id() {
             *query = shared.values(&self.0);
         }
     }
 
-    fn is_ready<'a>(query: &Option<Values<'a, T>>) -> bool {
+    fn is_ready<'a>(query: &Option<Read<'a, T>>) -> bool {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Values<'a, T>>) -> Walk<'a> {
+    fn driver<'a>(query: &Option<Read<'a, T>>) -> Walk<'a> {
         match query {
             Some(column) => Walk::Members(column.indices()),
             None => Walk::Once,
         }
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, entity: Entity) -> Option<&'r T> {
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Read<'a, T>>, entity: Entity) -> Option<&'r T> {
         query.as_ref()?.get(entity)
     }
 
-    fn fetch_hinted<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, entity: Entity, hint: usize) -> Option<&'r T> {
-        query.as_ref()?.get_hinted(entity, hint)
+    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Option<Read<'a, T>>, walked: Walked) -> Option<&'r T> {
+        query.as_ref()?.get_walked(walked)
     }
 }
 
@@ -211,8 +210,8 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         query.as_mut()?.write(entity)
     }
 
-    fn fetch_hinted<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, entity: Entity, hint: usize) -> Option<&'r mut T> {
-        query.as_mut()?.write_hinted(entity, hint)
+    fn fetch_walked<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, walked: Walked) -> Option<&'r mut T> {
+        query.as_mut()?.write_walked(walked)
     }
 }
 
@@ -378,6 +377,10 @@ impl<A: Ask> Ask for Maybe<A> {
     fn fetch<'a: 'r, 'r>(query: &'r mut A::Query<'a>, entity: Entity) -> Option<Option<A::Item<'r>>> {
         Some(A::fetch(query, entity))
     }
+
+    fn fetch_walked<'a: 'r, 'r>(query: &'r mut A::Query<'a>, walked: Walked) -> Option<Option<A::Item<'r>>> {
+        Some(A::fetch_walked(query, walked))
+    }
 }
 
 /// Gives the whole view of a component, to reach other entities' values through it, as C++'s `access` does. It
@@ -390,8 +393,8 @@ pub fn lookup<A>(ask: A) -> Lookup<A> {
 }
 
 impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
-    type Item<'r> = Values<'r, T>;
-    type Query<'a> = Option<Values<'a, T>>;
+    type Item<'r> = Read<'r, T>;
+    type Query<'a> = Option<Read<'a, T>>;
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -399,27 +402,27 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
 
     fn filter(&self, _: &mut Filter) {}
 
-    fn query<'a>(&self) -> Option<Values<'a, T>> {
+    fn query<'a>(&self) -> Option<Read<'a, T>> {
         None
     }
 
-    fn offer<'a>(&self, _: &mut Option<Values<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+    fn offer<'a>(&self, _: &mut Option<Read<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
         Some(lent)
     }
 
-    fn show<'a>(&self, query: &mut Option<Values<'a, T>>, shared: Shared<'a>) {
+    fn show<'a>(&self, query: &mut Option<Read<'a, T>>, shared: Shared<'a>) {
         self.0.show(query, shared);
     }
 
-    fn is_ready<'a>(query: &Option<Values<'a, T>>) -> bool {
+    fn is_ready<'a>(query: &Option<Read<'a, T>>) -> bool {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<Values<'a, T>>) -> Walk<'a> {
+    fn driver<'a>(_: &Option<Read<'a, T>>) -> Walk<'a> {
         Walk::Every
     }
 
-    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, _: Entity) -> Option<Values<'r, T>> {
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Read<'a, T>>, _: Entity) -> Option<Read<'r, T>> {
         *query
     }
 }
@@ -476,13 +479,13 @@ impl<A: Shareable, B: Shareable> Shareable for (A, B) {
 }
 
 impl<T: Send + Sync + 'static> Shareable for Reads<T> {
-    fn copied<'a>(query: &Option<Values<'a, T>>) -> Option<Values<'a, T>> {
+    fn copied<'a>(query: &Option<Read<'a, T>>) -> Option<Read<'a, T>> {
         *query
     }
 }
 
 impl<T: Send + Sync + 'static> Shareable for Lookup<Reads<T>> {
-    fn copied<'a>(query: &Option<Values<'a, T>>) -> Option<Values<'a, T>> {
+    fn copied<'a>(query: &Option<Read<'a, T>>) -> Option<Read<'a, T>> {
         *query
     }
 }

@@ -4,7 +4,7 @@ use storage::{Entity, EntityStore, SparseSet};
 
 use super::Registry;
 use crate::component::{Component, Role};
-use crate::{Key, SingletonKey, Values, Write};
+use crate::{Key, Read, SingletonKey, Write};
 
 /// One component, lent to whoever `Registry::lend_each` offers it to. All that can be done with it is to view its
 /// values, so whatever its borrower does, it keeps its members and everything but their values and changes. It can't
@@ -89,12 +89,12 @@ impl<'a> Shared<'a> {
     }
 
     /// Its values for reading, if it is the key's component.
-    pub fn values<T>(&self, key: &Key<T>) -> Option<Values<'a, T>> {
+    pub fn values<T>(&self, key: &Key<T>) -> Option<Read<'a, T>> {
         if self.component.id() != key.id || !self.component.is_of(&key.type_key) {
             return None;
         }
         let (values, members) = self.component.values(&key.type_key);
-        Some(Values::new(self.entities, values, members))
+        Some(Read::new(self.entities, values, members))
     }
 
     /// Which entities have it.

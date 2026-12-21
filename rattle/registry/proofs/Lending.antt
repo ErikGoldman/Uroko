@@ -21,13 +21,24 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
             (sym known.position-position.ensures.value ∙ known.in_ok-position.is) in
       omega only (inside, known.invariant_of-self.paired)
 
-  pub view-impl-Write-a-T-write_hinted-mark_dirty-requires : needs.view-impl-Write-a-T-write_hinted-mark_dirty-requires-goal {𝓁}
-  view-impl-Write-a-T-write_hinted-mark_dirty-requires _ known =
+  pub view-impl-Write-a-T-write-mark_dirty-requires : needs.view-impl-Write-a-T-write-mark_dirty-requires-goal {𝓁}
+  view-impl-Write-a-T-write-mark_dirty-requires _ known =
+      placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
+        (sym known.position-position.ensures.value ∙ known.in_ok-position.is)
+
+  pub view-impl-Write-a-T-write-in_bounds-self-values : needs.view-impl-Write-a-T-write-in_bounds-self-values-goal {𝓁}
+  view-impl-Write-a-T-write-in_bounds-self-values _ known =
+      let inside = placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
+            (sym known.position-position.ensures.value ∙ known.in_ok-position.is) in
+      omega only (inside, known.invariant_of-self.paired)
+
+  pub view-impl-Write-a-T-write_walked-mark_dirty-requires : needs.view-impl-Write-a-T-write_walked-mark_dirty-requires-goal {𝓁}
+  view-impl-Write-a-T-write_walked-mark_dirty-requires _ known =
       placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
         (sym known.position_hinted-position.ensures.value ∙ known.in_ok-position.is)
 
-  pub view-impl-Write-a-T-write_hinted-in_bounds-self-values : needs.view-impl-Write-a-T-write_hinted-in_bounds-self-values-goal {𝓁}
-  view-impl-Write-a-T-write_hinted-in_bounds-self-values _ known =
+  pub view-impl-Write-a-T-write_walked-in_bounds-self-values : needs.view-impl-Write-a-T-write_walked-in_bounds-self-values-goal {𝓁}
+  view-impl-Write-a-T-write_walked-in_bounds-self-values _ known =
       let inside = placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0
             (sym known.position_hinted-position.ensures.value ∙ known.in_ok-position.is) in
       omega only (inside, known.invariant_of-self.paired)

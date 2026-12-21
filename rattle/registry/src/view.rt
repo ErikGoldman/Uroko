@@ -2,6 +2,8 @@ use std::marker::Model;
 
 use storage::{Changes, Changing, Entity, EntityStore, SparseSet};
 
+use crate::Walked;
+
 ghost { from native.List use get_elem? };
 
 /// One component's values, lent so that the borrower can read and write them, and mark them dirty, but can't
@@ -106,17 +108,17 @@ impl<'a, T> Write<'a, T> {
     pub fn write(&mut self, entity: Entity) -> Option<&mut T>
         ensures { specs.LentWrites self.old entity result self.new }
     {
-        self.write_hinted(entity, usize::MAX)
-    }
-
-    /// `write`, looking first at the position `hint`, as a walk of this component's members gives it.
-    pub fn write_hinted(&mut self, entity: Entity, hint: usize) -> Option<&mut T>
-        ensures { specs.LentWrites self.old entity result self.new }
-    {
         if !self.entities.is_alive(entity) {
             return None;
         }
-        let position = self.changes.position_hinted(entity.index(), hint)?;
+        let position = self.changes.position(entity.index())?;
+        self.changes.mark_dirty(position);
+        Some(&mut self.values[position])
+    }
+
+    /// `write`, for an entity that a walk found alive: it looks first at the walk's position.
+    pub fn write_walked(&mut self, walked: Walked) -> Option<&mut T> {
+        let position = self.changes.position_hinted(walked.entity().index(), walked.position())?;
         self.changes.mark_dirty(position);
         Some(&mut self.values[position])
     }
@@ -127,7 +129,7 @@ impl<'a, T> Write<'a, T> {
     /// for as many threads to walk at once. Each run reaches only its own members' values.
     pub fn into_runs(self, count: usize) -> Vec<Run<'a, T>> {
         let (members, changes) = self.changes.into_parts();
-        let mut rest = Run { entities: self.entities, members, values: self.values, changes };
+        let mut rest = Run { entities: self.entities, start: 0, members, values: self.values, changes };
         let count = count.max(1);
         let (shortest, longer) = (rest.len() / count, rest.len() % count);
         let mut runs = Vec::new();
@@ -147,16 +149,19 @@ impl<'a, T> Write<'a, T> {
 #[derive_where(Drop)]
 pub struct Run<'a, T> {
     entities: &'a EntityStore,
+    /// Its first member's position among all of the component's members.
+    start: usize,
     members: &'a [u32],
     values: &'a mut [T],
     changes: &'a mut [Changes],
     ghost paired: { (length values.old ≡ length members.now) × (length changes.old ≡ length members.now) },
+    ghost fits: { start + length members.now < 2 ^ usize_bits },
 }
 
 impl<'a, T> Model for Run<'a, T> {
     ghost Value = { specs.Lent T };
     ghost Run = {
-        λ entities members values changes. record {
+        λ entities _ members values changes. record {
           alive = entities.now.entities;
           members = members.now;
           values = values;
@@ -172,16 +177,17 @@ impl<'a, T> Run<'a, T> {
         self.members.len()
     }
 
-    /// The live entity at the position.
-    pub fn entity(&self, position: usize) -> Option<Entity> {
+    /// The live entity at the position, as a walk of the component's members finds it.
+    pub fn walked(&self, position: usize) -> Option<Walked> {
         if position >= self.members.len() {
             return None;
         }
-        self.entities.at(self.members[position])
+        let entity = self.entities.at(self.members[position])?;
+        Some(Walked::new(entity, self.start + position))
     }
 
     /// The value at the position, which is marked dirty.
-    pub fn write(&mut self, position: usize) -> Option<&mut T> {
+    pub fn write_at(&mut self, position: usize) -> Option<&mut T> {
         if position >= self.members.len() {
             return None;
         }
@@ -196,64 +202,22 @@ impl<'a, T> Run<'a, T> {
         let (front_members, back_members) = self.members.split_at(middle);
         let (front_values, back_values) = self.values.split_at_mut(middle);
         let (front_changes, back_changes) = self.changes.split_at_mut(middle);
+        let back_start = self.start + middle;
         (
-            Run { entities: self.entities, members: front_members, values: front_values, changes: front_changes },
-            Run { entities: self.entities, members: back_members, values: back_values, changes: back_changes },
+            Run { entities: self.entities, start: self.start, members: front_members, values: front_values, changes: front_changes },
+            Run { entities: self.entities, start: back_start, members: back_members, values: back_values, changes: back_changes },
         )
     }
 }
 
-/// One component's values, for reading, as a query's term gives them.
+/// One component's values, for reading, by entity or by position: a loop can walk one component's positions and
+/// find each member's position in the others, with no lookup by entity.
 #[derive_where(Clone, Copy, Drop)]
-pub struct Values<'a, T> {
-    entities: &'a EntityStore,
-    values: &'a [T],
-    members: &'a SparseSet,
-}
-
-impl<'a, T> Values<'a, T> {
-    pub(crate) fn new(entities: &'a EntityStore, values: &'a [T], members: &'a SparseSet) -> Values<'a, T> {
-        Values { entities, values, members }
-    }
-
-    pub fn get(&self, entity: Entity) -> Option<&'a T> {
-        self.get_hinted(entity, usize::MAX)
-    }
-
-    /// `get`, looking first at the position `hint`, as a walk of this component's members gives it.
-    pub fn get_hinted(&self, entity: Entity, hint: usize) -> Option<&'a T> {
-        if !self.entities.is_alive(entity) {
-            return None;
-        }
-        let position = self.members.position_hinted(entity.index(), hint)?;
-        if position < self.values.len() { Some(&self.values[position]) } else { None }
-    }
-
-    pub fn contains(&self, entity: Entity) -> bool {
-        self.entities.is_alive(entity) && self.members.contains(entity.index())
-    }
-
-    pub fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    /// Every member's entity index, by position.
-    pub fn indices(&self) -> &'a [u32] {
-        self.members.members()
-    }
-}
-
-/// One component's values, shown for reading by position: a loop walks one component's positions and finds each
-/// member's position in the others, with no lookup by entity.
-#[derive(Drop)]
 pub struct Read<'a, T> {
     entities: &'a EntityStore,
     values: &'a [T],
     members: &'a SparseSet,
     ghost paired: { length values.now ≡ length members.now.members },
-    ghost live: {
-        (member : ℕ) → specs.IsIn member members.now.members → (entities.now.entities member).is_live ≡ true
-    },
 }
 
 impl<'a, T> Model for Read<'a, T> {
@@ -266,9 +230,6 @@ impl<'a, T> Model for Read<'a, T> {
 impl<'a, T> Read<'a, T> {
     pub(crate) fn new(entities: &'a EntityStore, values: &'a [T], members: &'a SparseSet) -> Read<'a, T>
         requires paired { length values.now ≡ length members.now.members }
-        requires live {
-            (member : ℕ) → specs.IsIn member members.now.members → (entities.now.entities member).is_live ≡ true
-        }
         ensures {
             result ≡ record { alive = entities.now.entities; members = members.now.members; values = values.now }
         }
@@ -307,6 +268,18 @@ impl<'a, T> Read<'a, T> {
         Some(&self.values[position])
     }
 
+    /// `get`, for an entity that a walk found alive: it looks first at the walk's position.
+    pub fn get_walked(&self, walked: Walked) -> Option<&'a T> {
+        let position = self.members.position_hinted(walked.entity().index(), walked.position())?;
+        Some(&self.values[position])
+    }
+
+    pub fn contains(&self, entity: Entity) -> bool
+        ensures { result ≡ true ↔ specs.shown_value self.now entity ≢ None }
+    {
+        self.get(entity).is_some()
+    }
+
     /// Every member's value, by position, for a loop that needs no other component.
     pub fn values(&self) -> &'a [T]
         ensures { result.now ≡ self.now.values }
@@ -329,15 +302,10 @@ impl<'a, T> Read<'a, T> {
         self.members.position(index)
     }
 
-    /// The live entity that is the member at this position.
-    pub fn entity_at(&self, position: usize) -> Entity
+    /// The member at this position, as a live entity. Every member of a registered component is alive.
+    pub fn entity_at(&self, position: usize) -> Option<Entity>
         requires { position < length self.now.members }
-        ensures member { get_elem? self.now.members position ≡ Some result.index }
-        ensures alive { specs.is_alive self.now.alive result ≡ true }
     {
-        match self.entities.at(self.members.members()[position]) {
-            Some(entity) => entity,
-            None => unreachable!(),
-        }
+        self.entities.at(self.members.members()[position])
     }
 }
