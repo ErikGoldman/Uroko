@@ -24,6 +24,7 @@ impl Entity {
 
     pub fn to_bits(self) -> u64
         ensures { result ≡ self.version * 2 ^ 32 + self.index }
+        ensures index_fits { self.index < 2 ^ 32 }
     {
         self.version as u64 * (1 << 32) + self.index as u64
     }

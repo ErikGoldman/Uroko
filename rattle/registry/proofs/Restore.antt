@@ -333,14 +333,14 @@ registry-restore-restored_set-loop-which-preserved known =
 
 pub registry-restore-restored_set-returns-clause-built {𝓁} : needs.registry-restore-restored_set-returns-clause-built-goal {𝓁}
 registry-restore-restored_set-returns-clause-built known set is =
-    let (built, live, recorded, _, _) = known.loop-next.invariant in
+    let (built, live, recorded, _, own_index) = known.loop-next.invariant in
     let same : known.loop-next.set ≡ set = grind only is in
     let all : known.loop-next.next ≡ length known.args.removals.now =
       omega only (recorded.bound, known.loop-next-test.is, known.len-2.ensures.value) in
     subst (λ it. Restored known.args.rows.now known.args.removals.now it × AllLive known.args.entities.now it.members
         × NoneTwice it.members) same
       (restored known.args.rows.now known.args.removals.now known.loop-next.set built
-          (subst (λ n. RemovalsSoFar known.args.removals.now n known.loop-next.set) all recorded),
+          (subst (λ n. RemovalsSoFar known.args.removals.now n known.loop-next.set) all recorded) own_index,
         live, built.distinct)
 
 pub registry-restore-all_live-returns-then-is_none-clause-refuses {𝓁} :

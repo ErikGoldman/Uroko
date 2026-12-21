@@ -122,13 +122,16 @@ mod _ (removals : List Removal) (next : ℕ) (set : Set) (removal : Removal) (so
 
 -- At the end, what was built part way is all of it.
 pub restored : (rows : List Row) (removals : List Removal) (set : Set)
-    → RowsSoFar rows (length rows) set → RemovalsSoFar removals (length removals) set → Restored rows removals set
-restored rows removals set built recorded = record {
+    → RowsSoFar rows (length rows) set → RemovalsSoFar removals (length removals) set
+    → ((index : ℕ) (removal : Removal) → set.removals index ≡ Some removal → removal.entity.index ≡ index)
+    → Restored rows removals set
+restored rows removals set built recorded own_index = record {
   lengths = built.lengths;
   members = λ place row at. built.members place row (at_bound rows place at) at;
   changes = λ place row at. built.changes place row (at_bound rows place at) at;
   recorded = λ place removal at. recorded.recorded place removal (at_bound removals place at) at;
   only = λ index removal found. let (place, _, at) = recorded.only index removal found in (place, at);
+  own_index = own_index;
 }
 
 pub in_pushed : (list : List ℕ) (last n : ℕ) → IsIn n (list ++ [ last ]) → IsIn n list ⊎ (n ≡ last)

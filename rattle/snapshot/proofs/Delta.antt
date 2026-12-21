@@ -208,7 +208,7 @@ capture_delta-loop-index-preserved generics known =
     let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
         subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
           (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
-            known.element-slots.is so_far.1 known.to_bits.ensures.value) in
+            known.element-slots.is so_far.1 (known.to_bits.ensures.value, known.to_bits.ensures.index_fits)) in
     let rest : SoFar (components_below selected world (index + 1)) after.names after.storages =
         elim after.branch [
           | inl way ↦

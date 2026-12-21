@@ -56,7 +56,7 @@ from std.List use append-nil
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.registry.specs use is_entity
 from RattleLanguage.Target use address_space
-from RattleGenerated.Prelude use None, Some, [], cond, false, ◌++◌, ◌<◌, refl, take, true, ◌↔◌, ◌≤◌, ◌∷◌, ◌%◌, ◌+◌, ◌≡◌
+from RattleGenerated.Prelude use None, Some, [], cond, false, ◌++◌, ◌<◌, ◌^◌, refl, take, true, ◌↔◌, ◌≤◌, ◌∷◌, ◌%◌, ◌+◌, ◌≡◌
 from native.List use get_elem?
 
 
@@ -124,10 +124,11 @@ restore-removals_of-loop-place-preserved known =
     let wraps : (place + 1) % address_space known.target ≡ place + 1 = grind only (known.loop-place-test.is, known.len.range) in
     let entity_bits : bits_of known.from_bits.result ≡ item.entity =
         omega only (known.from_bits.ensures.version, known.from_bits.ensures.index) in
+    let small : known.from_bits.result.index < 2 ^ 32 = omega only known.from_bits.ensures.index in
     let related : IsLoaded place item (record { entity = known.from_bits.result; entity_destroyed = known.match-flags.entity_destroyed }) =
         elim known.match-flags.branch [
-          | inl way ↦ grind only (entity_bits, way.in_1.is, way.entity_destroyed-is)
-          | inr way ↦ grind only (entity_bits, way.in_3.is, way.entity_destroyed-is)
+          | inl way ↦ (grind only (entity_bits, way.in_1.is, way.entity_destroyed-is), small)
+          | inr way ↦ (grind only (entity_bits, way.in_3.is, way.entity_destroyed-is), small)
         ] in
     subst (λ k. Pairwise IsLoaded (take k saved) known.borrow-push.new) (sym wraps)
       (paired_pushed IsLoaded saved place item known.loop-place.removals known.borrow-push.new _ found known.push.ensures.value

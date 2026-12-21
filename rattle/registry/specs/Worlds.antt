@@ -408,6 +408,7 @@ pub record Restored (rows : List Row) (removals : List Removal) (set : Set) : Ty
       → set.removals removal.entity.index ≡ Some removal
   pub only : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal
       → (place : ℕ) × (get_elem? removals place ≡ Some removal)
+  pub own_index : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal → removal.entity.index ≡ index
 
 -- What `restore_rows` accepts: each row's index has a live entity, and no earlier row has it.
 abbrev pub RowsFresh : Entities → List Row → Type 0

@@ -3,7 +3,7 @@
 from Rattle.registry.specs use is_internal, is_singleton
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
+    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌<◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
 from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
@@ -52,6 +52,10 @@ mod _ {T C Q : Type 0} where
 abbrev pub bits_of : Entity → ℕ
 bits_of entity = entity.version * 2 ^ 32 + entity.index
 
+-- The entity's index is small enough for the bits to say which entity it is.
+abbrev pub HasBits : Entity → ℕ → Type 0
+HasBits entity bits = (bits ≡ bits_of entity) × (entity.index < 2 ^ 32)
+
 -- Whether the entity is in the list.
 abbrev pub lists : List Entity → Entity → Bool
 lists [] _ = false
@@ -79,14 +83,14 @@ abbrev pub persisted : Removal → Saved
 persisted removal = record { entity = bits_of removal.entity; flags = cond removal.entity_destroyed 3 1 }
 
 abbrev pub IsSlot : ℕ → Entity → ℕ → Type 0
-IsSlot _ entity bits = bits ≡ bits_of entity
+IsSlot _ entity bits = HasBits entity bits
 
 abbrev pub IsSaved : ℕ → Removal → Saved → Type 0
-IsSaved _ removal saved = saved ≡ persisted removal
+IsSaved _ removal saved = (saved ≡ persisted removal) × (removal.entity.index < 2 ^ 32)
 
 -- Restoring reads a saved removal back as the removal that saves as it.
 abbrev pub IsLoaded : ℕ → Saved → Removal → Type 0
-IsLoaded _ saved removal = saved ≡ persisted removal
+IsLoaded _ saved removal = (saved ≡ persisted removal) × (removal.entity.index < 2 ^ 32)
 
 abbrev pub IsRowOf : ℕ → Row → MemberRow → Type 0
 IsRowOf _ row member = member ≡ record { index = row.index; dirty = row.dirty }

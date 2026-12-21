@@ -162,8 +162,8 @@ capture_component-loop-place-preserved generics known =
     let pushed : Saved = record { entity = known.to_bits.result; flags = known.if-entity_destroyed.flags } in
     let saved : IsSaved place known.element-removed.value pushed =
         elim known.if-entity_destroyed.branch [
-          | inl way ↦ grind only (known.to_bits.ensures.value, way.if-entity_destroyed.is, way.flags-is)
-          | inr way ↦ grind only (known.to_bits.ensures.value, way.if-entity_destroyed.is, way.flags-is)
+          | inl way ↦ (grind only (known.to_bits.ensures.value, way.if-entity_destroyed.is, way.flags-is), known.to_bits.ensures.index_fits)
+          | inr way ↦ (grind only (known.to_bits.ensures.value, way.if-entity_destroyed.is, way.flags-is), known.to_bits.ensures.index_fits)
         ] in
     let next = paired_taken IsSaved removed place known.element-removed.value known.loop-place.removals pushed
         known.element-removed.is known.loop-place.invariant saved in
@@ -204,7 +204,7 @@ capture-loop-index-preserved generics known =
     let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
         subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
           (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
-            known.element-slots.is so_far.1 known.to_bits.ensures.value) in
+            known.element-slots.is so_far.1 (known.to_bits.ensures.value, known.to_bits.ensures.index_fits)) in
     let rest : Pairwise IsNamed (components_below selected world (index + 1)) after.names
           × Pairwise Stored (components_below selected world (index + 1)) after.storages =
         elim after.branch [
