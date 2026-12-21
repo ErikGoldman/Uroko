@@ -9,9 +9,9 @@ from RattleGenerated.Prelude use
 use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.crate.proofs.Hooks use
     append_assoc, append_nothing, map_pushed, rounds_pushed, take_all
-from Rattle.jobs.specs use After, Declared, Handles, as_jobs, dispatched, dispatched_rounds, has_structural, LentEach, NoneOf, NoneWrites
+from Rattle.jobs.specs use After, Declared, Framed, Handles, as_jobs, dispatched, dispatched_rounds, has_structural, LentEach, NoneOf, NoneWrites
 from Rattle.registry.contracts use registry-Registry-read-Hidden
-from Rattle.registry.specs use World
+from Rattle.registry.specs use Regrouped, World
 from Rattle.registry.specs.Lemmas.Worlds use lent_nothing, lent_twice
 from Rattle.schedule.specs use EachOnce, Ordered, appearances, count, idle, member, stage_at
 from native.Bool use eqb-eq-true_iff
@@ -275,7 +275,10 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
           elim known.if-has_structural.branch [
             | inl way ↦ absurd (grind only (way.if-has_structural.is, structural,
                 none_structural all known.run_stage-receipts.result none))
-            | inr way ↦ subst (LentEach _ known.args.registry.old) (sym way.registry-is) (one_after_other all (framed none quiet) ran_alone)
+            | inr way ↦
+                let (packed, regrouped, lent) = framed none quiet in
+                subst (Framed all known.args.registry.old) (sym way.registry-is)
+                  (packed, regrouped, one_after_other all lent ran_alone)
           ])
 
   pub runner-impl-Jobs-run_jobs_with-loop-stage-init : needs.runner-impl-Jobs-run_jobs_with-loop-stage-init-goal {𝓁}
@@ -284,13 +287,16 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
       (known.dispatch-first.ensures.same, sym known.fields_of-self.is, ap length none_ran, omega,
         λ place stage at. absurd (grind only (subst (λ it. get_elem? it place ≡ Some stage) none_ran at)),
         known.invariant_of-self.aligned.1,
-        λ _ quiet. subst (LentEach _ known.args.registry.old) (sym (known.dispatch-first.ensures.quiet quiet))
-          (lent_nothing (λ old new. NoneWrites known.args.self.old old.id.index → new ≡ old) (λ _ _. refl) known.args.registry.old))
+        λ _ quiet.
+          let packed = known.borrow-pack_groups.new in
+          (packed,
+           subst (λ it. Regrouped it packed) (known.dispatch-first.ensures.quiet quiet) known.pack_groups.ensures.value,
+           lent_nothing (λ old new. NoneWrites known.args.self.old old.id.index → new ≡ old) (λ _ _. refl) packed))
 
   pub runner-impl-Jobs-run_jobs_with-returns-clause-framed : needs.runner-impl-Jobs-run_jobs_with-returns-clause-framed-goal {𝓁}
   runner-impl-Jobs-run_jobs_with-returns-clause-framed _ known none quiet =
       let (_, _, _, _, _, _, framed) = known.loop-stage.invariant in
-      subst (LentEach _ known.args.registry.old) (sym known.end-registry) (framed none quiet)
+      subst (Framed known.args.self.old known.args.registry.old) (sym known.end-registry) (framed none quiet)
 
   pub runner-impl-Jobs-run_jobs_with-returns-clause-runs : needs.runner-impl-Jobs-run_jobs_with-returns-clause-runs-goal {𝓁}
   runner-impl-Jobs-run_jobs_with-returns-clause-runs _ known =

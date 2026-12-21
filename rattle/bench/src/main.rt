@@ -10,7 +10,7 @@
 use core::hint::black_box;
 use jobs::{Handler, Handlers, Job, Jobs};
 use parallel::{CallingThread, Pool, Workers};
-use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, write};
+use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, read, write};
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
 use codec::Raw64;
@@ -287,6 +287,42 @@ fn iterate_ungrouped_view(n: usize, count: usize) {
     });
 }
 
+/// As C++'s `BM_IterateOwnedGroupViewComponents`: a view of every one of the first `count` components, summing each
+/// value. With `grouped`, the components are an owned group, as in C++; without, the same walk is timed ungrouped.
+#[unconfined]
+fn iterate_view(n: usize, count: usize, grouped: bool) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, count);
+    let all = [keys.c0.id(), keys.c1.id(), keys.c2.id(), keys.c3.id(), keys.c4.id(), keys.c5.id(), keys.c6.id(), keys.c7.id()];
+    if grouped && registry.declare_owned_group(&all[..count]).is_err() {
+        panic!("a group of fresh components");
+    }
+    let counted = if count == 2 { "Two" } else { "Eight" };
+    let kind = if grouped { "OwnedGroupView" } else { "View" };
+    let two = (read(&keys.c0), (read(&keys.c1), ()));
+    let eight = (read(&keys.c0), (read(&keys.c1), (read(&keys.c2), (read(&keys.c3),
+        (read(&keys.c4), (read(&keys.c5), (read(&keys.c6), (read(&keys.c7), ()))))))));
+    measure(&format!("BM_Iterate{counted}Components{kind}/{n}"), n as u64, || {
+        let mut total: i64 = 0;
+        if count == 2 {
+            let Some(mut view) = registry.view(&two) else { panic!("missing") };
+            view.each(|_, Entry((c0, (c1, ())))| {
+                total = total.wrapping_add(c0.value).wrapping_add(c1.value);
+            });
+        } else {
+            let Some(mut view) = registry.view(&eight) else { panic!("missing") };
+            view.each(|_, Entry((c0, (c1, (c2, (c3, (c4, (c5, (c6, (c7, ())))))))))| {
+                total = total.wrapping_add(c0.value).wrapping_add(c1.value).wrapping_add(c2.value)
+                    .wrapping_add(c3.value).wrapping_add(c4.value).wrapping_add(c5.value).wrapping_add(c6.value)
+                    .wrapping_add(c7.value);
+            });
+        }
+        black_box(total);
+    });
+}
+
 #[unconfined]
 fn iterate_sparse_two_component_view(n: usize, stride: usize) {
     let mut registry = Registry::new();
@@ -463,6 +499,10 @@ fn main() {
         if wants(&format!("BM_IterateWriteSameComponent/{n}")) { iterate_write_same_component(n); }
         if wants(&format!("BM_IterateSingleComponentUngroupedView/{n}")) { iterate_ungrouped_view(n, 1); }
         if wants(&format!("BM_IterateTwoComponentsUngroupedView/{n}")) { iterate_ungrouped_view(n, 2); }
+        if wants(&format!("BM_IterateTwoComponentsOwnedGroupView/{n}")) { iterate_view(n, 2, true); }
+        if wants(&format!("BM_IterateEightComponentsOwnedGroupView/{n}")) { iterate_view(n, 8, true); }
+        if wants(&format!("BM_IterateTwoComponentsView/{n}")) { iterate_view(n, 2, false); }
+        if wants(&format!("BM_IterateEightComponentsView/{n}")) { iterate_view(n, 8, false); }
         if wants(&format!("BM_AccessViewReadWrite/{n}")) { access_view_read_write(n); }
         if wants(&format!("BM_RunJobsSingleThread/{n}")) { run_jobs_single_thread(n); }
         if wants(&format!("BM_RunJobsParallelThreadPool/{n}")) { run_jobs_parallel(n); }

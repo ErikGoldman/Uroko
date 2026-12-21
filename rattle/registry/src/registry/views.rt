@@ -143,6 +143,7 @@ impl Registry {
         ensures keys { specs.Kept self.old self.new }
         panics_only_if { ⊤ }
     {
+        self.pack_groups();
         let mut asking = Asking::<'_, 'a, A> { ask, query: ask.query() };
         let entities = self.lend_each(&mut asking);
         let Asking { ask: _, query } = asking;

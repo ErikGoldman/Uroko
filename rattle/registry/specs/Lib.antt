@@ -6,6 +6,8 @@ pub from Components use *
 pub mod Views
 pub mod Lending
 pub mod Deltas
+pub mod Groups
+pub from Groups use *
 pub from Deltas use *
 pub from Lending use *
 pub from Views use *

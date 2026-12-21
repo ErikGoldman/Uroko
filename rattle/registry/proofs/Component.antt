@@ -10,12 +10,13 @@ from Rattle.storage.contracts use sparse_set-SparseSet-read-Hidden
 from native.List use length-map
 from Rattle.erased.specs.Raw use Contents, TakesSome
 use Rattle.registry.crate.needs as needs
-from Rattle.registry.specs.Components use IsPaired, changed_items, without_item, without_row
+from Rattle.registry.specs.Components use IsPaired, changed_items, swapped_contents, without_item, without_row
 from Rattle.storage.specs.Columns use Writes, column_of, now_of, value_at, value_in, with_entity_at
 from Rattle.storage.specs.Lemmas.Lists use
-    at_place_of, gone, has_place, length-without_place, place_of_at, place_of_in, pushed_distinct, removed_distinct, swap_remove_is
-from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, without_place
-from Rattle.storage.specs.Sets use Set, with_member, without_member, without_place_in
+    at_place_of, gone, has_place, length-swapped, length-without_place, place_of_at, place_of_in, pushed_distinct,
+    removed_distinct, swap_remove_is, swapped_distinct, swapped_is
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, place_of, swapped, without_place
+from Rattle.storage.specs.Sets use Set, with_member, with_swapped, without_member, without_place_in
 from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
 from RattleOwnership.Model use Model
 from std.Path use ap, subst, sym, ◌∙◌
@@ -26,6 +27,42 @@ distinct_of entities (Some _) paired = paired.distinct
 
 placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ Some place → place < length members
 placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
+
+-- ---- `swap`
+
+mod _ (entities : Set) (left right : ℕ) (in_left : left < length entities.members)
+    (in_right : right < length entities.members) where
+  pub swapped_paired : (values : Option Contents) → IsPaired entities values
+      → IsPaired (with_swapped entities left right) (swapped_contents values left right)
+  swapped_paired None distinct = swapped_distinct entities.members left right in_left in_right distinct
+  swapped_paired (Some values) paired = record {
+      lengths = length-swapped values.items left right ∙ paired.lengths ∙ sym (length-swapped entities.members left right);
+      distinct = swapped_distinct entities.members left right in_left in_right paired.distinct;
+  }
+
+pub component-impl-Component-3-swap-invariant_of-self {𝓁} : needs.component-impl-Component-3-swap-invariant_of-self-goal {𝓁}
+component-impl-Component-3-swap-invariant_of-self known =
+    let self = known.fields_of-self in
+    let left = known.args.left in
+    let right = known.args.right in
+    let (in_left, in_right) = subst (λ c. (left < length c.entities.members) × (right < length c.entities.members))
+          known.fields_of-self.is known.requires in
+    let values : known.borrow-values.new ≡ swapped_contents self.values left right =
+      elim known.after-match-values.branch [
+        | inl way ↦
+            let held = way.in-Some.field-0 in
+            let (x, y, at_left, at_right, is_new) = way.swap-in-Some.ensures.swaps in
+            let items = is_new ∙ sym (swapped_is held.items left right x y at_left at_right) in
+            way.end-value
+            ∙ (λ i. Some (record { component = way.swap-in-Some.ensures.component i; items = items i }))
+            ∙ ap (λ it. swapped_contents it left right) (sym way.in-Some.is)
+        | inr way ↦
+            way.end-value ∙ way.in-None.is ∙ ap (λ it. swapped_contents it left right) (sym way.in-None.is)
+      ] in
+    record {
+      paired = coe 1 0 (i. IsPaired (known.swap.ensures.value i) (values i))
+          (swapped_paired self.entities left right in_left in_right self.values known.invariant_of-self.paired);
+    }
 
 -- ---- `insert_tag`
 

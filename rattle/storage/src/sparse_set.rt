@@ -29,6 +29,8 @@ pub struct SparseSet {
     positions: IndexMap,
     removals: Vec<Removal>,
     removal_positions: IndexMap,
+    /// How many times a member was added, removed or moved, so that a layout of the members can be known current.
+    reshapes: u64,
     ghost paired: { length changes ≡ length members },
     ghost placed: { specs.AreInverse members positions },
     ghost removals_placed: { specs.AreInverse (specs.indices_of removals) removal_positions },
@@ -39,7 +41,7 @@ pub struct SparseSet {
 impl Model for SparseSet {
     ghost Value = { specs.Set };
     ghost SparseSet = {
-        λ members changes _ removals _. record {
+        λ members changes _ removals _ _. record {
           members = members;
           changes = changes;
           removals = specs.latest_in removals;
@@ -138,7 +140,13 @@ impl SparseSet {
             positions: IndexMap::new(),
             removals: Vec::new(),
             removal_positions: IndexMap::new(),
+            reshapes: 0,
         }
+    }
+
+    /// Changes whenever a member is added, removed or moved.
+    pub fn reshapes(&self) -> u64 {
+        self.reshapes
     }
 
     /// Lends the changes, for `Changing::mark_dirty`.
@@ -216,6 +224,7 @@ impl SparseSet {
         self.positions.set(index, self.members.len());
         self.members.push(index);
         self.changes.push(Changes { dirty: true, added: true });
+        self.reshapes = self.reshapes.wrapping_add(1);
     }
 
     /// Adds a member at the last position with the changes that a snapshot gives it. Unlike `insert`, it leaves
@@ -227,6 +236,7 @@ impl SparseSet {
         self.positions.set(index, self.members.len());
         self.members.push(index);
         self.changes.push(Changes { dirty, added: false });
+        self.reshapes = self.reshapes.wrapping_add(1);
     }
 
     /// Records a snapshot's removal, unless its index has one already. Returns whether it did.
@@ -255,6 +265,7 @@ impl SparseSet {
             return None;
         };
         self.positions.clear(index);
+        self.reshapes = self.reshapes.wrapping_add(1);
         self.members.swap_remove(position);
         self.changes.swap_remove(position);
         if position < self.members.len() {
@@ -267,11 +278,13 @@ impl SparseSet {
     pub fn swap(&mut self, left: usize, right: usize)
         requires { left < length self.old.members × right < length self.old.members }
         ensures { self.new ≡ specs.with_swapped self.old left right }
+        ensures paired { length self.old.changes ≡ length self.old.members }
     {
         self.members.swap(left, right);
         self.changes.swap(left, right);
         self.positions.set(self.members[left], left);
         self.positions.set(self.members[right], right);
+        self.reshapes = self.reshapes.wrapping_add(1);
     }
 
     /// Gives a member the changes that a snapshot gives it.

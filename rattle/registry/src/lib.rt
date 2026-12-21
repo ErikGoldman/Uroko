@@ -18,7 +18,8 @@ pub use ask::{Shareable,
 };
 pub use key::{Key, SingletonKey};
 pub use registry::{
-    Borrower, ComponentEvent, EntityKind, EventKind, JobRecord, Lent, NameTaken, Registry, RestoreError, Row, RowError,
+    Borrower, ComponentEvent, EntityKind, EventKind, GroupError, JobRecord, Lent, NameTaken, Registry, RestoreError, Row,
+    RowError,
     SameComponent, Shared,
 };
 pub use frames::{DirtyFrameListener, DirtyFrames, Subscription};

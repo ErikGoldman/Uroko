@@ -1,0 +1,93 @@
+use std::any::Any;
+
+use storage::Entity;
+
+use crate::{GroupError, Key, Registry, read};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Velocity {
+    dx: i32,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn an_owned_group_refuses_what_cpp_refuses_and_takes_the_same_components_again() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let velocity: Key<Velocity> = registered(&mut registry, "Velocity");
+    let Ok(frozen) = registry.register_tag("Frozen") else { panic!() };
+    let Ok(gravity) = registry.register_singleton("Gravity", Velocity { dx: -1 }) else { panic!() };
+    let user = registry.create();
+
+    assert!(registry.declare_owned_group(&[]) == Err(GroupError::Empty));
+    assert!(registry.declare_owned_group(&[position.id(), position.id()]) == Err(GroupError::Repeated(position.id())));
+    assert!(registry.declare_owned_group(&[user]) == Err(GroupError::NotOwnable(user)));
+    assert!(registry.declare_owned_group(&[gravity.id()]) == Err(GroupError::NotOwnable(gravity.id())));
+    assert!(registry.declare_owned_group(&[position.id(), velocity.id()]).is_ok());
+    assert!(registry.declare_owned_group(&[velocity.id(), position.id()]).is_ok());
+    assert!(registry.declare_owned_group(&[position.id()]) == Err(GroupError::Overlaps(position.id())));
+    assert!(registry.declare_owned_group(&[velocity.id(), frozen]) == Err(GroupError::Overlaps(velocity.id())));
+    assert!(registry.declare_owned_group(&[frozen]).is_ok());
+}
+
+#[test]
+#[partial]
+fn a_view_of_an_owned_group_finds_its_shared_members_at_the_same_positions_with_the_same_values() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let velocity: Key<Velocity> = registered(&mut registry, "Velocity");
+    let mut all: Vec<Entity> = Vec::new();
+    let xs = [0, 1, 2, 3, 4, 5];
+    for x in xs {
+        let entity = registry.create();
+        all.push(entity);
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x }).is_ok());
+    }
+    let speeds: [Option<i32>; 6] = [None, Some(10), None, Some(30), None, Some(50)];
+    let mut shared = Vec::new();
+    for which in [5usize, 3, 1] {
+        let (Some(&entity), Some(Some(dx))) = (all.get(which), speeds.get(which)) else { panic!() };
+        assert!(registry.owns(&velocity) && registry.add(&velocity, entity, Velocity { dx: *dx }).is_ok());
+        shared.insert(0, entity);
+    }
+    assert!(registry.declare_owned_group(&[position.id(), velocity.id()]).is_ok());
+
+    let ask = (read(&position), (read(&velocity), ()));
+    let walked = match registry.view(&ask) {
+        Some(mut view) => view.entities(),
+        None => panic!(),
+    };
+    assert!(walked == shared);
+
+    assert!(registry.is_component(position.id()) && registry.is_component(velocity.id()));
+    let positions = registry.entities_with(position.id()).members().to_vec();
+    let velocities = registry.entities_with(velocity.id()).members().to_vec();
+    let mut indices = Vec::new();
+    for entity in shared.iter() {
+        indices.push(entity.index());
+    }
+    assert!(velocities == indices && positions.get(..3) == Some(indices.as_slice()));
+    for which in 0..all.len() {
+        assert!(registry.owns(&position) && registry.owns(&velocity));
+        let x = registry.get(&position, all[which]).map(|it| it.x);
+        let dx = registry.get(&velocity, all[which]).map(|it| it.dx);
+        assert!(x.is_some() && x == xs.get(which).copied() && Some(&dx) == speeds.get(which));
+    }
+}

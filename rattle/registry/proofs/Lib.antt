@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
 pub mod Component
+pub mod Groups
 pub mod Events
 pub mod Removals
 pub mod Folds

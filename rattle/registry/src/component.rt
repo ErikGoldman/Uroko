@@ -293,6 +293,21 @@ impl Component {
         true
     }
 
+    /// Moves the rows at two positions into each other's place.
+    #[partial]
+    pub(crate) fn swap(&mut self, left: usize, right: usize)
+        requires { (left < length self.old.entities.members) × (right < length self.old.entities.members) }
+        ensures { self.new ≡ specs.with_swapped_rows self.old left right }
+        ensures paired { length self.old.entities.changes ≡ length self.old.entities.members }
+        ensures was_paired { specs.IsPaired self.old.entities self.old.values }
+        panics_only_if { ⊤ }
+    {
+        self.entities.swap(left, right);
+        if let Some(values) = &mut self.values {
+            values.swap(left, right);
+        }
+    }
+
     /// Drops every value and member, and every record of a removal.
     #[partial]
     pub(crate) fn clear(&mut self)

@@ -3,8 +3,8 @@
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], ℕ, ◌≡◌
 from Rattle.erased.specs.Raw use Contents, Reading, seen_by
 from Rattle.storage.specs.Columns use ArePaired, Values, column_of, with_entity_at
-from Rattle.storage.specs.Lists use NoneTwice, is_some, place_of, without_place
-from Rattle.storage.specs.Sets use Set, without_member
+from Rattle.storage.specs.Lists use NoneTwice, is_some, place_of, swapped, without_place
+from Rattle.storage.specs.Sets use Set, with_swapped, without_member
 from Rattle.storage.types use entity-Entity as Entity
 from RattleLanguage.Types use Concrete
 from RattleOwnership.Ends use Ends
@@ -30,6 +30,17 @@ kind_of (Some values) = Some values.component
 abbrev pub hidden_items : Option Contents → List Model
 hidden_items None = []
 hidden_items (Some values) = values.items
+
+abbrev pub swapped_contents : Option Contents → (left right : ℕ) → Option Contents
+swapped_contents None _ _ = None
+swapped_contents (Some values) left right = Some (record values { items = swapped values.items left right })
+
+-- The rows at two positions moved into each other's place.
+abbrev pub with_swapped_rows : Component → (left right : ℕ) → Component
+with_swapped_rows component left right = record component {
+    entities = with_swapped component.entities left right;
+    values = swapped_contents component.values left right;
+}
 
 abbrev pub IsPaired : Set → Option Contents → Type 0
 IsPaired entities None = NoneTwice entities.members

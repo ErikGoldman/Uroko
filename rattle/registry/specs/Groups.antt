@@ -1,0 +1,42 @@
+-- Owned groups: a layout of components' members that moves rows between positions but changes none.
+
+from RattleGenerated.Prelude use List, None, Option, Some, length, ℕ, ◌≡◌
+from Rattle.registry.specs.Components use Component, IsSame, hidden_items
+from Rattle.registry.specs.Worlds use World
+from Rattle.storage.specs.Lists use place_of
+from Rattle.storage.types use sparse_set-Changes as Changes
+from native.List use get_elem?
+from RattleOwnership.Model use Model
+
+-- An entity index's row: its changes and, unless the component is a tag, its value.
+pub record Row : Type 0 where
+  pub changes : Option Changes
+  pub value : Option Model
+
+abbrev pub row_at : Component → Option ℕ → Option Row
+row_at _ None = None
+row_at component (Some place) = Some (record {
+    changes = get_elem? component.entities.changes place;
+    value = get_elem? (hidden_items component.values) place;
+})
+
+-- The row of the member whose entity index this is, wherever it is.
+abbrev pub row_of : Component → ℕ → Option Row
+row_of component n = row_at component (place_of component.entities.members n)
+
+-- The same component, with the same row for each entity index, at whatever position.
+pub record SameRows (old new : Component) : Type 0 where
+  pub same : IsSame old new
+  pub removals : new.entities.removals ≡ old.entities.removals
+  pub rows : (n : ℕ) → row_of new n ≡ row_of old n
+  pub count : length new.entities.members ≡ length old.entities.members
+
+-- The same world, but that its components' rows may have moved.
+pub record Regrouped (old new : World) : Type 0 where
+  pub entities : new.entities ≡ old.entities
+  pub holder : new.holder ≡ old.holder
+  pub events : new.events ≡ old.events
+  pub jobs : new.jobs ≡ old.jobs
+  pub absent : (index : ℕ) → old.components index ≡ None → new.components index ≡ None
+  pub rows : (index : ℕ) (component : Component) → old.components index ≡ Some component
+      → (moved : Component) × (new.components index ≡ Some moved) × SameRows component moved

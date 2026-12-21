@@ -1,0 +1,332 @@
+-- A swap of two rows, and so any number of them, moves rows but changes none.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Groups ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, true, length, refl, ℕ, ◌≡◌, ◌≢◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.erased.specs.Raw use Contents
+from Rattle.registry.specs.Components use Component, IsPaired, hidden_items, kind_of, swapped_contents, with_swapped_rows
+from Rattle.registry.specs.Groups use Regrouped, Row, SameRows, row_at, row_of
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.specs.Worlds use IsRegistry, Kept, KeyValue, Kind, World, alive, component_at, if_is, is_entity, kind_at, kind_if_some
+from Rattle.storage.specs.Handles use Store, is_alive
+from RattleOwnership.References use MutValue
+from Rattle.storage.specs.Columns use now_of
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from Rattle.registry.types use registry-jobs-JobRecord as JobRecord
+from Rattle.storage.specs.Lemmas.Lists use
+    at_before_swap, at_place_of, at_swapped, goes_to, has_place, updated_other, updated_same, is_in_if_placed, length-swapped, no_place, place_of_at,
+    place_of_in, swapped_distinct
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, is_some, place_of, swapped, updated
+from Rattle.storage.specs.Sets use Set
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (members : List ℕ) (left right : ℕ) (in_left : left < length members) (in_right : right < length members)
+    (distinct : NoneTwice members) where
+
+  -- An element of a list as long as the members is, at a member's place, is at that member's new place.
+  moved_at : {A : Type 0} (list : List A) (place : ℕ) → length list ≡ length members → place < length members
+      → get_elem? (swapped list left right) (goes_to left right place) ≡ get_elem? list place
+  moved_at list place lengths inside =
+      let (x, at) = has_some list place (omega only (inside, lengths)) in
+      at_swapped list left right place (omega only (in_left, lengths)) (omega only (in_right, lengths)) at ∙ sym at
+
+  placed_after : (n place : ℕ) → place_of members n ≡ Some place
+      → place_of (swapped members left right) n ≡ Some (goes_to left right place)
+  placed_after n place placed =
+      place_of_at (swapped members left right) n (goes_to left right place)
+        (swapped_distinct members left right in_left in_right distinct)
+        (at_swapped members left right place in_left in_right (at_place_of members n place placed))
+
+  unplaced_after : (n : ℕ) → place_of members n ≡ None → place_of (swapped members left right) n ≡ None
+  unplaced_after n unplaced = no_place (swapped members left right) n (λ is_in.
+      let (place, at) = place_of_in (swapped members left right) n is_in in
+      let found = place_of_at members n (goes_to left right place) distinct
+            (at_before_swap members left right place in_left in_right at) in
+      absurd (grind only (sym unplaced ∙ found)))
+
+distinct_of : (entities : Set) (values : Option Contents) → IsPaired entities values → NoneTwice entities.members
+distinct_of _ None distinct = distinct
+distinct_of _ (Some _) paired = paired.distinct
+
+pub swapped_same_rows : (component : Component) (left right : ℕ)
+    → left < length component.entities.members → right < length component.entities.members
+    → length component.entities.changes ≡ length component.entities.members
+    → IsPaired component.entities component.values
+    → SameRows component (with_swapped_rows component left right)
+swapped_same_rows component left right in_left in_right changes paired =
+    record {
+      same = record { id = refl; name = refl; kind = same_kind component.values; singleton = refl; watched = refl; internal = refl };
+      removals = refl;
+      rows = λ n. rows_from n (place_of members n) refl;
+      count = length-swapped members left right;
+    }
+  where
+    members : List ℕ
+    members = component.entities.members
+
+    moved : Component
+    moved = with_swapped_rows component left right
+
+    distinct : NoneTwice members
+    distinct = distinct_of component.entities component.values paired
+
+    same_kind : (values : Option Contents) → kind_of (swapped_contents values left right) ≡ kind_of values
+    same_kind None = refl
+    same_kind (Some _) = refl
+
+    values_moved : (place : ℕ) → place < length members → (values : Option Contents) → IsPaired component.entities values
+        → get_elem? (hidden_items (swapped_contents values left right)) (goes_to left right place)
+          ≡ get_elem? (hidden_items values) place
+    values_moved _ _ None _ = refl
+    values_moved place inside (Some values) paired =
+        moved_at members left right in_left in_right distinct values.items place paired.lengths inside
+
+    rows_from : (n : ℕ) (found : Option ℕ) → place_of members n ≡ found → row_of moved n ≡ row_of component n
+    rows_from n None placed =
+        ap (row_at moved) (unplaced_after members left right in_left in_right distinct n placed)
+        ∙ sym (ap (row_at component) placed)
+    rows_from n (Some place) placed =
+        let inside = at_bound members place (at_place_of members n place placed) in
+        let changes_moved = moved_at members left right in_left in_right distinct component.entities.changes place changes inside in
+        ap (row_at moved) (placed_after members left right in_left in_right distinct n place placed)
+        ∙ (λ i. Some (record { changes = changes_moved i; value = values_moved place inside component.values paired i }))
+        ∙ sym (ap (row_at component) placed)
+
+-- ---- Rows that stay the same, however many swaps move them
+
+some_same : {A : Type 0} (a b : A) → Some a ≡ Some b → a ≡ b
+some_same {A = A} a b same = ap (or_else a) same
+  where
+    or_else : A → Option A → A
+    or_else fallback None = fallback
+    or_else _ (Some it) = it
+
+pub same_rows_itself : (component : Component) → SameRows component component
+same_rows_itself component = record {
+    same = record { id = refl; name = refl; kind = refl; singleton = refl; watched = refl; internal = refl };
+    removals = refl;
+    rows = λ _. refl;
+    count = refl;
+}
+
+pub same_rows_then : (a b c : Component) → SameRows a b → SameRows b c → SameRows a c
+same_rows_then a b c first second = record {
+    same = record {
+      id = second.same.id ∙ first.same.id;
+      name = second.same.name ∙ first.same.name;
+      kind = second.same.kind ∙ first.same.kind;
+      singleton = second.same.singleton ∙ first.same.singleton;
+      watched = second.same.watched ∙ first.same.watched;
+      internal = second.same.internal ∙ first.same.internal;
+    };
+    removals = second.removals ∙ first.removals;
+    rows = λ n. second.rows n ∙ first.rows n;
+    count = second.count ∙ first.count;
+}
+
+-- A member of one of two components with the same rows is a member of the other.
+member_of_same : (a b : Component) (n : ℕ) → row_of b n ≡ row_of a n → IsIn n b.entities.members → IsIn n a.entities.members
+member_of_same a b n rows is_in = from_place (place_of a.entities.members n) refl
+  where
+    unrowed : (found : Option ℕ) → place_of b.entities.members n ≡ found → row_of b n ≡ None → place_of b.entities.members n ≡ None
+    unrowed None placed _ = placed
+    unrowed (Some _) placed none = absurd (grind only (sym (ap (row_at b) placed) ∙ none))
+
+    from_place : (found : Option ℕ) → place_of a.entities.members n ≡ found → IsIn n a.entities.members
+    from_place (Some _) placed = is_in_if_placed a.entities.members n (ap is_some placed)
+    from_place None placed =
+        let none = rows ∙ ap (row_at a) placed in
+        absurd (has_place b.entities.members n is_in (unrowed (place_of b.entities.members n) refl none))
+
+pub regrouped_itself : (world : World) → Regrouped world world
+regrouped_itself world = record {
+    entities = refl;
+    holder = refl;
+    events = refl;
+    jobs = refl;
+    absent = λ _ none. none;
+    rows = λ _ component found. (component, found, same_rows_itself component);
+}
+
+pub regrouped_then : (a b c : World) → Regrouped a b → Regrouped b c → Regrouped a c
+regrouped_then a b c first second = record {
+    entities = second.entities ∙ first.entities;
+    holder = second.holder ∙ first.holder;
+    events = second.events ∙ first.events;
+    jobs = second.jobs ∙ first.jobs;
+    absent = λ index none. second.absent index (first.absent index none);
+    rows = λ index component found.
+      let (middle, at_middle, same_middle) = first.rows index component found in
+      let (last, at_last, same_last) = second.rows index middle at_middle in
+      (last, at_last, same_rows_then component middle last same_middle same_last);
+}
+
+-- The component that a regrouped world's component was.
+was : (old new : World) → Regrouped old new → (index : ℕ) (moved : Component) → new.components index ≡ Some moved
+    → (component : Component) × (old.components index ≡ Some component) × SameRows component moved
+was old new regrouped index moved found = from (old.components index) refl
+  where
+    from : (before : Option Component) → old.components index ≡ before
+        → (component : Component) × (old.components index ≡ Some component) × SameRows component moved
+    from None none = absurd (grind only (sym (regrouped.absent index none) ∙ found))
+    from (Some component) at =
+        let (other, at_other, same) = regrouped.rows index component at in
+        (component, at, subst (SameRows component) (some_same other moved (sym at_other ∙ found)) same)
+
+pub same_kind_at : (old new : World) → Regrouped old new → (id : Entity) → kind_at new id ≡ kind_at old id
+same_kind_at old new regrouped id = from (old.components id.index) refl
+  where
+    kind_in : Option Component → Option Kind
+    kind_in it = kind_if_some (if_is id it)
+
+    from : (before : Option Component) → old.components id.index ≡ before → kind_at new id ≡ kind_at old id
+    from None none = ap kind_in (regrouped.absent id.index none) ∙ sym (ap kind_in none)
+    from (Some component) at =
+        let (moved, at_moved, same) = regrouped.rows id.index component at in
+        ap kind_in at_moved
+        ∙ grind only (same.same.id, same.same.kind, same.same.singleton, same.same.internal)
+        ∙ sym (ap kind_in at)
+
+pub regrouped_kept : (old new : World) → Regrouped old new → Kept old new
+regrouped_kept old new regrouped =
+    ( λ id kind found. same_kind_at old new regrouped id ∙ found
+    , λ entity user. (ap (λ (it : Store). is_alive it.entities entity) regrouped.entities ∙ user.0,
+                      same_kind_at old new regrouped entity ∙ user.1) )
+
+pub regrouped_registry : (old new : World) → Regrouped old new → IsRegistry old → IsRegistry new
+regrouped_registry old new regrouped valid = record {
+    registered = λ index moved found.
+      let (component, at, same) = was old new regrouped index moved found in
+      let (placed, live) = valid.registered index component at in
+      (ap (λ (it : Entity). it.index) same.same.id ∙ placed,
+       same_alive moved.id ∙ ap (alive old) same.same.id ∙ live);
+    members_live = λ index member moved found is_in.
+      let (component, at, same) = was old new regrouped index moved found in
+      ap (λ (it : Store). (it.entities member).is_live) regrouped.entities
+      ∙ valid.members_live index member component at (member_of_same component moved member (same.rows member) is_in);
+    holder_alive =
+      same_alive new.holder ∙ ap (alive old) regrouped.holder ∙ valid.holder_alive;
+    holder_in_range = subst (λ (it : Entity). it.index < NO_INDEX) (sym regrouped.holder) valid.holder_in_range;
+    holder_no_component =
+      subst (λ (it : Entity). new.components it.index ≡ None) (sym regrouped.holder)
+        (regrouped.absent old.holder.index valid.holder_no_component);
+    singletons_held = λ index moved found single.
+      let (component, at, same) = was old new regrouped index moved found in
+      let held = valid.singletons_held index component at (sym same.same.singleton ∙ single) in
+      subst (λ (it : Entity). IsIn it.index moved.entities.members) (sym regrouped.holder)
+        (member_of_same moved component old.holder.index (sym (same.rows old.holder.index)) held);
+    jobs_only = λ index moved found internal.
+      let (component, at, same) = was old new regrouped index moved found in
+      same.same.id ∙ valid.jobs_only index component at (sym same.same.internal ∙ internal)
+      ∙ ap (λ (it : KeyValue JobRecord). it.id) (sym regrouped.jobs);
+    jobs_kind =
+      subst (λ (it : KeyValue JobRecord).
+          kind_at new it.id ≡ Some (record { values = Some it.reading.component; singleton = false; internal = true }))
+        (sym regrouped.jobs)
+        (same_kind_at old new regrouped old.jobs.id ∙ valid.jobs_kind);
+    names_differ = λ index index' moved moved' found found' named same_name.
+      let (component, at, same) = was old new regrouped index moved found in
+      let (component', at', same') = was old new regrouped index' moved' found' in
+      valid.names_differ index index' component component' at at'
+        (subst (λ name. name ≢ []) same.same.name named)
+        (sym same.same.name ∙ same_name ∙ same'.same.name);
+}
+  where
+    same_alive : (entity : Entity) → alive new entity ≡ alive old entity
+    same_alive entity = ap (λ (it : Store). is_alive it.entities entity) regrouped.entities
+
+-- One component replaced by one with the same rows.
+pub regrouped_one : (world : World) (index : ℕ) (component moved : Component)
+    → world.components index ≡ Some component → SameRows component moved
+    → Regrouped world (record world { components = updated world.components index (Some moved) })
+regrouped_one world index component moved found same = record {
+    entities = refl;
+    holder = refl;
+    events = refl;
+    jobs = refl;
+    absent = λ other none. elim (same_or_not other index) [
+      | inl here ↦ absurd (grind only (sym none ∙ ap world.components here ∙ found))
+      | inr apart ↦ updated_other world.components index (Some moved) other apart ∙ none
+    ];
+    rows = λ other before at. elim (same_or_not other index) [
+      | inl here ↦
+          let is_it = some_same component before (sym found ∙ sym (ap world.components here) ∙ at) in
+          (moved, ap (updated world.components index (Some moved)) here ∙ updated_same world.components index (Some moved),
+           subst (λ it. SameRows it moved) is_it same)
+      | inr apart ↦ (before, updated_other world.components index (Some moved) other apart ∙ at, same_rows_itself before)
+    ];
+}
+
+-- ---- `swap_rows`
+
+-- The component that a component's own entity finds.
+found_of : (id : Entity) (found : Option Component) (component : Component) → if_is id found ≡ Some component
+    → found ≡ Some component
+found_of _ None _ is = absurd (grind only is)
+found_of id (Some it) component is = go (is_entity it.id id) refl
+  where
+    go : (same : Bool) → is_entity it.id id ≡ same → Some it ≡ Some component
+    go true same = sym (ap (λ b. cond b (Some it) None) same) ∙ is
+    go false same = absurd (grind only (sym (ap (λ b. cond b (Some it) None) same) ∙ is))
+
+-- The component that was found to have room for both positions is the one that was swapped.
+swapped_rows : (old : World) (id : Entity) (left right count : ℕ) (lent : MutValue Component) (seen : Component)
+    → Some seen ≡ component_at old id → component_at old id ≡ Some lent.old
+    → count ≡ length seen.entities.members → left < count → right < count
+    → lent.new ≡ with_swapped_rows lent.old left right
+    → length lent.old.entities.changes ≡ length lent.old.entities.members
+    → IsPaired lent.old.entities lent.old.values
+    → SameRows lent.old lent.new
+swapped_rows old id left right count lent seen at lends counted in_left in_right swapped changes paired =
+    let is_lent = some_same seen lent.old (at ∙ lends) in
+    let count_is : count ≡ length lent.old.entities.members =
+      counted ∙ ap (λ (it : Component). length it.entities.members) is_lent in
+    subst (SameRows lent.old) (sym swapped)
+      (swapped_same_rows lent.old left right (omega only (in_left, count_is)) (omega only (in_right, count_is)) changes paired)
+
+pub registry-groups-impl-Registry-swap_rows-returns {𝓁} : needs.registry-groups-impl-Registry-swap_rows-returns-goal {𝓁}
+registry-groups-impl-Registry-swap_rows-returns known =
+    let self = known.fields_of-self in
+    let lent = known.component_mut.result in
+    let found = found_of known.args.id (self.components.value known.args.id.index) lent.old known.component_mut.ensures.lends in
+    let before : World = record {
+          entities = self.entities; components = self.components.value; holder = self.holder; events = self.events;
+          jobs = self.jobs } in
+    let new_is : known.args.self.new ≡ record before { components = updated before.components known.args.id.index (Some lent.new) } =
+      known.end-self ∙ ap (λ components. record before { components = components }) known.component_mut.ensures.writes_back in
+    let same = swapped_rows known.args.self.old known.args.id known.args.left known.args.right known.len-count.result lent
+          known.in-Some.field-0.now
+          (ap now_of (sym known.in-Some.is) ∙ known.component_at-component.ensures.value)
+          (ap (λ (it : World). component_at it known.args.id) self.is ∙ known.component_mut.ensures.lends)
+          (known.len-count.ensures.value ∙ ap (λ (it : Set). length it.members) known.entities.ensures.value)
+          known.if-left-count.is known.if-right-count.is
+          known.swap.ensures.value known.swap.ensures.paired known.swap.ensures.was_paired in
+    subst (λ it. Regrouped it known.args.self.new) (sym self.is)
+      (subst (Regrouped before) (sym new_is) (regrouped_one before known.args.id.index lent.old lent.new found same))
+
+pub registry-groups-impl-Registry-swap_rows-invariant_of-self {𝓁}
+    : needs.registry-groups-impl-Registry-swap_rows-invariant_of-self-goal {𝓁}
+registry-groups-impl-Registry-swap_rows-invariant_of-self known =
+    let self = known.fields_of-self in
+    let lent = known.component_mut.result in
+    let found = found_of known.args.id (self.components.value known.args.id.index) lent.old known.component_mut.ensures.lends in
+    let before : World = record {
+          entities = self.entities; components = self.components.value; holder = self.holder; events = self.events;
+          jobs = self.jobs } in
+    let same = swapped_rows known.args.self.old known.args.id known.args.left known.args.right known.len-count.result lent
+          known.in-Some.field-0.now
+          (ap now_of (sym known.in-Some.is) ∙ known.component_at-component.ensures.value)
+          (ap (λ (it : World). component_at it known.args.id) self.is ∙ known.component_mut.ensures.lends)
+          (known.len-count.ensures.value ∙ ap (λ (it : Set). length it.members) known.entities.ensures.value)
+          known.if-left-count.is known.if-right-count.is
+          known.swap.ensures.value known.swap.ensures.paired known.swap.ensures.was_paired in
+    let regrouped = regrouped_one before known.args.id.index lent.old lent.new found same in
+    record {
+      valid = subst IsRegistry (sym (ap (λ components. record before { components = components })
+          known.component_mut.ensures.writes_back))
+        (regrouped_registry before _ regrouped known.invariant_of-self.valid);
+    }
+

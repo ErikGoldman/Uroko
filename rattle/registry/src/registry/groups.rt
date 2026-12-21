@@ -1,0 +1,183 @@
+//! Owned groups, as C++'s `declare_owned_group`: a layout of members that walks use, and that changes no result.
+
+use storage::Entity;
+
+use super::{Registry, component_mut};
+
+/// Why components can't be an owned group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupError {
+    /// A group owns at least one component.
+    Empty,
+    /// The component is named twice.
+    Repeated(Entity),
+    /// The entity is no component, or is a singleton or the registry's own, which no group can own.
+    NotOwnable(Entity),
+    /// Another group owns the component, and not the same components as this one.
+    Overlaps(Entity),
+}
+
+/// Components whose shared members are kept, after packing, at the same positions from the first in each.
+#[derive(Drop)]
+pub(crate) struct Group {
+    owned: Vec<Entity>,
+    /// How many times each owned component's members had changed when it was last packed, if it was.
+    packed_at: Option<Vec<u64>>,
+}
+
+impl Registry {
+    /// Declares an owned group, as C++'s `declare_owned_group`: from then on, the members that every one of these
+    /// components has are moved to the same positions, from the first, in each, before a walk of them. That is only
+    /// a layout: nothing that the registry gives changes, but a walk of the group finds each of its values at the
+    /// position that it walks. Two groups may own one component only if they own the same components, and then
+    /// declaring the second does nothing.
+    pub fn declare_owned_group(&mut self, owned: &[Entity]) -> Result<(), GroupError>
+        ensures same { self.new ≡ self.old }
+    {
+        if owned.is_empty() {
+            return Err(GroupError::Empty);
+        }
+        for which in 0..owned.len() {
+            let id = owned[which];
+            if !self.is_ownable(id) {
+                return Err(GroupError::NotOwnable(id));
+            }
+            if owned[..which].contains(&id) {
+                return Err(GroupError::Repeated(id));
+            }
+        }
+        for group in self.groups.iter() {
+            if owns_the_same(&group.owned, owned) {
+                return Ok(());
+            }
+            for id in owned.iter() {
+                if group.owned.contains(id) {
+                    return Err(GroupError::Overlaps(*id));
+                }
+            }
+        }
+        self.groups.push(Group { owned: owned.to_vec(), packed_at: None });
+        Ok(())
+    }
+
+    /// Packs each owned group whose components' members changed since it was last packed. It only moves rows.
+    #[partial]
+    pub fn pack_groups(&mut self)
+        ensures { specs.Regrouped self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        for which in self.stale_groups() {
+            self.pack_group(which);
+        }
+    }
+
+    /// The groups whose components' members changed since they were last packed, by position.
+    fn stale_groups(&self) -> Vec<usize> {
+        let mut stale = Vec::new();
+        for (which, group) in self.groups.iter().enumerate() {
+            if group.packed_at.as_ref() != Some(&self.reshapes_of(&group.owned)) {
+                stale.push(which);
+            }
+        }
+        stale
+    }
+
+    #[partial]
+    fn pack_group(&mut self, which: usize)
+        ensures { specs.Regrouped self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        let Some(group) = self.groups.get(which) else { return };
+        let owned = group.owned.clone();
+        self.pack(&owned);
+        let shapes = self.reshapes_of(&owned);
+        if let Some(group) = self.groups.get_mut(which) {
+            group.packed_at = Some(shapes);
+        }
+    }
+
+    /// Moves each member that every owned component has to the next position from the first, in the order of the
+    /// first component's members.
+    #[partial]
+    fn pack(&mut self, owned: &[Entity])
+        ensures { specs.Regrouped self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        let Some(&driver) = owned.first() else { return };
+        let Some(count) = self.member_count(driver) else { return };
+        let mut packed = 0;
+        for position in 0..count {
+            let Some(index) = self.member_at(driver, position) else { continue };
+            if !self.all_have(owned, index) {
+                continue;
+            }
+            for id in owned.iter() {
+                if let Some(at) = self.position_in(*id, index) {
+                    if at != packed {
+                        self.swap_rows(*id, at, packed);
+                    }
+                }
+            }
+            packed += 1;
+        }
+    }
+
+    /// Moves the rows at two positions of a component into each other's place, if it has both.
+    #[partial]
+    fn swap_rows(&mut self, id: Entity, left: usize, right: usize)
+        ensures { specs.Regrouped self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        let Some(component) = self.component_at(id) else { return };
+        let count = component.entities().len();
+        if left >= count || right >= count {
+            return;
+        }
+        component_mut(&mut self.components, id).swap(left, right);
+    }
+
+    fn is_ownable(&self, id: Entity) -> bool {
+        match self.component_at(id) {
+            Some(component) => !component.is_singleton() && !component.is_internal(),
+            None => false,
+        }
+    }
+
+    fn member_count(&self, id: Entity) -> Option<usize> {
+        Some(self.component_at(id)?.entities().len())
+    }
+
+    fn member_at(&self, id: Entity, position: usize) -> Option<u32> {
+        self.component_at(id)?.entities().members().get(position).copied()
+    }
+
+    fn position_in(&self, id: Entity, index: u32) -> Option<usize> {
+        self.component_at(id)?.entities().position(index)
+    }
+
+    fn all_have(&self, owned: &[Entity], index: u32) -> bool {
+        for id in owned.iter() {
+            if self.position_in(*id, index).is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// How many times each component's members have changed, or 0 for one that isn't a component.
+    fn reshapes_of(&self, owned: &[Entity]) -> Vec<u64> {
+        let mut shapes = Vec::new();
+        for id in owned.iter() {
+            shapes.push(match self.component_at(*id) {
+                Some(component) => component.entities().reshapes(),
+                None => 0,
+            });
+        }
+        shapes
+    }
+}
+
+/// Whether two lists of distinct components have the same ones.
+fn owns_the_same(one: &[Entity], other: &[Entity]) -> bool {
+    one.len() == other.len() && one.iter().all(|id| other.contains(id))
+}

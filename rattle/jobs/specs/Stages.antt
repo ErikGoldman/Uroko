@@ -2,6 +2,7 @@
 
 from RattleGenerated.Prelude use Bool, List, Some, true, ℕ, ◌≡◌, ◌≢◌
 from Rattle.jobs.specs.Effects use Declared
+from Rattle.registry.specs use LentEach, Regrouped, World
 from Rattle.schedule.specs use member
 from RattleOwnership.References use RefValue
 from native.List use get_elem?
@@ -15,6 +16,11 @@ NoneOf is jobs = (place : ℕ) (job : Declared) → get_elem? jobs place ≡ Som
 
 abbrev pub NoneWrites : List Declared → (index : ℕ) → Type 0
 NoneWrites jobs index = (place : ℕ) (job : Declared) → get_elem? jobs place ≡ Some job → member index job.writes ≢ true
+
+-- After the rows of owned groups were moved, what none of the jobs writes stayed as it was.
+abbrev pub Framed : List Declared → (old new : World) → Type 0
+Framed jobs old new =
+    (packed : World) × Regrouped old packed × LentEach (λ old new. NoneWrites jobs old.id.index → new ≡ old) packed new
 
 -- Each job of the stage, which names them by their positions, is as `Is` says.
 abbrev pub EachOf : (Is : Declared → Type 0) → List Declared → (stage : List ℕ) → Type 0

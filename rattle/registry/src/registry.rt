@@ -11,6 +11,7 @@ use crate::component::Component;
 
 mod delta;
 mod events;
+mod groups;
 mod jobs;
 mod listing;
 mod loans;
@@ -18,6 +19,7 @@ mod restore;
 mod views;
 
 pub use events::{ComponentEvent, EventKind};
+pub use groups::GroupError;
 pub use jobs::{EntityKind, JobRecord};
 use jobs::JOBS;
 pub use loans::{Borrower, Lent, Shared};
@@ -43,6 +45,8 @@ pub struct Registry {
     events: Vec<ComponentEvent>,
     /// The component that has each job's record.
     jobs: Key<JobRecord>,
+    /// A layout of some components' members, which the model doesn't see.
+    groups: Vec<groups::Group>,
     ghost valid: {
         specs.IsRegistry (record {
           entities = entities; components = components.value; holder = holder; events = events; jobs = jobs
@@ -53,7 +57,7 @@ pub struct Registry {
 impl Model for Registry {
     ghost Value = { specs.World };
     ghost Registry = {
-        λ entities components holder events jobs. record {
+        λ entities components holder events jobs _. record {
             entities = entities; components = components.value; holder = holder; events = events; jobs = jobs
         }
     };
@@ -83,7 +87,7 @@ impl Registry {
         let type_key = TypeKey::new();
         let mut components = Column::new();
         match components.insert(id, Component::new(id, JOBS, Some(ErasedColumn::new(&type_key)), true)) {
-            None => Registry { entities, components, holder, events: Vec::new(), jobs: Key { id, type_key } },
+            None => Registry { entities, components, holder, events: Vec::new(), jobs: Key { id, type_key }, groups: Vec::new() },
             Some(_) => unreachable!(),
         }
     }

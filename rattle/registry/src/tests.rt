@@ -1,5 +1,6 @@
 mod delta;
 mod events;
+mod groups;
 mod listing;
 mod query;
 mod registry;

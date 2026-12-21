@@ -363,7 +363,7 @@ impl Jobs {
         ensures runs { specs.Runs handlers.old self.old registry.old.events result }
         ensures framed {
             specs.NoneOf (λ job. job.structural) self.old → registry.old.events ≡ []
-              → specs.LentEach (λ old new. specs.NoneWrites self.old old.id.index → new ≡ old) registry.old registry.new
+              → specs.Framed self.old registry.old registry.new
         }
         panics_only_if { ⊤ }
     {
@@ -386,11 +386,12 @@ impl Jobs {
         ensures runs { specs.Runs handlers.old self.old registry.old.events result }
         ensures framed {
             specs.NoneOf (λ job. job.structural) self.old → registry.old.events ≡ []
-              → specs.LentEach (λ old new. specs.NoneWrites self.old old.id.index → new ≡ old) registry.old registry.new
+              → specs.Framed self.old registry.old registry.new
         }
         panics_only_if { ⊤ }
     {
         let first = dispatch(registry, handlers);
+        registry.pack_groups();
         let listed = options.listed();
         let min_shared_values = if options.single_threaded { usize::MAX } else { self.min_shared_values };
         let accesses = self.job_accesses();

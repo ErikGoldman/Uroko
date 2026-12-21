@@ -12,9 +12,10 @@ from Rattle.registry.crate.given use
     registry-delta-remove_tags-given, registry-delta-insert_tags-given,
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
-    registry-listing-impl-Registry-clear_every_change-given
+    registry-listing-impl-Registry-clear_every_change-given, registry-groups-impl-Registry-pack-given,
+    registry-groups-impl-Registry-pack_groups-given
 from Rattle.registry.specs use
-    AllAlive, IsComponent, IsIn, IsTag, Kept, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    AllAlive, IsComponent, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lists use is_some
@@ -229,4 +230,15 @@ registry-listing-impl-Registry-tags = record {
 abbrev pub registry-listing-impl-Registry-clear_every_change {𝓁} : registry-listing-impl-Registry-clear_every_change-given {𝓁, _}
 registry-listing-impl-Registry-clear_every_change = record {
   loop-id = λ now. Kept now.args.self.old now.self.old;
+}
+
+abbrev pub registry-groups-impl-Registry-pack {𝓁} : registry-groups-impl-Registry-pack-given {𝓁, _}
+registry-groups-impl-Registry-pack = record {
+  loop-position = λ now. Regrouped now.args.self.old now.self.old × (now.packed ≤ now.position);
+  loop-id = λ now. Regrouped now.args.self.old now.self.old × (now.packed ≤ now.position);
+}
+
+abbrev pub registry-groups-impl-Registry-pack_groups {𝓁} : registry-groups-impl-Registry-pack_groups-given {𝓁, _}
+registry-groups-impl-Registry-pack_groups = record {
+  loop-which = λ now. Regrouped now.args.self.old now.self.old;
 }
