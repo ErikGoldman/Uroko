@@ -10,7 +10,8 @@ from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
 from Rattle.persist.specs use Body
 from Rattle.storage.specs.Handles use entity_at, first_or, store_in
 pub from Rattle.storage.specs.Handles use Entities
-from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
+from Rattle.storage.specs.Lists use NoneTwice
+from Rattle.storage.specs.Sets use Set, indices_of, is_dirty_at, latest_in
 from Rattle.storage.types use NO_INDEX
 from Rattle.registry.specs.Worlds use KeyValue
 from native.List use get_elem?
@@ -220,7 +221,8 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
     pub every : List Row
     pub rows_of : Pairwise (IsRow keeps (serializer_if storage.tag serializers component.id) component.entities) component.entities.members every
     pub rows : storage.rows ≡ kept_rows keeps every
-    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
+    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × NoneTwice (indices_of kept)
+        × Pairwise IsSaved kept storage.removals
 
   abbrev pub IsDeltaStored : (serializers : List Entry) → ℕ → Component → Storage → Type 0
   IsDeltaStored serializers _ component storage = IsKeptStorageOf dirty_only serializers component storage

@@ -1,10 +1,17 @@
 -- When a component is a copy of one that was saved, and what a serializer has to do for loading to give one.
 
+from Rattle.codec.specs use mapped
+from Rattle.registry.specs.Lemmas.Merging use members_of
+pub from Rattle.registry.specs.Lemmas.Merging use IsDead, contents_of
+from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
-from Rattle.registry.specs use Reading, Component, Entity, IsRegistry, IsTag, World, is_internal, component_at, typed
-from Rattle.snapshot.specs.Bodies use Ends, Entry, IsRow, Pairwise, Removal, Storage, entry_of, every_row, first_serializer
+from Rattle.registry.specs use ArePairedAll, IsPaired, NoneTwice, pruned, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsTag, World, is_internal, component_at, typed
+from Rattle.snapshot.specs.Bodies use
+    Ends, Entry, IsRow, Pairwise, Removal, Storage, dirty_only, entry_of, every_row, first_serializer, kept_rows
 from Rattle.storage.specs.Lists use place_of
+pub from Rattle.storage.specs.Sets use is_dirty
 from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
+from Rattle.persist.types use rows-Row as Row
 from native.List use get_elem?
 
 -- The same members in the same order, each as dirty as it was, and the same removals. Loading marks none as added.
@@ -69,3 +76,94 @@ pub record IsCopyOf (Copies : Entity → (saved copy : Component) → Type 0) (s
       → selected component.id ≡ true
       → (id : Entity) × (copy : Component) × (component_at restored id ≡ Some copy) × (copy.name ≡ component.name)
         × ((IsTag world component.id × SameSet component.entities copy.entities) ⊎ Copies component.id component copy)
+
+-- ---- Deltas
+
+-- A removal that isn't of a destroyed entity.
+abbrev pub IsTaken : Option Removal → Type 0
+IsTaken found = (removal : Removal) × (found ≡ Some removal) × (removal.entity_destroyed ≡ false)
+
+-- What a receiver has at each index lags behind what the sender has: where the sender's value isn't dirty, it has what
+-- `round` makes of it, at an entity that is still alive. It may have a value where the sender has none only if the entity
+-- died or a removal says so. `was` are the receiver's entities, and `now` the sender's.
+pub record IsBehind {A : Type 0} (round : A → A) (was now : Entities) (saved : Set) (contents behind : ℕ → Option A) : Type 0 where
+  pub kept : (index : ℕ) (value : A) → contents index ≡ Some value → is_dirty saved index ≡ false
+      → (behind index ≡ Some (round value)) × (IsDead was now index → ⊥) × (IsTaken (saved.removals index) → ⊥)
+  pub gone : (index : ℕ) → contents index ≡ None
+      → (behind index ≡ None) ⊎ (IsDead was now index ⊎ IsTaken (saved.removals index))
+
+-- And once it is up to date: the same members, each with what `round` makes of its value.
+abbrev pub SameContents : {A : Type 0} → (round : A → A) → (contents copy : ℕ → Option A) → Type 0
+SameContents round contents copy = (index : ℕ) → copy index ≡ mapped round (contents index)
+
+-- What a delta does to a component that lags behind the one it was captured from: nothing, if none of its rows is dirty and it
+-- has no removals, or what `Applies` says of its storage. Members whose entity died are dropped first.
+abbrev pub Follows : (Applies : Storage → List Removal → (old new : Component) → Type 0) → (was now : Entities) → (every : List Row)
+    → Storage → List Removal → (lagging new : Component) → Type 0
+Follows Applies was now every storage removals lagging new =
+    ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned was now lagging))
+    ⊎ ((storage.rows ≡ kept_rows dirty_only every) × Applies storage removals (pruned was now lagging) new)
+
+-- Applying a serializer's delta to a component that lags behind brings it up to date, if the two sides' serializers match and
+-- have the same baseline.
+abbrev pub BringsUpToDate : {S : Type 0} → (id : S → Entity) → (payload : S → Ends → Option World → World → Entity → List Bool)
+    → (fits : S → Ends → World → Entity → Type 0)
+    → (Applies : S → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
+    → (Matches : (sender receiver : S) → Type 0)
+    → (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (world baseline baseline' : World) → Type 0)
+    → (Lags : (sender receiver : S) → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    → (IsUpToDate : (sender receiver : S) → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
+BringsUpToDate {S} id payload fits Applies Matches SharesBaseline Lags IsUpToDate =
+    (sender receiver : S) (sent got : Ends) (world baseline baseline' : World) (was : Entities) (saved lagging new : Component)
+    (storage : Storage) (removals : List Removal) (every : List Row)
+    → Matches sender receiver → SharesBaseline sender receiver sent got world baseline baseline'
+    → IsRegistry world → ArePairedAll world → component_at world (id sender) ≡ Some saved → IsPaired lagging.entities lagging.values
+    → latest_in removals ≡ saved.entities.removals → NoneTwice (indices_of removals)
+    → Lags sender receiver sent got was world saved lagging
+    → Pairwise (IsRow (Some baseline) sent world (λ _. fits sender sent world) dirty_only (Some (entry_of (id sender) (payload sender)))
+          saved.entities) saved.entities.members every
+    → Follows (Applies receiver got baseline' world.entities.entities) was world.entities.entities every storage removals lagging new
+    → IsUpToDate sender receiver sent got world saved new
+
+-- The same of several serializers, as `LoadsCopies` is of `LoadsCopy`.
+abbrev pub BringAllUpToDate : {S : Type 0} → (entries : S → List Entry) → (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    → (Applies : S → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
+    → (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    → (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (world baseline baseline' : World) → Type 0)
+    → (Lags : (sender receiver : S) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    → (IsUpToDate : (sender receiver : S) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
+BringAllUpToDate {S} entries Saves Applies Matches SharesBaseline Lags IsUpToDate =
+    (sender receiver : S) (sent got : Ends) (world baseline baseline' applied : World) (was : Entities) (id : Entity)
+    (saved lagging new : Component) (storage : Storage) (removals : List Removal) (every : List Row)
+    → Matches sender receiver world applied → SharesBaseline sender receiver sent got world baseline baseline'
+    → IsRegistry world → IsRegistry applied → ArePairedAll world
+    → component_at world saved.id ≡ Some saved → component_at applied id ≡ Some new → new.name ≡ saved.name → saved.name ≢ []
+    → IsPaired lagging.entities lagging.values
+    → latest_in removals ≡ saved.entities.removals → NoneTwice (indices_of removals)
+    → Lags sender receiver saved.id sent got was world saved lagging
+    → Pairwise (IsRow (Some baseline) sent world (Saves sender sent world) dirty_only (first_serializer (entries sender) saved.id)
+          saved.entities) saved.entities.members every
+    → Follows (Applies receiver id got baseline' world.entities.entities) was world.entities.entities every storage removals lagging new
+    → IsUpToDate sender receiver saved.id sent got world saved new
+
+-- A component of the sender that a snapshot saves, and what the receiver has of it: `Tag` says so of a tag and `Valued` of any other.
+pub record HasPart (Tag : (saved part : Component) → Type 0) (Valued : Entity → (saved part : Component) → Type 0) (world receiver : World)
+    (component : Component) : Type 0 where
+  pub id : Entity
+  pub part : Component
+  pub found : component_at receiver id ≡ Some part
+  pub same_name : part.name ≡ component.name
+  pub named : component.name ≢ []
+  pub holds : (IsTag world component.id × (part.values ≡ None) × Tag component part) ⊎ (¬ IsTag world component.id × Valued component.id component part)
+
+abbrev pub HasParts : (Tag : (saved part : Component) → Type 0) → (Valued : Entity → (saved part : Component) → Type 0)
+    → (selected : Entity → Bool) → (world receiver : World) → Type 0
+HasParts Tag Valued selected world receiver = (component : Component) → component_at world component.id ≡ Some component
+    → is_internal component.role ≡ false → selected component.id ≡ true → HasPart Tag Valued world receiver component
+
+-- A tag that lags behind, and one that is up to date.
+abbrev pub TagLags : (was now : Entities) → (saved lagging : Component) → Type 0
+TagLags was now saved lagging = IsBehind (λ index. index) was now saved.entities (members_of saved) (members_of lagging)
+
+abbrev pub TagIsUpToDate : (saved copy : Component) → Type 0
+TagIsUpToDate saved copy = SameContents (λ index. index) (members_of saved) (members_of copy)

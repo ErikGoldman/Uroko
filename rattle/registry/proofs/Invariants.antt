@@ -3,6 +3,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use None, Some, true, length, min, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.registry.crate.given use registry-impl-Registry-show_valid-given
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-has_each-given, registry-views-impl-Registry-has_none-given,
@@ -16,6 +17,7 @@ from Rattle.registry.crate.given use
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
     registry-listing-impl-Registry-clear_every_change-given, registry-listing-impl-Registry-changed_entities-given, registry-groups-impl-Registry-pack-given,
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
+from Rattle.registry.specs use IsPaired
 from Rattle.registry.specs use
     AllAlive, IsComponent, has_at, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
@@ -269,4 +271,10 @@ abbrev pub view-impl-Write-a-T-2-into_runs {𝓁} : ⦃the-entity-EntityStore-re
 view-impl-Write-a-T-2-into_runs generics = record {
   loop-which = λ now.
       length now.rest.members ≡ (now.count - now.which) * now.shortest + now.shortest + (now.longer - min (now.which - 1) now.longer);
+}
+
+abbrev pub registry-impl-Registry-show_valid {𝓁} : registry-impl-Registry-show_valid-given {𝓁, _}
+registry-impl-Registry-show_valid = record {
+  loop-index = λ now. (place : ℕ) (component : Component) → place < now.index → get_elem? now.components.now place ≡ Some component
+      → IsPaired component.entities component.values;
 }

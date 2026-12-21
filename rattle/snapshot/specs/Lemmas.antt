@@ -2,3 +2,6 @@ pub mod Pairs
 pub mod Copying
 pub mod Serializers
 pub mod RoundTrip
+pub mod Applying
+pub mod Syncing
+pub mod Lagging

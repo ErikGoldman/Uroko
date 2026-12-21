@@ -1,0 +1,542 @@
+-- What pruning a component's members, removing some and adding rows leaves at each index. A tag's contents are its members'
+-- own indices, so that it is like a component with values.
+
+mod Merging where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ⊤, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
+from Rattle.erased.specs.Raw use Contents, Reading
+from Rattle.registry.specs.Components use Component, IsPaired, changed_items, typed, typed_items, with_tagged, without_item, without_row
+from Rattle.registry.specs.Deltas use
+    AllAlive, pruned_at, pruned_by, with_row, with_rows, with_tag_row, with_tag_rows, without_removals, without_tag_removals
+from Rattle.registry.types use registry-restore-Row as Row
+from Rattle.storage.specs.Columns use Values, value_at, value_in, with_value, without_value
+from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.storage.specs.Lemmas.Lists use at_place_of, eqb_itself, length-without_place, place_of_at, pushed_distinct, removed_distinct, updated_other, updated_same
+from Rattle.storage.specs.Lemmas.Values use values_after_push, values_after_removal
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, is_some, place_of, set_if_some, updated, without_place
+from Rattle.storage.specs.Sets use Set, without_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model
+from native.List use get_elem?, length-map, set, take
+from std.List use map
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+-- ---- What each step does to the contents
+
+-- The entity that the index had is no longer alive.
+abbrev pub IsDead : (was now : Entities) → (index : ℕ) → Type 0
+IsDead was now index = (entity : Entity) × (entity_at was index ≡ Some entity) × (is_alive now entity ≡ false)
+
+-- A removal of the index that isn't of a destroyed entity.
+abbrev pub IsRemovedAt : List Removal → (index : ℕ) → Type 0
+IsRemovedAt removals index = (place : ℕ) × (removal : Removal) × (get_elem? removals place ≡ Some removal)
+    × (removal.entity_destroyed ≡ false) × (removal.entity.index ≡ index)
+
+mod _ {A : Type 0} where
+  abbrev pub cull_by : (now : Entities) → (ℕ → Option A) → Option Entity → ℕ → Option A
+  cull_by _ contents None = contents
+  cull_by now contents (Some entity) = cond (is_alive now entity) contents (updated contents entity.index None)
+
+  abbrev pub cull_at : (was now : Entities) → (ℕ → Option A) → (index : ℕ) → ℕ → Option A
+  cull_at was now contents index = cull_by now contents (entity_at was index)
+
+  abbrev pub culled : (was now : Entities) → (ℕ → Option A) → List ℕ → ℕ → Option A
+  culled _ _ contents [] = contents
+  culled was now contents (index ∷ rest) = culled was now (cull_at was now contents index) rest
+
+  abbrev pub erased : (ℕ → Option A) → List Removal → ℕ → Option A
+  erased contents [] = contents
+  erased contents (removal ∷ rest) = erased (cond removal.entity_destroyed contents (updated contents removal.entity.index None)) rest
+
+  abbrev pub laid : (ℕ → Option A) → List Row → List A → ℕ → Option A
+  laid contents [] _ = contents
+  laid contents (_ ∷ _) [] = contents
+  laid contents (row ∷ rows) (value ∷ values) = laid (updated contents row.index (Some value)) rows values
+
+  entity_index : (entities : Entities) (index : ℕ) (entity : Entity) → entity_at entities index ≡ Some entity → entity.index ≡ index
+  entity_index entities index entity at = go (entities index).is_live at
+    where
+      go : (live : Bool) → cond live (Some (record { version = (entities index).version; index = index })) None ≡ Some entity
+          → entity.index ≡ index
+      go true is = grind only is
+      go false never = absurd (grind only never)
+
+  cull_other : (was now : Entities) (contents : ℕ → Option A) (index other : ℕ) → other ≢ index → cull_at was now contents index other ≡ contents other
+  cull_other was now contents index other apart = go (entity_at was index) (entity_index was index)
+    where
+      go : (at : Option Entity) → ((entity : Entity) → at ≡ Some entity → entity.index ≡ index)
+          → cull_by now contents at other ≡ contents other
+      go None _ = refl
+      go (Some entity) is = by_alive (is_alive now entity)
+        where
+          by_alive : (alive : Bool) → cond alive contents (updated contents entity.index None) other ≡ contents other
+          by_alive true = refl
+          by_alive false = updated_other contents entity.index None other (λ same. apart (same ∙ is entity refl))
+
+  -- Culling at an index leaves what is there, unless its entity is dead.
+  cull_here : (was now : Entities) (contents : ℕ → Option A) (index : ℕ)
+      → (IsDead was now index × (cull_at was now contents index index ≡ None))
+        ⊎ ((IsDead was now index → ⊥) × (cull_at was now contents index index ≡ contents index))
+  cull_here was now contents index = go (entity_at was index) refl
+    where
+      go : (at : Option Entity) → entity_at was index ≡ at → (IsDead was now index × (cull_at was now contents index index ≡ None))
+          ⊎ ((IsDead was now index → ⊥) × (cull_at was now contents index index ≡ contents index))
+      go None is = inr (λ (entity, at, _). absurd (grind only (is, at)),
+          ap (λ it. cull_by now contents it index) is)
+      go (Some entity) is = by_alive (is_alive now entity) refl
+        where
+          step : (alive : Bool) → is_alive now entity ≡ alive
+              → cull_at was now contents index index ≡ cond alive contents (updated contents entity.index None) index
+          step alive lives = ap (λ it. cull_by now contents it index) is ∙ ap (λ b. cond b contents (updated contents entity.index None) index) lives
+          by_alive : (alive : Bool) → is_alive now entity ≡ alive → (IsDead was now index × (cull_at was now contents index index ≡ None))
+              ⊎ ((IsDead was now index → ⊥) × (cull_at was now contents index index ≡ contents index))
+          by_alive true lives = inr (λ (other, at, dead).
+              let same : other ≡ entity = grind only (is, at) in
+              absurd (grind only (lives, subst (λ e. is_alive now e ≡ false) same dead)), step true lives)
+          by_alive false dies = inl ((entity, is, dies),
+              step false dies ∙ ap (λ k. updated contents k None index) (entity_index was index entity is) ∙ updated_same contents index None)
+
+  pub culled_at : (was now : Entities) (contents : ℕ → Option A) (members : List ℕ) (index : ℕ)
+      → (IsDead was now index × (culled was now contents members index ≡ None))
+        ⊎ (((IsIn index members × IsDead was now index) → ⊥) × (culled was now contents members index ≡ contents index))
+  culled_at was now contents [] index = inr (λ (never, _). never, refl)
+  culled_at was now contents (first ∷ rest) index =
+      elim (culled_at was now (cull_at was now contents first) rest index) [
+        | inl gone ↦ inl gone
+        | inr (stays, same) ↦ elim (same_or_not index first) [
+            | inl is ↦ elim (cull_here was now contents index) [
+                | inl (dead, none) ↦ inl (dead, same ∙ ap (λ k. cull_at was now contents k index) (sym is) ∙ none)
+                | inr (lives, kept) ↦ inr (λ (_, dead). lives dead, same ∙ ap (λ k. cull_at was now contents k index) (sym is) ∙ kept)
+              ]
+            | inr apart ↦ inr (λ (is_in, dead). elim is_in [ | inl is ↦ apart is | inr later ↦ stays (later, dead) ],
+                same ∙ cull_other was now contents first index apart)
+          ]
+      ]
+
+  pub erased_at : (contents : ℕ → Option A) (removals : List Removal) (index : ℕ)
+      → (IsRemovedAt removals index × (erased contents removals index ≡ None))
+        ⊎ ((IsRemovedAt removals index → ⊥) × (erased contents removals index ≡ contents index))
+  erased_at contents [] index = inr (λ (_, _, never, _, _). absurd (grind only never), refl)
+  erased_at contents (first ∷ rest) index = by_kind first.entity_destroyed refl (erased_at contents rest index)
+        (erased_at (updated contents first.entity.index None) rest index)
+    where
+      Result : Type 0
+      Result = (IsRemovedAt (first ∷ rest) index × (erased contents (first ∷ rest) index ≡ None))
+          ⊎ ((IsRemovedAt (first ∷ rest) index → ⊥) × (erased contents (first ∷ rest) index ≡ contents index))
+      later : IsRemovedAt rest index → IsRemovedAt (first ∷ rest) index
+      later (place, removal, at, kept, is) = (suc place, removal, at, kept, is)
+      not_later : (IsRemovedAt rest index → ⊥) → (first.entity_destroyed ≡ false → first.entity.index ≡ index → ⊥)
+          → IsRemovedAt (first ∷ rest) index → ⊥
+      not_later _ not_first (zero, removal, at, kept, is) =
+          let same : first ≡ removal = grind only at in
+          not_first (ap (λ (it : Removal). it.entity_destroyed) same ∙ kept) (ap (λ (it : Removal). it.entity.index) same ∙ is)
+      not_later none _ (suc place, removal, at, kept, is) = none (place, removal, at, kept, is)
+      by_kind : (destroyed : Bool) → first.entity_destroyed ≡ destroyed
+          → (IsRemovedAt rest index × (erased contents rest index ≡ None)) ⊎ ((IsRemovedAt rest index → ⊥) × (erased contents rest index ≡ contents index))
+          → (IsRemovedAt rest index × (erased (updated contents first.entity.index None) rest index ≡ None))
+            ⊎ ((IsRemovedAt rest index → ⊥) × (erased (updated contents first.entity.index None) rest index ≡ updated contents first.entity.index None index))
+          → Result
+      by_kind true is skipped _ =
+          let step : erased contents (first ∷ rest) index ≡ erased contents rest index =
+            ap (λ b. erased (cond b contents (updated contents first.entity.index None)) rest index) is in
+          elim skipped [
+            | inl (removed, none) ↦ inl (later removed, step ∙ none)
+            | inr (none, same) ↦ inr (not_later none (λ kept _. grind only (is, kept)), step ∙ same)
+          ]
+      by_kind false is _ taken =
+          let step : erased contents (first ∷ rest) index ≡ erased (updated contents first.entity.index None) rest index =
+            ap (λ b. erased (cond b contents (updated contents first.entity.index None)) rest index) is in
+          elim taken [
+            | inl (removed, none) ↦ inl (later removed, step ∙ none)
+            | inr (none, same) ↦ elim (same_or_not index first.entity.index) [
+                | inl here ↦ inl ((0, first, refl, is, sym here),
+                    step ∙ same ∙ ap (updated contents first.entity.index None) here ∙ updated_same contents first.entity.index None)
+                | inr apart ↦ inr (not_later none (λ _ here. apart (sym here)),
+                    step ∙ same ∙ updated_other contents first.entity.index None index apart)
+              ]
+          ]
+
+  -- A row at the index, and its value.
+  abbrev pub IsLaidAt : List Row → List A → (index : ℕ) → A → Type 0
+  IsLaidAt rows values index value = (place : ℕ) × (row : Row) × (get_elem? rows place ≡ Some row)
+      × (get_elem? values place ≡ Some value) × (row.index ≡ index)
+
+  rows_apart : (row : Row) (rows : List Row) (index : ℕ) → ((place : ℕ) (other : Row) → get_elem? rows place ≡ Some other → other.index ≢ index)
+      → index ≢ row.index → (place : ℕ) (other : Row) → get_elem? (row ∷ rows) place ≡ Some other → other.index ≢ index
+  rows_apart row rows index none apart zero other at same =
+      let is : row ≡ other = grind only at in
+      apart (sym same ∙ ap (λ (it : Row). it.index) (sym is))
+  rows_apart row rows index none apart (suc place) other at same = none place other at same
+
+  pub laid_at : (contents : ℕ → Option A) (rows : List Row) (values : List A) (index : ℕ) → length values ≡ length rows
+      → ((value : A) × IsLaidAt rows values index value × (laid contents rows values index ≡ Some value))
+        ⊎ (((place : ℕ) (row : Row) → get_elem? rows place ≡ Some row → row.index ≢ index) × (laid contents rows values index ≡ contents index))
+  laid_at contents [] _ index _ = inr (λ _ _ never _. grind only never, refl)
+  laid_at contents (_ ∷ _) [] index lengths = absurd (omega only lengths)
+  laid_at contents (row ∷ rows) (value ∷ values) index lengths =
+      elim (laid_at (updated contents row.index (Some value)) rows values index (omega only lengths)) [
+        | inl (it, (place, other, at, at_value, is), same) ↦ inl (it, (suc place, other, at, at_value, is), same)
+        | inr (none, same) ↦ elim (same_or_not index row.index) [
+            | inl here ↦ inl (value, (0, row, refl, refl, sym here),
+                same ∙ ap (updated contents row.index (Some value)) here ∙ updated_same contents row.index (Some value))
+            | inr apart ↦ inr (rows_apart row rows index none apart, same ∙ updated_other contents row.index (Some value) index apart)
+          ]
+      ]
+
+is_updated_none : {A : Type 0} (contents : ℕ → Option A) (index : ℕ) → contents index ≡ None → updated contents index None ≡ contents
+is_updated_none contents index none = fun_ext λ other. elim (same_or_not other index) [
+  | inl same ↦ ap (updated contents index None) same ∙ updated_same contents index None ∙ sym none ∙ ap contents (sym same)
+  | inr apart ↦ updated_other contents index None other apart
+]
+
+is_updated_same : {A : Type 0} (contents : ℕ → Option A) (index : ℕ) (value : A) → contents index ≡ Some value
+    → contents ≡ updated contents index (Some value)
+is_updated_same contents index value there = fun_ext λ other. elim (same_or_not other index) [
+  | inl same ↦ ap contents same ∙ there ∙ sym (ap (updated contents index (Some value)) same ∙ updated_same contents index (Some value))
+  | inr apart ↦ sym (updated_other contents index (Some value) other apart)
+]
+
+-- `pruned_at`, given the entity that the index had.
+abbrev pruned_with : (now : Entities) → Component → Option Entity → Component
+pruned_with _ component None = component
+pruned_with now component (Some entity) = cond (is_alive now entity) component (without_row component entity true)
+
+-- `with_row`, given the entity that the row's index has.
+abbrev row_with : {T : Type 0} → Values T → T → Option Entity → Values T
+row_with column _ None = column
+row_with column value (Some entity) = with_value column entity value
+
+-- And `with_tag_row`.
+abbrev tag_with : Component → Option Entity → Component
+tag_with component None = component
+tag_with component (Some entity) = with_tagged component entity
+
+-- ---- The contents of a component with values
+
+abbrev pub contents_of : {T : Type 0} → Reading T → Ends → Component → ℕ → Option T
+contents_of reading ends component = (typed reading ends component).value
+
+mapped_last : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) → map f (without_place list place) ≡ without_place (map f list) place
+mapped_last f list place =
+    mapped_take f (length list - 1) (set_if_some list place (get_elem? list (length list - 1)))
+    ∙ ap (take (length list - 1)) (mapped_set f list place (get_elem? list (length list - 1)))
+    ∙ (λ i. take (sym (length-map list f) i - 1) (set_if_some (map f list) place (mapped_get f list (sym (length-map list f) i - 1) i)))
+  where
+    mapped_take : {A B : Type 0} (f : A → B) (count : ℕ) (list : List A) → map f (take count list) ≡ take count (map f list)
+    mapped_take f zero list = grind
+    mapped_take f (suc count) [] = refl
+    mapped_take f (suc count) (x ∷ list) = ap (λ them. f x ∷ them) (mapped_take f count list)
+    some_mapped : {A B : Type 0} → (A → B) → Option A → Option B
+    some_mapped f None = None
+    some_mapped f (Some x) = Some (f x)
+    mapped_set : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) (x : Option A)
+        → map f (set_if_some list place x) ≡ set_if_some (map f list) place (some_mapped f x)
+    mapped_set f list place None = refl
+    mapped_set f [] place (Some x) = grind
+    mapped_set f (y ∷ list) zero (Some x) = grind
+    mapped_set f (y ∷ list) (suc place) (Some x) = ap (λ them. f y ∷ them) (mapped_set f list place (Some x))
+    mapped_get : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) → some_mapped f (get_elem? list place) ≡ get_elem? (map f list) place
+    mapped_get f [] place = grind
+    mapped_get f (x ∷ list) zero = grind
+    mapped_get f (x ∷ list) (suc place) = mapped_get f list place
+
+-- Removing a member's row leaves the component paired.
+pub row_gone_paired : (component : Component) (entity : Entity) (destroyed : Bool) → IsPaired component.entities component.values
+    → IsPaired (without_row component entity destroyed).entities (without_row component entity destroyed).values
+row_gone_paired component entity destroyed paired =
+    go (place_of component.entities.members entity.index) refl component.values paired
+  where
+    Gone : Option ℕ → Set
+    Gone at = without_place_in component.entities at entity.index (record { entity = entity; entity_destroyed = destroyed })
+    go : (at : Option ℕ) → place_of component.entities.members entity.index ≡ at → (values : Option Contents)
+        → IsPaired component.entities values → IsPaired (Gone at) (changed_items (without_item at) values)
+    go None _ None paired = paired
+    go None _ (Some values) paired = paired
+    go (Some place) placed None distinct = removed_distinct component.entities.members entity.index place placed distinct
+    go (Some place) placed (Some values) paired =
+        let inside = at_bound component.entities.members place (at_place_of component.entities.members entity.index place placed) in
+        record {
+          lengths = length-without_place values.items place (omega only (inside, paired.lengths)) ∙ ap (λ n. n - 1) paired.lengths
+              ∙ sym (length-without_place component.entities.members place inside);
+          distinct = removed_distinct component.entities.members entity.index place placed paired.distinct;
+        }
+
+pub paired_distinct : (entities : Set) (values : Option Contents) → IsPaired entities values → NoneTwice entities.members
+paired_distinct entities None distinct = distinct
+paired_distinct entities (Some _) paired = paired.distinct
+
+mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
+  -- Nothing is at an index that isn't a member's.
+  pub contents_absent : (component : Component) (index : ℕ) → place_of component.entities.members index ≡ None
+      → contents_of reading ends component index ≡ None
+  contents_absent component index absent = ap (value_at (typed_items reading ends component.values)) absent
+
+  -- And there is a value at each member's.
+  pub member_has_value : (component : Component) (place index : ℕ) → IsPaired component.entities component.values → component.values ≢ None
+      → get_elem? component.entities.members place ≡ Some index → (value : T) × (contents_of reading ends component index ≡ Some value)
+  member_has_value component place index paired valued at = go component.values paired valued
+    where
+      go : (values : Option Contents) → IsPaired component.entities values → values ≢ None
+          → (value : T) × (value_in component.entities.members (typed_items reading ends values) index ≡ Some value)
+      go None _ valued = absurd (valued refl)
+      go (Some values) paired _ =
+          let items = map (reading.read ends) values.items in
+          let (value, there) = has_some items place
+                (omega only (length-map values.items (reading.read ends), paired.lengths, at_bound component.entities.members place at)) in
+          (value, ap (value_at items) (place_of_at component.entities.members index place paired.distinct at) ∙ there)
+
+  pub row_gone_contents : (component : Component) (entity : Entity) (destroyed : Bool) → IsPaired component.entities component.values
+      → contents_of reading ends (without_row component entity destroyed) ≡ updated (contents_of reading ends component) entity.index None
+  row_gone_contents component entity destroyed paired = go component.values paired
+    where
+      members : List ℕ
+      members = component.entities.members
+      Gone : Option ℕ → List ℕ
+      Gone at = (without_place_in component.entities at entity.index (record { entity = entity; entity_destroyed = destroyed })).members
+      go : (values : Option Contents) → IsPaired component.entities values
+          → value_in (Gone (place_of members entity.index)) (typed_items reading ends (changed_items (without_item (place_of members entity.index)) values))
+            ≡ updated (value_in members (typed_items reading ends values)) entity.index None
+      go None _ = fun_ext λ index. nothing (Gone (place_of members entity.index)) index
+          ∙ sym (ap (λ contents. contents index) (is_updated_none (value_in members []) entity.index (nothing members entity.index)) ∙ nothing members index)
+        where
+          nothing : (members : List ℕ) (index : ℕ) → value_in {T = T} members [] index ≡ None
+          nothing members index = none_at (place_of members index)
+            where
+              none_at : (at : Option ℕ) → value_at {T = T} [] at ≡ None
+              none_at None = refl
+              none_at (Some place) = refl
+      go (Some values) paired = by_place (place_of members entity.index) refl
+        where
+          items : List T
+          items = map (reading.read ends) values.items
+          by_place : (at : Option ℕ) → place_of members entity.index ≡ at
+              → value_in (Gone at) (typed_items reading ends (changed_items (without_item at) (Some values))) ≡ updated (value_in members items) entity.index None
+          by_place None absent = sym (is_updated_none (value_in members items) entity.index (ap (value_at items) absent))
+          by_place (Some place) placed =
+              ap (value_in (without_place members place)) (mapped_last (reading.read ends) values.items place)
+              ∙ values_after_removal members items entity.index place (length-map values.items (reading.read ends) ∙ paired.lengths) paired.distinct placed
+
+  pub removals_contents : (column : Values T) (removals : List Removal) → (without_removals column removals).value ≡ erased column.value removals
+  removals_contents column [] = refl
+  removals_contents column (removal ∷ rest) =
+      removals_contents (cond removal.entity_destroyed column (without_value column removal.entity false)) rest
+      ∙ ap (λ contents. erased contents rest) (by_kind removal.entity_destroyed)
+    where
+      by_kind : (destroyed : Bool) → (cond destroyed column (without_value column removal.entity false)).value
+          ≡ cond destroyed column.value (updated column.value removal.entity.index None)
+      by_kind true = refl
+      by_kind false = refl
+
+  pub rows_contents : (entities : Entities) (column : Values T) (rows : List Row) (values : List T) → AllAlive entities rows
+      → (with_rows entities column rows values).value ≡ laid column.value rows values
+  rows_contents entities column [] values _ = refl
+  rows_contents entities column (row ∷ rows) [] _ = refl
+  rows_contents entities column (row ∷ rows) (value ∷ values) alive =
+      rows_contents entities (with_row entities column row.index value) rows values (λ place it at. alive (suc place) it at)
+      ∙ ap (λ contents. laid contents rows values) (go (entity_at entities row.index) (entity_index {A = T} entities row.index) (alive 0 row refl))
+    where
+      go : (at : Option Entity) → ((entity : Entity) → at ≡ Some entity → entity.index ≡ row.index) → is_some at ≡ true
+          → (row_with column value at).value ≡ updated column.value row.index (Some value)
+      go None _ never = absurd (grind only never)
+      go (Some entity) is _ = ap (λ index. updated column.value index (Some value)) (is entity refl)
+
+  pub pruned_contents : (was now : Entities) (component : Component) (members : List ℕ) → IsPaired component.entities component.values
+      → contents_of reading ends (pruned_by was now component members) ≡ culled was now (contents_of reading ends component) members
+  pruned_contents was now component [] _ = refl
+  pruned_contents was now component (index ∷ rest) paired =
+      let (step, still) = go (entity_at was index) in
+      pruned_contents was now (pruned_at was now component index) rest still
+      ∙ ap (λ contents. culled was now contents rest) step
+    where
+      go : (at : Option Entity) → let next = pruned_with now component at in
+          (contents_of reading ends next ≡ cull_by now (contents_of reading ends component) at) × IsPaired next.entities next.values
+      go None = (refl, paired)
+      go (Some entity) = by_alive (is_alive now entity)
+        where
+          by_alive : (alive : Bool) → let next = cond alive component (without_row component entity true) in
+              (contents_of reading ends next ≡ cond alive (contents_of reading ends component) (updated (contents_of reading ends component) entity.index None))
+              × IsPaired next.entities next.values
+          by_alive true = (refl, paired)
+          by_alive false = (row_gone_contents component entity true paired, row_gone_paired component entity true paired)
+
+-- ---- The contents of a tag
+
+abbrev pub members_of : Component → ℕ → Option ℕ
+members_of component = value_in component.entities.members component.entities.members
+
+pub member_there : (component : Component) (index place : ℕ) → place_of component.entities.members index ≡ Some place
+    → members_of component index ≡ Some index
+member_there component index place placed =
+    ap (value_at component.entities.members) placed ∙ at_place_of component.entities.members index place placed
+
+pub row_gone_members : (component : Component) (entity : Entity) (destroyed : Bool) → IsPaired component.entities component.values
+    → members_of (without_row component entity destroyed) ≡ updated (members_of component) entity.index None
+row_gone_members component entity destroyed paired = by_place (place_of members entity.index) refl
+  where
+    members : List ℕ
+    members = component.entities.members
+    Gone : Option ℕ → List ℕ
+    Gone at = (without_place_in component.entities at entity.index (record { entity = entity; entity_destroyed = destroyed })).members
+    by_place : (at : Option ℕ) → place_of members entity.index ≡ at
+        → value_in (Gone at) (Gone at) ≡ updated (value_in members members) entity.index None
+    by_place None absent = sym (is_updated_none (value_in members members) entity.index (ap (value_at members) absent))
+    by_place (Some place) placed = values_after_removal members members entity.index place refl
+        (paired_distinct component.entities component.values paired) placed
+
+pub removals_members : (component : Component) (removals : List Removal) → IsPaired component.entities component.values
+    → (members_of (without_tag_removals component removals) ≡ erased (members_of component) removals)
+      × IsPaired (without_tag_removals component removals).entities (without_tag_removals component removals).values
+removals_members component [] paired = (refl, paired)
+removals_members component (removal ∷ rest) paired =
+    let (step, still) = by_kind removal.entity_destroyed in
+    let (all, end) = removals_members (cond removal.entity_destroyed component (without_row component removal.entity false)) rest still in
+    (all ∙ ap (λ contents. erased contents rest) step, end)
+  where
+    by_kind : (destroyed : Bool) → let next = cond destroyed component (without_row component removal.entity false) in
+        (members_of next ≡ cond destroyed (members_of component) (updated (members_of component) removal.entity.index None))
+        × IsPaired next.entities next.values
+    by_kind true = (refl, paired)
+    by_kind false = (row_gone_members component removal.entity false paired, row_gone_paired component removal.entity false paired)
+
+pub tagged_members : (component : Component) (entity : Entity) → component.values ≡ None → NoneTwice component.entities.members
+    → (members_of (with_tagged component entity) ≡ updated (members_of component) entity.index (Some entity.index))
+      × NoneTwice (with_tagged component entity).entities.members
+tagged_members component entity _ distinct = by_place (place_of members entity.index) refl
+  where
+    members : List ℕ
+    members = component.entities.members
+    Next : Option ℕ → List ℕ
+    Next at = (Rattle.storage.specs.Columns.with_entity_at component.entities entity at).members
+    by_place : (at : Option ℕ) → place_of members entity.index ≡ at
+        → (value_in (Next at) (Next at) ≡ updated (value_in members members) entity.index (Some entity.index)) × NoneTwice (Next at)
+    by_place None absent = (values_after_push members members entity.index entity.index refl distinct absent, pushed_distinct members entity.index absent distinct)
+    by_place (Some place) placed =
+        (is_updated_same (value_in members members) entity.index entity.index
+          (ap (value_at members) placed ∙ at_place_of members entity.index place placed), distinct)
+
+abbrev pub indices_in : List Row → List ℕ
+indices_in [] = []
+indices_in (row ∷ rows) = row.index ∷ indices_in rows
+
+pub rows_members : (entities : Entities) (component : Component) (rows : List Row) → AllAlive entities rows → component.values ≡ None
+    → NoneTwice component.entities.members
+    → (members_of (with_tag_rows entities component rows) ≡ laid (members_of component) rows (indices_in rows))
+      × NoneTwice (with_tag_rows entities component rows).entities.members
+rows_members entities component [] _ _ distinct = (refl, distinct)
+rows_members entities component (row ∷ rows) alive tag distinct =
+    let (step, still, is_tag) = go (entity_at entities row.index) (entity_index {A = ℕ} entities row.index) (alive 0 row refl) in
+    let (all, end) = rows_members entities (with_tag_row entities component row.index) rows (λ place it at. alive (suc place) it at) is_tag still in
+    (all ∙ ap (λ contents. laid contents rows (indices_in rows)) step, end)
+  where
+    go : (at : Option Entity) → ((entity : Entity) → at ≡ Some entity → entity.index ≡ row.index) → is_some at ≡ true
+        → (members_of (tag_with component at) ≡ updated (members_of component) row.index (Some row.index))
+          × NoneTwice (tag_with component at).entities.members × ((tag_with component at).values ≡ None)
+    go None _ never = absurd (grind only never)
+    go (Some entity) is _ =
+        let (members, still) = tagged_members component entity tag distinct in
+        (members ∙ ap (λ index. updated (members_of component) index (Some index)) (is entity refl), still, tag)
+
+pub pruned_members : (was now : Entities) (component : Component) (members : List ℕ) → IsPaired component.entities component.values
+    → (members_of (pruned_by was now component members) ≡ culled was now (members_of component) members)
+      × IsPaired (pruned_by was now component members).entities (pruned_by was now component members).values
+pruned_members was now component [] paired = (refl, paired)
+pruned_members was now component (index ∷ rest) paired =
+    let (step, still) = go (entity_at was index) in
+    let (all, end) = pruned_members was now (pruned_at was now component index) rest still in
+    (all ∙ ap (λ contents. culled was now contents rest) step, end)
+  where
+    go : (at : Option Entity) → let next = pruned_with now component at in
+        (members_of next ≡ cull_by now (members_of component) at) × IsPaired next.entities next.values
+    go None = (refl, paired)
+    go (Some entity) = by_alive (is_alive now entity)
+      where
+        by_alive : (alive : Bool) → let next = cond alive component (without_row component entity true) in
+            (members_of next ≡ cond alive (members_of component) (updated (members_of component) entity.index None)) × IsPaired next.entities next.values
+        by_alive true = (refl, paired)
+        by_alive false = (row_gone_members component entity true paired, row_gone_paired component entity true paired)
+
+-- Pruning a tag and removing members leaves a tag.
+pub pruned_tag : (was now : Entities) (component : Component) (members : List ℕ) → component.values ≡ None
+    → (pruned_by was now component members).values ≡ None
+pruned_tag was now component [] tag = tag
+pruned_tag was now component (index ∷ rest) tag = pruned_tag was now (pruned_at was now component index) rest (go (entity_at was index))
+  where
+    go : (at : Option Entity) → (pruned_with now component at).values ≡ None
+    go None = tag
+    go (Some entity) = by_alive (is_alive now entity)
+      where
+        by_alive : (alive : Bool) → (cond alive component (without_row component entity true)).values ≡ None
+        by_alive true = tag
+        by_alive false = ap (changed_items (without_item (place_of component.entities.members entity.index))) tag
+
+pub removals_tag : (component : Component) (removals : List Removal) → component.values ≡ None
+    → (without_tag_removals component removals).values ≡ None
+removals_tag component [] tag = tag
+removals_tag component (removal ∷ rest) tag =
+    removals_tag (cond removal.entity_destroyed component (without_row component removal.entity false)) rest (by_kind removal.entity_destroyed)
+  where
+    by_kind : (destroyed : Bool) → (cond destroyed component (without_row component removal.entity false)).values ≡ None
+    by_kind true = tag
+    by_kind false = ap (changed_items (without_item (place_of component.entities.members removal.entity.index))) tag
+
+pub index_in : (rows : List Row) (place value : ℕ) (row : Row) → get_elem? (indices_in rows) place ≡ Some value → get_elem? rows place ≡ Some row
+    → value ≡ row.index
+index_in [] _ _ _ never _ = absurd (grind only never)
+index_in (first ∷ rows) zero value row at at' = grind only (at, at')
+index_in (first ∷ rows) (suc place) value row at at' = index_in rows place value row at at'
+
+pub indices_length : (rows : List Row) → length (indices_in rows) ≡ length rows
+indices_length [] = refl
+indices_length (_ ∷ rows) = ap suc (indices_length rows)
+
+pub rows_tag : (entities : Entities) (component : Component) (rows : List Row) → component.values ≡ None
+    → (with_tag_rows entities component rows).values ≡ None
+rows_tag entities component [] tag = tag
+rows_tag entities component (row ∷ rows) tag = rows_tag entities (with_tag_row entities component row.index) rows (go (entity_at entities row.index))
+  where
+    go : (at : Option Entity) → (tag_with component at).values ≡ None
+    go None = tag
+    go (Some _) = tag
+
+-- Pruning keeps which component it is.
+pub pruned_named : (was now : Entities) (component : Component) (members : List ℕ)
+    → ((pruned_by was now component members).id ≡ component.id) × ((pruned_by was now component members).name ≡ component.name)
+pruned_named was now component [] = (refl, refl)
+pruned_named was now component (index ∷ rest) =
+    let (id, name) = go (entity_at was index) in
+    let (id', name') = pruned_named was now (pruned_at was now component index) rest in
+    (id' ∙ id, name' ∙ name)
+  where
+    go : (at : Option Entity) → ((pruned_with now component at).id ≡ component.id) × ((pruned_with now component at).name ≡ component.name)
+    go None = (refl, refl)
+    go (Some entity) = by_alive (is_alive now entity)
+      where
+        by_alive : (alive : Bool) → ((cond alive component (without_row component entity true)).id ≡ component.id)
+            × ((cond alive component (without_row component entity true)).name ≡ component.name)
+        by_alive true = (refl, refl)
+        by_alive false = (refl, refl)
+
+-- With the same entities there is nothing to prune.
+pub pruned_nothing : (entities : Entities) (component : Component) (members : List ℕ) → pruned_by entities entities component members ≡ component
+pruned_nothing entities component [] = refl
+pruned_nothing entities component (index ∷ rest) =
+    ap (λ it. pruned_by entities entities it rest) (go (entity_at entities index) refl) ∙ pruned_nothing entities component rest
+  where
+    lives : (entity : Entity) → entity_at entities index ≡ Some entity → is_alive entities entity ≡ true
+    lives entity at = by_live (entities index).is_live refl
+      where
+        there : Bool → Option Entity
+        there live = cond live (Some (record { version = (entities index).version; index = index })) None
+        by_live : (live : Bool) → (entities index).is_live ≡ live → is_alive entities entity ≡ true
+        by_live true live =
+            let same : entity ≡ record { version = (entities index).version; index = index } =
+              grind only (sym at ∙ ap there live) in
+            ap (is_alive entities) same ∙ (λ i. live i && eqb_itself (entities index).version i)
+        by_live false dead = absurd (grind only (sym at ∙ ap there dead))
+    go : (at : Option Entity) → entity_at entities index ≡ at → pruned_with entities component at ≡ component
+    go None _ = refl
+    go (Some entity) at = ap (λ b. cond b component (without_row component entity true)) (lives entity at)

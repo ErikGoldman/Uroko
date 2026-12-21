@@ -3,7 +3,6 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Removals
 pub mod Slots
-pub mod Values
 pub mod Pairs
 pub mod Walks
 pub mod Store

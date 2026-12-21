@@ -7,7 +7,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.storage.specs.Lemmas.Lists use
     at_place_of, length-swapped, length-without_place, place_of_at, place_of_in, pushed_distinct, removed_distinct,
     swap_remove_is, swapped_distinct, swapped_is
-from Rattle.storage.crate.proofs.Values use
+from Rattle.storage.specs.Lemmas.Values use
     value_of_placed, values_after_push, values_after_removal, values_after_set, values_after_swap
 use Rattle.storage.crate.needs as needs
 from Rattle.storage.specs.Columns use

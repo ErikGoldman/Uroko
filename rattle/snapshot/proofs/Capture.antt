@@ -97,13 +97,13 @@ impl-Serializer-for-Typed-T-C-save-returns generics known =
           ∙ (λ i. record { bits = sym (append-nil out.bits) i; cursor = out.cursor })
           ∙ ap saved (ap baseline_now (sym way.in-None.is) ∙ known.get.ensures.value)
     ];
-      fits = elim known.after-match-get.branch [
+      fits = (known.requires.unnamed-1, elim known.after-match-get.branch [
         | inl way ↦ subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec)
               (ap baseline_now (sym way.in-Some.is) ∙ known.get.ensures.value)
               (subst (generics.C-Codec.Fits codec) way.quantize-quantized.ensures.value way.quantize-quantized.ensures.fits)
         | inr way ↦ subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec)
               (ap baseline_now (sym way.in-None.is) ∙ known.get.ensures.value) tt
-      ];
+      ]);
     }
 
 -- Only the holder of singletons has a value, saved against the baseline's singleton if its holder is at that index.
@@ -183,7 +183,7 @@ full_storage baseline ends world Saves serializers component name storage kept n
   rows = subst (λ rows. Pairwise (IsRow baseline ends world Saves every_row (serializer_if storage.tag serializers component.id)
         component.entities) component.entities.members rows)
       (sym (kept.rows ∙ kept_every kept.every)) kept.rows_of;
-  removals = kept.removals;
+  removals = (kept.removals.0, kept.removals.1, kept.removals.3);
 }
 
 pub capture-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
@@ -491,6 +491,7 @@ capture_component-returns generics known storage component is_ok found =
       rows = rows_wanted.2;
       removals = (removed,
         sym (grind only (known.removals-removed.ensures.value, same_set)),
+        known.removals-removed.ensures.distinct,
         paired_all IsSaved removed known.loop-place.removals
           (subst (λ k. Pairwise IsSaved (take k removed) known.loop-place.removals) every_removal known.loop-place.invariant));
     } in

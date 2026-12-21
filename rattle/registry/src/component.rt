@@ -78,6 +78,13 @@ impl Component {
         Component { id, name: String::from(name), entities, values: Some(values), role: Role::Singleton, watched: false }
     }
 
+    /// Its invariant, for the registry's `show_valid`. It does nothing.
+    pub(crate) fn show_paired(&self)
+        ensures { specs.IsPaired self.now.entities self.now.values }
+    {
+        let _ = &self.entities;
+    }
+
     pub(crate) fn id(&self) -> Entity
         ensures { result ≡ self.now.id }
     {

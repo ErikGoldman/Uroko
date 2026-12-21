@@ -6,7 +6,7 @@ mod Column ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use List, Some, inl, inr, length, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_take
 from Rattle.storage.crate.proofs.Pairs use set_swapped, split_written
-from Rattle.storage.crate.proofs.Values use value_of_placed, values_after_set
+from Rattle.storage.specs.Lemmas.Values use value_of_placed, values_after_set
 from Rattle.storage.specs.Columns use value_in
 from Rattle.storage.specs.Lemmas.Lists use at_place_of
 from Rattle.storage.specs.Lists use place_of, updated

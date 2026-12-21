@@ -23,7 +23,8 @@ use storage::Entity;
 use crate::restore::{decoded, rows_of};
 
 ghost { from Rattle.snapshot.specs.Lemmas.Copying use singleton_loads, typed_loads };
-ghost { from Rattle.snapshot.specs.Lemmas.Serializers use pair_loads };
+ghost { from Rattle.snapshot.specs.Lemmas.Applying use singleton_follows, typed_follows };
+ghost { from Rattle.snapshot.specs.Lemmas.Serializers use pair_brings, pair_loads };
 ghost { from std.Path use sym, ◌∙◌ };
 
 /// Writes and reads one component's values.
@@ -76,6 +77,22 @@ pub trait Serializer {
     ghost Applies: {
         Self → specs.Ends → specs.World → specs.Entities → specs.Storage → List specs.Removal → (old new : specs.Component) → Type 0
     };
+    /// That values saved against the one baseline can be read against the other.
+    ghost SharesBaseline: {
+        (sender receiver : Self) → (sent got : specs.Ends) → (world baseline baseline' : specs.World) → Type 0
+    };
+    /// That the receiver's component has a copy of each value of the sender's that isn't dirty. `was` are its entities.
+    ghost Lags: {
+        (sender receiver : Self) → (sent got : specs.Ends) → (was : specs.Entities) → specs.World
+        → (saved lagging : specs.Component) → Type 0
+    };
+    /// That it has a copy of each.
+    ghost IsUpToDate: {
+        (sender receiver : Self) → (sent got : specs.Ends) → specs.World → (saved copy : specs.Component) → Type 0
+    };
+    ghost brings_up_to_date: {
+        specs.BringsUpToDate id payload fits Applies Matches SharesBaseline Lags IsUpToDate
+    };
 
     /// Merges a delta's rows and values, and these removals, into the component after `Registry::apply_entities`,
     /// with each value read against the baseline's.
@@ -106,8 +123,8 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
           (specs.baseline_value serializer.key ends baseline entity.index) (specs.value_of serializer.key ends world entity)
     };
     ghost fits = {
-        λ serializer ends world entity.
-          specs.Quantizes C-Codec.quantized C-Codec.Fits serializer.codec (specs.value_of serializer.key ends world entity)
+        λ serializer ends world entity. specs.IsKeyOf world serializer.key
+          × specs.Quantizes C-Codec.quantized C-Codec.Fits serializer.codec (specs.value_of serializer.key ends world entity)
     };
     ghost Installs = {
         λ serializer ends baseline storage removals old new.
@@ -141,6 +158,28 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
               storage.rows values
           × (specs.typed serializer.key.reading ends new
               ≡ specs.with_rows entities (specs.without_removals (specs.typed serializer.key.reading ends old) removals) rows values)
+    };
+    ghost SharesBaseline = {
+        λ sender receiver sent got _ baseline baseline'. (index : ℕ)
+          → specs.quantized_if C-Codec.quantized sender.codec (specs.baseline_value sender.key sent (Some baseline) index)
+            ≡ specs.quantized_if C-Codec.quantized sender.codec (specs.baseline_value receiver.key got (Some baseline') index)
+    };
+    ghost Lags = {
+        λ sender receiver sent got was world saved lagging.
+          specs.IsBehind (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) was world.entities.entities saved.entities
+            (specs.contents_of sender.key.reading sent saved) (specs.contents_of receiver.key.reading got lagging)
+    };
+    ghost IsUpToDate = {
+        λ sender receiver sent got _ saved copy.
+          specs.SameContents (specs.rounded C-Codec.quantized C-Codec.restored sender.codec)
+            (specs.contents_of sender.key.reading sent saved) (specs.contents_of receiver.key.reading got copy)
+    };
+    ghost brings_up_to_date = {
+        λ sender receiver sent got world baseline baseline' was saved lagging new storage removals every same shares valid pairs
+            found paired latest once lags rows follows.
+          typed_follows C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
+            receiver.codec sent got world saved lagging new was baseline baseline' same valid found paired removals every latest once
+            pairs shares lags rows storage.rows follows
     };
 
     fn id(&self) -> Entity {
@@ -254,6 +293,35 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
               (λ index. specs.quantized_if C-Codec.quantized saver.codec (specs.baseline_singleton saver.key ends (Some baseline) index))
               0 row value
           × specs.RestoresMember (specs.typed_items saver.key.reading ends) old new row.index value row.dirty replaced
+    };
+    ghost SharesBaseline = {
+        λ sender receiver sent got world baseline baseline'.
+          specs.quantized_if C-Codec.quantized sender.codec
+              (specs.baseline_singleton sender.key sent (Some baseline) world.holder.index)
+            ≡ specs.quantized_if C-Codec.quantized sender.codec
+                (specs.baseline_singleton receiver.key got (Some baseline') world.holder.index)
+    };
+    /// Only the value that the sender's holder of singletons has matters.
+    ghost Lags = {
+        λ sender receiver sent got was world saved lagging. (value : T)
+          → specs.contents_of sender.key.reading sent saved world.holder.index ≡ Some value
+          → specs.is_dirty saved.entities world.holder.index ≡ false
+          → (specs.contents_of receiver.key.reading got lagging world.holder.index
+                ≡ Some (specs.rounded C-Codec.quantized C-Codec.restored sender.codec value))
+            × (specs.IsDead was world.entities.entities world.holder.index → ⊥)
+    };
+    ghost IsUpToDate = {
+        λ sender receiver sent got world saved copy. (value : T)
+          → specs.contents_of sender.key.reading sent saved world.holder.index ≡ Some value
+          → specs.contents_of receiver.key.reading got copy world.holder.index
+            ≡ Some (specs.rounded C-Codec.quantized C-Codec.restored sender.codec value)
+    };
+    ghost brings_up_to_date = {
+        λ sender receiver sent got world baseline baseline' was saved lagging new storage removals every same shares valid pairs
+            found paired latest once lags rows follows.
+          singleton_follows C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
+            receiver.codec sent got world saved lagging new was baseline baseline' same valid found paired every pairs shares lags
+            rows storage.rows removals follows
     };
 
     fn id(&self) -> Entity {
@@ -719,6 +787,20 @@ pub trait Serializers {
         Self → specs.Entity → specs.Ends → specs.World → specs.Entities → specs.Storage → List specs.Removal
         → (old new : specs.Component) → Type 0
     };
+    /// `SharesBaseline`, `Lags` and `IsUpToDate` of the first serializer for the component with this id.
+    ghost SharesBaseline: {
+        (sender receiver : Self) → (sent got : specs.Ends) → (world baseline baseline' : specs.World) → Type 0
+    };
+    ghost Lags: {
+        (sender receiver : Self) → specs.Entity → (sent got : specs.Ends) → (was : specs.Entities) → specs.World
+        → (saved lagging : specs.Component) → Type 0
+    };
+    ghost IsUpToDate: {
+        (sender receiver : Self) → specs.Entity → (sent got : specs.Ends) → specs.World → (saved copy : specs.Component) → Type 0
+    };
+    ghost bring_up_to_date: {
+        specs.BringAllUpToDate entries Saves Applies Matches SharesBaseline Lags IsUpToDate
+    };
 
     fn apply(
         &self,
@@ -746,6 +828,10 @@ impl Serializers for () {
     ghost Copies = { λ _ _ _ _ _ _ _. ⊥ };
     ghost loads_copies = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ installed. installed };
     ghost Applies = { λ _ _ _ _ _ _ _ _ _. ⊥ };
+    ghost SharesBaseline = { λ _ _ _ _ _ _ _. ⊤ };
+    ghost Lags = { λ _ _ _ _ _ _ _ _ _. ⊥ };
+    ghost IsUpToDate = { λ _ _ _ _ _ _ _ _. ⊥ };
+    ghost bring_up_to_date = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ lags _ _. absurd lags };
 
     fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
         -> Result<Rows, SerializerError>
@@ -820,6 +906,31 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
           ((specs.is_entity (S-Serializer.id pair.0) id ≡ true) × S-Serializer.Applies pair.0 ends baseline entities storage removals old new)
           ⊎ ((specs.is_entity (S-Serializer.id pair.0) id ≡ false)
               × Rest-Serializers.Applies pair.1 id ends baseline entities storage removals old new)
+    };
+    ghost SharesBaseline = {
+        λ sender receiver sent got world baseline baseline'.
+          S-Serializer.SharesBaseline sender.0 receiver.0 sent got world baseline baseline'
+          × Rest-Serializers.SharesBaseline sender.1 receiver.1 sent got world baseline baseline'
+    };
+    ghost Lags = {
+        λ sender receiver component sent got was world saved lagging.
+          ((specs.is_entity (S-Serializer.id sender.0) component ≡ true)
+              × S-Serializer.Lags sender.0 receiver.0 sent got was world saved lagging)
+          ⊎ ((specs.is_entity (S-Serializer.id sender.0) component ≡ false)
+              × Rest-Serializers.Lags sender.1 receiver.1 component sent got was world saved lagging)
+    };
+    ghost IsUpToDate = {
+        λ sender receiver component sent got world saved copy.
+          ((specs.is_entity (S-Serializer.id sender.0) component ≡ true)
+              × S-Serializer.IsUpToDate sender.0 receiver.0 sent got world saved copy)
+          ⊎ ((specs.is_entity (S-Serializer.id sender.0) component ≡ false)
+              × Rest-Serializers.IsUpToDate sender.1 receiver.1 component sent got world saved copy)
+    };
+    ghost bring_up_to_date = {
+        pair_brings S-Serializer.id S-Serializer.payload S-Serializer.fits S-Serializer.Applies S-Serializer.Matches
+          S-Serializer.SharesBaseline S-Serializer.Lags S-Serializer.IsUpToDate Rest-Serializers.entries Rest-Serializers.Saves
+          Rest-Serializers.Applies Rest-Serializers.Matches Rest-Serializers.SharesBaseline Rest-Serializers.Lags
+          Rest-Serializers.IsUpToDate S-Serializer.brings_up_to_date Rest-Serializers.bring_up_to_date
     };
 
     fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)

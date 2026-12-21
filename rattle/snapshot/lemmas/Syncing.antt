@@ -1,0 +1,492 @@
+-- A registry that a delta is applied to is brought up to date with the one that it was captured from.
+
+mod Syncing where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.persist.specs use AreNames, Body, Storage
+from Rattle.persist.types use rows-Row as Row
+from Rattle.registry.specs use
+    ArePairedAll, Component, IsRegistry, IsTag, World, component_at, if_is, is_entity, is_internal, name_at, name_if_some, pruned, pruned_if_some,
+    without_tag_removals, with_tag_rows
+from Rattle.registry.specs.Lemmas.Merging use pruned_named, pruned_nothing, pruned_tag, removals_tag, rows_tag
+from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_itself, is_live_of, same_entity
+from Rattle.snapshot.specs.Bodies use
+    Ends, Entity, Entry, Excludes, HasEntitiesOf, IsApplied, IsDeltaApplyOf, IsDeltaOf, IsInstalledIn, IsKeptStorageOf, IsNamed, IsRow, Pairwise,
+    Removal, changed_components, changed_storages, components_below, dirty_only, is_changed, kept_rows, listed, numbered, serializer_if
+from Rattle.snapshot.specs.Copies use BringAllUpToDate, HasPart, HasParts, TagIsUpToDate, TagLags
+from Rattle.snapshot.specs.Lemmas.Applying use kept_is, kept_there, tag_follows
+from Rattle.snapshot.specs.Lemmas.Copying use same_removals
+from Rattle.snapshot.specs.Lemmas.Pairs use inside_of, same_entity as entity_is
+from Rattle.snapshot.specs.Lemmas.RoundTrip use listed_at, same_slots, slot_of
+from Rattle.snapshot.specs.Lemmas.Serializers use named, same_name
+from Rattle.storage.specs.Handles use Entities, entities_in, store_in
+from Rattle.storage.specs.Lemmas.Lists use eqb_itself
+from Rattle.storage.specs.Sets use indices_of, latest_in
+from native.List use get_elem?, length-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Which storages a delta has
+
+from_zero : (n : ℕ) → 0 + n ≡ n
+from_zero n = omega
+
+renamed : (storage : Storage) (name name' : ℕ) → name ≡ name' → record storage { name = name } ≡ record storage { name = name' }
+renamed storage name name' same = λ i. record storage { name = same i }
+
+-- A changed storage is in the delta, under its place there, with its component's name.
+pub changed_there : (components : List Component) (every : List Storage) (first place : ℕ) (component : Component) (storage : Storage)
+    → get_elem? components place ≡ Some component → get_elem? every place ≡ Some storage → is_changed storage ≡ true
+    → (at : ℕ) × (get_elem? (changed_components components every) at ≡ Some component)
+      × (get_elem? (numbered first (changed_storages every)) at ≡ Some (record storage { name = first + at }))
+changed_there [] _ _ _ _ _ never _ _ = absurd (grind only never)
+changed_there (_ ∷ _) [] _ _ _ _ _ never _ = absurd (grind only never)
+changed_there (c ∷ components) (s ∷ every) first zero component storage at at' changed =
+    let same : s ≡ storage = grind only at' in
+    let is = ap is_changed same ∙ changed in
+    (0, ap (λ b. get_elem? (cond b (c ∷ changed_components components every) (changed_components components every)) 0) is ∙ at,
+      ap (λ b. get_elem? (numbered first (cond b (s ∷ changed_storages every) (changed_storages every))) 0) is
+      ∙ ap (λ (it : Storage). Some (record it { name = first })) same ∙ ap Some (renamed storage first (first + 0) omega))
+changed_there (c ∷ components) (s ∷ every) first (suc place) component storage at at' changed =
+    go (is_changed s) (λ first. changed_there components every first place component storage at at' changed)
+  where
+    go : (b : Bool) → ((first : ℕ) → (at : ℕ) × (get_elem? (changed_components components every) at ≡ Some component)
+          × (get_elem? (numbered first (changed_storages every)) at ≡ Some (record storage { name = first + at })))
+        → (at : ℕ) × (get_elem? (cond b (c ∷ changed_components components every) (changed_components components every)) at ≡ Some component)
+          × (get_elem? (numbered first (cond b (s ∷ changed_storages every) (changed_storages every))) at ≡ Some (record storage { name = first + at }))
+    go true later = let (there, found, found') = later (first + 1) in
+        (suc there, found, found' ∙ ap Some (renamed storage (first + 1 + there) (first + suc there) omega))
+    go false later = later first
+
+-- And each of the delta's storages is a changed one.
+pub changed_from : (components : List Component) (every : List Storage) (first at : ℕ) (sent : Storage) → length components ≡ length every
+    → get_elem? (numbered first (changed_storages every)) at ≡ Some sent
+    → (place : ℕ) × (component : Component) × (storage : Storage) × (get_elem? components place ≡ Some component)
+      × (get_elem? every place ≡ Some storage) × (is_changed storage ≡ true) × (get_elem? (changed_components components every) at ≡ Some component)
+      × (sent ≡ record storage { name = first + at })
+changed_from [] [] first at sent _ never = absurd (grind only never)
+changed_from [] (_ ∷ _) _ _ _ lengths _ = absurd (omega only lengths)
+changed_from (_ ∷ _) [] _ _ _ lengths _ = absurd (omega only lengths)
+changed_from (c ∷ components) (s ∷ every) first at sent lengths found =
+    go (is_changed s) refl at found (λ first at found. changed_from components every first at sent (omega only lengths) found)
+  where
+    first_is : Some (record s { name = first }) ≡ Some sent → sent ≡ record s { name = first }
+    first_is is = grind only is
+    go : (b : Bool) → is_changed s ≡ b → (at : ℕ) → get_elem? (numbered first (cond b (s ∷ changed_storages every) (changed_storages every))) at ≡ Some sent
+        → ((first at : ℕ) → get_elem? (numbered first (changed_storages every)) at ≡ Some sent
+            → (place : ℕ) × (component : Component) × (storage : Storage) × (get_elem? components place ≡ Some component)
+              × (get_elem? every place ≡ Some storage) × (is_changed storage ≡ true)
+              × (get_elem? (changed_components components every) at ≡ Some component) × (sent ≡ record storage { name = first + at }))
+        → (place : ℕ) × (component : Component) × (storage : Storage) × (get_elem? (c ∷ components) place ≡ Some component)
+          × (get_elem? (s ∷ every) place ≡ Some storage) × (is_changed storage ≡ true)
+          × (get_elem? (cond b (c ∷ changed_components components every) (changed_components components every)) at ≡ Some component)
+          × (sent ≡ record storage { name = first + at })
+    go true is zero found _ = (0, c, s, refl, refl, is, refl,
+        first_is found ∙ renamed s first (first + 0) omega)
+    go true _ (suc at) found later =
+        let (place, component, storage, found_component, found_storage, changed, there, same) = later (first + 1) at found in
+        (suc place, component, storage, found_component, found_storage, changed, there,
+          same ∙ renamed storage (first + 1 + at) (first + suc at) omega)
+    go false _ at found later =
+        let (place, component, storage, found_component, found_storage, changed, there, same) = later first at found in
+        (suc place, component, storage, found_component, found_storage, changed, there, same)
+
+unchanged_is : (storage : Storage) → is_changed storage ≡ false → (storage.rows ≡ []) × (storage.removals ≡ [])
+unchanged_is storage is = go storage.rows storage.removals is
+  where
+    go : (rows : List Row) (removals : List Rattle.persist.types.body-Removal)
+        → (Rattle.snapshot.specs.Bodies.has_any rows || Rattle.snapshot.specs.Bodies.has_any removals) ≡ false → (rows ≡ []) × (removals ≡ [])
+    go [] [] _ = (refl, refl)
+    go [] (_ ∷ _) never = absurd (grind only never)
+    go (_ ∷ _) _ never = absurd (grind only never)
+
+-- A component that a snapshot goes through is the world's.
+pub below_is : (selected : Entity → Bool) (world : World) (count place : ℕ) (component : Component) → IsRegistry world
+    → get_elem? (components_below selected world count) place ≡ Some component → component_at world component.id ≡ Some component
+below_is selected world zero place component _ never = absurd (grind only never)
+below_is selected world (suc count) place component valid at =
+    go (components_below selected world count) (listed selected (world.components count)) place at
+      (λ place at. below_is selected world count place component valid at) (here (world.components count) refl)
+  where
+    Found : Type 0
+    Found = component_at world component.id ≡ Some component
+    here : (found : Option Component) → world.components count ≡ found → (place : ℕ) → get_elem? (listed selected found) place ≡ Some component → Found
+    here None _ place never = absurd (grind only never)
+    here (Some other) is place at = by_listed (not (is_internal other.role) && selected other.id) place at
+      where
+        by_listed : (kept : Bool) (place : ℕ) → get_elem? (cond kept [ other ] []) place ≡ Some component → Found
+        by_listed true zero at = at_itself world count component valid (is ∙ at)
+        by_listed true (suc _) never = absurd (grind only never)
+        by_listed false _ never = absurd (grind only never)
+    go : (front back : List Component) (place : ℕ) → get_elem? (front ++ back) place ≡ Some component
+        → ((place : ℕ) → get_elem? front place ≡ Some component → Found) → ((place : ℕ) → get_elem? back place ≡ Some component → Found) → Found
+    go [] back place at _ later = later place at
+    go (_ ∷ _) back zero at earlier _ = earlier 0 at
+    go (x ∷ front) back (suc place) at earlier later = go front back place at (λ place at. earlier (suc place) at) later
+
+-- ---- The registry's entities
+
+mod _ {Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0} (sent got : Ends)
+    (world baseline baseline' receiver applied : World) (Saves : (component member : Entity) → Type 0) (serializers : List Entry)
+    (selected : Entity → Bool) (previous : Body) (state token : ℕ) (body : Body)
+    (delta : IsDeltaOf (Some baseline) sent world Saves serializers selected previous state body)
+    (applies : IsDeltaApplyOf Applies got baseline' token receiver body applied)
+    (took : previous.has_entities ≡ true → HasEntitiesOf previous receiver) where
+  abbrev pub was_entities : Entities
+  was_entities = receiver.entities.entities
+
+  now_is : entities_in delta.slots ≡ world.entities.entities
+  now_is = ap (λ (it : Rattle.storage.specs.Handles.Store). it.entities) delta.store
+
+  -- Whether or not the delta has the entities, they end as the sender's.
+  pub entities_taken : applies.pruned.entities.entities ≡ world.entities.entities
+  entities_taken = elim applies.takes [
+    | inl (some, has, _, _, _) ↦ elim delta.entities [
+        | inl (_, sent_are, _, _) ↦
+            ap (λ (it : Rattle.storage.specs.Handles.Store). it.entities) has.store
+            ∙ ap entities_in (same_slots has.slots delta.slots delta.bits (subst (Pairwise Rattle.snapshot.specs.Bodies.IsSlot has.slots) sent_are has.bits)
+                delta.slot_bits)
+            ∙ now_is
+        | inr (never, _, _, _) ↦ absurd (grind only (never, some))
+      ]
+    | inr (none, same) ↦ elim delta.entities [
+        | inl (some, _, _, _) ↦ absurd (grind only (none, some))
+        | inr (_, _, _, (had, bits)) ↦
+            let has = took had in
+            ap (λ (it : World). it.entities.entities) same
+            ∙ ap (λ (it : Rattle.storage.specs.Handles.Store). it.entities) has.store
+            ∙ ap entities_in (same_slots has.slots delta.slots delta.bits (subst (Pairwise Rattle.snapshot.specs.Bodies.IsSlot has.slots) bits has.bits)
+                delta.slot_bits)
+            ∙ now_is
+      ]
+  ]
+
+  -- And each component is pruned of those that died.
+  pub pruned_there : (id : Entity) (component : Component) → component_at receiver id ≡ Some component
+      → component_at applies.pruned id ≡ Some (pruned was_entities world.entities.entities component)
+  pruned_there id component found = elim applies.takes [
+    | inl (_, _, _, _, all) ↦
+        let (there, is) = found_at receiver id component found in
+        ap (if_is id) (all id.index ∙ ap (pruned_if_some was_entities applies.pruned.entities.entities) there)
+        ∙ ap (λ now. if_is id (Some (pruned was_entities now component))) entities_taken
+        ∙ kept (pruned was_entities world.entities.entities component)
+            ((pruned_named was_entities world.entities.entities component component.entities.members).0 ∙ is)
+    | inr (_, same) ↦
+        let entities : was_entities ≡ world.entities.entities = ap (λ (it : World). it.entities.entities) (sym same) ∙ entities_taken in
+        ap (λ it. component_at it id) same ∙ found
+        ∙ ap Some (sym (ap (λ was. pruned was world.entities.entities component) entities
+            ∙ pruned_nothing world.entities.entities component component.entities.members))
+  ]
+    where
+      kept : (it : Component) → it.id ≡ id → if_is id (Some it) ≡ Some it
+      kept it is = ap (λ b. cond b (Some it) None) (ap (λ e. is_entity e id) is ∙ is_itself id)
+
+  -- ---- Its components' names
+
+  -- A component that no storage is of ends as it was once pruned, and any other keeps its name.
+  pub name_stays : (id : Entity) (component : Component) → component_at receiver id ≡ Some component → name_at applied id ≡ Some component.name
+  name_stays id component found = after (listed_or_not applies.ids)
+    where
+      before : name_at applies.pruned id ≡ Some component.name
+      before = ap name_if_some (pruned_there id component found)
+          ∙ ap Some (pruned_named was_entities world.entities.entities component component.entities.members).1
+      listed_or_not : (ids : List Entity) → ((place : ℕ) × (get_elem? ids place ≡ Some id)) ⊎ Excludes ids id
+      listed_or_not [] = inr (λ place never. grind only never)
+      listed_or_not (first ∷ rest) = decide (is_entity first id) refl (listed_or_not rest)
+        where
+          decide : (same : Bool) → is_entity first id ≡ same → ((place : ℕ) × (get_elem? rest place ≡ Some id)) ⊎ Excludes rest id
+              → ((place : ℕ) × (get_elem? (first ∷ rest) place ≡ Some id)) ⊎ Excludes (first ∷ rest) id
+          decide true is _ = inl (0, ap Some (entity_is first id is))
+          decide false is (inl (place, at)) = inl (suc place, at)
+          decide false is (inr apart) = inr (λ place at. go place at)
+            where
+              go : (place : ℕ) → get_elem? (first ∷ rest) place ≡ Some id → ⊥
+              go zero at = grind only (is, at, is_itself id)
+              go (suc place) at = apart place at
+      after : ((place : ℕ) × (get_elem? applies.ids place ≡ Some id)) ⊎ Excludes applies.ids id → name_at applied id ≡ Some component.name
+      after (inr apart) = ap name_if_some (applies.others id apart) ∙ before
+      after (inl (place, at)) =
+          let (storage, at_storage) = has_some body.storages place (omega only (inside_of applies.ids place id at, applies.each.count)) in
+          let (id', at', inst) = applies.each.each place storage at_storage in
+          let same : id' ≡ id = grind only (at, at') in
+          let found = subst (λ e. component_at applied e ≡ Some inst.new) same inst.is in
+          let old = subst (λ e. component_at applies.pruned e ≡ Some inst.old) same inst.was in
+          ap name_if_some found ∙ ap Some inst.same.name ∙ sym (ap name_if_some old) ∙ before
+
+  -- Whether or not there is a component of that id.
+  pub names_stay : (id : Entity) → name_at applied id ≡ name_at receiver id
+  names_stay id = go (component_at receiver id) refl
+    where
+      go : (at : Option Component) → component_at receiver id ≡ at → name_at applied id ≡ name_at receiver id
+      go (Some component) found = name_stays id component found ∙ sym (ap name_if_some found)
+      go None none = nothing (component_at applied id) refl ∙ sym (ap name_if_some none)
+        where
+          pruned_none : component_at applies.pruned id ≡ None
+          pruned_none = elim applies.takes [
+            | inl (_, _, _, _, all) ↦ ap (if_is id) (all id.index) ∙ by_component (receiver.components id.index) none
+            | inr (_, same) ↦ ap (λ it. component_at it id) same ∙ none
+          ]
+            where
+              by_component : (at : Option Component) → if_is id at ≡ None
+                  → if_is id (pruned_if_some was_entities applies.pruned.entities.entities at) ≡ None
+              by_component None _ = refl
+              by_component (Some component) apart = by_test (is_entity component.id id) refl
+                where
+                  after : Component
+                  after = pruned was_entities applies.pruned.entities.entities component
+                  same_id : after.id ≡ component.id
+                  same_id = (pruned_named was_entities applies.pruned.entities.entities component component.entities.members).0
+                  by_test : (same : Bool) → is_entity component.id id ≡ same → if_is id (Some after) ≡ None
+                  by_test true is = absurd (grind only (apart, ap (λ b. cond b (Some component) None) is))
+                  by_test false is = ap (λ e. cond (is_entity e id) (Some after) None) same_id ∙ ap (λ b. cond b (Some after) None) is
+          not_listed : Excludes applies.ids id
+          not_listed place at =
+              let (storage, at_storage) = has_some body.storages place (omega only (inside_of applies.ids place id at, applies.each.count)) in
+              let (id', at', inst) = applies.each.each place storage at_storage in
+              let same : id' ≡ id = grind only (at, at') in
+              grind only (subst (λ e. component_at applies.pruned e ≡ Some inst.old) same inst.was, pruned_none)
+          nothing : (at : Option Component) → component_at applied id ≡ at → name_at applied id ≡ None
+          nothing _ _ = ap name_if_some (applies.others id not_listed ∙ pruned_none)
+
+-- ---- Whether a component's storage is changed is the component's
+
+mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (component member : Entity) → Type 0) (serializers : List Entry)
+    (component : Component) where
+  unchanged_too : (one other : Storage) → IsKeptStorageOf baseline sent world Saves dirty_only serializers component one
+      → IsKeptStorageOf baseline sent world Saves dirty_only serializers component other → is_changed one ≡ false → is_changed other ≡ true → ⊥
+  unchanged_too one other kept kept' unchanged changed =
+      let (no_rows, no_removals) = unchanged_is one unchanged in
+      go other.rows refl other.removals refl no_rows no_removals changed
+    where
+      has_first : {A : Type 0} (list : List A) (place : ℕ) (item : A) → get_elem? list place ≡ Some item → list ≡ [] → ⊥
+      has_first list place item at none = grind only (at, ap (λ them. get_elem? them place) none)
+      no_dirty : one.rows ≡ [] → (first : Row) (rest : List Row) → other.rows ≡ first ∷ rest → ⊥
+      no_dirty none first rest is =
+          let at_first : get_elem? (kept_rows dirty_only kept'.every) 0 ≡ Some first = ap (λ them. get_elem? them 0) (sym kept'.rows ∙ is) in
+          let (there, at_every, dirty) = kept_is dirty_only kept'.every 0 first at_first in
+          let (index, at_member) = has_some component.entities.members there
+                (omega only (at_bound kept'.every there at_every, kept'.rows_of.count)) in
+          let (row', at', is_row') = kept'.rows_of.each there index at_member in
+          let (row, at, is_row) = kept.rows_of.each there index at_member in
+          let same_dirty : row.dirty ≡ true =
+            (λ i. (is_row.0 i).dirty) ∙ (λ i. (sym is_row'.0 i).dirty) ∙ ap (λ (it : Option Row). elim it [ None ↦ true | Some them ↦ them.dirty ]) (sym at' ∙ at_every) ∙ dirty in
+          let (place, found) = kept_there dirty_only kept.every there row at same_dirty in
+          has_first (kept_rows dirty_only kept.every) place row found (sym kept.rows ∙ none)
+      no_kept : (removals : List Removal) → latest_in removals ≡ (λ _. None) → removals ≡ []
+      no_kept [] _ = refl
+      no_kept (first ∷ rest) none =
+          absurd (grind only (ap (λ (found : ℕ → Option Removal). found first.entity.index) none, ap (λ b. cond b (Some first) (latest_in rest first.entity.index)) (eqb_itself first.entity.index)))
+      empty_of : {A B : Type 0} {Related : ℕ → A → B → Type 0} (from : List A) (to : List B) → Pairwise Related from to → to ≡ [] → from ≡ []
+      empty_of [] _ _ _ = refl
+      empty_of (_ ∷ _) to pairs none = absurd (omega only (pairs.count, ap length none))
+      empty_to : {A B : Type 0} {Related : ℕ → A → B → Type 0} (from : List A) (to : List B) → Pairwise Related from to → from ≡ [] → to ≡ []
+      empty_to _ [] _ _ = refl
+      empty_to from (_ ∷ _) pairs none = absurd (omega only (pairs.count, ap length none))
+      go : (rows : List Row) → other.rows ≡ rows → (removals : List Rattle.persist.types.body-Removal) → other.removals ≡ removals
+          → one.rows ≡ [] → one.removals ≡ [] → is_changed other ≡ true → ⊥
+      go (first ∷ rest) is _ _ none _ _ = no_dirty none first rest is
+      go [] is_rows removals is_removals _ none changed =
+          let (removed, latest, _, were) = kept.removals in
+          let (removed', latest', _, were') = kept'.removals in
+          let nothing = empty_of removed one.removals were none in
+          let nothing' = no_kept removed' (latest' ∙ sym latest ∙ ap latest_in nothing) in
+          let no_removals = empty_to removed' other.removals were' nothing' in
+          grind only (changed, is_rows, no_removals)
+
+-- ---- The whole registry
+
+mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    (Applies : S → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
+    (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (world baseline baseline' : World) → Type 0)
+    (Lags : (sender receiver : S) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    (IsUpToDate : (sender receiver : S) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0)
+    (brings : BringAllUpToDate entries Saves Applies Matches SharesBaseline Lags IsUpToDate) where
+  -- A delta, applied to a registry that lags behind the one that it is of, brings it up to date: it ends with the same
+  -- entities, and with a copy of each component that the snapshots save.
+  pub brought_up_to_date : (sender receiver : S) (sent got : Ends) (world baseline baseline' lagging applied : World)
+      (selected : Entity → Bool) (previous : Body) (state token : ℕ) (body : Body)
+      → (delta : IsDeltaOf (Some baseline) sent world (Saves sender sent world) (entries sender) selected previous state body)
+      → AreNames body.names → (applies : IsDeltaApplyOf (Applies receiver) got baseline' token lagging body applied)
+      → (previous.has_entities ≡ true → HasEntitiesOf previous lagging)
+      → IsRegistry world → IsRegistry applied → ArePairedAll world → ArePairedAll lagging
+      → Matches sender receiver world applied → SharesBaseline sender receiver sent got world baseline baseline'
+      → HasParts (TagLags lagging.entities.entities world.entities.entities)
+          (λ id. Lags sender receiver id sent got lagging.entities.entities world) selected world lagging
+      → (applied.entities.entities ≡ world.entities.entities)
+        × HasParts TagIsUpToDate (λ id. IsUpToDate sender receiver id sent got world) selected world applied
+  brought_up_to_date sender receiver sent got world baseline baseline' lagging applied selected previous state token body delta are_names applies
+      took valid valid' pairs pairs' matches shares parts =
+      (ap (λ (it : Rattle.storage.specs.Handles.Store). it.entities) (sym applies.entities) ∙ taken, λ component found external selects.
+        let has = parts component found external selects in
+        let (there, _) = found_at world component.id component found in
+        let live : (world.entities.entities component.id.index).is_live ≡ true =
+          is_live_of world.entities.entities component.id (valid.registered component.id.index component there).1 in
+        let inside : component.id.index < length delta.bits =
+          omega only (slot_of delta.slots component.id
+              (subst (λ (store : Rattle.storage.specs.Handles.Store). (store.entities component.id.index).is_live ≡ true) (sym delta.store) live),
+            delta.slot_bits.count) in
+        let (place, at) = listed_at selected world component (length delta.bits) there (grind only (external, selects)) inside in
+        let (storage, at_storage, kept) = delta.changes.each.each place component at in
+        by_change component found has place at storage at_storage kept (is_changed storage) refl)
+    where
+      now : Entities
+      now = world.entities.entities
+      was : Entities
+      was = lagging.entities.entities
+      serializers : List Entry
+      serializers = entries sender
+      SavesIt : (component member : Entity) → Type 0
+      SavesIt = Saves sender sent world
+      taken : applies.pruned.entities.entities ≡ now
+      taken = entities_taken sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+      Has : Component → Type 0
+      Has = HasPart (TagLags was now) (λ id. Lags sender receiver id sent got was world) world lagging
+      Ends' : Component → Type 0
+      Ends' = HasPart TagIsUpToDate (λ id. IsUpToDate sender receiver id sent got world) world applied
+      Kept : Component → Storage → Type 0
+      Kept = IsKeptStorageOf (Some baseline) sent world SavesIt dirty_only serializers
+      name_kept : (id : Entity) (component : Component) → component_at lagging id ≡ Some component → name_at applied id ≡ Some component.name
+      name_kept = name_stays sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+      below : List Component
+      below = components_below selected world (length delta.bits)
+
+      -- What follows from how the component changed: `Applied` as the delta's storage says, or only pruned.
+      finish : (component : Component) → component_at world component.id ≡ Some component → (has : Has component) → (storage : Storage)
+          → (kept : Kept component storage) → (removals : List Removal) → latest_in removals ≡ component.entities.removals
+          → Rattle.registry.specs.NoneTwice (indices_of removals) → (new : Component) → component_at applied has.id ≡ Some new → (sent_storage : Storage)
+          → ((kept_rows dirty_only kept.every ≡ []) × (removals ≡ []) × (new ≡ pruned was now has.part))
+            ⊎ ((sent_storage.rows ≡ kept_rows dirty_only kept.every)
+                × (((storage.tag ≡ true) × (rows : List Rattle.registry.types.registry-restore-Row)
+                      × Pairwise Rattle.snapshot.specs.Bodies.IsRowOf sent_storage.rows rows
+                      × (new ≡ with_tag_rows now (without_tag_removals (pruned was now has.part) removals) rows))
+                  ⊎ ((storage.tag ≡ false) × Applies receiver has.id got baseline' now sent_storage removals (pruned was now has.part) new)))
+          → Ends' component
+      finish component found has storage kept removals latest once new found_new sent_storage follows = record {
+          id = has.id;
+          part = new;
+          found = found_new;
+          same_name = same_name;
+          named = has.named;
+          holds = elim has.holds [
+            | inl (tagged, tag, lags) ↦
+                let is_tag : storage.tag ≡ true = kept.tag.1 tagged in
+                let rows = subst (λ is. Pairwise (IsRow (Some baseline) sent world SavesIt dirty_only (serializer_if is serializers component.id)
+                      component.entities) component.entities.members kept.every) is_tag kept.rows_of in
+                inl (tagged, still_tag tag is_tag, tag_follows (Some baseline) sent world SavesIt component.id component has.part new was valid found pairs paired
+                  tag removals kept.every latest once lags rows sent_storage.rows (elim follows [
+                    | inl unchanged ↦ inl unchanged
+                    | inr (are, applied) ↦ inr (are, elim applied [
+                        | inl (_, rows, rows_are, same) ↦ (rows, rows_are, same)
+                        | inr (never, _) ↦ absurd (grind only (never, is_tag))
+                      ])
+                  ]))
+            | inr (untagged, lags) ↦
+                let is_valued : storage.tag ≡ false = not_true storage.tag (λ is. untagged (kept.tag.0 is)) in
+                let rows = subst (λ is. Pairwise (IsRow (Some baseline) sent world SavesIt dirty_only (serializer_if is serializers component.id)
+                      component.entities) component.entities.members kept.every) is_valued kept.rows_of in
+                inr (untagged, brings sender receiver sent got world baseline baseline' applied was has.id component has.part new sent_storage removals
+                  kept.every matches shares valid valid' pairs found found_new same_name has.named paired latest once lags rows (elim follows [
+                    | inl unchanged ↦ inl unchanged
+                    | inr (are, applied) ↦ inr (are, elim applied [ | inl (never, _, _, _) ↦ absurd (grind only (never, is_valued)) | inr (_, it) ↦ it ])
+                  ]))
+          ];
+        }
+        where
+          paired : Rattle.registry.specs.IsPaired has.part.entities has.part.values
+          paired = pairs' has.id.index has.part (found_at lagging has.id has.part has.found).0
+          same_name : new.name ≡ component.name
+          same_name =
+              let names = sym (ap name_if_some found_new) ∙ name_kept has.id has.part has.found in
+              grind only names ∙ has.same_name
+          not_true : (is : Bool) → (is ≡ true → ⊥) → is ≡ false
+          not_true true never = absurd (never refl)
+          not_true false _ = refl
+          still_tag : has.part.values ≡ None → storage.tag ≡ true → new.values ≡ None
+          still_tag tag is_tag =
+              let pruned_is = pruned_tag was now has.part has.part.entities.members tag in
+              elim follows [
+                | inl (_, _, same) ↦ ap (λ (it : Component). it.values) same ∙ pruned_is
+                | inr (_, applied) ↦ elim applied [
+                    | inl (_, rows, _, same) ↦ ap (λ (it : Component). it.values) same
+                        ∙ rows_tag now (without_tag_removals (pruned was now has.part) removals) rows (removals_tag (pruned was now has.part) removals pruned_is)
+                    | inr (valued, _) ↦ absurd (grind only (valued, is_tag))
+                  ]
+              ]
+
+      by_change : (component : Component) → component_at world component.id ≡ Some component → Has component → (place : ℕ)
+          → get_elem? below place ≡ Some component → (storage : Storage) → get_elem? delta.changes.every place ≡ Some storage → Kept component storage
+          → (changed : Bool) → is_changed storage ≡ changed → Ends' component
+      by_change component found has place at storage at_storage kept true is =
+          let (there, at_there, at_sent) = changed_there below delta.changes.every 0 place component storage at at_storage is in
+          let sent_storage : Storage = record storage { name = 0 + there } in
+          let (text, at_text, text_is) = delta.changes.names_are.each there component at_there in
+          let (id, _, inst) = applies.each.each there sent_storage (ap (λ them. get_elem? them there) delta.changes.storages_are ∙ at_sent) in
+          let same_text : inst.text ≡ component.name = text_same inst.text text (sym inst.named ∙ ap (get_elem? body.names) (from_zero there) ∙ at_text) ∙ text_is in
+          let (it, at_it, it_is) = inst.has_name in
+          let (part, at_part, part_is) = named (component_at applied has.id) has.part.name (name_kept has.id has.part has.found) in
+          let same_id : id ≡ has.id = same_name applied id has.id it part valid' at_it at_part
+                (λ none. has.named (sym (it_is ∙ same_text) ∙ none)) (it_is ∙ same_text ∙ sym has.same_name ∙ sym part_is) in
+          let found_new = subst (λ e. component_at applied e ≡ Some inst.new) same_id inst.is in
+          let old_is : inst.old ≡ pruned was now has.part =
+            some_same (sym (subst (λ e. component_at applies.pruned e ≡ Some inst.old) same_id inst.was)
+              ∙ pruned_there sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+                  has.id has.part has.found) in
+          let (removed, latest, once, were) = kept.removals in
+          let (removals, loaded, contents) = inst.installed in
+          let same_removed = same_removals removed removals storage.removals were loaded in
+          finish component found has storage kept removals (ap latest_in same_removed ∙ latest)
+            (subst (λ them. Rattle.registry.specs.NoneTwice (indices_of them)) (sym same_removed) once) inst.new found_new sent_storage
+            (inr (kept.rows, elim contents [
+              | inl (tag, rows, rows_are, same) ↦
+                  inl (tag, rows, rows_are, same ∙ (λ i. with_tag_rows (taken i) (without_tag_removals (old_is i) removals) rows))
+              | inr (valued, applied') ↦ inr (valued,
+                  subst (λ e. Applies receiver e got baseline' now sent_storage removals (pruned was now has.part) inst.new) same_id
+                    (subst (λ entities. Applies receiver id got baseline' entities sent_storage removals (pruned was now has.part) inst.new) taken
+                      (subst (λ old. Applies receiver id got baseline' applies.pruned.entities.entities sent_storage removals old inst.new) old_is applied')))
+            ]))
+        where
+          text_same : (left right : List ℕ) → Some left ≡ Some right → left ≡ right
+          text_same left right is = grind only is
+          some_same : {left right : Component} → Some left ≡ Some right → left ≡ right
+          some_same is = grind only is
+      by_change component found has place at storage at_storage kept false is =
+          let (no_rows, no_removals) = unchanged_is storage is in
+          let (removed, latest, once, were) = kept.removals in
+          let found_new = applies.others has.id untouched
+                ∙ pruned_there sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+                    has.id has.part has.found in
+          finish component found has storage kept removed latest once (pruned was now has.part) found_new storage
+            (inl (sym kept.rows ∙ no_rows, no_items removed (sym were.count ∙ ap length no_removals), refl))
+        where
+          no_items : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+          no_items [] _ = refl
+          no_items (_ ∷ _) never = absurd (grind only never)
+          -- No storage is of the component's counterpart, or it would be this component's, which didn't change.
+          untouched : Excludes applies.ids has.id
+          untouched at_id at' =
+              let (sent_storage, at_sent) = has_some body.storages at_id (omega only (inside_of applies.ids at_id has.id at', applies.each.count)) in
+              let (there, other, storage', at_other, at_storage', changed', at_changed, sent_is) =
+                changed_from below delta.changes.every 0 at_id sent_storage (sym delta.changes.each.count)
+                  (ap (λ them. get_elem? them at_id) (sym delta.changes.storages_are) ∙ at_sent) in
+              let (text, at_text, text_is) = delta.changes.names_are.each at_id other at_changed in
+              let (id, at_it, inst) = applies.each.each at_id sent_storage at_sent in
+              let same_id : id ≡ has.id = grind only (at', at_it) in
+              let sent_name : sent_storage.name ≡ at_id = ap (λ (it : Storage). it.name) sent_is ∙ from_zero at_id in
+              let same_text : inst.text ≡ text = grind only (inst.named, ap (get_elem? body.names) sent_name, at_text) in
+              let (it, at_named, it_is) = inst.has_name in
+              let kept_name = name_kept has.id has.part has.found in
+              let same_named : it.name ≡ has.part.name =
+                grind only (sym (ap name_if_some (subst (λ e. component_at applied e ≡ Some it) same_id at_named)) ∙ kept_name) in
+              let names : component.name ≡ other.name = sym has.same_name ∙ sym same_named ∙ it_is ∙ same_text ∙ text_is in
+              let found_other = below_is selected world (length delta.bits) there other valid at_other in
+              let same_component : component ≡ other =
+                let ids = same_name world component.id other.id component other valid found found_other has.named names in
+                grind only (sym found ∙ ap (component_at world) ids ∙ found_other) in
+              let (storage'', at'', kept'') = delta.changes.each.each there other at_other in
+              let same_storage : storage'' ≡ storage' = grind only (at'', at_storage') in
+              unchanged_too (Some baseline) sent world SavesIt serializers component storage storage' kept
+                (subst (λ c. Kept c storage') (sym same_component) (subst (Kept other) same_storage kept'')) is changed'
+

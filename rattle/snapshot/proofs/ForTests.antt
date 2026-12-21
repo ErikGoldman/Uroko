@@ -11,7 +11,9 @@ from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.persist.specs use AreNames, Body, BodyFits, IsNext, Writes, body_bits
 from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
 from Rattle.registry.specs use World
-from Rattle.snapshot.specs use IsCopyOf, selects
+from Rattle.snapshot.specs use HasParts, IsCopyOf, IsDeltaApplyOf, TagIsUpToDate, selects
+from Rattle.snapshot.specs.Lemmas.Syncing use brought_up_to_date, names_stay
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.snapshot.specs.Lemmas.RoundTrip use names_kept, round_trip
 use Rattle.snapshot.crate.needs as needs
 from std.List use append-nil
@@ -64,3 +66,45 @@ tests-sending-a_sent_registry_is_a_copy-sent-requires known =
       grind only (known.assert!name_of-then-eq.ensures.value, known.assert!name_of-then-eq-2.ensures.value,
         known.assert!id-then-eq.ensures.value, known.assert!id-then-eq-2.ensures.value, times),
       tt))
+
+-- And that what lagged behind is up to date once it has the delta.
+pub tests-sending-caught_up-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-sending-caught_up-returns-goal {𝓁}
+tests-sending-caught_up-returns generics known received is =
+    let body = known.in-Ok.field-0 in
+    let ends = known.this-call.ends in
+    let sender = known.args.sender.now in
+    let receiver = known.args.receiver.now in
+    let world = known.args.source.now in
+    let baseline = known.args.baseline.now in
+    let baseline' = known.args.receivers_baseline.now in
+    let lagging = known.args.lagging in
+    let previous = known.args.previous.now in
+    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
+    let applied = known.in-Ok-apply_delta.field-0 in
+    let Saves = generics.T-Serializers.Saves sender ends world in
+    let entries = generics.T-Serializers.entries sender in
+    let (written, (fits, are_names)) = subst (Writes (body_bits body) (BodyFits body × AreNames body.names) known.new-bits.result
+          known.borrow-write_body.new) known.in-Ok-write_body.is known.write_body.ensures.value in
+    let bits_are : known.borrow-write_body.new ≡ record { bits = body_bits body; cursor = 0 } =
+      written ∙ ap (λ start. append start (body_bits body)) known.new-bits.ensures.value in
+    let next : IsNext (body_bits body) known.borrow-write_body.new =
+      subst (IsNext (body_bits body)) (sym bits_are) ([], sym (append-nil (body_bits body))) in
+    let (read_ok, _) = known.read_body-read.ensures.reads_back body fits are_names next in
+    let same : known.in-Ok-read_body.field-0 ≡ body = same_ok known.in-Ok-read_body.field-0 body known.in-Ok-read_body.is read_ok in
+    let delta = known.capture_delta-body.ensures.value body known.in-Ok.is in
+    let Applies = generics.T-Serializers.Applies receiver in
+    let applies = subst (λ (it : Body). IsDeltaApplyOf Applies ends baseline' previous.state_token lagging it applied) same
+          (known.apply_delta-applied.ensures.applies applied known.in-Ok-apply_delta.is) in
+    let matches = generics.T-Serializers.matches_by_name sender receiver world lagging applied
+          (names_stay ends ends world baseline baseline' lagging applied Saves entries selected previous 2 previous.state_token body delta applies
+            known.requires.took) known.requires.matches in
+    let is_applied : applied ≡ received = grind only is in
+    subst (λ (it : World). (it.entities.entities ≡ world.entities.entities)
+        × HasParts TagIsUpToDate (λ id. generics.T-Serializers.IsUpToDate sender receiver id ends ends world) selected world it) is_applied
+      (brought_up_to_date generics.T-Serializers.entries generics.T-Serializers.Saves generics.T-Serializers.Applies generics.T-Serializers.Matches
+        generics.T-Serializers.SharesBaseline generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate generics.T-Serializers.bring_up_to_date
+        sender receiver ends ends world baseline baseline' lagging applied selected previous 2 previous.state_token body delta are_names applies
+        known.requires.took known.show_valid.ensures.value known.show_valid-3.ensures.value known.show_valid.ensures.paired
+        known.show_valid-2.ensures.paired matches known.requires.shares known.requires.lags)

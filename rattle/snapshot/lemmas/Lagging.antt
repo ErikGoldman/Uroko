@@ -1,0 +1,336 @@
+-- What makes a receiver lag behind, and what keeps it no further behind than a delta can make up for: once a component is up
+-- to date and its changes are cleared, it lags behind through every edit that marks what it changes.
+
+mod Lagging where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
+from Rattle.codec.specs use mapped
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, at_bound, has_some, same_or_not
+from Rattle.snapshot.specs use Entity, Removal, quantized_if
+from Rattle.snapshot.specs.Copies use IsBehind, IsDead, IsTaken, SameContents, rounded
+from Rattle.storage.specs.Columns use Values, with_entity_at, value_at, value_in, with_value, without_value
+from Rattle.storage.specs.Handles use Creates, Entities, Store, entity_at, is_alive, without_live
+from Rattle.storage.specs.Lemmas.Lists use at_place_of, changed_at_is, eqb_itself, length-without_place, pushed_distinct, removed_distinct, updated_other, updated_same
+from Rattle.storage.specs.Lemmas.Values use values_after_push, values_after_removal, values_after_set
+from Rattle.storage.specs.Lists use NoneTwice, changed_at, is_some, place_of, updated
+from Rattle.storage.specs.Sets use Set, is_dirty, is_dirty_at, is_of, with_dirty, with_member, without_changes, without_member, without_place_in
+from Rattle.storage.types use sparse_set-Changes as Changes
+from native.List use get_elem?, length-append, length-set, set
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+
+-- ---- Whether an index is dirty, by its member's changes
+
+abbrev dirty_by : Option Removal → Option Changes → Bool
+dirty_by removal None = is_some removal
+dirty_by _ (Some changes) = changes.dirty
+
+-- Each member has its changes.
+pub record AreTracked (set : Set) : Type 0 where
+  pub lengths : length set.changes ≡ length set.members
+  pub distinct : NoneTwice set.members
+
+is_dirty_by : (set : Set) (index : ℕ) → AreTracked set
+    → is_dirty set index ≡ dirty_by (set.removals index) (value_in set.members set.changes index)
+is_dirty_by set index tracked = go (place_of set.members index) refl
+  where
+    go : (at : Option ℕ) → place_of set.members index ≡ at
+        → (elim at [ None ↦ is_some (set.removals index) | Some place ↦ is_dirty_at set place ])
+          ≡ dirty_by (set.removals index) (value_at set.changes at)
+    go None _ = refl
+    go (Some place) placed =
+        let (changes, there) = has_some set.changes place
+              (omega only (tracked.lengths, at_bound set.members place (at_place_of set.members index place placed))) in
+        ap (λ (it : Option Changes). elim it [ None ↦ false | Some them ↦ them.dirty ]) there ∙ sym (ap (dirty_by (set.removals index)) there)
+
+-- ---- Up to date, and then cleared
+
+pub cleared_lags : {A : Type 0} (round : A → A) (entities : Entities) (saved : Set) (contents copy : ℕ → Option A)
+    → SameContents round contents copy → IsBehind round entities entities (without_changes saved) contents copy
+cleared_lags round entities saved contents copy same = record {
+  kept = λ index value has _.
+    (same index ∙ ap (mapped round) has, λ (entity, at, dead). lives index entity at dead, λ (_, never, _). grind only never);
+  gone = λ index absent. inl (same index ∙ ap (mapped round) absent);
+}
+  where
+    lives : (index : ℕ) (entity : Entity) → entity_at entities index ≡ Some entity → is_alive entities entity ≡ false → ⊥
+    lives index entity at dead = go (entities index).is_live refl
+      where
+        there : Bool → Option Entity
+        there live = cond live (Some (record { version = (entities index).version; index = index })) None
+        go : (live : Bool) → (entities index).is_live ≡ live → ⊥
+        go true live =
+            let same : entity ≡ record { version = (entities index).version; index = index } = grind only (sym at ∙ ap there live) in
+            let alive : is_alive entities entity ≡ true =
+              ap (is_alive entities) same ∙ (λ i. live i && eqb_itself (entities index).version i) in
+            grind only (alive, dead)
+        go false live = grind only (sym at ∙ ap there live)
+
+-- ---- Edits
+
+-- An edit at one index: every other index has the contents, the dirty flag and the removal that it had, and this one is dirty if
+-- it has contents, and has a removal that isn't of a destroyed entity if it lost them.
+record EditsAt {A : Type 0} (index : ℕ) (set set' : Set) (contents contents' : ℕ → Option A) : Type 0 where
+  others : (other : ℕ) → other ≢ index
+      → (contents' other ≡ contents other) × (is_dirty set' other ≡ is_dirty set other) × (set'.removals other ≡ set.removals other)
+  here : (value : A) → contents' index ≡ Some value → is_dirty set' index ≡ true
+
+edited_lags : {A : Type 0} (round : A → A) (was now now' : Entities) (index : ℕ) (set set' : Set) (contents contents' behind : ℕ → Option A)
+    → EditsAt index set set' contents contents' → IsBehind round was now set contents behind
+    → ((other : ℕ) → other ≢ index → now' other ≡ now other)
+    → (contents' index ≡ None → (behind index ≡ None) ⊎ (IsDead was now' index ⊎ IsTaken (set'.removals index)))
+    → IsBehind round was now' set' contents' behind
+edited_lags round was now now' index set set' contents contents' behind edits lags entities gone = record {
+  kept = λ other value has clean. elim (same_or_not other index) [
+    | inl same ↦
+        let has = subst (λ k. contents' k ≡ Some value) same has in
+        let clean = subst (λ k. is_dirty set' k ≡ false) same clean in
+        absurd (grind only (edits.here value has, clean))
+    | inr apart ↦
+        let (same, dirty, removal) = edits.others other apart in
+        let (there, lives, stays) = lags.kept other value (sym same ∙ has) (sym dirty ∙ clean) in
+        (there, λ dead. lives (dead_before other apart dead), λ (it, found, kept). stays (it, sym removal ∙ found, kept))
+  ];
+  gone = λ other absent. elim (same_or_not other index) [
+    | inl same ↦ subst (λ k. (behind k ≡ None) ⊎ (IsDead was now' k ⊎ IsTaken (set'.removals k))) (sym same)
+        (gone (subst (λ k. contents' k ≡ None) same absent))
+    | inr apart ↦
+        let (same, _, removal) = edits.others other apart in
+        elim (lags.gone other (sym same ∙ absent)) [
+          | inl none ↦ inl none
+          | inr (inl dead) ↦ inr (inl (dead_after other apart dead))
+          | inr (inr (it, found, kept)) ↦ inr (inr (it, removal ∙ found, kept))
+        ]
+  ];
+}
+  where
+    at_index : (other : ℕ) (entity : Entity) → entity_at was other ≡ Some entity → entity.index ≡ other
+    at_index other entity at = go (was other).is_live at
+      where
+        go : (live : Bool) → cond live (Some (record { version = (was other).version; index = other })) None ≡ Some entity → entity.index ≡ other
+        go true is = grind only is
+        go false never = absurd (grind only never)
+    alive_same : (other : ℕ) → other ≢ index → (entity : Entity) → entity.index ≡ other → is_alive now' entity ≡ is_alive now entity
+    alive_same other apart entity here =
+        let same = entities entity.index (λ is. apart (sym here ∙ is)) in
+        λ i. (same i).is_live && eqb (same i).version entity.version
+    dead_before : (other : ℕ) → other ≢ index → IsDead was now' other → IsDead was now other
+    dead_before other apart (entity, at, dead) = (entity, at, sym (alive_same other apart entity (at_index other entity at)) ∙ dead)
+    dead_after : (other : ℕ) → other ≢ index → IsDead was now other → IsDead was now' other
+    dead_after other apart (entity, at, dead) = (entity, at, alive_same other apart entity (at_index other entity at) ∙ dead)
+
+mod _ {A : Type 0} (column : Values A) (entity : Entity) (tracked : AreTracked column.entities)
+    (absent_none : place_of column.entities.members entity.index ≡ None → column.value entity.index ≡ None) where
+  abbrev members : List ℕ
+  members = column.entities.members
+  abbrev changes : List Changes
+  changes = column.entities.changes
+
+  -- The dirty flags of a set whose changes, by index, are given.
+  flags_by : (set' : Set) → AreTracked set' → (by_index : ℕ → Option Changes) → value_in set'.members set'.changes ≡ by_index → (index : ℕ)
+      → is_dirty set' index ≡ dirty_by (set'.removals index) (by_index index)
+  flags_by set' tracked' by_index same index = is_dirty_by set' index tracked' ∙ (λ i. dirty_by (set'.removals index) (same i index))
+
+  -- Adding or replacing a value.
+  adds_at : (value : A) → (AreTracked (with_value column entity value).entities)
+      × EditsAt entity.index column.entities (with_value column entity value).entities column.value (with_value column entity value).value
+  adds_at value = by_place (place_of members entity.index) refl
+    where
+      Next : Option ℕ → Set
+      Next at = with_entity_at column.entities entity at
+      by_place : (at : Option ℕ) → place_of members entity.index ≡ at
+          → AreTracked (Next at) × EditsAt entity.index column.entities (Next at) column.value (updated column.value entity.index (Some value))
+      by_place None absent =
+          let added : Changes = record { dirty = true; added = true } in
+          let tracked' : AreTracked (with_member column.entities entity) = record {
+              lengths = length-append changes [ added ] ∙ ap (λ n. n + 1) tracked.lengths ∙ sym (length-append members [ entity.index ]);
+              distinct = pushed_distinct members entity.index absent tracked.distinct;
+            } in
+          let by_index = values_after_push members changes entity.index added tracked.lengths tracked.distinct absent in
+          let flags = flags_by (with_member column.entities entity) tracked' (updated (value_in members changes) entity.index (Some added)) by_index in
+          (tracked', record {
+            others = λ other apart.
+              let removal = removals_kept other apart (is_of entity (column.entities.removals entity.index)) in
+              (updated_other column.value entity.index (Some value) other apart,
+                flags other ∙ (λ i. dirty_by (removal i) (updated_other (value_in members changes) entity.index (Some added) other apart i))
+                  ∙ sym (is_dirty_by column.entities other tracked),
+                removal);
+            here = λ _ _. flags entity.index
+              ∙ ap (dirty_by ((with_member column.entities entity).removals entity.index)) (updated_same (value_in members changes) entity.index (Some added));
+          })
+        where
+          removals_kept : (other : ℕ) → other ≢ entity.index → (same : Bool)
+              → (cond same (updated column.entities.removals entity.index None) column.entities.removals) other ≡ column.entities.removals other
+          removals_kept other apart true = updated_other column.entities.removals entity.index None other apart
+          removals_kept other apart false = refl
+      by_place (Some place) placed =
+          let inside = at_bound members place (at_place_of members entity.index place placed) in
+          let (it, there) = has_some changes place (omega only (tracked.lengths, inside)) in
+          let marked : Changes = record { dirty = true; added = it.added } in
+          let changed : (with_dirty column.entities place).changes ≡ set changes place marked = changed_at_is changes place _ it there in
+          let tracked' : AreTracked (with_dirty column.entities place) = record {
+              lengths = ap length changed ∙ length-set changes place marked ∙ tracked.lengths;
+              distinct = tracked.distinct;
+            } in
+          let by_index = ap (value_in members) changed ∙ values_after_set members changes entity.index place marked tracked.lengths tracked.distinct placed in
+          let flags = flags_by (with_dirty column.entities place) tracked' (updated (value_in members changes) entity.index (Some marked)) by_index in
+          (tracked', record {
+            others = λ other apart.
+              (updated_other column.value entity.index (Some value) other apart,
+                flags other ∙ ap (dirty_by (column.entities.removals other)) (updated_other (value_in members changes) entity.index (Some marked) other apart)
+                  ∙ sym (is_dirty_by column.entities other tracked),
+                refl);
+            here = λ _ _. flags entity.index
+              ∙ ap (dirty_by (column.entities.removals entity.index)) (updated_same (value_in members changes) entity.index (Some marked));
+          })
+
+  -- Removing one. If there was one, it leaves a removal.
+  removes_at : (destroyed : Bool) → (AreTracked (without_value column entity destroyed).entities)
+      × EditsAt entity.index column.entities (without_value column entity destroyed).entities column.value (without_value column entity destroyed).value
+      × (((column.value entity.index ≡ None) × ((without_value column entity destroyed).entities.removals entity.index ≡ column.entities.removals entity.index))
+        ⊎ ((without_value column entity destroyed).entities.removals entity.index ≡ Some (record { entity = entity; entity_destroyed = destroyed })))
+  removes_at destroyed = by_place (place_of members entity.index) refl
+    where
+      removal : Removal
+      removal = record { entity = entity; entity_destroyed = destroyed }
+      Next : Option ℕ → Set
+      Next at = without_place_in column.entities at entity.index removal
+      gone_here : (value : A) → updated column.value entity.index None entity.index ≡ Some value → ⊥
+      gone_here value has = grind only (has, updated_same column.value entity.index None)
+      by_place : (at : Option ℕ) → place_of members entity.index ≡ at
+          → AreTracked (Next at) × EditsAt entity.index column.entities (Next at) column.value (updated column.value entity.index None)
+            × (((column.value entity.index ≡ None) × ((Next at).removals entity.index ≡ column.entities.removals entity.index))
+              ⊎ ((Next at).removals entity.index ≡ Some removal))
+      by_place None absent = (tracked, record {
+          others = λ other apart. (updated_other column.value entity.index None other apart, refl, refl);
+          here = λ value has. absurd (gone_here value has);
+        }, inl (absent_none absent, refl))
+      by_place (Some place) placed =
+          let inside = at_bound members place (at_place_of members entity.index place placed) in
+          let tracked' : AreTracked (Next (Some place)) = record {
+              lengths = length-without_place changes place (omega only (tracked.lengths, inside)) ∙ ap (λ n. n - 1) tracked.lengths
+                  ∙ sym (length-without_place members place inside);
+              distinct = removed_distinct members entity.index place placed tracked.distinct;
+            } in
+          let by_index = values_after_removal members changes entity.index place tracked.lengths tracked.distinct placed in
+          let flags = flags_by (Next (Some place)) tracked' (updated (value_in members changes) entity.index None) by_index in
+          (tracked', record {
+            others = λ other apart.
+              let kept = updated_other column.entities.removals entity.index (Some removal) other apart in
+              (updated_other column.value entity.index None other apart,
+                flags other ∙ (λ i. dirty_by (kept i) (updated_other (value_in members changes) entity.index None other apart i))
+                  ∙ sym (is_dirty_by column.entities other tracked),
+                kept);
+            here = λ value has. absurd (gone_here value has);
+          }, inr (updated_same column.entities.removals entity.index (Some removal)))
+
+  -- ---- So each edit of the sender's keeps the receiver lagging behind.
+
+  mod _ (round : A → A) (was : Entities) (now : Store) (behind : ℕ → Option A)
+      (lags : IsBehind round was now.entities column.entities column.value behind) where
+    pub adding_lags : (value : A)
+        → IsBehind round was now.entities (with_value column entity value).entities (with_value column entity value).value behind
+    adding_lags value =
+        edited_lags round was now.entities now.entities entity.index column.entities (with_value column entity value).entities column.value
+          (with_value column entity value).value behind (adds_at value).1 lags (λ _ _. refl)
+          (λ none. absurd (grind only (none, updated_same column.value entity.index (Some value))))
+
+    pub removing_lags : IsBehind round was now.entities (without_value column entity false).entities (without_value column entity false).value behind
+    removing_lags =
+        let (_, edits, left) = removes_at false in
+        edited_lags round was now.entities now.entities entity.index column.entities (without_value column entity false).entities column.value
+          (without_value column entity false).value behind edits lags (λ _ _. refl)
+          (λ _. elim left [
+            | inl (none, same) ↦ elim (lags.gone entity.index none) [
+                | inl nothing ↦ inl nothing
+                | inr (inl dead) ↦ inr (inl dead)
+                | inr (inr (it, found, kept)) ↦ inr (inr (it, same ∙ found, kept))
+              ]
+            | inr removed ↦ inr (inr (_, removed, refl))
+          ])
+
+    -- Destroying the entity too, if what the receiver has there is of an entity of its own.
+    pub destroying_lags : ((value : A) → behind entity.index ≡ Some value → (it : Entity) × (entity_at was entity.index ≡ Some it))
+        → IsBehind round was (without_live now entity).entities (without_value column entity true).entities (without_value column entity true).value behind
+    destroying_lags held =
+        edited_lags round was now.entities (without_live now entity).entities entity.index column.entities (without_value column entity true).entities
+          column.value (without_value column entity true).value behind (removes_at true).1 lags
+          (λ other apart. updated_other now.entities entity.index _ other apart) (λ _. go (behind entity.index) refl)
+      where
+        at_index : (it : Entity) → entity_at was entity.index ≡ Some it → it.index ≡ entity.index
+        at_index it at = by_live (was entity.index).is_live at
+          where
+            by_live : (live : Bool) → cond live (Some (record { version = (was entity.index).version; index = entity.index })) None ≡ Some it
+                → it.index ≡ entity.index
+            by_live true is = grind only is
+            by_live false never = absurd (grind only never)
+        go : (there : Option A) → behind entity.index ≡ there → (behind entity.index ≡ None)
+            ⊎ (IsDead was (without_live now entity).entities entity.index ⊎ IsTaken ((without_value column entity true).entities.removals entity.index))
+        go None none = inl none
+        go (Some value) has =
+            let (it, at) = held value has in
+            inr (inl (it, at,
+              ap (λ index. ((without_live now entity).entities index).is_live && eqb ((without_live now entity).entities index).version it.version) (at_index it at)
+              ∙ ap (λ (found : Rattle.storage.specs.Handles.Index). found.is_live && eqb found.version it.version)
+                  (updated_same now.entities entity.index _)))
+
+-- Creating an entity, which has no contents yet and isn't one that the receiver has.
+pub creating_lags : {A : Type 0} (round : A → A) (was : Entities) (old new : Store) (entity : Entity) (set : Set) (contents behind : ℕ → Option A)
+    → Creates old entity new → is_alive was entity ≡ false → contents entity.index ≡ None
+    → IsBehind round was old.entities set contents behind → IsBehind round was new.entities set contents behind
+creating_lags round was old new entity set contents behind creates unknown nothing lags =
+    edited_lags round was old.entities new.entities entity.index set set contents contents behind
+      (record { others = λ _ _. (refl, refl, refl); here = λ value has. absurd (grind only (has, nothing)) }) lags
+      (λ other apart. (λ i. creates.is_live i other) ∙ updated_other old.entities entity.index _ other apart)
+      (λ none. elim (lags.gone entity.index none) [
+        | inl absent ↦ inl absent
+        | inr (inl (it, at, _)) ↦ inr (inl (it, at, still_dead it at))
+        | inr (inr taken) ↦ inr (inr taken)
+      ])
+  where
+    there : Bool → Option Entity
+    there live = cond live (Some (record { version = (was entity.index).version; index = entity.index })) None
+    still_dead : (it : Entity) → entity_at was entity.index ≡ Some it → is_alive new.entities it ≡ false
+    still_dead it at = by_live (was entity.index).is_live refl
+      where
+        by_live : (live : Bool) → (was entity.index).is_live ≡ live → is_alive new.entities it ≡ false
+        by_live false live = absurd (grind only (sym at ∙ ap there live))
+        by_live true live =
+            let same : it ≡ record { version = (was entity.index).version; index = entity.index } = grind only (sym at ∙ ap there live) in
+            by_version (is_alive new.entities it) refl same
+          where
+            by_version : (alive : Bool) → is_alive new.entities it ≡ alive → it ≡ record { version = (was entity.index).version; index = entity.index }
+                → is_alive new.entities it ≡ false
+            by_version false is _ = is
+            by_version true is same =
+                let index : it.index ≡ entity.index = ap (λ (e : Entity). e.index) same in
+                let at_new : (new.entities it.index) ≡ record { version = entity.version; is_live = true } =
+                  ap new.entities index ∙ (λ i. creates.is_live i entity.index) ∙ updated_same old.entities entity.index _ in
+                let version : it.version ≡ entity.version = grind only (is, at_new) in
+                let is_it : it ≡ entity = λ i. record { version = version i; index = index i } in
+                let known : is_alive was it ≡ true =
+                  ap (is_alive was) same ∙ (λ i. live i && eqb_itself (was entity.index).version i) in
+                absurd (grind only (known, ap (is_alive was) is_it, unknown))
+
+-- ---- Where a chain of deltas starts
+
+-- What loading gives is up to date.
+pub copied_is_current : {A : Type 0} (round : A → A) (members members' : List ℕ) (values values' : List A) → members' ≡ members
+    → ((index : ℕ) (value : A) → value_in members values index ≡ Some value → value_in members' values' index ≡ Some (round value))
+    → ((index : ℕ) → value_in members values index ≡ None → place_of members index ≡ None)
+    → SameContents round (value_in members values) (value_in members' values')
+copied_is_current {A} round members members' values values' same copied only index = go (value_in members values index) refl
+  where
+    go : (found : Option A) → value_in members values index ≡ found → value_in members' values' index ≡ mapped round (value_in members values index)
+    go None none = ap (λ them. value_at values' (place_of them index)) same ∙ ap (value_at values') (only index none) ∙ ap (mapped round) (sym none)
+    go (Some value) has = copied index value has ∙ ap (mapped round) (sym has)
+
+-- A receiver's baseline, which a codec has rounded, serves for the value itself.
+pub rounded_shares : {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (restored : C → Q → T) (codec : C)
+    → ((value : Q) → Fits codec value → quantized codec (restored codec value) ≡ value)
+    → (value : Option T) → ((it : T) → value ≡ Some it → Fits codec (quantized codec it))
+    → quantized_if quantized codec (mapped (rounded quantized restored codec) value) ≡ quantized_if quantized codec value
+rounded_shares quantized Fits restored codec once None _ = refl
+rounded_shares quantized Fits restored codec once (Some value) fits = ap Some (once (quantized codec value) (fits value refl))
+

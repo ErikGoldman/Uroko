@@ -105,11 +105,15 @@ impl Registry {
         self.entities.create()
     }
 
-    /// What is always so of a registry, for the proofs of code that uses one. It does nothing.
+    /// What is always so of a registry, for the proofs of code that uses one. It changes nothing.
     pub fn show_valid(&self)
         ensures { specs.IsRegistry self.now }
+        ensures paired { specs.ArePairedAll self.now }
     {
-        let _ = &self.entities;
+        let components = self.components.values();
+        for index in 0..components.len() {
+            components[index].show_paired();
+        }
     }
 
     /// The entity that has the singletons' values.

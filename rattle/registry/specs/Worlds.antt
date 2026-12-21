@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
 from Rattle.erased.specs.Raw use Contents, Reading
-from Rattle.registry.specs.Components use Component, IsSame, has, is_internal, is_singleton, kind_of, typed, without_row
+from Rattle.registry.specs.Components use Component, IsPaired, IsSame, has, is_internal, is_singleton, kind_of, typed, without_row
 from Rattle.storage.specs.Columns use Values, no_values
 from Rattle.storage.specs.Handles use Creates, Entities, Store, empty_store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
@@ -118,6 +118,11 @@ pub record IsRegistry (world : World) : Type 0 where
   pub names_differ : (index index' : ℕ) (component component' : Component)
       → world.components index ≡ Some component → world.components index' ≡ Some component'
       → component.name ≢ [] → component.name ≡ component'.name → index ≡ index'
+
+-- No component has a member twice, and one with values has a value for each member.
+abbrev pub ArePairedAll : World → Type 0
+ArePairedAll world = (index : ℕ) (component : Component) → world.components index ≡ Some component
+    → IsPaired component.entities component.values
 
 -- ---- What a method changes
 

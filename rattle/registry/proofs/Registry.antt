@@ -1,4 +1,5 @@
 -- The answers to the goals of `Registry`'s methods.
+from Rattle.registry.crate.proofs.Worlds use place_of_value
 from Rattle.registry.specs.Components use is_singleton
 from Rattle.registry.types use Singleton, component-Role as Role
 from RattleGenerated.Prelude use ThisTarget
@@ -508,3 +509,14 @@ registry-impl-Registry-new-create-id-allowed known full =
           (record { version = known.create-holder.result.version; is_live = true }) 1).is_live) at_zero
       ∙ ap (λ it. (it.entities 1).is_live) started in
     absurd (grind only (one_live, one_dead))
+
+-- ---- `show_valid`
+
+pub registry-impl-Registry-show_valid-returns-clause-paired {𝓁} : needs.registry-impl-Registry-show_valid-returns-clause-paired-goal {𝓁}
+registry-impl-Registry-show_valid-returns-clause-paired known index component found =
+    let column = known.fields_of-self.components in
+    let list = known.values-components.result.now in
+    let (place, at) = place_of_value column list known.values-components.ensures.value index component
+          (sym (ap (λ (it : World). it.components index) known.fields_of-self.is) ∙ found) in
+    known.loop-index.invariant place component
+      (omega only (at_bound list place at, known.loop-index-test.is, known.len.ensures.value)) at
