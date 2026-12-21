@@ -106,10 +106,17 @@ impl<'a, T> Write<'a, T> {
     pub fn write(&mut self, entity: Entity) -> Option<&mut T>
         ensures { specs.LentWrites self.old entity result self.new }
     {
+        self.write_hinted(entity, usize::MAX)
+    }
+
+    /// `write`, looking first at the position `hint`, as a walk of this component's members gives it.
+    pub fn write_hinted(&mut self, entity: Entity, hint: usize) -> Option<&mut T>
+        ensures { specs.LentWrites self.old entity result self.new }
+    {
         if !self.entities.is_alive(entity) {
             return None;
         }
-        let position = self.changes.position(entity.index())?;
+        let position = self.changes.position_hinted(entity.index(), hint)?;
         self.changes.mark_dirty(position);
         Some(&mut self.values[position])
     }
@@ -129,10 +136,15 @@ impl<'a, T> Values<'a, T> {
     }
 
     pub fn get(&self, entity: Entity) -> Option<&'a T> {
+        self.get_hinted(entity, usize::MAX)
+    }
+
+    /// `get`, looking first at the position `hint`, as a walk of this component's members gives it.
+    pub fn get_hinted(&self, entity: Entity, hint: usize) -> Option<&'a T> {
         if !self.entities.is_alive(entity) {
             return None;
         }
-        let position = self.members.position(entity.index())?;
+        let position = self.members.position_hinted(entity.index(), hint)?;
         if position < self.values.len() { Some(&self.values[position]) } else { None }
     }
 

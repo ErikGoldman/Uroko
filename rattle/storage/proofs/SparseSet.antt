@@ -11,7 +11,7 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.storage.specs.Lemmas.Lists use
     among_swapped, at_place_of, changed_at_is, gone, has_room, has_small_places, inverse_after_push, inverse_after_swap,
-    inverse_after_swap_remove, inverse_distinct, inverse_is_place_of, is_in_at, is_in_if_placed, is_updated,
+    inverse_after_swap_remove, inverse_distinct, inverse_is_place_of, place_of_at, is_in_at, is_in_if_placed, is_updated,
     no_place, not_in_the_map, pushed_indices, stay_indices, swap_remove_is
 from Rattle.storage.crate.proofs.Removals use
     index_at, indices_after_push, indices_after_set, indices_without_place, latest_after_push, latest_after_removal,
@@ -29,6 +29,29 @@ pub sparse_set-impl-SparseSet-members-returns-clause-distinct {𝓁} : needs.spa
 sparse_set-impl-SparseSet-members-returns-clause-distinct known =
     let self = known.fields_of-self in
     subst NoneTwice (sym known.deref.ensures.value) (inverse_distinct self.members self.positions known.invariant_of-self.placed)
+
+-- A member at the hint is where the index is, since no index is a member twice.
+pub sparse_set-impl-SparseSet-position_hinted-returns-then-members-index {𝓁}
+    : needs.sparse_set-impl-SparseSet-position_hinted-returns-then-members-index-goal {𝓁}
+sparse_set-impl-SparseSet-position_hinted-returns-then-members-index known =
+    let members = known.members-members in
+    sym (subst (λ it. place_of it known.args.index ≡ Some known.args.hint) members.ensures.value
+      (place_of_at members.result.now known.args.index known.args.hint members.ensures.distinct
+        (known.element-members.is ∙ ap Some known.if-members-index.is)))
+
+pub sparse_set-impl-Changing-a-position_hinted-returns-then-members-index {𝓁}
+    : needs.sparse_set-impl-Changing-a-position_hinted-returns-then-members-index-goal {𝓁}
+sparse_set-impl-Changing-a-position_hinted-returns-then-members-index known =
+    let members = known.members-members in
+    sym (subst (λ it. place_of it known.args.index ≡ Some known.args.hint) members.ensures.value
+      (place_of_at members.result.now known.args.index known.args.hint members.ensures.distinct
+        (known.element-members.is ∙ ap Some known.if-members-index.is)))
+
+pub sparse_set-impl-Changing-a-members-returns-clause-distinct {𝓁}
+    : needs.sparse_set-impl-Changing-a-members-returns-clause-distinct-goal {𝓁}
+sparse_set-impl-Changing-a-members-returns-clause-distinct known =
+    let self = known.fields_of-self in
+    inverse_distinct self.members.now self.positions.now known.invariant_of-self.placed
 
 pub sparse_set-impl-SparseSet-position-returns {𝓁} : needs.sparse_set-impl-SparseSet-position-returns-goal {𝓁}
 sparse_set-impl-SparseSet-position-returns known =

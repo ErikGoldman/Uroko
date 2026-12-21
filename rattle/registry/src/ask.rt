@@ -78,6 +78,19 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         };
         Some((first, second))
     }
+
+    fn fetch_hinted<'a: 'r, 'r>(
+        query: &'r mut (A::Query<'a>, B::Query<'a>),
+        entity: Entity,
+        hint: usize,
+    ) -> Option<(A::Item<'r>, B::Item<'r>)> {
+        let first = A::fetch_hinted(&mut query.0, entity, hint)?;
+        let Some(second) = B::fetch_hinted(&mut query.1, entity, hint) else {
+            drop(first);
+            return None;
+        };
+        Some((first, second))
+    }
 }
 
 // ---- Reading and writing a component
@@ -132,6 +145,10 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, entity: Entity) -> Option<&'r T> {
         query.as_ref()?.get(entity)
     }
+
+    fn fetch_hinted<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, entity: Entity, hint: usize) -> Option<&'r T> {
+        query.as_ref()?.get_hinted(entity, hint)
+    }
 }
 
 impl<T: Send + Sync + 'static> Ask for Writes<T> {
@@ -166,6 +183,10 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, entity: Entity) -> Option<&'r mut T> {
         query.as_mut()?.write(entity)
+    }
+
+    fn fetch_hinted<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, entity: Entity, hint: usize) -> Option<&'r mut T> {
+        query.as_mut()?.write_hinted(entity, hint)
     }
 }
 

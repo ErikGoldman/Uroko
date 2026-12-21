@@ -38,6 +38,13 @@ pub trait Ask {
 
     /// The entity's item, or None if the entity doesn't pass the query's filters.
     fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>>;
+
+    /// `fetch`, where `hint` is the entity's position in the driver's members: a term that walks them finds its
+    /// value there without looking it up.
+    fn fetch_hinted<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity, hint: usize) -> Option<Self::Item<'r>> {
+        let _ = hint;
+        Self::fetch(query, entity)
+    }
 }
 
 /// What a body is given of each entity: the request's item.
@@ -148,7 +155,7 @@ pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditiona
     };
     for which in 0..members.len() {
         if let Some(entity) = entities.at(members[which]) {
-            if let Some(item) = A::fetch(query, entity) {
+            if let Some(item) = A::fetch_hinted(query, entity, which) {
                 body(entity, Entry(item));
             }
         }

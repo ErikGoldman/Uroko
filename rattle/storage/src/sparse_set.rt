@@ -66,6 +66,7 @@ impl<'a> Changing<'a> {
     pub fn members(&self) -> &[u32]
         ensures { result.now ≡ self.now.members }
         ensures paired { length self.now.changes.old ≡ length self.now.members }
+        ensures distinct { specs.NoneTwice result.now }
     {
         let _ = &self.positions;
         self.members
@@ -93,6 +94,17 @@ impl<'a> Changing<'a> {
         let _ = &self.members;
         let _ = &self.changes;
         self.positions.get(index)
+    }
+
+    /// `position`, looking first at `hint`, as a walk of the members gives it, which saves a lookup.
+    pub fn position_hinted(&self, index: u32, hint: usize) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members index }
+    {
+        let members = self.members();
+        if hint < members.len() && members[hint] == index {
+            return Some(hint);
+        }
+        self.position(index)
     }
 
     pub fn mark_dirty(&mut self, position: usize)
@@ -154,6 +166,17 @@ impl SparseSet {
         ensures fits { length self.now.members < 2 ^ usize_bits }
     {
         self.positions.get(index)
+    }
+
+    /// `position`, looking first at `hint`, as a walk of the members gives it, which saves a lookup.
+    pub fn position_hinted(&self, index: u32, hint: usize) -> Option<usize>
+        ensures { result ≡ specs.place_of self.now.members index }
+    {
+        let members = self.members();
+        if hint < members.len() && members[hint] == index {
+            return Some(hint);
+        }
+        self.position(index)
     }
 
     pub fn contains(&self, index: u32) -> bool
