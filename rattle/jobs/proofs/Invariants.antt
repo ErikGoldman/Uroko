@@ -6,7 +6,7 @@ from Rattle.jobs.crate.given use
     receipt-are_of-given,
     access-lists-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
-    runner-impl-Jobs-run_jobs_with-given, runner-impl-Jobs-job_accesses-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
+    runner-impl-Jobs-run_jobs_with-given, runner-job_accesses-given, runner-impl-Jobs-positions_of-given, runner-impl-Jobs-schedule_of-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
 from Rattle.jobs.specs use After, Framed, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use registry-Registry-read-Hidden
@@ -40,9 +40,21 @@ runner-impl-Jobs-skipped = record {
   loop-which = λ now. length now.skipped ≡ now.which;
 }
 
-abbrev pub runner-impl-Jobs-job_accesses {𝓁} : runner-impl-Jobs-job_accesses-given {𝓁, _}
-runner-impl-Jobs-job_accesses = record {
-  loop-which = λ now. now.accesses ≡ as_jobs (take now.which now.args.self.now);
+abbrev pub runner-job_accesses {𝓁} : runner-job_accesses-given {𝓁, _}
+runner-job_accesses = record {
+  loop-which = λ now. now.scheduled ≡ as_jobs (take now.which now.args.accesses.now);
+}
+
+abbrev pub runner-impl-Jobs-schedule_of {𝓁} : runner-impl-Jobs-schedule_of-given {𝓁, _}
+runner-impl-Jobs-schedule_of = record {
+  loop-which = λ now. length now.accesses ≡ now.which;
+  loop-at = λ now. ⊤;
+  loop-place = λ now. ⊤;
+}
+
+abbrev pub runner-impl-Jobs-positions_of {𝓁} : runner-impl-Jobs-positions_of-given {𝓁, _}
+runner-impl-Jobs-positions_of = record {
+  loop-which = λ now. (place job : ℕ) → get_elem? now.positions place ≡ Some job → job < length now.args.self.now;
 }
 
 abbrev pub runner-has_structural {𝓁} : runner-has_structural-given {𝓁, _}
@@ -54,9 +66,9 @@ runner-has_structural = record {
 abbrev pub runner-impl-Jobs-run_jobs_with {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → runner-impl-Jobs-run_jobs_with-given {𝓁, _} generics
 runner-impl-Jobs-run_jobs_with generics = record {
   loop-stage = λ now. (now.handlers.old ≡ now.args.handlers.old) × (now.self.old ≡ now.args.self.old)
-      × (length now.ran ≡ now.stage) × (now.stage ≤ length now.stages)
+      × (length now.ran ≡ now.stage) × (now.stage ≤ length now.fields_of-self.stages)
       × ((place : ℕ) (stage : Stage ℕ) → get_elem? now.ran place ≡ Some stage
-          → (get_elem? now.stages place ≡ Some stage.jobs)
+          → (get_elem? now.fields_of-self.stages place ≡ Some stage.jobs)
             × After now.args.handlers.old (has_structural (as_jobs now.args.self.old) stage.jobs) stage.handled)
       × (length now.fields_of-self.bodies ≡ length now.fields_of-self.accesses)
       × (NoneOf (λ job. job.structural) now.args.self.old → now.args.registry.old.events ≡ []

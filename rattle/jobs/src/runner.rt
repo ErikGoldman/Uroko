@@ -165,15 +165,21 @@ pub struct Jobs {
     entities: Vec<Entity>,
     /// Ascending, as `push` keeps them.
     orders: Vec<i32>,
+    /// What the scheduler is told of each job, and the stages that it gave, which `push` keeps up to date.
+    scheduled: Vec<JobAccess>,
+    stages: Vec<Vec<usize>>,
     min_shared_values: usize,
     ghost aligned: {
         (length entities ≡ length accesses) × (length bodies ≡ length accesses) × (length orders ≡ length accesses)
+    },
+    ghost scheduling: {
+        (scheduled ≡ specs.as_jobs accesses) × specs.EachOnce (length accesses) stages × specs.Ordered scheduled stages
     },
 }
 
 impl Model for Jobs {
     ghost Value = { List specs.Declared };
-    ghost Jobs = { λ accesses _ _ _ _. accesses };
+    ghost Jobs = { λ accesses _ _ _ _ _ _. accesses };
 }
 
 impl Jobs {
@@ -189,7 +195,15 @@ impl Jobs {
     pub fn sharing_from(min_shared_values: usize) -> Jobs
         ensures { result ≡ [] }
     {
-        Jobs { accesses: Vec::new(), bodies: Vec::new(), entities: Vec::new(), orders: Vec::new(), min_shared_values }
+        Jobs {
+            accesses: Vec::new(),
+            bodies: Vec::new(),
+            entities: Vec::new(),
+            orders: Vec::new(),
+            scheduled: Vec::new(),
+            stages: Vec::new(),
+            min_shared_values,
+        }
     }
 
     /// Each job's entity, by its position.
@@ -292,6 +306,9 @@ impl Jobs {
         self.bodies.insert(place, body);
         self.entities.insert(place, entity);
         self.orders.insert(place, job.order);
+        let scheduled = job_accesses(&self.accesses);
+        self.stages = schedule(&scheduled);
+        self.scheduled = scheduled;
         entity
     }
 
@@ -327,38 +344,34 @@ impl Jobs {
     /// The stages that these of the jobs would run in by themselves, in the order that they were added, as C++'s
     /// `compile_job_graph`. An entity that isn't one of the jobs is left out.
     pub fn schedule_of(&self, jobs: &[Entity]) -> Vec<Vec<Entity>> {
-        let mut chosen: Vec<usize> = Vec::new();
+        let chosen = self.positions_of(jobs);
         let mut accesses = Vec::new();
-        for which in 0..self.entities.len() {
-            if jobs.contains(&self.entities[which]) {
-                if let Some(access) = self.accesses.get(which) {
-                    chosen.push(which);
-                    accesses.push(access.job_access());
-                }
-            }
+        for which in 0..chosen.len() {
+            accesses.push(self.accesses[chosen[which]].job_access());
         }
-        let mut stages = Vec::new();
-        for stage in schedule(&accesses) {
+        let stages = schedule(&accesses);
+        let mut named = Vec::new();
+        for at in 0..stages.len() {
             let mut entities = Vec::new();
-            for job in stage {
-                if let Some(entity) = chosen.get(job).and_then(|&which| self.entities.get(which)) {
-                    entities.push(*entity);
-                }
+            for place in 0..stages[at].len() {
+                entities.push(self.entities[chosen[stages[at][place]]]);
             }
-            stages.push(entities);
+            named.push(entities);
         }
-        stages
+        named
     }
 
-    /// What the scheduler is told of each job.
-    fn job_accesses(&self) -> Vec<JobAccess>
-        ensures { result ≡ specs.as_jobs self.now }
+    /// The positions of the jobs whose entities are listed, in the order that they were added.
+    fn positions_of(&self, jobs: &[Entity]) -> Vec<usize>
+        ensures { (place job : ℕ) → get_elem? result place ≡ Some job → job < length self.now }
     {
-        let mut accesses = Vec::new();
-        for which in 0..self.accesses.len() {
-            accesses.push(self.accesses[which].job_access());
+        let mut positions = Vec::new();
+        for which in 0..self.entities.len() {
+            if jobs.contains(&self.entities[which]) {
+                positions.push(which);
+            }
         }
-        accesses
+        positions
     }
 
     /// Runs the jobs stage by stage. A stage's jobs run at once, one on this thread and the others on the pool's, if
@@ -408,12 +421,10 @@ impl Jobs {
         registry.pack_groups();
         let listed = options.listed();
         let pool = if options.single_threaded { None } else { Some(pool) };
-        let accesses = self.job_accesses();
-        let stages = schedule(&accesses);
         let mut ran = Vec::new();
         let mut stage = 0;
-        while stage < stages.len() {
-            let jobs = &stages[stage];
+        while stage < self.stages.len() {
+            let jobs = &self.stages[stage];
             let skipped = self.skipped(registry, options);
             let receipts = run_stage(
                 registry,
@@ -425,7 +436,7 @@ impl Jobs {
                 pool,
                 self.min_shared_values,
             );
-            let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };
+            let handled = if has_structural(&self.scheduled, jobs) { Some(dispatch(registry, handlers)) } else { None };
             ran.push(Stage { jobs: receipts, handled });
             stage += 1;
         }
@@ -480,6 +491,17 @@ impl RunOptions {
         listed.dedup();
         Some(listed)
     }
+}
+
+/// What the scheduler is told of each job.
+fn job_accesses(accesses: &[Access]) -> Vec<JobAccess>
+    ensures { result ≡ specs.as_jobs accesses.now }
+{
+    let mut scheduled = Vec::new();
+    for which in 0..accesses.len() {
+        scheduled.push(accesses[which].job_access());
+    }
+    scheduled
 }
 
 /// Whether any of these jobs is structural.
