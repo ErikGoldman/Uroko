@@ -69,6 +69,24 @@ impl<'a, A: Ask> View<'a, A> {
         each_of::<A, F>(self.entities, &mut self.query, body);
     }
 
+    /// `each`, in the opposite order, as C++'s `each_reverse`.
+    #[partial]
+    pub fn each_reverse<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, mut body: F)
+        panics_only_if { ⊤ }
+    {
+        let Some(members) = A::driver(&self.query) else {
+            return each_of::<A, F>(self.entities, &mut self.query, body);
+        };
+        for step in 0..members.len() {
+            let which = members.len() - 1 - step;
+            if let Some(entity) = self.entities.at(members[which]) {
+                if let Some(item) = A::fetch(&mut self.query, entity) {
+                    body(entity, Entry(item));
+                }
+            }
+        }
+    }
+
     /// The live entities that the request's filters keep, in the order that `each` walks them. With no filtering
     /// term, none.
     pub fn entities(&mut self) -> Vec<Entity> {

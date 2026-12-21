@@ -121,3 +121,23 @@ fn a_view_refuses_one_component_twice() {
     let read_twice = (read(&position), (read(&position), ()));
     assert!(registry.view(&read_twice).is_some());
 }
+
+#[test]
+#[partial]
+fn each_reverse_walks_the_other_way() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let mut created = Vec::new();
+    for x in 0..3 {
+        let entity = registry.create();
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x }).is_ok());
+        created.push(entity);
+    }
+    let Some(mut view) = registry.view(&(read(&position), ())) else { panic!() };
+    let mut forward = Vec::new();
+    view.each(|entity, _| forward.push(entity));
+    let mut backward = Vec::new();
+    view.each_reverse(|entity, _| backward.push(entity));
+    backward.reverse();
+    assert!(forward == created && backward == forward);
+}
