@@ -244,20 +244,6 @@ pub fn live_entities(registry: &Registry) -> Vec<Entity>
 }
 
 /// The registry's components, in the order of their indices.
-fn components(registry: &Registry) -> Vec<Entity>
-    ensures components {
-        (place : ℕ) (id : _) → get_elem? result place ≡ Some id → specs.IsComponent registry.now id
-    }
-{
-    let mut found: Vec<Entity> = Vec::new();
-    for index in 0..registry.entity_slots().len() {
-        if let Some(id) = registry.component_at_index(index as u32) {
-            found.push(id);
-        }
-    }
-    found
-}
-
 fn kind_name(kind: EntityKind) -> &'static [u8] {
     match kind {
         EntityKind::Invalid => b"Invalid",
@@ -347,78 +333,11 @@ fn write_component<I: Inspectors>(out: &mut Vec<u8>, registry: &Registry, inspec
 
 /// The registry's components in the order of their ids, as C++'s `Registry::components` sorts them. An `Entity`
 /// orders by its version and then its index, as its bits do.
-fn components_by_id(registry: &Registry) -> Vec<Entity> {
-    let mut ids = components(registry);
-    ids.sort_unstable();
-    ids
-}
-
-/// The entity's components but the singletons, in the order of their ids.
-fn components_of(registry: &Registry, entity: Entity) -> Vec<Entity>
-    ensures has {
-        (place : ℕ) (id : _) → get_elem? result place ≡ Some id
-        → specs.IsComponent registry.now id × (specs.contains registry.now id entity ≡ true)
-    }
-{
-    // Choosing after sorting needs no proof that sorting keeps what was chosen.
-    let sorted = components_by_id(registry);
-    let mut found: Vec<Entity> = Vec::new();
-    for &id in sorted.as_slice() {
-        if has_ordinary(registry, id, entity) {
-            found.push(id);
-        }
-    }
-    found
-}
-
-fn has_ordinary(registry: &Registry, id: Entity, entity: Entity) -> bool
-    ensures { result ≡ true → specs.IsComponent registry.now id × (specs.contains registry.now id entity ≡ true) }
-{
-    registry.is_component(id) && !registry.is_singleton(id) && registry.contains(id, entity)
-}
-
-/// The singletons, in the order of their ids.
-fn singletons_of(registry: &Registry) -> Vec<Entity>
-    ensures singletons {
-        (place : ℕ) (id : _) → get_elem? result place ≡ Some id
-        → specs.IsComponent registry.now id × (specs.singleton_at registry.now id ≡ Some true)
-    }
-{
-    let sorted = components_by_id(registry);
-    let mut found: Vec<Entity> = Vec::new();
-    for &id in sorted.as_slice() {
-        if is_singleton(registry, id) {
-            found.push(id);
-        }
-    }
-    found
-}
-
-fn is_singleton(registry: &Registry, id: Entity) -> bool
-    ensures { result ≡ true → specs.IsComponent registry.now id × (specs.singleton_at registry.now id ≡ Some true) }
-{
-    registry.is_component(id) && registry.is_singleton(id)
-}
-
-/// The tags, in the order of their indices, as C++'s `registered_tags` lists them.
-fn tags(registry: &Registry) -> Vec<Entity>
-    ensures tags { (place : ℕ) (id : _) → get_elem? result place ≡ Some id → specs.IsTag registry.now id }
-{
-    let all = components(registry);
-    let mut found: Vec<Entity> = Vec::new();
-    for &id in all.as_slice() {
-        if registry.is_tag(id) {
-            found.push(id);
-        }
-    }
-    found
-}
-
 fn singletons<I: Inspectors>(registry: &Registry, inspectors: &I) -> Vec<u8> {
     let holder = registry.holder();
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_bytes(b"{\"data\":{\"singletons\":[");
-    let ids = singletons_of(registry);
+    let ids = registry.singleton_components();
     for place in 0..ids.len() {
         if place != 0 {
             out.push(b',');
@@ -436,7 +355,7 @@ fn singletons<I: Inspectors>(registry: &Registry, inspectors: &I) -> Vec<u8> {
 fn registered_tags(registry: &Registry) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_bytes(b"{\"data\":{\"registeredTags\":[");
-    let ids = tags(registry);
+    let ids = registry.tags();
     for place in 0..ids.len() {
         let id = ids[place];
         if place != 0 {
@@ -462,7 +381,7 @@ fn entity_detail<I: Inspectors>(registry: &Registry, inspectors: &I, context: &C
     out.extend_from_bytes(b"{\"data\":{\"entity\":{");
     write_entity_fields(&mut out, registry, entity, name.as_slice());
     out.extend_from_bytes(b",\"components\":[");
-    let ids = components_of(registry, entity);
+    let ids = registry.components(entity);
     for place in 0..ids.len() {
         if place != 0 {
             out.push(b',');

@@ -9,9 +9,11 @@ from Rattle.registry.crate.given use
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
     registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
     registry-delta-prune-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
-    registry-delta-remove_tags-given, registry-delta-insert_tags-given
+    registry-delta-remove_tags-given, registry-delta-insert_tags-given,
+    registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
+    registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given
 from Rattle.registry.specs use
-    AllAlive, IsIn, IsPrunedLive, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    AllAlive, IsComponent, IsIn, IsTag, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lists use is_some
@@ -196,4 +198,26 @@ registry-delta-insert_values generics = record {
       × ((n : ℕ) → IsIn n now.component.old.entities.members
           → IsIn n now.args.component.old.entities.members ⊎ ((now.entities.now.entities n).is_live ≡ true));
   loop-which-measure = λ now. length now.rows - now.which;
+}
+
+abbrev pub registry-listing-impl-Registry-component_ids {𝓁} : registry-listing-impl-Registry-component_ids-given {𝓁, _}
+registry-listing-impl-Registry-component_ids = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsComponent now.args.self.now id;
+}
+
+abbrev pub registry-listing-impl-Registry-components {𝓁} : registry-listing-impl-Registry-components-given {𝓁, _}
+registry-listing-impl-Registry-components = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id
+      → IsComponent now.args.self.now id × (contains now.args.self.now id now.args.entity ≡ true);
+}
+
+abbrev pub registry-listing-impl-Registry-singleton_components {𝓁} : registry-listing-impl-Registry-singleton_components-given {𝓁, _}
+registry-listing-impl-Registry-singleton_components = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id
+      → IsComponent now.args.self.now id × (singleton_at now.args.self.now id ≡ Some true);
+}
+
+abbrev pub registry-listing-impl-Registry-tags {𝓁} : registry-listing-impl-Registry-tags-given {𝓁, _}
+registry-listing-impl-Registry-tags = record {
+  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsTag now.args.self.now id;
 }

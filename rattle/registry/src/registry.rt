@@ -12,6 +12,7 @@ use crate::component::Component;
 mod delta;
 mod events;
 mod jobs;
+mod listing;
 mod loans;
 mod restore;
 mod views;
@@ -498,6 +499,19 @@ impl Registry {
             return None;
         }
         component_mut(&mut self.components, key.id).write(&key.type_key, entity.index())
+    }
+
+    /// The entity's value, which is marked as dirty, after its default is added if it had none, as C++'s
+    /// `ensure`. None if the entity is dead.
+    pub fn ensure<'a, T: Default + Drop>(&'a mut self, key: &Key<T>, entity: Entity) -> Option<&'a mut T>
+        requires { specs.IsKeyOf self.old key.now }
+        ensures keys { specs.Kept self.old self.new }
+        ensures when_dead { specs.alive self.old entity ≡ false → (self.new ≡ self.old) × (result ≡ None) }
+    {
+        if self.get(key, entity).is_none() {
+            let _ = self.add(key, entity, T::default());
+        }
+        self.write(key, entity)
     }
 
     /// Returns the value that this replaces, or gives the new one back if the entity is dead.

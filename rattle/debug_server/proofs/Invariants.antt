@@ -18,8 +18,8 @@ from Rattle.debug_server.crate.given use
     inspect-printable_start-given,
     document-digits_end-given, document-impl-Document-parse-given, document-impl-Number-whole-given,
     document-skip_space-given, document-string_at-given, http-decimal_at-given, json-write_quoted-given,
-    respond-components-given, respond-components_of-given, respond-live_entities-given, respond-singletons_of-given,
-    respond-tags-given, respond-without_spaces-given
+    respond-live_entities-given,
+    respond-without_spaces-given
 from Rattle.debug_server.specs use IsComponent, IsTag, alive, contains, escaped, singleton_at
 
 -- A walk over text from a start, which stays at or before its end.
@@ -82,27 +82,9 @@ respond-live_entities = record {
   loop-place = λ now. (place : ℕ) (entity : _) → get_elem? now.live place ≡ Some entity → alive now.registry.now entity ≡ true;
 }
 
-abbrev pub respond-components {𝓁} : respond-components-given {𝓁, _}
-respond-components = record {
-  loop-index = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsComponent now.registry.now id;
-}
 
-abbrev pub respond-components_of {𝓁} : respond-components_of-given {𝓁, _}
-respond-components_of = record {
-  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id
-      → IsComponent now.registry.now id × (contains now.registry.now id now.entity ≡ true);
-}
 
-abbrev pub respond-singletons_of {𝓁} : respond-singletons_of-given {𝓁, _}
-respond-singletons_of = record {
-  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id
-      → IsComponent now.registry.now id × (singleton_at now.registry.now id ≡ Some true);
-}
 
-abbrev pub respond-tags {𝓁} : respond-tags-given {𝓁, _}
-respond-tags = record {
-  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsTag now.registry.now id;
-}
 
 -- Each byte so far is shown as one byte.
 abbrev pub inspect-printable_start {𝓁} : inspect-printable_start-given {𝓁, _}

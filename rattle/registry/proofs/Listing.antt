@@ -1,0 +1,66 @@
+-- The component listings keep only what they checked.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Listing ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Option, Some, [], ◌∷◌, inl, inr, true, ℕ, ◌++◌, ◌≡◌, ◌⊎◌
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
+from native.List use get_elem?
+from std.Path use subst, sym, ◌∙◌
+from Rattle.registry.specs use IsComponent, IsTag, contains, singleton_at
+from Rattle.registry.crate.needs use
+    registry-listing-impl-Registry-component_ids-loop-id-preserved-goal,
+    registry-listing-impl-Registry-components-loop-id-preserved-goal,
+    registry-listing-impl-Registry-singleton_components-loop-id-preserved-goal,
+    registry-listing-impl-Registry-tags-loop-id-preserved-goal
+
+-- What holds of each element of a list holds of each after one more that it holds of is added.
+pub each_pushed : {A : Type 0} (P : A → Type 0) (list : List A) (new : A)
+    → ((p : ℕ) (y : A) → get_elem? list p ≡ Some y → P y) → P new
+    → (p : ℕ) (y : A) → get_elem? (list ++ [ new ]) p ≡ Some y → P y
+each_pushed P list new every holds p y found = elim (at_pushed list new p y found) [
+    inl here ↦ subst P (sym here.1) holds
+  | inr before ↦ every p y before
+]
+
+pub registry-listing-impl-Registry-component_ids-loop-id-preserved {𝓁} : registry-listing-impl-Registry-component_ids-loop-id-preserved-goal {𝓁}
+registry-listing-impl-Registry-component_ids-loop-id-preserved known = elim known.if-is_component.branch [
+    inl way ↦ λ place id found.
+      each_pushed (λ c. IsComponent known.args.self.now c) known.loop-id.found known.in-Some.field-0.now
+        known.loop-id.invariant (known.is_component.ensures.value.0 way.if-is_component.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]
+
+pub registry-listing-impl-Registry-components-loop-id-preserved {𝓁} : registry-listing-impl-Registry-components-loop-id-preserved-goal {𝓁}
+registry-listing-impl-Registry-components-loop-id-preserved known = elim known.if-has_ordinary.branch [
+    inl way ↦ λ place id found.
+      each_pushed (λ c. IsComponent known.args.self.now c × (contains known.args.self.now c known.args.entity ≡ true))
+        known.loop-id.found known.in-Some.field-0.now known.loop-id.invariant
+        (known.has_ordinary.ensures.value way.if-has_ordinary.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]
+
+pub registry-listing-impl-Registry-singleton_components-loop-id-preserved {𝓁} : registry-listing-impl-Registry-singleton_components-loop-id-preserved-goal {𝓁}
+registry-listing-impl-Registry-singleton_components-loop-id-preserved known = elim known.if-is_singleton_component.branch [
+    inl way ↦ λ place id found.
+      each_pushed (λ c. IsComponent known.args.self.now c × (singleton_at known.args.self.now c ≡ Some true))
+        known.loop-id.found known.in-Some.field-0.now known.loop-id.invariant
+        (known.is_singleton_component.ensures.value way.if-is_singleton_component.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]
+
+pub registry-listing-impl-Registry-tags-loop-id-preserved {𝓁} : registry-listing-impl-Registry-tags-loop-id-preserved-goal {𝓁}
+registry-listing-impl-Registry-tags-loop-id-preserved known = elim known.if-is_tag.branch [
+    inl way ↦ λ place id found.
+      each_pushed (λ c. IsTag known.args.self.now c) known.loop-id.found known.in-Some.field-0.now
+        known.loop-id.invariant (known.is_tag.ensures.value.0 way.if-is_tag.is) place id
+        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
+  | inr way ↦ λ place id found.
+      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
+  ]

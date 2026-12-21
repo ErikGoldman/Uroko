@@ -1,0 +1,61 @@
+use std::any::Any;
+
+use crate::{Key, Registry};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Drop)]
+struct Position {
+    x: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Gravity {
+    dy: i32,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn the_registry_lists_an_entitys_components_its_singletons_and_its_tags() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let Ok(gravity) = registry.register_singleton("Gravity", Gravity { dy: -1 }) else { panic!() };
+    let Ok(frozen) = registry.register_tag("Frozen") else { panic!() };
+    let entity = registry.create();
+    let bare = registry.create();
+    assert!(registry.owns(&position) && registry.add(&position, entity, Position { x: 1 }).is_ok());
+    assert!(registry.is_tag(frozen) && registry.add_tag(frozen, entity));
+
+    assert!(registry.components(entity) == vec![position.id(), frozen]);
+    assert!(registry.components(bare).is_empty());
+    assert!(registry.singleton_components() == vec![gravity.id()]);
+    assert!(registry.tags() == vec![frozen]);
+}
+
+#[test]
+#[partial]
+fn ensure_adds_the_default_only_when_the_entity_has_none() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let entity = registry.create();
+    match registry.ensure(&position, entity) {
+        Some(value) => value.x = 5,
+        None => panic!(),
+    }
+    match registry.ensure(&position, entity) {
+        Some(value) => assert!(value.x == 5),
+        None => panic!(),
+    }
+    assert!(registry.destroy(entity));
+    assert!(registry.owns(&position) && registry.ensure(&position, entity).is_none());
+}
