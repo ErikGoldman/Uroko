@@ -50,6 +50,34 @@ pub fn load(bytes: &[u8], start: usize, end: usize) -> u64
     requires within { end ≤ 8 * length bytes.now }
     ensures { result ≡ specs.number (specs.slice start end (specs.bits_of bytes.now)) }
 {
+    let first = start / 8;
+    if start < end && first + 8 < bytes.len() {
+        return load_words(bytes, start, end);
+    }
+    load_bytes(bytes, start, end)
+}
+
+/// `load`, from eight bytes at once and the one after them, which is many times as fast as `load_bytes`.
+fn load_words(bytes: &[u8], start: usize, end: usize) -> u64
+    requires range { start < end × end ≤ start + 64 }
+    requires within { start / 8 + 8 < length bytes.now }
+    ensures { result ≡ specs.number (specs.slice start end (specs.bits_of bytes.now)) }
+{
+    let first = start / 8;
+    let shift = start % 8;
+    let mut eight = [0u8; 8];
+    eight.copy_from_slice(&bytes[first..first + 8]);
+    let low = u64::from_le_bytes(eight) >> shift;
+    let high = ((bytes[first + 8] as u64) << 1) << (63 - shift);
+    low_bits_of(low | high, end - start)
+}
+
+/// `load`, a byte at a time, for the last bytes.
+fn load_bytes(bytes: &[u8], start: usize, end: usize) -> u64
+    requires range { start ≤ end × end ≤ start + 64 }
+    requires within { end ≤ 8 * length bytes.now }
+    ensures { result ≡ specs.number (specs.slice start end (specs.bits_of bytes.now)) }
+{
     let mut value = 0u64;
     let mut at = start;
     while at < end {

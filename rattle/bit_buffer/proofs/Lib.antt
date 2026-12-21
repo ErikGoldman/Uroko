@@ -28,8 +28,8 @@ from Rattle.bit_buffer.crate.needs use
     impl-BitBuffer-write_unsigned_bits-invariant_of-self-goal,
     impl-BitBuffer-write_unsigned_bits-returns-clause-appends-goal,
     impl-PartialEq-for-BitBuffer-eq-returns-goal, packed-cut-returns-clause-bits-goal,
-    packed-impl-ByteSpan-mask-returns-goal, packed-load-loop-at-init-goal, packed-load-loop-at-preserved-goal,
-    packed-load-returns-goal, packed-store-loop-at-preserved-goal,
+    packed-impl-ByteSpan-mask-returns-goal, packed-load_bytes-loop-at-init-goal, packed-load_bytes-loop-at-preserved-goal,
+    packed-load_bytes-returns-goal, packed-store-loop-at-preserved-goal,
     scalars-impl-BitBuffer-read_u16_le-cast-result-goal, scalars-impl-BitBuffer-read_u32_le-cast-result-goal,
     scalars-impl-BitBuffer-write_u16_le-returns-goal, scalars-impl-BitBuffer-write_u32_le-returns-goal,
     scalars-impl-BitBuffer-write_u64_le-returns-goal

@@ -10,9 +10,9 @@ from Rattle.bit_buffer.specs.Lemmas.Bits use
 from Rattle.bit_buffer.specs.Lemmas.Views use past_end
 from native.Bits use
     bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit-div-two-pow,
-    test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow-sub-one, zero-test_bit
-from native.Decide use ℕ_discrete
-from native.List use get_or, get_or-set-ne, get_or-set_same, length-take, set
+    test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow-sub-one, test_bit_of_lt-two-pow, zero-test_bit
+from native.Decide use dec_lt, ℕ_discrete
+from native.List use drop, get_or, get_or-drop, get_or-set-ne, get_or-set_same, length-take, set
 use std.Logic.Dec
 from std.Path use ap, sym, ◌∙◌
 
@@ -192,3 +192,64 @@ appended_bytes old filled start end room value rest ends size room_is more few s
     bit_at-joined filled (take (bytes_for (end - start - room)) (little_endian 8 rest)) i
     ∙ grind only (tail, bit_at-word rest j, rests j, test_bit-div-two-pow room value j, same_bit, empty_after, stored i,
         split, size, more, few)
+
+-- ---- `load_words`
+
+bit_at-dropped : (count : ℕ) (bytes : List ℕ) (i : ℕ) → bit_at (drop count bytes) i ≡ bit_at bytes (8 * count + i)
+bit_at-dropped count bytes i =
+    let place : count + i / 8 ≡ (8 * count + i) / 8 = omega in
+    let bit : i % 8 ≡ (8 * count + i) % 8 = omega in
+    ap (λ byte. test_bit byte (i % 8)) (get_or-drop count bytes (i / 8) 0)
+    ∙ (λ k. test_bit (get_or bytes (place k) 0) (bit k))
+
+-- A bit of the eight bytes from `first`, as a number.
+word_bit : (bytes : List ℕ) (first n j : ℕ) → n < 2 ^ 64 → little_endian 8 n ≡ take 8 (drop first bytes)
+    → test_bit n j ≡ (ltb j 64 && bit_at bytes (8 * first + j))
+word_bit bytes first n j small same =
+    let read : (ltb j 64 && test_bit n j) ≡ (ltb (j / 8) 8 && bit_at (drop first bytes) j) =
+      sym (bit_at-word n j) ∙ ap (λ them. bit_at them j) same ∙ bit_at-taken 8 (drop first bytes) j in
+    let none_past : 64 ≤ j → test_bit n j ≡ false = λ past. test_bit_of_lt-two-pow 64 n j small past in
+    grind only (read, bit_at-dropped first bytes j, none_past)
+
+-- A bit of the byte after them, moved up to follow them.
+next_bit : (bytes : List ℕ) (first shift i : ℕ) → shift < 8
+    → test_bit (get_or bytes (first + 8) 0 * 2 ^ 1 % 2 ^ 64 * 2 ^ (63 - shift) % 2 ^ 64) i
+      ≡ (ltb i 64 && (leb 64 (shift + i) && test_bit (get_or bytes (first + 8) 0) (shift + i - 64)))
+next_bit bytes first shift i small =
+    let byte = get_or bytes (first + 8) 0 in
+    let index : 64 ≤ shift + i → i - (63 - shift) - 1 ≡ shift + i - 64 = λ past. omega only (past, small) in
+    let same_bit : 64 ≤ shift + i → test_bit byte (i - (63 - shift) - 1) ≡ test_bit byte (shift + i - 64) =
+      λ past. ap (test_bit byte) (index past) in
+    grind only (test_bit-mod-two-pow 64 (byte * 2 ^ 1 % 2 ^ 64 * 2 ^ (63 - shift)) i,
+      test_bit-mul-two-pow (63 - shift) (byte * 2 ^ 1 % 2 ^ 64) i,
+      test_bit-mod-two-pow 64 (byte * 2 ^ 1) (i - (63 - shift)),
+      test_bit-mul-two-pow 1 byte (i - (63 - shift)), same_bit, small)
+
+pub words_loaded : (bytes : List ℕ) (start count n value : ℕ) → count ≤ 64 → n < 2 ^ 64
+    → little_endian 8 n ≡ take 8 (drop (start / 8) bytes)
+    → ((i : ℕ) → test_bit value i ≡ (ltb i count && test_bit (bit_or (n / 2 ^ (start % 8))
+          (get_or bytes (start / 8 + 8) 0 * 2 ^ 1 % 2 ^ 64 * 2 ^ (63 - start % 8) % 2 ^ 64)) i))
+    → (i : ℕ) → test_bit value i ≡ (ltb i count && bit_at bytes (start + i))
+words_loaded bytes start count n value few small same values i = values i ∙ decide (dec_lt i count)
+  where
+    first : ℕ
+    first = start / 8
+    shift : ℕ
+    shift = start % 8
+    high : ℕ
+    high = get_or bytes (first + 8) 0 * 2 ^ 1 % 2 ^ 64 * 2 ^ (63 - shift) % 2 ^ 64
+    whole : 8 * first + (shift + i) ≡ start + i
+    whole = omega
+    in_words : test_bit (n / 2 ^ shift) i ≡ (ltb (shift + i) 64 && bit_at bytes (start + i))
+    in_words = test_bit-div-two-pow shift n i ∙ word_bit bytes first n (shift + i) small same
+        ∙ ap (λ k. ltb (shift + i) 64 && bit_at bytes k) whole
+    after : i < 64 → 64 ≤ shift + i → test_bit (get_or bytes (first + 8) 0) (shift + i - 64) ≡ bit_at bytes (start + i)
+    after below past =
+        let place : first + 8 ≡ (start + i) / 8 = omega only (below, past) in
+        let bit : shift + i - 64 ≡ (start + i) % 8 = omega only (below, past) in
+        λ k. test_bit (get_or bytes (place k) 0) (bit k)
+    decide : Dec (i < count) → (ltb i count && test_bit (bit_or (n / 2 ^ shift) high) i) ≡ (ltb i count && bit_at bytes (start + i))
+    decide (yes below) =
+        grind only (below, few, test_bit-bit_or (n / 2 ^ shift) high i, in_words, next_bit bytes first shift i (omega),
+          after (omega only (below, few)))
+    decide (no beyond) = grind only beyond

@@ -5,7 +5,7 @@ mod Buffers ⦃this_target : ThisTarget⦄ where
 
 from Rattle.bit_buffer.specs.Lemmas.Bits use bits_of-append, bits_of-little_endian, found, length-bits_of, length-low_bits
 from Rattle.bit_buffer.crate.proofs.Packed use
-    appended_bytes, cut_partly, cut_whole, loaded_more, low_bits_kept, mask_bits, merged, stored_more
+    appended_bytes, cut_partly, cut_whole, loaded_more, low_bits_kept, mask_bits, merged, stored_more, words_loaded
 from Prim.Native.Nat use suc
 from Rattle.alloc.specs.Vec use All
 from Rattle.bit_buffer.crate.needs use
@@ -27,8 +27,8 @@ from Rattle.bit_buffer.crate.needs use
     impl-BitBuffer-write_unsigned_bits-invariant_of-self-goal,
     impl-BitBuffer-write_unsigned_bits-returns-clause-appends-goal,
     impl-PartialEq-for-BitBuffer-eq-returns-goal, packed-cut-returns-clause-bits-goal,
-    packed-impl-ByteSpan-mask-returns-goal, packed-load-loop-at-init-goal, packed-load-loop-at-preserved-goal,
-    packed-append-returns-clause-bits-goal, packed-load-returns-goal, packed-low_bits_of-returns-goal,
+    packed-impl-ByteSpan-mask-returns-goal, packed-load_bytes-loop-at-init-goal, packed-load_bytes-loop-at-preserved-goal,
+    packed-append-returns-clause-bits-goal, packed-load_bytes-returns-goal, packed-load_words-returns-goal, packed-low_bits_of-returns-goal,
     packed-store-loop-at-preserved-goal,
     scalars-impl-BitBuffer-read_u16_le-cast-result-goal, scalars-impl-BitBuffer-read_u32_le-cast-result-goal,
     scalars-impl-BitBuffer-write_u16_le-returns-goal, scalars-impl-BitBuffer-write_u32_le-returns-goal,
@@ -282,11 +282,11 @@ packed-append-returns-clause-bits known =
         (λ i. known.low_bits_of-rest.ensures.value i
           ∙ ap (λ count. ltb i count && test_bit (value / 2 ^ known.room.result) i) left))
 
-pub packed-load-loop-at-init {𝓁} : packed-load-loop-at-init-goal {𝓁}
-packed-load-loop-at-init known = (omega, known.requires.range.0, λ i. zero-test_bit i ∙ grind)
+pub packed-load_bytes-loop-at-init {𝓁} : packed-load_bytes-loop-at-init-goal {𝓁}
+packed-load_bytes-loop-at-init known = (omega, known.requires.range.0, λ i. zero-test_bit i ∙ grind)
 
-pub packed-load-loop-at-preserved {𝓁} : packed-load-loop-at-preserved-goal {𝓁}
-packed-load-loop-at-preserved known =
+pub packed-load_bytes-loop-at-preserved {𝓁} : packed-load_bytes-loop-at-preserved-goal {𝓁}
+packed-load_bytes-loop-at-preserved known =
     let span = known.at-span.ensures in
     let (after, within, loaded) = known.loop-at.invariant in
     let read = found known.args.bytes.now known.at-span.result.byte known.element-bytes.value 0 known.element-bytes.is in
@@ -300,12 +300,37 @@ packed-load-loop-at-preserved known =
           known.mask.ensures.value loaded i
       ∙ ap (λ at. ltb i (at - known.args.start) && bit_at known.args.bytes.now (known.args.start + i)) (sym known.at.is))
 
-pub packed-load-returns {𝓁} : packed-load-returns-goal {𝓁}
-packed-load-returns known =
+pub packed-load_bytes-returns {𝓁} : packed-load_bytes-returns-goal {𝓁}
+packed-load_bytes-returns known =
     let (after, within, loaded) = known.loop-at.invariant in
     let done : known.loop-at.at ≡ known.args.end = omega only (within, known.loop-at-test.is) in
     number_of known.loop-at.value known.args.start known.args.end known.args.bytes.now
       (λ i. loaded i ∙ ap (λ at. ltb i (at - known.args.start) && bit_at known.args.bytes.now (known.args.start + i)) done)
+
+pub packed-load_words-returns {𝓁} : packed-load_words-returns-goal {𝓁}
+packed-load_words-returns known =
+    let bytes = known.args.bytes.now in
+    let start = known.args.start in
+    let count = known.args.end - start in
+    let byte : known.element-bytes.value ≡ get_or bytes (start / 8 + 8) 0 =
+      sym (found bytes (known.first.result + 8) known.element-bytes.value 0 known.element-bytes.is)
+      ∙ ap (λ k. get_or bytes (k + 8) 0) known.first.is in
+    let picked = known.from_le_bytes.ensures.value.1 ∙ known.copy_from_slice.ensures.value ∙ known.index.ensures.value in
+    let same : little_endian 8 known.from_le_bytes.result ≡ take 8 (drop (start / 8) bytes) =
+      picked ∙ drop-take known.first.result (known.first.result + 8) bytes ∙ (λ i. take (omega_eight known.first.result i) (drop (known.first.is i) bytes)) in
+    let both : bit_or known.low.result known.high.result
+        ≡ bit_or (known.from_le_bytes.result / 2 ^ (start % 8))
+            (get_or bytes (start / 8 + 8) 0 * 2 ^ 1 % 2 ^ 64 * 2 ^ (63 - start % 8) % 2 ^ 64) =
+      λ i. bit_or
+        ((known.low.is ∙ ap (λ s. known.from_le_bytes.result / 2 ^ s) known.shift.is) i)
+        ((known.high.is ∙ (λ k. byte k * 2 ^ 1 % 2 ^ 64 * 2 ^ (63 - known.shift.is k) % 2 ^ 64)) i) in
+    number_of known.low_bits_of.result start known.args.end bytes
+      (words_loaded bytes start count known.from_le_bytes.result known.low_bits_of.result
+        (omega only known.requires.range.1) known.from_le_bytes.range same
+        (λ i. known.low_bits_of.ensures.value i ∙ ap (λ value. ltb i count && test_bit value i) both))
+  where
+    omega_eight : (first : ℕ) → first + 8 - first ≡ 8
+    omega_eight first = omega
 
 pub packed-impl-ByteSpan-mask-returns {𝓁} : packed-impl-ByteSpan-mask-returns-goal {𝓁}
 packed-impl-ByteSpan-mask-returns known = λ i.
