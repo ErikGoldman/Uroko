@@ -1,7 +1,7 @@
 //! The registry's jobs, as C++'s `jobs`, `job(id)` and `matchingJobs` answer them.
 //!
-//! Rattle runs a stage's jobs at once but each on one thread, so every job is single-threaded, with one thread and
-//! C++'s default least number of entities for one, and none has accesses besides its reads and writes, or excluded components.
+//! A job's `accesses` are the components that it reads or writes without requiring them, as its lookups (C++'s
+//! `access_other_entities`) and optional terms do, and its `without` are those that it excludes.
 
 use registry::{JobRecord, Key, Registry};
 use storage::Entity;
@@ -70,7 +70,7 @@ pub fn write_matching_jobs(out: &mut Vec<u8>, registry: &Registry, entity: Entit
 /// reads or writes at least one that isn't a singleton, which is all that a singleton's holder has.
 fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
     let mut constrained = false;
-    for &index in record.reads.as_slice().iter().chain(record.writes.as_slice().iter()) {
+    for &index in record.required.as_slice() {
         if let Some(id) = registry.component_at_index(index) {
             if !registry.is_singleton(id) {
                 if !registry.contains(id, entity) {
@@ -80,7 +80,18 @@ fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
             }
         }
     }
-    constrained
+    constrained && !has_any(registry, record.excluded.as_slice(), entity)
+}
+
+fn has_any(registry: &Registry, components: &[u32], entity: Entity) -> bool {
+    for &index in components {
+        if let Some(id) = registry.component_at_index(index) {
+            if registry.contains(id, entity) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn write_matching_entities(out: &mut Vec<u8>, registry: &Registry, names: &Key<DebugName>, record: &JobRecord) {
@@ -129,7 +140,22 @@ fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, reco
     write_component_refs(out, registry, record.reads.as_slice());
     out.extend_from_bytes(b"],\"writes\":[");
     write_component_refs(out, registry, record.writes.as_slice());
-    out.extend_from_bytes(b"],\"accesses\":[],\"without\":[]");
+    out.extend_from_bytes(b"],\"accesses\":[");
+    write_component_refs(out, registry, unrequired(record).as_slice());
+    out.extend_from_bytes(b"],\"without\":[");
+    write_component_refs(out, registry, record.excluded.as_slice());
+    out.push(b']');
+}
+
+/// The components that the job reads or writes but neither requires nor excludes, each once.
+fn unrequired(record: &JobRecord) -> Vec<u32> {
+    let mut found = Vec::new();
+    for &index in record.reads.as_slice().iter().chain(record.writes.as_slice().iter()) {
+        if !record.required.contains(&index) && !record.excluded.contains(&index) && !found.contains(&index) {
+            found.push(index);
+        }
+    }
+    found
 }
 
 fn matching_count(registry: &Registry, record: &JobRecord) -> usize {

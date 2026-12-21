@@ -99,6 +99,8 @@ fn record(name: &str) -> JobRecord {
         structural: true,
         max_threads: 1,
         min_entities_per_thread: 1024,
+        required: Vec::new(),
+        excluded: Vec::new(),
     }
 }
 

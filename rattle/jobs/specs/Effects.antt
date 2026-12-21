@@ -8,6 +8,9 @@ pub record Declared : Type 0 where
   pub reads : List ℕ
   pub writes : List ℕ
   pub structural : Bool
+  -- The components that an entity has to have, and has not to have, for the job to run for it.
+  pub required : List ℕ
+  pub excluded : List ℕ
 
 -- The components, by their entities' indices.
 abbrev pub Components : Type 0

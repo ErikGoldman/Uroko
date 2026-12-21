@@ -104,6 +104,8 @@ fn world() -> World
         structural: false,
         max_threads: 1,
         min_entities_per_thread: 1024,
+        required: vec![clock.id().index(), position.id().index()],
+        excluded: Vec::new(),
     });
     if !registry.owns(&position) || !registry.owns(&names) || !registry.is_tag(marked) {
         panic!();
@@ -215,6 +217,36 @@ fn lists_singletons_tags_and_jobs() {
     assert!(contains(schema.as_slice(), b"{\"name\":\"RegisteredTag\"}]}}}"));
     let unknown = ask(&mut world, b"{\"query\":\"{ nothing }\"}");
     assert!(unknown.as_slice() == b"{\"errors\":[{\"message\":\"unsupported GraphQL operation\"}]}");
+}
+
+#[test]
+#[partial]
+fn a_job_matches_only_the_entities_that_its_filter_keeps() {
+    let mut world = world();
+    let registry = &mut world.registry;
+    let (Some(position), Some(marked), Some(names)) = (registry.find("Position"), registry.find("Marked"), registry.find("DebugName")) else {
+        panic!()
+    };
+    let unmarked = registry.create_job(JobRecord {
+        name: String::from("unmarked"),
+        order: 0,
+        reads: vec![marked.index(), names.index()],
+        writes: vec![position.index()],
+        structural: false,
+        max_threads: 1,
+        min_entities_per_thread: 1024,
+        required: vec![position.index()],
+        excluded: vec![marked.index()],
+    });
+    let mut query: Vec<u8> = Vec::new();
+    query.extend_from_bytes(b"{\"query\":\"{ job(id: ");
+    query.extend_from_bytes(unmarked.to_bits().to_string().as_bytes());
+    query.extend_from_bytes(b") { id } }\"}");
+    let answer = ask(&mut world, query.as_slice());
+    assert!(contains(answer.as_slice(), b"\"matchingEntityCount\":0,"));
+    assert!(contains(answer.as_slice(), b"\"accesses\":[{\"component\":\"4294967299\",\"name\":\"DebugName\",\"singleton\":false}]"));
+    assert!(contains(answer.as_slice(), b"\"without\":[{\"component\":\"4294967301\",\"name\":\"Marked\",\"singleton\":false}]"));
+    assert!(contains(answer.as_slice(), b"\"matchingEntities\":[]"));
 }
 
 #[test]

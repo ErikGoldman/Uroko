@@ -216,11 +216,31 @@ fn each_job_is_an_entity_that_the_registry_records_and_keeps() {
     let index = position.id().index();
     assert!(
         registry.job(moves)
-            == Some(&JobRecord { name: String::from("Move"), order: 0, reads: vec![], writes: vec![index], structural: false, max_threads: 1, min_entities_per_thread: 1024 })
+            == Some(&JobRecord {
+                name: String::from("Move"),
+                order: 0,
+                reads: vec![],
+                writes: vec![index],
+                structural: false,
+                max_threads: 1,
+                min_entities_per_thread: 1024,
+                required: vec![index],
+                excluded: vec![],
+            })
     );
     assert!(
         registry.job(rebuilds)
-            == Some(&JobRecord { name: String::from("Rebuild"), order: 0, reads: vec![], writes: vec![], structural: true, max_threads: 1, min_entities_per_thread: 1024 })
+            == Some(&JobRecord {
+                name: String::from("Rebuild"),
+                order: 0,
+                reads: vec![],
+                writes: vec![],
+                structural: true,
+                max_threads: 1,
+                min_entities_per_thread: 1024,
+                required: vec![],
+                excluded: vec![],
+            })
     );
     assert!(registry.job(user).is_none());
     assert!(registry.jobs().contains(moves.index()) && registry.jobs().contains(rebuilds.index()));
@@ -282,6 +302,35 @@ fn options_exclude_jobs_by_tag_and_limit_them_to_listed_entities() {
     let _ = jobs.run_jobs_with(&mut registry, &mut handlers, &Workers::new(2), &listed);
     assert!(registry.owns(&position) && registry.get(&position, first) == Some(&Position { x: 0 }));
     assert!(registry.get(&position, second) == Some(&Position { x: 1 }));
+
+    // Only the listed jobs run, as C++'s compiled graph of them does.
+    let resetting = jobs.each(&mut registry, Job::named("reset"), (write(&position), ()), |_, Entry((it, ()))| {
+        it.x = 7;
+    });
+    let only = RunOptions { jobs: Some(vec![resetting]), ..RunOptions::default() };
+    let _ = jobs.run_jobs_with(&mut registry, &mut handlers, &Workers::new(2), &only);
+    assert!(registry.owns(&position) && registry.get(&position, first) == Some(&Position { x: 7 }));
+    assert!(registry.get(&position, second) == Some(&Position { x: 7 }));
+}
+
+#[test]
+#[partial]
+fn a_removed_handler_sees_no_more_events() {
+    let mut registry = Registry::new();
+    let disabled = tag(&mut registry, "Disabled");
+    let first_saw = tag(&mut registry, "FirstSaw");
+    let second_saw = tag(&mut registry, "SecondSaw");
+    let entity = registry.create();
+    assert!(registry.watch(disabled));
+
+    let mut handlers = Handlers::new();
+    let first = handlers.add(disabled, Mark { seen: first_saw });
+    let _ = handlers.add(disabled, Mark { seen: second_saw });
+    assert!(handlers.remove(first).is_some() && handlers.remove(5).is_none());
+    assert!(registry.is_tag(disabled) && registry.add_tag(disabled, entity));
+    let _ = dispatch(&mut registry, &mut handlers);
+    assert!(registry.is_component(first_saw) && !registry.contains(first_saw, entity));
+    assert!(registry.is_component(second_saw) && registry.contains(second_saw, entity));
 }
 
 #[test]

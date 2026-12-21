@@ -145,8 +145,8 @@ Some design choices:
 - **Hooks are events, not callbacks.** A callback inside `add` couldn't be given `&mut Registry`. Instead
   `add` and `remove` queue an event, and `dispatch` gives each event to the handlers once the change is
   finished.
-- **Access is part of a job's type.** `Jobs::add` takes a `Job` of keys and a body that accepts exactly those
-  views. The schedule reads the access from the keys, so a job can't touch what it didn't declare.
+- **Access is part of a job's type.** `Jobs::each` takes a request (reads, writes, lookups, tags) and a body that is
+  lent exactly what it asks for. The schedule reads the access from the keys, so a job can't touch what it didn't declare.
 - **Serializers are nested pairs, not trait objects.** `(a, (b, ()))` keeps each codec's type, and with it
   each codec's own proofs.
 - **Views are taken before any job runs.** `run_jobs` walks the components once on the calling thread and gives
@@ -163,9 +163,9 @@ Some design choices:
 - **Small stages skip the pool.** Waking threads takes longer than a small stage's work, so `Jobs::new` runs a stage
   on the calling thread if its jobs are lent fewer than 65,536 values. If your jobs do much with few values, use
   `Jobs::sharing_from` with a lower number, or with 0 to use the pool always.
-- **A job runs on one thread.** Its entities aren't split between threads, and every view can write, so two jobs that
-  only read the same component still run one after the other. A structural job and the event handlers get the whole
-  registry and run alone.
+- **A job is split between threads only if it writes what it walks.** `each_split` cuts the written component's values
+  into runs, one per thread, as C++'s `max_threads` does; its other terms may only read. A structural job and the event
+  handlers get the whole registry and run alone.
 
 ## What is formally proved
 

@@ -63,6 +63,20 @@ impl<H: Handler + Drop> Handlers<H> {
         position
     }
 
+    /// Takes away the handler at the position, as resetting C++'s `ComponentLifecycleHookSubscription` does. Those
+    /// added after it move down one position.
+    pub fn remove(&mut self, position: usize) -> Option<H>
+        ensures removes {
+            position < length self.old → self.new ≡ take position self.old ++ drop (position + 1) self.old
+        }
+        ensures keeps { length self.old ≤ position → self.new ≡ self.old }
+    {
+        if position >= self.entries.len() {
+            return None;
+        }
+        Some(self.entries.remove(position).1)
+    }
+
     /// Gives each event, in order, to each handler for its component.
     #[partial]
     fn handle_each(&mut self, registry: &mut Registry, events: &[ComponentEvent], trace: &mut Vec<Dispatch>)
@@ -435,10 +449,17 @@ pub struct RunOptions {
     pub excluded_tags: Vec<Entity>,
     /// Runs the jobs for these entities only.
     pub entities: Option<Vec<Entity>>,
+    /// Runs only these jobs, as running C++'s `compile_job_graph(jobs)` does. Each keeps its place in the schedule.
+    pub jobs: Option<Vec<Entity>>,
 }
 
 impl RunOptions {
     fn excludes(&self, registry: &Registry, job: Entity) -> bool {
+        if let Some(jobs) = &self.jobs {
+            if !jobs.contains(&job) {
+                return true;
+            }
+        }
         for which in 0..self.excluded_tags.len() {
             let tag = self.excluded_tags[which];
             if registry.is_tag(tag) && registry.contains(tag, job) {

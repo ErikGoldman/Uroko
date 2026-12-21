@@ -12,38 +12,49 @@ pub struct Access {
     reads: Vec<u32>,
     writes: Vec<u32>,
     structural: bool,
+    required: Vec<u32>,
+    excluded: Vec<u32>,
 }
 
 impl Model for Access {
     ghost Value = { specs.Declared };
-    ghost Access = { λ reads writes structural. record { reads = reads; writes = writes; structural = structural } };
+    ghost Access = {
+        λ reads writes structural required excluded.
+            record { reads = reads; writes = writes; structural = structural; required = required; excluded = excluded }
+    };
 }
 
 impl Access {
     pub fn new() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = false } }
+        ensures { result ≡ record { reads = []; writes = []; structural = false; required = []; excluded = [] } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: false }
+        Access { reads: Vec::new(), writes: Vec::new(), structural: false, required: Vec::new(), excluded: Vec::new() }
     }
 
     /// For a job that is given the registry itself, so that nothing may run beside it.
     pub fn structural() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = true } }
+        ensures { result ≡ record { reads = []; writes = []; structural = true; required = []; excluded = [] } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: true }
+        Access { reads: Vec::new(), writes: Vec::new(), structural: true, required: Vec::new(), excluded: Vec::new() }
     }
 
     pub fn read<T>(mut self, key: &Key<T>) -> Access
-        ensures { result ≡ record self { reads = self.reads ++ [ key.now.id.index ] } }
+        ensures {
+            result ≡ record self { reads = self.reads ++ [ key.now.id.index ]; required = self.required ++ [ key.now.id.index ] }
+        }
     {
         self.reads.push(key.id().index());
+        self.required.push(key.id().index());
         self
     }
 
     pub fn write<T>(mut self, key: &Key<T>) -> Access
-        ensures { result ≡ record self { writes = self.writes ++ [ key.now.id.index ] } }
+        ensures {
+            result ≡ record self { writes = self.writes ++ [ key.now.id.index ]; required = self.required ++ [ key.now.id.index ] }
+        }
     {
         self.writes.push(key.id().index());
+        self.required.push(key.id().index());
         self
     }
 
@@ -72,7 +83,8 @@ impl Access {
         let mut reads = Vec::new();
         let mut writes = Vec::new();
         ask.declare(&mut reads, &mut writes);
-        Access { reads, writes, structural: false }
+        let (required, excluded) = filter_of(ask);
+        Access { reads, writes, structural: false, required, excluded }
     }
 
     /// The access of a structural job that the request filters, and that adds and removes the declared components.
@@ -85,7 +97,8 @@ impl Access {
         for which in 0..declared.len() {
             writes.push(declared[which].index());
         }
-        Access { reads, writes, structural: true }
+        let (required, excluded) = filter_of(ask);
+        Access { reads, writes, structural: true, required, excluded }
     }
 
     /// What the registry records of the job.
@@ -100,6 +113,8 @@ impl Access {
             structural: self.structural,
             max_threads: job.max_threads,
             min_entities_per_thread: job.min_entities_per_thread,
+            required: self.required.clone(),
+            excluded: self.excluded.clone(),
         }
     }
 
@@ -109,6 +124,13 @@ impl Access {
     {
         JobAccess { reads: self.reads.clone(), writes: self.writes.clone(), structural: self.structural }
     }
+}
+
+fn filter_of<A: Ask>(ask: &A) -> (Vec<u32>, Vec<u32>) {
+    let mut required = Vec::new();
+    let mut excluded = Vec::new();
+    ask.filter(&mut required, &mut excluded);
+    (required, excluded)
 }
 
 fn lists(components: &[u32], component: u32) -> bool

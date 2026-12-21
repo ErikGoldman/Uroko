@@ -19,6 +19,9 @@ pub trait Ask {
     /// Adds the indices of the components that it reads and that it writes.
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>);
 
+    /// Adds the indices of the components that an entity has to have, and has not to have, to be kept.
+    fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>);
+
     /// The query, holding no component yet.
     fn query<'a>(&self) -> Self::Query<'a>;
 

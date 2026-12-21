@@ -20,6 +20,9 @@ pub struct JobRecord {
     /// How many threads it may walk its entities on at once, and the least number of entities that each is given.
     pub max_threads: usize,
     pub min_entities_per_thread: usize,
+    /// The components that an entity has to have, and has not to have, for the job to run for it.
+    pub required: Vec<u32>,
+    pub excluded: Vec<u32>,
 }
 
 /// What an entity is to the registry. `System` is the holder of singletons, as C++ has its own.

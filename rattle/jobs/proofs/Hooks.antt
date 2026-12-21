@@ -6,6 +6,8 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 use Rattle.jobs.crate.needs as needs
+from std.List use map, map-append
+from native.List use drop, map-drop, map-take, take
 from Rattle.jobs.specs use dispatched, dispatched_rounds, handled_by
 from Rattle.jobs.types use runner-Dispatch as Dispatch
 from Rattle.registry.contracts use registry-Registry-read-Hidden
@@ -179,3 +181,11 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
       known.end-trace ∙ known.loop-which.invariant.1
       ∙ ap (λ it. known.args.trace.old ++ dispatched known.args.self.old it)
           (take_all known.args.events.now known.loop-which.which (omega only (known.loop-which-test.is, known.len.ensures.value)))
+
+-- ---- `Handlers::remove`
+
+pub runner-impl-Handlers-H-remove-returns-clause-removes {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.runner-impl-Handlers-H-remove-returns-clause-removes-goal {𝓁}
+runner-impl-Handlers-H-remove-returns-clause-removes _ known _ =
+    grind (map-append, map-take, map-drop, known.remove.ensures.rest, known.end-self, known.fields_of-self.is)
+

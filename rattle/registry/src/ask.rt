@@ -13,6 +13,8 @@ impl Ask for () {
 
     fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
+    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+
     fn query<'a>(&self) {}
 
     fn offer<'a>(&self, _: &mut (), lent: Lent<'a>) -> Option<Lent<'a>> {
@@ -41,6 +43,11 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
         self.1.declare(reads, writes);
+    }
+
+    fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>) {
+        self.0.filter(required, excluded);
+        self.1.filter(required, excluded);
     }
 
     fn query<'a>(&self) -> (A::Query<'a>, B::Query<'a>) {
@@ -120,6 +127,10 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         reads.push(self.0.id().index());
     }
 
+    fn filter(&self, required: &mut Vec<u32>, _: &mut Vec<u32>) {
+        required.push(self.0.id().index());
+    }
+
     fn query<'a>(&self) -> Option<Values<'a, T>> {
         None
     }
@@ -157,6 +168,10 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
+    }
+
+    fn filter(&self, required: &mut Vec<u32>, _: &mut Vec<u32>) {
+        required.push(self.0.id().index());
     }
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
@@ -222,6 +237,14 @@ impl Ask for Tag {
         reads.push(self.id.index());
     }
 
+    fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>) {
+        if self.has {
+            required.push(self.id.index());
+        } else {
+            excluded.push(self.id.index());
+        }
+    }
+
     fn query<'a>(&self) -> Option<Tagged<'a>> {
         None
     }
@@ -266,6 +289,8 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
     }
+
+    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
     fn query<'a>(&self) -> Option<&'a T> {
         None
@@ -312,6 +337,8 @@ impl<A: Ask> Ask for Maybe<A> {
         self.0.declare(reads, writes);
     }
 
+    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+
     fn query<'a>(&self) -> A::Query<'a> {
         self.0.query()
     }
@@ -354,6 +381,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         self.0.declare(reads, writes);
     }
 
+    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+
     fn query<'a>(&self) -> Option<Values<'a, T>> {
         None
     }
@@ -386,6 +415,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
     }
+
+    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
         None
