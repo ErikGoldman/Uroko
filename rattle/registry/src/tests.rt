@@ -1,5 +1,6 @@
 mod delta;
 mod events;
+mod query;
 mod registry;
 mod restore;
 mod views;

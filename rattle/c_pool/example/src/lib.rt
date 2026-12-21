@@ -5,8 +5,8 @@
 use std::alloc::Heap;
 
 use c_pool::CPool;
-use jobs::{Handler, Handlers, Job, Jobs};
-use registry::{ComponentEvent, Key, Registry, Write};
+use jobs::{Handler, Handlers, Jobs};
+use registry::{ComponentEvent, Entry, Key, Registry, write};
 use storage::Entity;
 
 #[global_allocator]
@@ -45,13 +45,8 @@ fn new_game(entity_count: usize) -> Game {
         for entity in &entities {
             assert!(registry.add(&key, *entity, 0).is_ok());
         }
-        let counted = entities.clone();
-        let _ = jobs.add(&mut registry, "count", Job::new(key.clone()), move |mut values: Write<u64>| {
-            for entity in &counted {
-                if let Some(value) = values.write(*entity) {
-                    *value += 1;
-                }
-            }
+        let _ = jobs.each(&mut registry, "count", (write(&key), ()), |_, Entry((value, ()))| {
+            *value = value.wrapping_add(1);
         });
         keys.push(key);
     }

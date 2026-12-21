@@ -3,16 +3,22 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod ask;
 mod component;
 mod key;
+mod query;
 mod registry;
 mod view;
 #[cfg(test)]
 mod tests;
 
+pub use ask::{
+    Lookup, Maybe, Reads, Singleton, Tag, Writes, lookup, optional, read, singleton, with, without, write,
+};
 pub use key::{Key, SingletonKey};
 pub use registry::{
     Borrower, ComponentEvent, EntityKind, EventKind, JobRecord, Lent, NameTaken, Registry, RestoreError, Row, RowError,
-    SameComponent,
+    SameComponent, Shared,
 };
-pub use view::{Read, Write};
+pub use query::{Ask, Entry, View, each_of};
+pub use view::{Read, Values, Write};

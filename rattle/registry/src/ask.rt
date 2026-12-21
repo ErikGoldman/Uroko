@@ -1,0 +1,390 @@
+//! The terms of a request, which name components by key.
+
+use storage::{Entity, SparseSet};
+
+use crate::query::Ask;
+use crate::{Key, Lent, Shared, SingletonKey, Values, Write};
+
+// ---- Pairs
+
+impl Ask for () {
+    type Item<'r> = ();
+    type Query<'a> = ();
+
+    fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+
+    fn query<'a>(&self) {}
+
+    fn offer<'a>(&self, _: &mut (), lent: Lent<'a>) -> Option<Lent<'a>> {
+        Some(lent)
+    }
+
+    fn show<'a>(&self, _: &mut (), _: Shared<'a>) {}
+
+    fn is_ready<'a>(_: &()) -> bool {
+        true
+    }
+
+    fn driver<'a>(_: &()) -> Option<&'a [u32]> {
+        None
+    }
+
+    fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
+        Some(())
+    }
+}
+
+impl<A: Ask, B: Ask> Ask for (A, B) {
+    type Item<'r> = (A::Item<'r>, B::Item<'r>);
+    type Query<'a> = (A::Query<'a>, B::Query<'a>);
+
+    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
+        self.0.declare(reads, writes);
+        self.1.declare(reads, writes);
+    }
+
+    fn query<'a>(&self) -> (A::Query<'a>, B::Query<'a>) {
+        (self.0.query(), self.1.query())
+    }
+
+    fn offer<'a>(&self, query: &mut (A::Query<'a>, B::Query<'a>), lent: Lent<'a>) -> Option<Lent<'a>> {
+        let rest = self.0.offer(&mut query.0, lent)?;
+        self.1.offer(&mut query.1, rest)
+    }
+
+    fn show<'a>(&self, query: &mut (A::Query<'a>, B::Query<'a>), shared: Shared<'a>) {
+        self.0.show(&mut query.0, shared);
+        self.1.show(&mut query.1, shared);
+    }
+
+    fn is_ready<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> bool {
+        A::is_ready(&query.0) && B::is_ready(&query.1)
+    }
+
+    /// The shorter of the two, which is the fewer entities to walk.
+    fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Option<&'a [u32]> {
+        match (A::driver(&query.0), B::driver(&query.1)) {
+            (Some(first), Some(second)) => Some(if second.len() < first.len() { second } else { first }),
+            (Some(first), None) => Some(first),
+            (None, second) => second,
+        }
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut (A::Query<'a>, B::Query<'a>), entity: Entity) -> Option<(A::Item<'r>, B::Item<'r>)> {
+        let first = A::fetch(&mut query.0, entity)?;
+        let Some(second) = B::fetch(&mut query.1, entity) else {
+            drop(first);
+            return None;
+        };
+        Some((first, second))
+    }
+}
+
+// ---- Reading and writing a component
+
+/// Reads a component. Entities that lack it are left out.
+#[derive_where(Clone, Drop)]
+pub struct Reads<T>(pub Key<T>);
+
+/// Writes a component, and marks each value that the body is given as dirty, as C++ does. Entities that lack it
+/// are left out.
+#[derive_where(Clone, Drop)]
+pub struct Writes<T>(pub Key<T>);
+
+pub fn read<T>(key: &Key<T>) -> Reads<T> {
+    Reads(key.clone())
+}
+
+pub fn write<T>(key: &Key<T>) -> Writes<T> {
+    Writes(key.clone())
+}
+
+impl<T: Send + Sync + 'static> Ask for Reads<T> {
+    type Item<'r> = &'r T;
+    type Query<'a> = Option<Values<'a, T>>;
+
+    fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
+        reads.push(self.0.id().index());
+    }
+
+    fn query<'a>(&self) -> Option<Values<'a, T>> {
+        None
+    }
+
+    fn offer<'a>(&self, _: &mut Option<Values<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        Some(lent)
+    }
+
+    fn show<'a>(&self, query: &mut Option<Values<'a, T>>, shared: Shared<'a>) {
+        if query.is_none() && shared.id() == self.0.id() {
+            *query = shared.values(&self.0);
+        }
+    }
+
+    fn is_ready<'a>(query: &Option<Values<'a, T>>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(query: &Option<Values<'a, T>>) -> Option<&'a [u32]> {
+        Some(query.as_ref()?.indices())
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, entity: Entity) -> Option<&'r T> {
+        query.as_ref()?.get(entity)
+    }
+}
+
+impl<T: Send + Sync + 'static> Ask for Writes<T> {
+    type Item<'r> = &'r mut T;
+    type Query<'a> = Option<Write<'a, T>>;
+
+    fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
+        writes.push(self.0.id().index());
+    }
+
+    fn query<'a>(&self) -> Option<Write<'a, T>> {
+        None
+    }
+
+    fn offer<'a>(&self, query: &mut Option<Write<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        if query.is_some() || lent.id() != self.0.id() {
+            return Some(lent);
+        }
+        *query = lent.view(&self.0);
+        None
+    }
+
+    fn show<'a>(&self, _: &mut Option<Write<'a, T>>, _: Shared<'a>) {}
+
+    fn is_ready<'a>(query: &Option<Write<'a, T>>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(query: &Option<Write<'a, T>>) -> Option<&'a [u32]> {
+        Some(query.as_ref()?.indices())
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, entity: Entity) -> Option<&'r mut T> {
+        query.as_mut()?.write(entity)
+    }
+}
+
+// ---- Tags and singletons
+
+/// Keeps only the entities that have the tag, or with `has` false, those that lack it.
+#[derive(Clone, Copy, Drop)]
+pub struct Tag {
+    pub id: Entity,
+    pub has: bool,
+}
+
+pub fn with(tag: Entity) -> Tag {
+    Tag { id: tag, has: true }
+}
+
+pub fn without(tag: Entity) -> Tag {
+    Tag { id: tag, has: false }
+}
+
+/// A tag's members, and whether the request keeps those that have it.
+#[derive(Clone, Copy, Drop)]
+pub struct Tagged<'a> {
+    members: &'a SparseSet,
+    has: bool,
+}
+
+impl Ask for Tag {
+    type Item<'r> = ();
+    type Query<'a> = Option<Tagged<'a>>;
+
+    fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
+        reads.push(self.id.index());
+    }
+
+    fn query<'a>(&self) -> Option<Tagged<'a>> {
+        None
+    }
+
+    fn offer<'a>(&self, _: &mut Option<Tagged<'a>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        Some(lent)
+    }
+
+    fn show<'a>(&self, query: &mut Option<Tagged<'a>>, shared: Shared<'a>) {
+        if query.is_none() && shared.id() == self.id {
+            *query = Some(Tagged { members: shared.members(), has: self.has });
+        }
+    }
+
+    fn is_ready<'a>(query: &Option<Tagged<'a>>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(query: &Option<Tagged<'a>>) -> Option<&'a [u32]> {
+        let tagged = (*query)?;
+        if tagged.has { Some(tagged.members.members()) } else { None }
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Tagged<'a>>, entity: Entity) -> Option<()> {
+        let tagged = (*query)?;
+        if tagged.members.contains(entity.index()) == tagged.has { Some(()) } else { None }
+    }
+}
+
+/// Gives a singleton's value with every entity. It doesn't filter.
+#[derive_where(Clone, Drop)]
+pub struct Singleton<T>(pub SingletonKey<T>);
+
+pub fn singleton<T>(key: &SingletonKey<T>) -> Singleton<T> {
+    Singleton(key.clone())
+}
+
+impl<T: Send + Sync + 'static> Ask for Singleton<T> {
+    type Item<'r> = &'r T;
+    type Query<'a> = Option<&'a T>;
+
+    fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
+        reads.push(self.0.id().index());
+    }
+
+    fn query<'a>(&self) -> Option<&'a T> {
+        None
+    }
+
+    fn offer<'a>(&self, _: &mut Option<&'a T>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        Some(lent)
+    }
+
+    fn show<'a>(&self, query: &mut Option<&'a T>, shared: Shared<'a>) {
+        if query.is_none() && shared.id() == self.0.id() {
+            *query = shared.single(&self.0);
+        }
+    }
+
+    fn is_ready<'a>(query: &Option<&'a T>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(_: &Option<&'a T>) -> Option<&'a [u32]> {
+        None
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<&'a T>, _: Entity) -> Option<&'r T> {
+        *query
+    }
+}
+
+// ---- Terms that don't filter
+
+/// Gives None for an entity that lacks the component, rather than leaving the entity out, as C++'s `optional` does.
+#[derive(Clone, Drop)]
+pub struct Maybe<A>(pub A);
+
+pub fn optional<A>(ask: A) -> Maybe<A> {
+    Maybe(ask)
+}
+
+impl<A: Ask> Ask for Maybe<A> {
+    type Item<'r> = Option<A::Item<'r>>;
+    type Query<'a> = A::Query<'a>;
+
+    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
+        self.0.declare(reads, writes);
+    }
+
+    fn query<'a>(&self) -> A::Query<'a> {
+        self.0.query()
+    }
+
+    fn offer<'a>(&self, query: &mut A::Query<'a>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        self.0.offer(query, lent)
+    }
+
+    fn show<'a>(&self, query: &mut A::Query<'a>, shared: Shared<'a>) {
+        self.0.show(query, shared);
+    }
+
+    fn is_ready<'a>(query: &A::Query<'a>) -> bool {
+        A::is_ready(query)
+    }
+
+    fn driver<'a>(_: &A::Query<'a>) -> Option<&'a [u32]> {
+        None
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut A::Query<'a>, entity: Entity) -> Option<Option<A::Item<'r>>> {
+        Some(A::fetch(query, entity))
+    }
+}
+
+/// Gives the whole view of a component, to reach other entities' values through it, as C++'s `access` does. It
+/// doesn't filter.
+#[derive(Clone, Drop)]
+pub struct Lookup<A>(pub A);
+
+pub fn lookup<A>(ask: A) -> Lookup<A> {
+    Lookup(ask)
+}
+
+impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
+    type Item<'r> = Values<'r, T>;
+    type Query<'a> = Option<Values<'a, T>>;
+
+    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
+        self.0.declare(reads, writes);
+    }
+
+    fn query<'a>(&self) -> Option<Values<'a, T>> {
+        None
+    }
+
+    fn offer<'a>(&self, _: &mut Option<Values<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        Some(lent)
+    }
+
+    fn show<'a>(&self, query: &mut Option<Values<'a, T>>, shared: Shared<'a>) {
+        self.0.show(query, shared);
+    }
+
+    fn is_ready<'a>(query: &Option<Values<'a, T>>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(_: &Option<Values<'a, T>>) -> Option<&'a [u32]> {
+        None
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, _: Entity) -> Option<Values<'r, T>> {
+        *query
+    }
+}
+
+impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
+    type Item<'r> = Write<'r, T>;
+    type Query<'a> = Option<Write<'a, T>>;
+
+    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
+        self.0.declare(reads, writes);
+    }
+
+    fn query<'a>(&self) -> Option<Write<'a, T>> {
+        None
+    }
+
+    fn offer<'a>(&self, query: &mut Option<Write<'a, T>>, lent: Lent<'a>) -> Option<Lent<'a>> {
+        self.0.offer(query, lent)
+    }
+
+    fn show<'a>(&self, _: &mut Option<Write<'a, T>>, _: Shared<'a>) {}
+
+    fn is_ready<'a>(query: &Option<Write<'a, T>>) -> bool {
+        query.is_some()
+    }
+
+    fn driver<'a>(_: &Option<Write<'a, T>>) -> Option<&'a [u32]> {
+        None
+    }
+
+    fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: Entity) -> Option<Write<'r, T>> {
+        Some(query.as_mut()?.reborrow())
+    }
+}

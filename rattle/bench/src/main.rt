@@ -8,9 +8,9 @@
 #![targets("x86_64-linux")]
 
 use core::hint::black_box;
-use jobs::{Handler, Handlers, Job, Jobs};
+use jobs::{Handler, Handlers, Jobs};
 use parallel::{CallingThread, Pool, Workers};
-use registry::{ComponentEvent, Key, Read, Registry, Write};
+use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, write};
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
 use codec::Raw64;
@@ -350,19 +350,14 @@ fn run_jobs_single_thread(n: usize) {
     let keys = register_all(&mut registry);
     let entities = create_entities(&mut registry, n);
     add_first(&mut registry, &keys, &entities, 1);
-    let jobs = [Job::new(keys.c0.clone()), Job::new(keys.c0.clone()), Job::new(keys.c0.clone()), Job::new(keys.c0.clone())];
+    let ask = (write(&keys.c0), ());
     measure(&format!("BM_RunJobsSingleThread/{n}"), 4 * n as u64, || {
-        for job in jobs.iter() {
-            job.run(&mut registry, |mut values: Write<C0>| {
-                for entity in entities.iter() {
-                    match values.write(*entity) {
-                        Some(it) => it.value = it.value.wrapping_add(1),
-                        None => panic!("missing"),
-                    }
-                }
-            });
+        for _ in 0..4 {
+            let Some(mut view) = registry.view(&ask) else { panic!("missing") };
+            view.each(|_, Entry((it, ()))| it.value = it.value.wrapping_add(1));
         }
     });
+    black_box(&entities);
 }
 
 /// No component is watched, so it is never given an event.
@@ -384,13 +379,8 @@ fn run_jobs_stage<P: Pool>(n: usize, name: &str, pool: &P) {
         for entity in entities.iter() {
             let _ = registry.add(key, *entity, 1);
         }
-        let entities = entities.clone();
-        let _ = jobs.add(&mut registry, "step", Job::new(key.clone()), move |mut values: Write<u64>| {
-            for entity in entities.iter() {
-                if let Some(value) = values.write(*entity) {
-                    *value = value.wrapping_mul(3).wrapping_add(1);
-                }
-            }
+        let _ = jobs.each(&mut registry, "step", (write(key), ()), |_, Entry((value, ()))| {
+            *value = value.wrapping_mul(3).wrapping_add(1);
         });
     }
     let mut handlers: Handlers<Unused> = Handlers::new();

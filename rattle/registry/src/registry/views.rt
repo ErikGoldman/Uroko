@@ -1,7 +1,8 @@
 use storage::Entity;
 
 use super::{Registry, component_mut};
-use crate::{Key, Read, Write};
+use crate::query::{Ask, View};
+use crate::{Borrower, Key, Lent, Read, Write};
 
 ghost { from native.List use get_elem? };
 
@@ -132,4 +133,42 @@ impl Registry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SameComponent {
     pub component: Entity,
+}
+
+impl Registry {
+    /// Lends what the request asks for, as a view. None if it names a component twice, one that the registry doesn't
+    /// have, or one at another type.
+    #[partial]
+    pub fn view<'a, A: Ask>(&'a mut self, ask: &A) -> Option<View<'a, A>>
+        ensures keys { specs.Kept self.old self.new }
+        panics_only_if { ⊤ }
+    {
+        let mut asking = Asking::<'_, 'a, A> { ask, query: ask.query() };
+        let entities = self.lend_each(&mut asking);
+        let Asking { ask: _, query } = asking;
+        if !A::is_ready(&query) {
+            return None;
+        }
+        Some(View::new(entities, query))
+    }
+}
+
+/// Gives each component that the request writes to its query, and shows it every other.
+#[derive_where(Drop)]
+struct Asking<'k, 'a, A: Ask> {
+    ask: &'k A,
+    query: A::Query<'a>,
+}
+
+impl<'k, 'a, A: Ask> Borrower<'a> for Asking<'k, 'a, A> {
+    ghost leaves = { λ _ _ _. ⊤ };
+
+    #[partial]
+    fn offer(&mut self, lent: Lent<'a>)
+        panics_only_if { ⊤ }
+    {
+        if let Some(rest) = self.ask.offer(&mut self.query, lent) {
+            self.ask.show(&mut self.query, rest.share());
+        }
+    }
 }

@@ -1,0 +1,103 @@
+//! Requests: what a view or a job asks of each entity, as nested pairs of terms, such as
+//! `(read(&position), (write(&velocity), ()))`. The registry lends what a request names to the request's query,
+//! which then gives an item for each entity that every filtering term keeps.
+
+use core::marker::Unconditional;
+
+use storage::{Entity, EntityStore};
+
+use crate::{Lent, Shared};
+
+/// One part of a request, or a pair of them, named by keys.
+pub trait Ask {
+    /// What the body is given of an entity, for as long as `'r`.
+    type Item<'r>: Drop;
+
+    /// What it holds once the registry lends it components for as long as `'a`.
+    type Query<'a>: Drop + Send;
+
+    /// Adds the indices of the components that it reads and that it writes.
+    fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>);
+
+    /// The query, holding no component yet.
+    fn query<'a>(&self) -> Self::Query<'a>;
+
+    /// Takes the component if the request writes it, and otherwise gives it back.
+    fn offer<'a>(&self, query: &mut Self::Query<'a>, lent: Lent<'a>) -> Option<Lent<'a>>
+        ensures kept { result ≡ None → specs.StaysLent lent.component.old lent.component.new }
+        ensures given_back { (rest : _) → result ≡ Some rest → rest ≡ lent };
+
+    /// Keeps the component if the request reads it.
+    fn show<'a>(&self, query: &mut Self::Query<'a>, shared: Shared<'a>);
+
+    /// Whether the query holds each component that the request names.
+    fn is_ready<'a>(query: &Self::Query<'a>) -> bool;
+
+    /// The members of one of the components that filter the query, which iteration may walk. None if none filters.
+    fn driver<'a>(query: &Self::Query<'a>) -> Option<&'a [u32]>;
+
+    /// The entity's item, or None if the entity doesn't pass the query's filters.
+    fn fetch<'a: 'r, 'r>(query: &'r mut Self::Query<'a>, entity: Entity) -> Option<Self::Item<'r>>;
+}
+
+/// What a body is given of each entity: the request's item.
+pub struct Entry<'r, A: Ask>(pub A::Item<'r>);
+
+impl<'r, A: Ask> Drop for Entry<'r, A> {
+    fn drop(&mut self);
+}
+
+/// A request's query over the registry's entities, which `Registry::view` lends.
+#[derive_where(Drop)]
+pub struct View<'a, A: Ask> {
+    entities: &'a EntityStore,
+    query: A::Query<'a>,
+}
+
+impl<'a, A: Ask> View<'a, A> {
+    pub(crate) fn new(entities: &'a EntityStore, query: A::Query<'a>) -> View<'a, A> {
+        View { entities, query }
+    }
+
+    /// Calls the body for each live entity that the request's filters keep, with its item. With no filtering term,
+    /// it calls the body once, with the default entity, which is never alive, as C++ does for a view of singletons
+    /// only. The order is that of the members of the component that it walks, which is unspecified.
+    #[partial]
+    pub fn each<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, body: F)
+        panics_only_if { ⊤ }
+    {
+        each_of::<A, F>(self.entities, &mut self.query, body);
+    }
+
+    /// The entity's item, if it is alive and passes the request's filters.
+    pub fn get<'r>(&'r mut self, entity: Entity) -> Option<A::Item<'r>> {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        A::fetch(&mut self.query, entity)
+    }
+}
+
+/// `View::each` on a query that is held apart from its view, as a job's is.
+#[partial]
+pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(
+    entities: &'a EntityStore,
+    query: &mut A::Query<'a>,
+    mut body: F,
+)
+    panics_only_if { ⊤ }
+{
+    let Some(members) = A::driver(query) else {
+        if let Some(item) = A::fetch(query, Entity::default()) {
+            body(Entity::default(), Entry(item));
+        }
+        return;
+    };
+    for which in 0..members.len() {
+        if let Some(entity) = entities.at(members[which]) {
+            if let Some(item) = A::fetch(query, entity) {
+                body(entity, Entry(item));
+            }
+        }
+    }
+}

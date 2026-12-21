@@ -2,13 +2,13 @@ use core::marker::Unconditional;
 use std::marker::Model;
 
 use parallel::Pool;
-use registry::{ComponentEvent, Key, Registry, SameComponent, Write};
+use registry::{Ask, ComponentEvent, Entry, Registry};
 use schedule::{JobAccess, schedule};
 use storage::Entity;
 
 use crate::receipt::Receipt;
-use crate::stage::{Body, ForOne, ForTwo, run_stage};
-use crate::{Access, Job};
+use crate::stage::{Body, ForEach, run_stage};
+use crate::Access;
 
 ghost { from native.List use get_elem? };
 
@@ -179,51 +179,19 @@ impl Jobs {
         &self.entities
     }
 
-    /// A job of one key, whose body is lent only that component. Its access is what its key declares. Returns
-    /// its entity, which the registry records it on.
-    pub fn add<T: Send + 'static, F: for<'a> FnMut(Write<'a, T>) + Unconditional + Drop + Send + 'static>(
-        &mut self,
-        registry: &mut Registry,
-        name: &str,
-        job: Job<Key<T>>,
-        body: F,
-    ) -> Entity
-        ensures adds { self.new ≡ self.old ++ [ specs.declared_of job.keys ] }
-        ensures records { specs.IsJob this-call.ends registry name.now (length self.old) (specs.declared_of job.keys) result }
-        panics_only_if { specs.IsFull registry.old.entities.entities }
-    {
-        let access = job.access();
-        self.push(registry, name, access, Body::Typed(Box::new(ForOne { key: job.into_keys(), body })))
-    }
-
-    /// A job of two keys, whose body is lent only those two components. Refuses two keys of one component, and
-    /// gives the body back.
-    pub fn add_pair<A, B, F>(
-        &mut self,
-        registry: &mut Registry,
-        name: &str,
-        job: Job<(Key<A>, Key<B>)>,
-        body: F,
-    ) -> Result<Entity, (SameComponent, F)>
+    /// A job that calls its body for each entity that the request keeps, with the entity's item, as C++'s
+    /// `job<...>().each(...)` does. Its access is what the request names, and its body is lent only that. Returns its
+    /// entity, which the registry records it on.
+    #[partial]
+    pub fn each<A, F>(&mut self, registry: &mut Registry, name: &str, ask: A, body: F) -> Entity
     where
-        A: Send + 'static,
-        B: Send + 'static,
-        F: for<'a> FnMut(Write<'a, A>, Write<'a, B>) + Unconditional + Drop + Send + 'static,
-        ensures refused {
-            (error : _) → result ≡ Err error → (self.new ≡ self.old) × (registry.new ≡ registry.old) × (error.1 ≡ body)
-        }
-        ensures adds {
-            (entity : _) → result ≡ Ok entity
-              → (self.new ≡ self.old ++ [ specs.declared_of_pair job.keys ])
-                × specs.IsJob this-call.ends registry name.now (length self.old) (specs.declared_of_pair job.keys) entity
-        }
-        panics_only_if { specs.IsFull registry.old.entities.entities }
+        A: Ask + Drop + 'static,
+        F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
+        ensures adds { (access : specs.Declared) × (access.structural ≡ false) × (self.new ≡ self.old ++ [ access ]) }
+        panics_only_if { ⊤ }
     {
-        if job.is_one_component() {
-            return Err((SameComponent { component: job.first_id() }, body));
-        }
-        let access = job.access();
-        Ok(self.push(registry, name, access, Body::Typed(Box::new(ForTwo { keys: job.into_keys(), body }))))
+        let access = Access::of(&ask);
+        self.push(registry, name, access, Body::Typed(Box::new(ForEach { ask, body })))
     }
 
     /// A job that is given the registry itself, so that it may add, remove, create and destroy. Its access is

@@ -1,11 +1,2 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-
-from RattleGenerated.Prelude use length, ◌≡◌
-from Rattle.example.crate.given use integrate-given
-
--- Writing a position changes its value, never which entities the view has, so the loop's bound stays its length.
-abbrev pub integrate {𝓁} : integrate-given {𝓁, _}
-integrate = record {
-  loop-place = λ now. length now.positions.members ≡ now.place-end;
-}

@@ -4,10 +4,10 @@
 
 use bit_buffer::BitBuffer;
 use codec::{Codec, DecodeError, Raw32};
-use jobs::{Handler, Handlers, Job, Jobs};
+use jobs::{Handler, Handlers, Jobs};
 use parallel::Workers;
 use persist::{read_body, write_body};
-use registry::{ComponentEvent, EventKind, Key, Registry, Write};
+use registry::{ComponentEvent, Entry, EventKind, Key, Reads, Registry, Tag, Writes, read, without, write};
 use snapshot::{Typed, capture, restore};
 use storage::Entity;
 
@@ -70,18 +70,13 @@ impl Handler for Mourner {
     }
 }
 
-/// Moves each entity that has both components by its velocity. The job is lent only these two columns.
-fn integrate(mut positions: Write<Vec2>, velocities: Write<Vec2>) {
-    for place in 0..positions.len() {
-        let index = positions.index_at(place);
-        if let Some(found) = velocities.position_of(index) {
-            let velocity = *velocities.value_at(found);
-            let position = positions.write_at(place);
-            position.x = position.x.saturating_add(velocity.x);
-            position.y = position.y.saturating_add(velocity.y);
-        }
-    }
+/// Moves an entity by its velocity.
+fn integrate(_: Entity, Entry((position, (velocity, ((), ())))): Entry<Moving>) {
+    position.x = position.x.saturating_add(velocity.x);
+    position.y = position.y.saturating_add(velocity.y);
 }
+
+type Moving = (Writes<Vec2>, (Reads<Vec2>, (Tag, ())));
 
 #[unconfined]
 fn main() {
@@ -104,11 +99,14 @@ fn main() {
     let _ = world.add(&health, rock, 1);
     world.add_tag(frozen, rock);
 
-    // A job's access is derived from its keys, so the schedule knows which jobs may run together.
+    // A job's access is derived from its request, so the schedule knows which jobs may run together. This one moves
+    // each entity that has both components and isn't frozen, and is lent only the components that it names.
     let mut jobs = Jobs::new();
-    if jobs.add_pair(&mut world, "integrate", Job::new((position.clone(), velocity.clone())), integrate).is_err() {
-        panic!("position and velocity are different components");
-    }
+    let moving = (write(&position), (read(&velocity), (without(frozen), ())));
+    let _ = jobs.each(&mut world, "integrate", moving, |_, Entry((position, (velocity, ((), ()))))| {
+        position.x = position.x.saturating_add(velocity.x);
+        position.y = position.y.saturating_add(velocity.y);
+    });
 
     // Handlers drain the events when the jobs start and after each stage, with the whole registry.
     let mut handlers = Handlers::new();

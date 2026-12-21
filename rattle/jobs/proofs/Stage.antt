@@ -16,37 +16,32 @@ from native.List use get_elem?, set, take
 from RattleLanguage.Target use address_space
 from std.Path use ap, subst, sym, ◌∙◌
 
--- ---- `Access::has_write`
+-- ---- `Access::has_write` and `has_read`
 
 not_pushed : (x last : ℕ) (list : List ℕ) → member x list ≡ false → ¬ (last ≡ x) → member x (list ++ (last ∷ [])) ≡ false
 not_pushed x last [] _ apart = grind only (apart, eqb-eq-true_iff x last)
 not_pushed x last (first ∷ rest) none apart = grind (not_pushed x last rest)
 
-pub access-impl-Access-has_write-returns-then-deref-component {𝓁} : needs.access-impl-Access-has_write-returns-then-deref-component-goal {𝓁}
-access-impl-Access-has_write-returns-then-deref-component known =
-    sym (ap (λ it. member known.args.component it.writes) known.fields_of-self.is
-      ∙ member_at known.fields_of-self.writes known.loop-which.which known.args.component
-          (subst (λ it. get_elem? it known.loop-which.which ≡ Some known.args.component) known.deref.ensures.value
-            (known.element-value.is ∙ ap Some known.if-deref-component.is)))
+pub access-lists-returns-then-components-component {𝓁} : needs.access-lists-returns-then-components-component-goal {𝓁}
+access-lists-returns-then-components-component known =
+    sym (member_at known.args.components.now known.loop-which.which known.args.component
+      (known.element-components.is ∙ ap Some known.if-components-component.is))
 
-pub access-impl-Access-has_write-loop-which-preserved {𝓁} : needs.access-impl-Access-has_write-loop-which-preserved-goal {𝓁}
-access-impl-Access-has_write-loop-which-preserved known =
-    let writes = known.args.self.now.writes in
+pub access-lists-loop-which-preserved {𝓁} : needs.access-lists-loop-which-preserved-goal {𝓁}
+access-lists-loop-which-preserved known =
+    let components = known.args.components.now in
     let here = known.loop-which.which in
-    let at : get_elem? writes here ≡ Some known.element-value.value =
-      subst (λ it. get_elem? it here ≡ Some known.element-value.value)
-        (known.deref.ensures.value ∙ sym (ap (λ it. it.writes) known.fields_of-self.is)) known.element-value.is in
-    ap (λ n. member known.args.component (take n writes))
+    ap (λ n. member known.args.component (take n components))
       (counts_up here known.len.result (address_space known.target) known.loop-which-test.is known.len.range)
-    ∙ ap (member known.args.component) (take_more writes here known.element-value.value at)
-    ∙ not_pushed known.args.component known.element-value.value (take here writes) known.loop-which.invariant known.if-deref-component.is
+    ∙ ap (member known.args.component) (take_more components here known.element-components.value known.element-components.is)
+    ∙ not_pushed known.args.component known.element-components.value (take here components) known.loop-which.invariant
+        known.if-components-component.is
 
-pub access-impl-Access-has_write-returns {𝓁} : needs.access-impl-Access-has_write-returns-goal {𝓁}
-access-impl-Access-has_write-returns known =
-    let writes = known.args.self.now.writes in
-    let all : take known.loop-which.which writes ≡ writes =
-      take_all writes known.loop-which.which (omega only (known.loop-which-test.is, known.len.ensures.value,
-        ap (λ it. length it.writes) known.fields_of-self.is)) in
+pub access-lists-returns {𝓁} : needs.access-lists-returns-goal {𝓁}
+access-lists-returns known =
+    let components = known.args.components.now in
+    let all : take known.loop-which.which components ≡ components =
+      take_all components known.loop-which.which (omega only (known.loop-which-test.is, known.len.ensures.value)) in
     sym (ap (member known.args.component) (sym all) ∙ known.loop-which.invariant)
 
 -- ---- `Takers`
@@ -64,6 +59,20 @@ stage-impl-Borrower-a-for-Takers-a-offer-loop-which-preserved known =
     ∙ map_set (λ it. it.1.now) takers here known.element-value.value known.borrow-access.new at
         (ap (λ it. it.1.now) known.end-value-2 ∙ ap (λ it. it.now) known.end-access)
     ∙ known.loop-which.invariant
+
+pub stage-impl-Borrower-a-for-Takers-a-offer-loop-which-2-preserved {𝓁} : needs.stage-impl-Borrower-a-for-Takers-a-offer-loop-which-2-preserved-goal {𝓁}
+stage-impl-Borrower-a-for-Takers-a-offer-loop-which-2-preserved known =
+    let takers = known.loop-which-2.self-takers in
+    let here = known.loop-which-2.which in
+    let before = known.deref_mut-access-2.ensures.before in
+    let at : get_elem? takers here ≡ Some known.element-value.value =
+      subst (λ it. get_elem? it here ≡ Some known.element-value.value) before known.element-value.is in
+    let written : known.borrow-deref_mut-2.new ≡ set takers here known.borrow-access-3.new =
+      sym known.deref_mut-access-2.ensures.after ∙ known.end-value ∙ ap (λ it. set it here known.borrow-access-3.new) before in
+    ap shared_accesses_of written
+    ∙ map_set (λ it. it.1.now) takers here known.element-value.value known.borrow-access-3.new at
+        (ap (λ it. it.1.now) known.end-value-2 ∙ ap (λ it. it.now) known.end-access)
+    ∙ known.loop-which-2.invariant
 
 pub stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write {𝓁} : needs.stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write-goal {𝓁}
 stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write known =

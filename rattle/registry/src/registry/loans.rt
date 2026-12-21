@@ -1,10 +1,10 @@
 use std::marker::Model;
 
-use storage::{Entity, EntityStore};
+use storage::{Entity, EntityStore, SparseSet};
 
 use super::Registry;
 use crate::component::Component;
-use crate::{Key, Write};
+use crate::{Key, SingletonKey, Values, Write};
 
 /// One component, lent to whoever `Registry::lend_each` offers it to. All that can be done with it is to view its
 /// values, so whatever its borrower does, it keeps its members and everything but their values and changes. It can't
@@ -40,6 +40,15 @@ impl<'a> Lent<'a> {
         let Lent { entities: _, component: _ } = self;
     }
 
+    /// Gives it up for reading only, which several borrowers may then share.
+    pub fn share(self) -> Shared<'a>
+        ensures id { result ≡ self.component.old.id }
+        ensures stays { self.component.new ≡ self.component.old }
+    {
+        let Lent { entities, component } = self;
+        Shared { entities, component }
+    }
+
     /// Its values for writing, if it is the key's component.
     pub fn view<T>(self, key: &Key<T>) -> Option<Write<'a, T>>
         ensures stays { specs.StaysLent self.component.old self.component.new }
@@ -60,6 +69,49 @@ impl<'a> Lent<'a> {
     }
 }
 
+/// One component, lent for reading only.
+#[derive(Clone, Copy, Drop)]
+pub struct Shared<'a> {
+    entities: &'a EntityStore,
+    component: &'a Component,
+}
+
+impl<'a> Model for Shared<'a> {
+    ghost Value = { specs.Entity };
+    ghost Shared = { λ _ component. component.now.id };
+}
+
+impl<'a> Shared<'a> {
+    pub fn id(&self) -> Entity
+        ensures { result ≡ self.now }
+    {
+        self.component.id()
+    }
+
+    /// Its values for reading, if it is the key's component.
+    pub fn values<T>(&self, key: &Key<T>) -> Option<Values<'a, T>> {
+        if self.component.id() != key.id || !self.component.is_of(&key.type_key) {
+            return None;
+        }
+        let (values, members) = self.component.values(&key.type_key);
+        Some(Values::new(self.entities, values, members))
+    }
+
+    /// Which entities have it.
+    pub fn members(&self) -> &'a SparseSet {
+        self.component.entities()
+    }
+
+    /// Its value, if it is the key's singleton.
+    pub fn single<T>(&self, key: &SingletonKey<T>) -> Option<&'a T> {
+        if self.component.id() != key.0.id || !self.component.is_singleton() || !self.component.is_of(&key.0.type_key) {
+            return None;
+        }
+        let (values, _) = self.component.values(&key.0.type_key);
+        values.first()
+    }
+}
+
 /// What `Registry::lend_each` offers each component to. It may keep a view of it for as long as the registry is lent.
 pub trait Borrower<'a> {
     /// What it may make of a component, on top of what `specs.StaysLent` says of all of them. No offer widens it.
@@ -73,13 +125,16 @@ pub trait Borrower<'a> {
 
 impl Registry {
     /// Offers each component to the borrower, so that it can hold views of several at once. They are different
-    /// components, so the views can be used at the same time, and from different threads.
+    /// components, so the views can be used at the same time, and from different threads. Returns the entities, which
+    /// stay shown while the views are lent.
     #[partial]
-    pub fn lend_each<'a, B: Borrower<'a>>(&'a mut self, borrower: &mut B)
+    pub fn lend_each<'a, B: Borrower<'a>>(&'a mut self, borrower: &mut B) -> &'a EntityStore
         ensures { specs.LentEach (B-Borrower.leaves borrower.old) self.old self.new }
+        ensures entities { result.now ≡ self.old.entities }
         panics_only_if { ⊤ }
     {
         offer_all(&self.entities, self.components.values_mut(), borrower);
+        &self.entities
     }
 }
 

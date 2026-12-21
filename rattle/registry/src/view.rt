@@ -59,6 +59,18 @@ impl<'a, T> Write<'a, T> {
         self.changes.position(index)
     }
 
+    /// Every member's entity index, by position.
+    pub fn indices(&self) -> &'a [u32]
+        ensures { result.now ≡ self.now.members }
+    {
+        self.changes.lent_members()
+    }
+
+    /// Lends the same values again, for a shorter time.
+    pub fn reborrow<'r>(&'r mut self) -> Write<'r, T> {
+        Write { entities: self.entities, values: &mut *self.values, changes: self.changes.reborrow() }
+    }
+
     pub fn len(&self) -> usize
         ensures { result ≡ length self.now.members }
     {
@@ -100,6 +112,41 @@ impl<'a, T> Write<'a, T> {
         let position = self.changes.position(entity.index())?;
         self.changes.mark_dirty(position);
         Some(&mut self.values[position])
+    }
+}
+
+/// One component's values, for reading, as a query's term gives them.
+#[derive_where(Clone, Copy, Drop)]
+pub struct Values<'a, T> {
+    entities: &'a EntityStore,
+    values: &'a [T],
+    members: &'a SparseSet,
+}
+
+impl<'a, T> Values<'a, T> {
+    pub(crate) fn new(entities: &'a EntityStore, values: &'a [T], members: &'a SparseSet) -> Values<'a, T> {
+        Values { entities, values, members }
+    }
+
+    pub fn get(&self, entity: Entity) -> Option<&'a T> {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        let position = self.members.position(entity.index())?;
+        if position < self.values.len() { Some(&self.values[position]) } else { None }
+    }
+
+    pub fn contains(&self, entity: Entity) -> bool {
+        self.entities.is_alive(entity) && self.members.contains(entity.index())
+    }
+
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Every member's entity index, by position.
+    pub fn indices(&self) -> &'a [u32] {
+        self.members.members()
     }
 }
 
@@ -155,6 +202,16 @@ impl<'a, T> Read<'a, T> {
         ensures { get_elem? self.now.values position ≡ Some result.now }
     {
         &self.values[position]
+    }
+
+    pub fn get(&self, entity: Entity) -> Option<&'a T>
+        ensures { specs.now_of result ≡ specs.shown_value self.now entity }
+    {
+        if !self.entities.is_alive(entity) {
+            return None;
+        }
+        let position = self.position_of(entity.index())?;
+        Some(&self.values[position])
     }
 
     /// Every member's value, by position, for a loop that needs no other component.

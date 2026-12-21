@@ -23,6 +23,9 @@ pub record Shown (T : Type 0) : Type 0 where
   pub members : List ℕ
   pub values : List T
 
+abbrev pub shown_value : {T : Type 0} → Shown T → Entity → Option T
+shown_value shown entity = cond (is_alive shown.alive entity) (value_in shown.members shown.values entity.index) None
+
 abbrev pub lent_value : {T : Type 0} → Lent T → Entity → Option T
 lent_value lent entity = cond (is_alive lent.alive entity) (value_in lent.members lent.values.old entity.index) None
 

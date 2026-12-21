@@ -55,11 +55,14 @@ let _ = world.add(&position, ball, Vec2 { x: 0, y: 10 });
 let _ = world.add(&velocity, ball, Vec2 { x: 2, y: 1 });
 let _ = world.add(&health, ball, 3);
 
-// A job's access is derived from its keys, so the schedule knows which jobs may run together.
+// A job's access is derived from its request, so the schedule knows which jobs may run together. This one moves
+// each entity that has both components and isn't frozen, and is lent only the components that it names.
 let mut jobs = Jobs::new();
-if jobs.add_pair(&mut world, "integrate", Job::new((position.clone(), velocity.clone())), integrate).is_err() {
-    panic!("position and velocity are different components");
-}
+let moving = (write(&position), (read(&velocity), (without(frozen), ())));
+let _ = jobs.each(&mut world, "integrate", moving, |_, Entry((position, (velocity, ((), ()))))| {
+    position.x = position.x.saturating_add(velocity.x);
+    position.y = position.y.saturating_add(velocity.y);
+});
 
 // Handlers drain the events when the jobs start and after each stage, with the whole registry.
 let mut handlers = Handlers::new();
@@ -72,21 +75,11 @@ for _tick in 0..3 {
 }
 ```
 
-A job's body is lent only the columns that its keys name, as `Write` views:
-
-```rust
-fn integrate(mut positions: Write<Vec2>, velocities: Write<Vec2>) {
-    for place in 0..positions.len() {
-        let index = positions.index_at(place);
-        if let Some(found) = velocities.position_of(index) {
-            let velocity = *velocities.value_at(found);
-            let position = positions.write_at(place);
-            position.x = position.x.saturating_add(velocity.x);
-            position.y = position.y.saturating_add(velocity.y);
-        }
-    }
-}
-```
+A request is a list of terms, written as nested pairs: `read` and `write` a component, `optional(...)` for one that
+an entity may lack, `with` and `without` a tag, `singleton` for a singleton's value, and `lookup(...)` for a whole
+column, to reach other entities. Its body is called for each entity that the request keeps, with an item of the same
+shape, as C++'s `view<const Velocity, Position>().each(...)` is. `world.view(&request)` gives the same walk outside a
+job.
 
 To send a snapshot, give a serializer for each component that holds values, write the snapshot to bits, and
 restore it into a registry that has the same components:

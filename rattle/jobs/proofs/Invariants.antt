@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, true, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.jobs.crate.given use
     receipt-are_of-given,
-    access-impl-Access-has_write-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
+    access-lists-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
     runner-impl-Jobs-run_jobs-given, runner-impl-Jobs-job_accesses-given, runner-has_structural-given
 from Rattle.jobs.specs use After, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
@@ -58,14 +58,15 @@ runner-impl-Jobs-run_jobs generics = record {
           → LentEach (λ old new. NoneWrites now.args.self.old old.id.index → new ≡ old) now.args.registry.old now.registry.old);
 }
 
-abbrev pub access-impl-Access-has_write {𝓁} : access-impl-Access-has_write-given {𝓁, _}
-access-impl-Access-has_write = record {
-  loop-which = λ now. member now.component (take now.which now.args.self.now.writes) ≡ false;
+abbrev pub access-lists {𝓁} : access-lists-given {𝓁, _}
+access-lists = record {
+  loop-which = λ now. member now.component (take now.which now.args.components.now) ≡ false;
 }
 
 abbrev pub stage-impl-Borrower-a-for-Takers-a-offer {𝓁} : stage-impl-Borrower-a-for-Takers-a-offer-given {𝓁, _}
 stage-impl-Borrower-a-for-Takers-a-offer = record {
   loop-which = λ now. shared_accesses_of now.self.old.takers ≡ shared_accesses_of now.args.self.old.takers;
+  loop-which-2 = λ now. shared_accesses_of now.self.old.takers ≡ shared_accesses_of now.args.self.old.takers;
 }
 
 abbrev pub stage-run_stage {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → stage-run_stage-given {𝓁, _} generics

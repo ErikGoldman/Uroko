@@ -41,6 +41,14 @@ impl<T> Model for SingletonKey<T> {
     ghost SingletonKey = { λ key. key };
 }
 
+impl<T> Clone for SingletonKey<T> {
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    fn clone(&self) -> SingletonKey<T> {
+        SingletonKey(self.0.clone())
+    }
+}
+
 impl<T> SingletonKey<T> {
     pub fn id(&self) -> Entity
         ensures { result ≡ self.now.id }

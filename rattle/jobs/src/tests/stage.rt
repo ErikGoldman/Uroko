@@ -3,11 +3,11 @@
 use std::sync::{Arc, Barrier};
 
 use parallel::{CallingThread, Pool, Workers};
-use registry::{ComponentEvent, Key, Registry, Write};
+use registry::{ComponentEvent, Entry, Key, Registry, write};
 use storage::Entity;
 
 use crate::receipt::are_of;
-use crate::{Handler, Handlers, Job, Jobs};
+use crate::{Handler, Handlers, Jobs};
 
 #[derive(Drop)]
 struct Ignore;
@@ -58,16 +58,11 @@ fn four_counts() -> (Registry, Vec<Key<Count>>, Vec<Entity>)
 
 /// Adds a job that steps each entity's count in a way that depends on the count and on the order of the steps.
 #[partial]
-fn add_steps(jobs: &mut Jobs, registry: &mut Registry, key: &Key<Count>, entities: &[Entity], step: u32)
+fn add_steps(jobs: &mut Jobs, registry: &mut Registry, key: &Key<Count>, step: u32)
     panics_only_if { ⊤ }
 {
-    let entities = entities.to_vec();
-    let _ = jobs.add(registry, "step", Job::new(key.clone()), move |mut counts: Write<Count>| {
-        for entity in &entities {
-            if let Some(count) = counts.write(*entity) {
-                count.n = count.n.wrapping_mul(3).wrapping_add(step);
-            }
-        }
+    let _ = jobs.each(registry, "step", (write(key), ()), move |_, Entry((count, ()))| {
+        count.n = count.n.wrapping_mul(3).wrapping_add(step);
     });
 }
 
@@ -79,23 +74,16 @@ fn counts_after_runs<P: Pool>(pool: &P) -> Vec<u32>
     let (mut registry, keys, entities) = four_counts();
     let mut jobs = Jobs::sharing_from(0);
     let [first, second, third, last] = &keys[..] else { panic!() };
-    add_steps(&mut jobs, &mut registry, first, &entities, 1);
-    add_steps(&mut jobs, &mut registry, second, &entities, 2);
-    add_steps(&mut jobs, &mut registry, third, &entities, 3);
-    add_steps(&mut jobs, &mut registry, last, &entities, 4);
-    let both = Job::new((first.clone(), last.clone()));
-    let moved = entities.to_vec();
-    let added = jobs.add_pair(&mut registry, "swap", both, move |mut first: Write<Count>, mut last: Write<Count>| {
-        for entity in &moved {
-            if let (Some(one), Some(other)) = (first.write(*entity), last.write(*entity)) {
-                let was = *one;
-                *one = Count { n: other.n.wrapping_add(1) };
-                *other = was;
-            }
-        }
+    add_steps(&mut jobs, &mut registry, first, 1);
+    add_steps(&mut jobs, &mut registry, second, 2);
+    add_steps(&mut jobs, &mut registry, third, 3);
+    add_steps(&mut jobs, &mut registry, last, 4);
+    let _ = jobs.each(&mut registry, "swap", (write(first), (write(last), ())), |_, Entry((one, (other, ())))| {
+        let was = *one;
+        *one = Count { n: other.n.wrapping_add(1) };
+        *other = was;
     });
-    assert!(added.is_ok());
-    add_steps(&mut jobs, &mut registry, last, &entities, 7);
+    add_steps(&mut jobs, &mut registry, last, 7);
 
     let mut handlers: Handlers<Ignore> = Handlers::new();
     for _ in 0..3 {
@@ -130,8 +118,12 @@ fn a_stage_runs_its_jobs_at_once() {
     let mut jobs = Jobs::sharing_from(0);
     for key in &keys {
         let barrier = barrier.clone();
-        let _ = jobs.add(&mut registry, "meet", Job::new(key.clone()), move |_: Write<Count>| {
-            let _ = barrier.wait();
+        let mut met = false;
+        let _ = jobs.each(&mut registry, "meet", (write(key), ()), move |_, _| {
+            if !met {
+                met = true;
+                let _ = barrier.wait();
+            }
         });
     }
     let mut handlers: Handlers<Ignore> = Handlers::new();
@@ -148,7 +140,7 @@ fn a_job_refuses_another_registry() {
     let mut other = Registry::new();
     let _ = counted(&mut other, "a");
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.add(&mut own, "lost", Job::new(key), |_: Write<Count>| {});
+    let _ = jobs.each(&mut own, "lost", (write(&key), ()), |_, _| {});
     let mut handlers: Handlers<Ignore> = Handlers::new();
     let _ = jobs.run_jobs(&mut other, &mut handlers, &CallingThread);
 }

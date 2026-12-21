@@ -71,6 +71,22 @@ impl<'a> Changing<'a> {
         self.members
     }
 
+    /// Lends the changes again, for a shorter time.
+    pub fn reborrow<'r>(&'r mut self) -> Changing<'r>
+        ensures members { result.members ≡ self.old.members }
+        ensures lends { result.changes.old ≡ self.old.changes.old }
+        ensures writes_back { self.new ≡ record self.old { changes = record self.old.changes { old = result.changes.new } } }
+    {
+        Changing { members: self.members, positions: self.positions, changes: &mut *self.changes }
+    }
+
+    /// The same members, for as long as they are lent.
+    pub fn lent_members(&self) -> &'a [u32]
+        ensures { result.now ≡ self.now.members }
+    {
+        self.members
+    }
+
     pub fn position(&self, index: u32) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members index }
     {

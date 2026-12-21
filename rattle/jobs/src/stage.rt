@@ -6,7 +6,8 @@
 use core::marker::Unconditional;
 
 use parallel::{Pool, Task, run_all};
-use registry::{Borrower, Key, Lent, Registry, Write};
+use registry::{Ask, Borrower, Entry, Lent, Registry, Shared, each_of};
+use storage::{Entity, EntityStore};
 
 use crate::Access;
 use crate::receipt::{Receipt, are_of};
@@ -25,106 +26,110 @@ impl Drop for Body {
         panics_only_if { ⊤ };
 }
 
-/// A job that is lent only the components of its keys.
+/// A job that is lent only the components that its request names.
 pub(crate) trait Typed {
     fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a>;
 }
 
-/// Runs a job's body on the views that the job was lent.
-type Turn<'a> = Box<dyn FnOnce() -> Receipt + Unconditional + Drop + Send + 'a>;
+/// A job's body with the views that the job was lent, ready to run on any thread.
+pub(crate) trait Run: Send {
+    /// Runs the body, once: later calls give None.
+    fn run(&mut self) -> Option<Receipt>;
+}
 
-/// Takes a view of each component that a job's keys name, and then gives the job's turn.
+type Turn<'a> = Box<dyn Run + Drop + 'a>;
+
+/// Takes the views that a job's request names, and then gives the job's turn.
 pub(crate) trait Taker<'a> {
+    /// Takes a component that the job writes.
     fn offer(&mut self, lent: Lent<'a>)
         ensures { specs.StaysLent lent.component.old lent.component.new };
 
-    /// None if a component was not offered, or was another registry's.
-    fn turn(&mut self, job: usize) -> Option<Turn<'a>>;
+    /// Keeps a component that the job reads.
+    fn show(&mut self, shared: Shared<'a>);
+
+    /// None if a component that the request names was not lent, or was another registry's.
+    fn turn(&mut self, job: usize, entities: &'a EntityStore) -> Option<Turn<'a>>;
 }
 
-pub(crate) struct ForOne<T, F> {
-    pub(crate) key: Key<T>,
+/// A job that calls its body for each entity that its request keeps.
+pub(crate) struct ForEach<A, F> {
+    pub(crate) ask: A,
     pub(crate) body: F,
 }
 
-impl<T, F: Drop> Drop for ForOne<T, F> {
+impl<A: Drop, F: Drop> Drop for ForEach<A, F> {
     fn drop(&mut self);
 }
 
 #[derive_where(Drop)]
-struct TakesOne<'a, T, F> {
-    key: &'a Key<T>,
+struct TakesEach<'a, A: Ask, F> {
+    ask: &'a A,
+    query: Option<A::Query<'a>>,
     body: Option<&'a mut F>,
-    values: Option<Write<'a, T>>,
 }
 
-impl<T: Send + 'static, F: for<'b> FnMut(Write<'b, T>) + Unconditional + Send + 'static> Typed for ForOne<T, F> {
-    fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
-        Box::new(TakesOne { key: &self.key, body: Some(&mut self.body), values: None })
-    }
-}
-
-impl<'a, T: Send + 'static, F: for<'b> FnMut(Write<'b, T>) + Unconditional + Send + 'static> Taker<'a> for TakesOne<'a, T, F> {
-    fn offer(&mut self, lent: Lent<'a>) {
-        self.values = lent.view(self.key);
-    }
-
-    #[partial]
-    fn turn(&mut self, job: usize) -> Option<Turn<'a>> {
-        let values = self.values.take()?;
-        let body = self.body.take()?;
-        Some(Box::new(move || panics_only_if { ⊤ } { Receipt::of_call(job, || body(values)) }))
-    }
-}
-
-pub(crate) struct ForTwo<A, B, F> {
-    pub(crate) keys: (Key<A>, Key<B>),
-    pub(crate) body: F,
-}
-
-impl<A, B, F: Drop> Drop for ForTwo<A, B, F> {
-    fn drop(&mut self);
-}
-
-#[derive_where(Drop)]
-struct TakesTwo<'a, A, B, F> {
-    keys: &'a (Key<A>, Key<B>),
-    body: Option<&'a mut F>,
-    first: Option<Write<'a, A>>,
-    second: Option<Write<'a, B>>,
-}
-
-impl<A, B, F> Typed for ForTwo<A, B, F>
+impl<A, F> Typed for ForEach<A, F>
 where
-    A: Send + 'static,
-    B: Send + 'static,
-    F: for<'b> FnMut(Write<'b, A>, Write<'b, B>) + Unconditional + Send + 'static,
+    A: Ask + Drop + 'static,
+    F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
 {
     fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
-        Box::new(TakesTwo { keys: &self.keys, body: Some(&mut self.body), first: None, second: None })
+        Box::new(TakesEach::<'a, A, F> { ask: &self.ask, query: Some(self.ask.query()), body: Some(&mut self.body) })
     }
 }
 
-impl<'a, A, B, F> Taker<'a> for TakesTwo<'a, A, B, F>
+impl<'a, A, F> Taker<'a> for TakesEach<'a, A, F>
 where
-    A: Send + 'static,
-    B: Send + 'static,
-    F: for<'b> FnMut(Write<'b, A>, Write<'b, B>) + Unconditional + Send + 'static,
+    A: Ask + 'static,
+    F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
 {
     fn offer(&mut self, lent: Lent<'a>) {
-        if lent.id() == self.keys.0.id() {
-            self.first = lent.view(&self.keys.0);
-        } else {
-            self.second = lent.view(&self.keys.1);
+        let Some(query) = &mut self.query else { return lent.decline() };
+        if let Some(rest) = self.ask.offer(query, lent) {
+            rest.decline();
+        }
+    }
+
+    fn show(&mut self, shared: Shared<'a>) {
+        if let Some(query) = &mut self.query {
+            self.ask.show(query, shared);
         }
     }
 
     #[partial]
-    fn turn(&mut self, job: usize) -> Option<Turn<'a>> {
-        let first = self.first.take()?;
-        let second = self.second.take()?;
+    fn turn(&mut self, job: usize, entities: &'a EntityStore) -> Option<Turn<'a>> {
+        let mut query = self.query.take()?;
+        if !A::is_ready(&query) {
+            return None;
+        }
         let body = self.body.take()?;
-        Some(Box::new(move || panics_only_if { ⊤ } { Receipt::of_call(job, || body(first, second)) }))
+        Some(Box::new(EachTurn::<'a, A, F> { job, entities, query, body: Some(body) }))
+    }
+}
+
+/// A job's turn, as a type of its own rather than a closure, since a `dyn` can't yet hide a closure that holds a
+/// query.
+#[derive_where(Drop)]
+struct EachTurn<'a, A: Ask, F> {
+    job: usize,
+    entities: &'a EntityStore,
+    query: A::Query<'a>,
+    body: Option<&'a mut F>,
+}
+
+impl<'a, A, F> Run for EachTurn<'a, A, F>
+where
+    A: Ask + 'static,
+    F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
+{
+    #[partial]
+    fn run(&mut self) -> Option<Receipt>
+        panics_only_if { ⊤ }
+    {
+        let body = self.body.take()?;
+        let (entities, query) = (self.entities, &mut self.query);
+        Some(Receipt::of_call(self.job, || each_of::<A, &mut F>(entities, query, body)))
     }
 }
 
@@ -145,15 +150,21 @@ impl<'a> Borrower<'a> for Takers<'a> {
         panics_only_if { ⊤ }
     {
         let component = lent.id().index();
+        self.values = self.values.saturating_add(lent.len());
         for which in 0..self.takers.len() {
             let (_, access, taker) = &mut self.takers[which];
             if access.has_write(component) {
-                self.values = self.values.saturating_add(lent.len());
                 taker.offer(lent);
                 return;
             }
         }
-        lent.decline();
+        let shared = lent.share();
+        for which in 0..self.takers.len() {
+            let (_, access, taker) = &mut self.takers[which];
+            if access.has_read(component) {
+                taker.show(shared);
+            }
+        }
     }
 }
 
@@ -196,18 +207,19 @@ pub(crate) fn run_stage<P: Pool>(
             Body::Typed(typed) => takers.takers.push((job, &accesses[job], typed.taker())),
         }
     }
-    registry.lend_each(&mut takers);
+    let entities = registry.lend_each(&mut takers);
     let mut turns = Vec::new();
     let Takers { takers, values } = takers;
     for (job, _, mut taker) in takers {
-        let Some(turn) = taker.turn(job) else { panic!("a job's keys are the registry's") };
+        let Some(turn) = taker.turn(job, entities) else { panic!("a job's request names the registry's components") };
         turns.push(turn);
     }
     if values >= min_shared_values {
         run_on_pool(turns, pool, &mut receipts);
     } else {
-        for turn in turns {
-            receipts.push(turn());
+        for mut turn in turns {
+            let Some(receipt) = turn.run() else { panic!("a turn runs once") };
+            receipts.push(receipt);
         }
     }
     assert!(are_of(&receipts, jobs), "a stage runs each of its jobs once");
@@ -223,8 +235,8 @@ fn run_on_pool<P: Pool>(turns: Vec<Turn>, pool: &P, receipts: &mut Vec<Receipt>)
         slots.push(None);
     }
     let mut tasks: Vec<Task> = Vec::new();
-    for (turn, slot) in turns.into_iter().zip(slots.iter_mut()) {
-        tasks.push(Box::new(move || panics_only_if { ⊤ } { *slot = Some(turn()) }));
+    for (mut turn, slot) in turns.into_iter().zip(slots.iter_mut()) {
+        tasks.push(Box::new(move || panics_only_if { ⊤ } { *slot = turn.run() }));
     }
     run_all(pool, tasks);
     for slot in slots {

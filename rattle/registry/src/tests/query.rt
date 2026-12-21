@@ -1,0 +1,123 @@
+use std::any::Any;
+
+use crate::{Entry, Key, Registry, lookup, optional, read, singleton, with, without, write};
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Position {
+    x: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Drop)]
+struct Velocity {
+    dx: i32,
+}
+
+#[partial]
+fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
+    ensures { specs.IsKeyOf registry.new result }
+    ensures keys { specs.Kept registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    match registry.register(name) {
+        Ok(key) => key,
+        Err(_) => panic!(),
+    }
+}
+
+#[test]
+#[partial]
+fn a_view_walks_the_entities_that_have_every_component_and_writes_through() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let still = registry.create();
+    let moving = registry.create();
+    assert!(registry.add(&position, still, Position { x: 0 }).is_ok());
+    assert!(registry.add(&position, moving, Position { x: 1 }).is_ok());
+    assert!(registry.add(&velocity, moving, Velocity { dx: 2 }).is_ok());
+    registry.clear_all_dirty(position.id());
+
+    let ask = (write(&position), (read(&velocity), ()));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    let mut seen = Vec::new();
+    view.each(|entity, Entry((position, (velocity, ())))| {
+        position.x = position.x.wrapping_add(velocity.dx);
+        seen.push(entity);
+    });
+    drop(view);
+    assert!(seen == vec![moving]);
+    assert!(registry.get(&position, moving) == Some(&Position { x: 3 }));
+    assert!(registry.is_dirty(position.id(), moving));
+    assert!(!registry.is_dirty(position.id(), still));
+}
+
+#[test]
+#[partial]
+fn optional_terms_tags_and_singletons_dont_filter_but_tags_do() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let Ok(gravity) = registry.register_singleton("gravity", Velocity { dx: -1 }) else { panic!() };
+    let Ok(frozen) = registry.register_tag("frozen") else { panic!() };
+    let still = registry.create();
+    let moving = registry.create();
+    let stuck = registry.create();
+    assert!(registry.add(&position, still, Position { x: 0 }).is_ok());
+    assert!(registry.add(&position, moving, Position { x: 1 }).is_ok());
+    assert!(registry.add(&position, stuck, Position { x: 5 }).is_ok());
+    assert!(registry.add(&velocity, moving, Velocity { dx: 2 }).is_ok());
+    assert!(registry.add_tag(frozen, stuck));
+
+    let ask = (write(&position), (optional(read(&velocity)), (singleton(&gravity), (without(frozen), ()))));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    view.each(|_, Entry((position, (velocity, (gravity, ((), ())))))| {
+        let speed = match velocity {
+            Some(velocity) => velocity.dx,
+            None => 0,
+        };
+        position.x = position.x.wrapping_add(speed).wrapping_add(gravity.dx);
+    });
+    drop(view);
+    assert!(registry.get(&position, still) == Some(&Position { x: -1 }));
+    assert!(registry.get(&position, moving) == Some(&Position { x: 2 }));
+    assert!(registry.get(&position, stuck) == Some(&Position { x: 5 }));
+
+    let only_frozen = (read(&position), (with(frozen), ()));
+    let Some(mut view) = registry.view(&only_frozen) else { panic!() };
+    let mut seen = Vec::new();
+    view.each(|entity, Entry((_, ((), ())))| seen.push(entity));
+    assert!(seen == vec![stuck]);
+}
+
+#[test]
+#[partial]
+fn a_lookup_reaches_other_entities() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let leader = registry.create();
+    let follower = registry.create();
+    assert!(registry.add(&position, leader, Position { x: 7 }).is_ok());
+    assert!(registry.add(&velocity, follower, Velocity { dx: 0 }).is_ok());
+
+    let ask = (write(&velocity), (lookup(read(&position)), ()));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    view.each(|_, Entry((velocity, (positions, ())))| {
+        if let Some(target) = positions.get(leader) {
+            velocity.dx = target.x;
+        }
+    });
+    drop(view);
+    assert!(registry.get(&velocity, follower) == Some(&Velocity { dx: 7 }));
+}
+
+#[test]
+#[partial]
+fn a_view_refuses_one_component_twice() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let twice = (write(&position), (write(&position), ()));
+    assert!(registry.view(&twice).is_none());
+    let read_twice = (read(&position), (read(&position), ()));
+    assert!(registry.view(&read_twice).is_some());
+}
