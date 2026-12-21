@@ -3,10 +3,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ℕ, ◌≤◌
 from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, same_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given, lists-given
-from Rattle.snapshot.specs use lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, entry_id, entry_of, entry_payload, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
+from Rattle.snapshot.specs use entry_of, lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
 from Rattle.snapshot.crate.proofs.Pairs use serializer_of
 from native.List use drop, get_elem?, take
-from RattleGenerated.Prelude use Some, None, false, ◌≡◌
+from RattleGenerated.Prelude use Some, None, false, ⊤, ◌≡◌
 from Rattle.snapshot.specs use now_of, quantized_if, baseline_value, kept_rows, IsDeltaSoFar
 from Rattle.persist.types use rows-Row as Row
 from RattleGenerated.Prelude use List
@@ -23,7 +23,7 @@ capture generics = record {
       (length now.names ≤ now.index)
       × Pairwise IsSlot (take now.index now.slots.now) now.entities
       × Pairwise IsNamed (components_below (selects now.selection.now.include now.selection.now.exclude) world now.index) now.names
-      × Pairwise (IsStored entry_id (entry_payload None) now.this-call.ends world (generics.T-Serializers.entries now.serializers.now))
+      × Pairwise (IsStored None now.this-call.ends world (generics.T-Serializers.Saves now.serializers.now now.this-call.ends world) (generics.T-Serializers.entries now.serializers.now))
           (components_below (selects now.selection.now.include now.selection.now.exclude) world now.index) now.storages;
 }
 
@@ -73,7 +73,8 @@ abbrev pub rows_saved_by {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden 
 rows_saved_by generics = record {
   loop-position = λ now.
       (every : List Row)
-      × Pairwise (IsRow entry_id (entry_payload (now_of now.baseline)) now.this-call.ends now.registry.now
+      × Pairwise (IsRow (now_of now.baseline) now.this-call.ends now.registry.now
+          (λ _. generics.S-Serializer.fits now.serializer.now now.this-call.ends now.registry.now) (generics.K-RowFilter.keeps now.kept.now)
           (Some (entry_of (generics.S-Serializer.id now.serializer.now) (generics.S-Serializer.payload now.serializer.now))) now.set.now)
         (take now.position now.members.now) every
       × (now.rows ≡ kept_rows (generics.K-RowFilter.keeps now.kept.now) every);
@@ -84,7 +85,7 @@ abbrev pub tag_rows {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁
 tag_rows generics = record {
   loop-position = λ now.
       (every : List Row)
-      × Pairwise (IsRow entry_id (entry_payload None) now.this-call.ends now.registry.now None now.set.now) (take now.position now.members.now) every
+      × Pairwise (IsRow None now.this-call.ends now.registry.now (λ _ _. ⊤) (generics.K-RowFilter.keeps now.kept.now) None now.set.now) (take now.position now.members.now) every
       × (now.rows ≡ kept_rows (generics.K-RowFilter.keeps now.kept.now) every);
 }
 
@@ -103,7 +104,7 @@ capture_delta generics = record {
       let world = now.registry.now in
       (length now.names ≤ now.index)
       × Pairwise IsSlot (take now.index now.slots.now) now.entities
-      × IsDeltaSoFar entry_id (entry_payload (Some now.baseline.now)) now.this-call.ends world
+      × IsDeltaSoFar (Some now.baseline.now) now.this-call.ends world (generics.T-Serializers.Saves now.serializers.now now.this-call.ends world)
           (generics.T-Serializers.entries now.serializers.now) (components_below (selects now.selection.now.include now.selection.now.exclude) world now.index) now.names now.storages;
 }
 

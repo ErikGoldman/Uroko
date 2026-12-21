@@ -24,9 +24,13 @@ pub trait Payload {
     /// What writing it needs.
     ghost can_write: { Self → Type 0 } = { λ _. ⊤ };
 
+    /// What having written it shows.
+    ghost wrote: { Self → specs.Ends → Type 0 } = { λ _ _. ⊤ };
+
     fn write(&self, out: &mut BitBuffer)
         requires { can_write self.now }
-        ensures { out.new ≡ specs.append out.old (bits self.now this-call.ends) };
+        ensures writes { out.new ≡ specs.append out.old (bits self.now this-call.ends) }
+        ensures wrote { wrote self.now this-call.ends };
 }
 
 /// Where in the buffer a value's bits are.
@@ -130,7 +134,8 @@ impl Rows {
 
     pub fn push_value<P: Payload>(&mut self, index: u32, dirty: bool, value: &P)
         requires { P-Payload.can_write value.now }
-        ensures {
+        ensures wrote { P-Payload.wrote value.now this-call.ends }
+        ensures adds {
             self.new ≡ self.old ++ [ record {
               index = index; dirty = dirty;
               payload = Some (record { bits = P-Payload.bits value.now this-call.ends; cursor = 0 })

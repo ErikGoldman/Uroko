@@ -29,6 +29,8 @@ pub trait Serializer {
     ghost Serves: { Self → specs.World → Type 0 };
     /// The bits of an entity's value, relative to its value in the baseline if there is one.
     ghost payload: { Self → specs.Ends → Option specs.World → specs.World → specs.Entity → List Bool };
+    /// That the entity's value, if it has one, is one that can be saved.
+    ghost fits: { Self → specs.Ends → specs.World → specs.Entity → Type 0 };
     /// What `load` makes of its component from a storage and its removals, given the baseline if there is one.
     ghost Installs: {
         Self → specs.Ends → Option specs.World → specs.Storage → List specs.Removal → (old new : specs.Component) → Type 0
@@ -43,7 +45,10 @@ pub trait Serializer {
     fn save(&self, registry: &Registry, baseline: Option<&Registry>, entity: Entity, out: &mut BitBuffer)
         requires { Serves self.now registry.now }
         requires baseline { specs.IfSome (Serves self.now) (specs.now_of baseline) }
-        ensures { out.new ≡ specs.append out.old (payload self.now this-call.ends (specs.now_of baseline) registry.now entity) };
+        ensures saves {
+            out.new ≡ specs.append out.old (payload self.now this-call.ends (specs.now_of baseline) registry.now entity)
+        }
+        ensures fits { fits self.now this-call.ends registry.now entity };
 
     /// Installs a storage's rows and values, and these removals, after `Registry::restore_entities`, with each
     /// value read against the baseline's if there is one.
@@ -90,6 +95,10 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
     ghost payload = {
         λ serializer ends baseline world entity. specs.payload_of C-Codec.quantized C-Codec.encoded serializer.codec
           (specs.baseline_value serializer.key ends baseline entity.index) (specs.value_of serializer.key ends world entity)
+    };
+    ghost fits = {
+        λ serializer ends world entity.
+          specs.Quantizes C-Codec.quantized C-Codec.Fits serializer.codec (specs.value_of serializer.key ends world entity)
     };
     ghost Installs = {
         λ serializer ends baseline storage removals old new.
@@ -190,6 +199,10 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
     ghost payload = {
         λ saver ends baseline world entity. specs.payload_of C-Codec.quantized C-Codec.encoded saver.codec
           (specs.baseline_singleton saver.key ends baseline entity.index)
+          (cond (specs.is_entity world.holder entity) (specs.value_of saver.key ends world world.holder) None)
+    };
+    ghost fits = {
+        λ saver ends world entity. specs.Quantizes C-Codec.quantized C-Codec.Fits saver.codec
           (cond (specs.is_entity world.holder entity) (specs.value_of saver.key ends world world.holder) None)
     };
     ghost Installs = {
@@ -315,7 +328,8 @@ pub fn capture<T: Serializers>(
 ) -> Result<Body, SerializerError>
     ensures {
         (body : _) → result ≡ Ok body
-        → specs.IsCaptureOf specs.entry_id (specs.entry_payload None) this-call.ends registry.now (T-Serializers.entries serializers.now)
+        → specs.IsCaptureOf None this-call.ends registry.now (T-Serializers.Saves serializers.now this-call.ends registry.now)
+            (T-Serializers.entries serializers.now)
             (specs.selects selection.now.include selection.now.exclude) state_token body
     }
 {
@@ -359,7 +373,7 @@ pub fn capture_delta<T: Serializers>(
 ) -> Result<Body, SerializerError>
     ensures {
         (body : _) → result ≡ Ok body
-        → specs.IsDeltaOf specs.entry_id (specs.entry_payload (Some baseline.now)) this-call.ends registry.now
+        → specs.IsDeltaOf (Some baseline.now) this-call.ends registry.now (T-Serializers.Saves serializers.now this-call.ends registry.now)
             (T-Serializers.entries serializers.now) (specs.selects selection.now.include selection.now.exclude) previous.now
             state_token body
     }
@@ -502,7 +516,7 @@ fn capture_component<T: Serializers, K: RowFilter>(
     requires { specs.IsComponent registry.now id }
     ensures {
         (storage : _) (component : _) → result ≡ Ok storage → specs.component_at registry.now id ≡ Some component
-        → specs.IsKeptStorageOf specs.entry_id (specs.entry_payload (specs.now_of baseline)) this-call.ends registry.now
+        → specs.IsKeptStorageOf (specs.now_of baseline) this-call.ends registry.now (T-Serializers.Saves serializers.now this-call.ends registry.now)
             (K-RowFilter.keeps kept.now) (T-Serializers.entries serializers.now) component storage
           × (storage.name ≡ name)
     }
@@ -525,7 +539,7 @@ fn tag_rows<K: RowFilter>(registry: &Registry, kept: &K, id: Entity) -> Rows
     ensures {
         (component : _) → specs.component_at registry.now id ≡ Some component
         → (every : _)
-          × specs.Pairwise (specs.IsRow specs.entry_id (specs.entry_payload None) this-call.ends registry.now None component.entities)
+          × specs.Pairwise (specs.IsRow None this-call.ends registry.now (λ _ _. ⊤) (K-RowFilter.keeps kept.now) None component.entities)
               component.entities.members every
           × (result ≡ specs.kept_rows (K-RowFilter.keeps kept.now) every)
     }
@@ -551,7 +565,8 @@ fn rows_saved_by<S: Serializer, K: RowFilter>(registry: &Registry, baseline: Opt
     ensures {
         (component : _) → specs.component_at registry.now id ≡ Some component
         → (every : _)
-          × specs.Pairwise (specs.IsRow specs.entry_id (specs.entry_payload (specs.now_of baseline)) this-call.ends registry.now
+          × specs.Pairwise (specs.IsRow (specs.now_of baseline) this-call.ends registry.now
+                (λ _. S-Serializer.fits serializer.now this-call.ends registry.now) (K-RowFilter.keeps kept.now)
                 (Some (specs.entry_of (S-Serializer.id serializer.now) (S-Serializer.payload serializer.now))) component.entities)
               component.entities.members every
           × (result ≡ specs.kept_rows (K-RowFilter.keeps kept.now) every)
@@ -583,6 +598,9 @@ impl<'a, S: Serializer> Payload for Saved<'a, S> {
     ghost bits = {
         λ saved ends. S-Serializer.payload saved.serializer.now ends (specs.now_of saved.baseline) saved.registry.now saved.entity
     };
+    ghost wrote = {
+        λ saved ends. S-Serializer.fits saved.serializer.now ends saved.registry.now saved.entity
+    };
     ghost can_write = {
         λ saved. S-Serializer.Serves saved.serializer.now saved.registry.now
           × specs.IfSome (S-Serializer.Serves saved.serializer.now) (specs.now_of saved.baseline)
@@ -608,6 +626,8 @@ fn serves_baseline<S: Serializer>(serializer: &S, baseline: Option<&Registry>) -
 pub trait Serializers {
     /// What capture needs of each serializer, in order.
     ghost entries: { Self → List specs.Entry };
+    /// What is so of a component's entity once its first serializer has saved it.
+    ghost Saves: { Self → specs.Ends → specs.World → (component member : specs.Entity) → Type 0 };
     /// What `load` makes of the component, by the first serializer for it, given the baseline if there is one.
     ghost Installs: {
         Self → specs.Entity → specs.Ends → Option specs.World → specs.Storage → List specs.Removal → (old new : specs.Component)
@@ -623,8 +643,8 @@ pub trait Serializers {
             (rows : _) (component : _) → result ≡ Ok rows → specs.component_at registry.now id ≡ Some component
             → (every : _)
               × specs.Pairwise
-                  (specs.IsRow specs.entry_id (specs.entry_payload (specs.now_of baseline)) this-call.ends registry.now
-                    (specs.first_serializer specs.entry_id (specs.entry_payload (specs.now_of baseline)) this-call.ends registry.now
+                  (specs.IsRow (specs.now_of baseline) this-call.ends registry.now (Saves self.now this-call.ends registry.now)
+                    (K-RowFilter.keeps kept.now) (specs.first_serializer
                       (entries self.now) id)
                     component.entities)
                   component.entities.members every
@@ -671,6 +691,7 @@ pub trait Serializers {
 
 impl Serializers for () {
     ghost entries = { λ _. [] };
+    ghost Saves = { λ _ _ _ _ _. ⊥ };
     ghost Installs = { λ _ _ _ _ _ _ _ _. ⊥ };
     ghost Applies = { λ _ _ _ _ _ _ _ _ _. ⊥ };
 
@@ -709,6 +730,11 @@ impl Serializers for () {
 impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
     ghost entries = {
         λ pair. specs.entry_of (S-Serializer.id pair.0) (S-Serializer.payload pair.0) ∷ Rest-Serializers.entries pair.1
+    };
+    ghost Saves = {
+        λ pair ends world component member.
+          ((specs.is_entity (S-Serializer.id pair.0) component ≡ true) × S-Serializer.fits pair.0 ends world member)
+          ⊎ ((specs.is_entity (S-Serializer.id pair.0) component ≡ false) × Rest-Serializers.Saves pair.1 ends world component member)
     };
     ghost Installs = {
         λ pair id ends baseline storage removals old new.

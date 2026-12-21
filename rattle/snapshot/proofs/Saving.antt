@@ -1,0 +1,73 @@
+-- What saving a component's rows shows of them, by the first serializer for it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Saving ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌⊎◌, ◌∷◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.persist.contracts use rows-Rows-read-Hidden
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.registry.specs use World, is_entity
+from Rattle.snapshot.crate.proofs.Pairs use same_entity, weakened
+from Rattle.snapshot.specs use Ends, Entity, Entry, IsRow, IsSavedAt, Pairwise, entry_of, first_serializer
+from Rattle.snapshot.specs use now_of as baseline_now
+from Rattle.storage.specs.Handles use entity_at
+use Rattle.snapshot.crate.needs as needs
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub first_is_for : (serializers : List Entry) (id : Entity) (serializer : Entry) → first_serializer serializers id ≡ Some serializer
+    → serializer.id ≡ id
+first_is_for [] id serializer none = absurd (grind only none)
+first_is_for (first ∷ rest) id serializer found = decide (is_entity first.id id) refl (first_is_for rest id serializer)
+  where
+    decide : (same : Bool) → is_entity first.id id ≡ same
+        → (first_serializer rest id ≡ Some serializer → serializer.id ≡ id) → serializer.id ≡ id
+    decide true is _ = grind only (found, is, same_entity first.id id is)
+    decide false is later = later (grind only (found, is))
+
+mod _ (baseline : Option World) (ends : Ends) (world : World) where
+  pub saved_as : (Saves Shows : (component member : Entity) → Type 0) (id : Entity) (serializer : Option Entry) (index : ℕ)
+      → ((it : Entry) → serializer ≡ Some it → it.id ≡ id) → ((member : Entity) → Saves id member → Shows id member)
+      → IsSavedAt baseline ends world Saves serializer index → IsSavedAt baseline ends world Shows serializer index
+  saved_as Saves Shows id None index is_for shows saved = tt
+  saved_as Saves Shows id (Some it) index is_for shows saved = go (entity_at world.entities.entities index) saved
+    where
+      go : (found : Option Entity) → elim found [ None ↦ ⊤ | Some member ↦ Saves it.id member ]
+          → elim found [ None ↦ ⊤ | Some member ↦ Shows it.id member ]
+      go None _ = tt
+      go (Some member) saves = subst (λ e. Shows e member) (sym (is_for it refl))
+          (shows member (subst (λ e. Saves e member) (is_for it refl) saves))
+
+-- The rows of a component that a pair's first serializer isn't for are those that the rest save.
+pub impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq-goal {𝓁}
+impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq generics known rows component is_ok found =
+    let world = known.args.registry.now in
+    let ends = known.this-call.ends in
+    let baseline = baseline_now known.args.baseline in
+    let id = known.args.id in
+    let first = known.args.self.now.0 in
+    let rest = known.args.self.now.1 in
+    let differs : is_entity (generics.S-Serializer.id first) id ≡ false =
+      grind only (known.id.ensures.value, known.eq.ensures.value, known.if-not-eq.is) in
+    let entries = generics.Rest-Serializers.entries rest in
+    let entry = entry_of (generics.S-Serializer.id first) (generics.S-Serializer.payload first) in
+    let same : first_serializer (entry ∷ entries) id ≡ first_serializer entries id =
+      ap (λ is. cond is (Some entry) (first_serializer entries id)) differs in
+    let Saves = generics.Rest-Serializers.Saves rest ends world in
+    let Shows = λ (component : Entity) (member : Entity).
+        ((is_entity (generics.S-Serializer.id first) component ≡ true) × generics.S-Serializer.fits first ends world member)
+        ⊎ ((is_entity (generics.S-Serializer.id first) component ≡ false) × Saves component member) in
+    let keeps = generics.K-RowFilter.keeps known.args.kept.now in
+    let saved = known.save_rows.ensures.value rows component is_ok found in
+    (saved.0,
+      subst (λ serializer. Pairwise (IsRow baseline ends world Shows keeps serializer component.entities) component.entities.members saved.0)
+        (sym same)
+        (weakened (IsRow baseline ends world Saves keeps (first_serializer entries id) component.entities)
+          (IsRow baseline ends world Shows keeps (first_serializer entries id) component.entities) component.entities.members saved.0
+          (λ place index row (is, saves).
+            (is, λ kept. saved_as baseline ends world Saves Shows id (first_serializer entries id) index
+              (first_is_for entries id) (λ member it. inr (differs, it)) (saves kept)))
+          saved.1),
+      saved.2)

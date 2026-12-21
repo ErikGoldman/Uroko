@@ -4,7 +4,6 @@ from Rattle.registry.specs use is_internal, is_singleton
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Capture ⦃this_target : ThisTarget⦄ where
 
-from Rattle.snapshot.crate.proofs.Serializers use found_here, passed
 from Rattle.snapshot.crate.proofs.Pairs use listed_saved, listed_skipped,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
@@ -14,7 +13,7 @@ from Rattle.snapshot.crate.proofs.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
     restore-rows_of-loop-place-preserved-goal, restore-rows_of-returns-goal, restore-removals_of-loop-place-preserved-goal,
     restore-removals_of-returns-goal
-from Rattle.snapshot.specs use selects, IsLoaded, IsRowOf, bits_of
+from Rattle.snapshot.specs use entry_of, selects, IsLoaded, IsRowOf, bits_of
 from Rattle.codec.specs use IsNext
 from Rattle.snapshot.crate.needs use restore-restore-loop-place-init-goal, restore-restore-loop-place-preserved-goal,
     restore-restore-returns-clause-installs-goal
@@ -32,16 +31,17 @@ from Rattle.snapshot.crate.proofs.Pairs use paired_all
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
 from native.List use length-set, set
 from Rattle.snapshot.specs use HasEntitiesOf
-from Rattle.snapshot.specs use entry_id, entry_payload, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
+from Rattle.snapshot.specs use Entry, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
 from Rattle.persist.specs use Body
 from Rattle.registry.specs use id_if_some
 from Prim.Native.Nat use suc
 from Rattle.snapshot.crate.needs use
     rows_saved_by-loop-position-preserved-goal, rows_saved_by-returns-goal, tag_rows-loop-position-preserved-goal, tag_rows-returns-goal
-from Rattle.snapshot.specs use entry_of, first_serializer
+from Rattle.snapshot.specs use first_serializer
 from RattleGenerated.Prelude use Bool
 from Rattle.snapshot.crate.needs use capture_component-returns-goal, capture_component-loop-place-preserved-goal
-from Rattle.snapshot.specs use Ends, World, Component, Storage, IsKeptStorageOf, IsRow, IsSaved, IsStorageOf, IsTag, Pairwise, serializer_if, kept_rows, payload_at
+from Rattle.snapshot.specs use Ends, World, Component, Storage, IsKeptStorageOf, IsRow, IsSaved, IsStorageOf, IsTag, Pairwise, serializer_if, kept_rows, payload_at, IsSavedAt, Quantizes, every_row
+from RattleGenerated.Prelude use Option, ⊤
 from Rattle.storage.specs.Sets use is_dirty_at
 from RattleGenerated.Prelude use List, ◌<◌
 from Rattle.snapshot.crate.proofs.Pairs use kept_pushed, kept_every
@@ -83,6 +83,8 @@ impl-Serializer-for-Typed-T-C-save-returns generics known =
         (baseline_value key known.this-call.ends (baseline_now known.args.baseline) known.args.entity.index) in
     let saved = λ (value : Option generics.T.Value). append out (payload_of generics.C-Codec.quantized generics.C-Codec.encoded codec
         (baseline_value key known.this-call.ends (baseline_now known.args.baseline) known.args.entity.index) value) in
+    record {
+      saves =
     elim known.after-match-get.branch [
       | inl way ↦
           let previous : way.quantized_at.result ≡ wanted = grind only (way.quantized_at.ensures.value, way.index.ensures.value) in
@@ -94,7 +96,15 @@ impl-Serializer-for-Typed-T-C-save-returns generics known =
           way.end-out
           ∙ (λ i. record { bits = sym (append-nil out.bits) i; cursor = out.cursor })
           ∙ ap saved (ap baseline_now (sym way.in-None.is) ∙ known.get.ensures.value)
-    ]
+    ];
+      fits = elim known.after-match-get.branch [
+        | inl way ↦ subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec)
+              (ap baseline_now (sym way.in-Some.is) ∙ known.get.ensures.value)
+              (subst (generics.C-Codec.Fits codec) way.quantize-quantized.ensures.value way.quantize-quantized.ensures.fits)
+        | inr way ↦ subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec)
+              (ap baseline_now (sym way.in-None.is) ∙ known.get.ensures.value) tt
+      ];
+    }
 
 -- Only the holder of singletons has a value, saved against the baseline's singleton if its holder is at that index.
 pub impl-Serializer-for-Singleton-T-C-save-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄
@@ -108,6 +118,8 @@ impl-Serializer-for-Singleton-T-C-save-returns generics known =
     let base = baseline_singleton key known.this-call.ends (baseline_now known.args.baseline) entity.index in
     let wanted = quantized_if generics.C-Codec.quantized codec base in
     let saved = λ (value : Option generics.T.Value). append out (payload_of generics.C-Codec.quantized generics.C-Codec.encoded codec base value) in
+    record {
+      saves =
     elim known.if-eq.branch [
       | inl way ↦
           let chosen : Some way.singleton.result.now
@@ -126,7 +138,20 @@ impl-Serializer-for-Singleton-T-C-save-returns generics known =
           way.end-out
           ∙ (λ i. record { bits = sym (append-nil out.bits) i; cursor = out.cursor })
           ∙ ap saved chosen
-    ]
+    ];
+      fits = elim known.if-eq.branch [
+        | inl way ↦
+            let chosen : Some way.singleton.result.now
+                  ≡ cond (is_entity world.holder entity) (value_of key known.this-call.ends world world.holder) None =
+                grind only (known.eq.ensures.value, way.if-eq.is, known.holder.ensures.value, way.singleton.ensures.value) in
+            subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec) chosen
+              (subst (generics.C-Codec.Fits codec) way.quantize-quantized.ensures.value way.quantize-quantized.ensures.fits)
+        | inr way ↦
+            let chosen : None ≡ cond (is_entity world.holder entity) (value_of key known.this-call.ends world world.holder) None =
+                grind only (known.eq.ensures.value, way.if-eq.is, known.holder.ensures.value) in
+            subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec) chosen tt
+      ];
+    }
 
 pub capture_component-loop-place-preserved {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → capture_component-loop-place-preserved-goal {𝓁}
@@ -146,15 +171,16 @@ capture_component-loop-place-preserved generics known =
       (subst (λ it. Pairwise IsSaved (take (place + 1) removed) it) (sym known.push.ensures.value) next)
 
 -- A storage of every row is a full snapshot's.
-pub full_storage : {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → Entity → List Bool) (ends : Ends) (world : World)
-    (serializers : List S) (component : Component) (name : ℕ) (storage : Storage)
-    → IsKeptStorageOf id_of payload ends world (λ _. true) serializers component storage → storage.name ≡ name
-    → IsStorageOf id_of payload ends world serializers component name storage
-full_storage id_of payload ends world serializers component name storage kept named = record {
+pub full_storage : (baseline : Option World) (ends : Ends) (world : World)
+    (Saves : (component member : Entity) → Type 0)
+    (serializers : List Entry) (component : Component) (name : ℕ) (storage : Storage)
+    → IsKeptStorageOf baseline ends world Saves every_row serializers component storage → storage.name ≡ name
+    → IsStorageOf baseline ends world Saves serializers component name storage
+full_storage baseline ends world Saves serializers component name storage kept named = record {
   name_is = named;
   tag = kept.tag;
   singleton = kept.singleton;
-  rows = subst (λ rows. Pairwise (IsRow id_of payload ends world (serializer_if id_of payload ends world storage.tag serializers component.id)
+  rows = subst (λ rows. Pairwise (IsRow baseline ends world Saves every_row (serializer_if storage.tag serializers component.id)
         component.entities) component.entities.members rows)
       (sym (kept.rows ∙ kept_every kept.every)) kept.rows_of;
   removals = kept.removals;
@@ -169,7 +195,7 @@ capture-loop-index-preserved generics known =
     let index = known.loop-index.index in
     let so_far = known.loop-index.invariant in
     let after = known.after-match-component_at_index in
-    let Stored = IsStored entry_id (entry_payload None) known.this-call.ends world (generics.T-Serializers.entries known.args.serializers.now) in
+    let Stored = IsStored None known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world) (generics.T-Serializers.entries known.args.serializers.now) in
     let below = components_below selected world index in
     let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
     let one_more : index + 1 ≡ suc index = omega in
@@ -203,7 +229,7 @@ capture-loop-index-preserved generics known =
                     let storage = inner.in_ok-storage.field-0 in
                     let kept = inner.capture_component-storage.ensures.value storage component inner.in_ok-storage.is own in
                     let stored : Stored (length below) component storage =
-                        full_storage entry_id (entry_payload None) known.this-call.ends world (generics.T-Serializers.entries known.args.serializers.now) component (length below) storage
+                        full_storage None known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world) (generics.T-Serializers.entries known.args.serializers.now) component (length below) storage
                           kept.0 (kept.1 ∙ inner.len-then-is_saved.ensures.value ∙ so_far.2.count) in
                     (subst (λ them. Pairwise IsNamed them after.names) (sym grown)
                        (subst (λ it. Pairwise IsNamed (below ++ [ component ]) it)
@@ -262,7 +288,7 @@ capture-returns generics known body is_ok =
       names = known.loop-index.names;
       storages = known.loop-index.storages;
     } in
-    let built : IsCaptureOf entry_id (entry_payload None) ends world serializers selected known.args.state_token literal = record {
+    let built : IsCaptureOf None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers selected known.args.state_token literal = record {
       state_token_is = refl;
       baseline_token = refl;
       has_entities = refl;
@@ -272,10 +298,10 @@ capture-returns generics known body is_ok =
           known.entity_slots-slots.ensures.image,
         all_slots);
       names = subst (λ k. Pairwise IsNamed (components_below selected world k) known.loop-index.names) counted so_far.2;
-      storages = subst (λ k. Pairwise (IsStored entry_id (entry_payload None) ends world serializers)
+      storages = subst (λ k. Pairwise (IsStored None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers)
           (components_below selected world k) known.loop-index.storages) counted so_far.3;
     } in
-    subst (λ it. IsCaptureOf entry_id (entry_payload None) ends world serializers selected known.args.state_token it)
+    subst (λ it. IsCaptureOf None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers selected known.args.state_token it)
       (grind only is_ok) built
 
 -- A member's row, kept or not: what `IsRow` says it is.
@@ -288,7 +314,7 @@ rows_saved_by-loop-position-preserved generics known =
     let position = known.loop-position.position in
     let keeps = generics.K-RowFilter.keeps known.args.kept.now in
     let serializer = Some (entry_of (generics.S-Serializer.id known.args.serializer.now) (generics.S-Serializer.payload known.args.serializer.now)) in
-    let Related = IsRow entry_id (entry_payload (baseline_now known.args.baseline)) known.this-call.ends world serializer set in
+    let Related = IsRow (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) keeps serializer set in
     let wraps : (position + 1) % address_space known.target ≡ position + 1 =
         grind only (known.loop-position-test.is, known.len.range) in
     let inside : position < length members = grind only (known.loop-position-test.is, known.len.ensures.value) in
@@ -297,12 +323,31 @@ rows_saved_by-loop-position-preserved generics known =
     let row : Row = record {
       index = index;
       dirty = is_dirty_at set position;
-      payload = payload_at entry_id (entry_payload (baseline_now known.args.baseline)) known.this-call.ends world serializer index;
+      payload = payload_at (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index;
     } in
     let every = known.loop-position.invariant.0 in
-    let pairs = paired_pushed Related members position index every (every ++ [ row ]) row element.1 refl
-        known.loop-position.invariant.1 refl in
     let dirty_is : known.is_dirty_at-dirty.result ≡ row.dirty = known.is_dirty_at-dirty.ensures.value in
+    let member_is : (member : Entity) → entity_at world.entities.entities index ≡ Some member
+          → generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world member
+          → IsSavedAt (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index =
+      λ member at saved. subst (λ (it : Option Entity). elim it [
+          | None ↦ ⊤
+          | Some entity ↦ generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world entity
+        ]) (sym at) saved in
+    let fits : keeps row.dirty ≡ true → IsSavedAt (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index =
+      λ kept. elim known.if-keeps.branch [
+        | inl way ↦
+            let member = way.member_entity-entity.result in
+            let is_index : index ≡ member.index =
+                grind only (element.1, known.members-members.ensures.value,
+                  way.member_entity-entity.ensures.member set (sym known.entities_with-set.ensures.value)) in
+            member_is member
+              (ap (λ k. entity_at world.entities.entities k) is_index ∙ alive_at world member way.member_entity-entity.ensures.alive)
+              way.push_value.ensures.wrote
+        | inr way ↦ absurd (grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is, kept))
+      ] in
+    let pairs = paired_pushed Related members position index every (every ++ [ row ]) row element.1 refl
+        known.loop-position.invariant.1 (refl, fits) in
     let rows : known.if-keeps.rows ≡ kept_rows keeps (every ++ [ row ]) =
         elim known.if-keeps.branch [
           | inl way ↦
@@ -316,7 +361,7 @@ rows_saved_by-loop-position-preserved generics known =
               let found : entity_at world.entities.entities index ≡ Some member =
                   ap (λ k. entity_at world.entities.entities k) is_index ∙ alive_at world member way.member_entity-entity.ensures.alive in
               let pushed : way.borrow-push_value.new ≡ known.loop-position.rows ++ [ row ] =
-                  way.push_value.ensures.value ∙ grind only (is_member, dirty_is, found) in
+                  way.push_value.ensures.adds ∙ grind only (is_member, dirty_is, found) in
               let wanted : keeps row.dirty ≡ true = grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is) in
               way.rows-is ∙ pushed ∙ ap (λ them. them ++ [ row ]) known.loop-position.invariant.2
               ∙ sym (kept_pushed keeps every row ∙ grind only wanted)
@@ -334,7 +379,7 @@ rows_saved_by-returns generics known component found =
     let set = known.entities_with-set.result.now in
     let members = known.members-members.result.now in
     let every = known.loop-position.invariant.0 in
-    let Found = λ (it : _). IsRow entry_id (entry_payload (baseline_now known.args.baseline)) known.this-call.ends world (Some (entry_of (generics.S-Serializer.id known.args.serializer.now) (generics.S-Serializer.payload known.args.serializer.now))) it in
+    let Found = λ (it : _). IsRow (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) (generics.K-RowFilter.keeps known.args.kept.now) (Some (entry_of (generics.S-Serializer.id known.args.serializer.now) (generics.S-Serializer.payload known.args.serializer.now))) it in
     let same_set : set ≡ component.entities = grind only (known.entities_with-set.ensures.value, found) in
     let same_members : members ≡ component.entities.members = grind only (known.members-members.ensures.value, same_set) in
     let all : known.loop-position.position ≡ length members =
@@ -354,7 +399,7 @@ tag_rows-loop-position-preserved generics known =
     let members = known.members-members.result.now in
     let position = known.loop-position.position in
     let keeps = generics.K-RowFilter.keeps known.args.kept.now in
-    let Related = IsRow entry_id (entry_payload None) known.this-call.ends world None set in
+    let Related = IsRow None known.this-call.ends world (λ _ _. ⊤) keeps None set in
     let wraps : (position + 1) % address_space known.target ≡ position + 1 =
         grind only (known.loop-position-test.is, known.len.range) in
     let inside : position < length members = grind only (known.loop-position-test.is, known.len.ensures.value) in
@@ -362,7 +407,7 @@ tag_rows-loop-position-preserved generics known =
     let row : Row = record { index = element.0; dirty = is_dirty_at set position; payload = None } in
     let every = known.loop-position.invariant.0 in
     let pairs = paired_pushed Related members position element.0 every (every ++ [ row ]) row element.1 refl
-        known.loop-position.invariant.1 refl in
+        known.loop-position.invariant.1 (refl, λ _. tt) in
     let dirty_is : known.is_dirty_at-dirty.result ≡ row.dirty = known.is_dirty_at-dirty.ensures.value in
     let rows : known.if-keeps.rows ≡ kept_rows keeps (every ++ [ row ]) =
         elim known.if-keeps.branch [
@@ -386,7 +431,7 @@ tag_rows-returns generics known component found =
     let set = known.entities_with-set.result.now in
     let members = known.members-members.result.now in
     let every = known.loop-position.invariant.0 in
-    let Found = λ (it : _). IsRow entry_id (entry_payload None) known.this-call.ends world None it in
+    let Found = λ (it : _). IsRow None known.this-call.ends world (λ _ _. ⊤) (generics.K-RowFilter.keeps known.args.kept.now) None it in
     let same_set : set ≡ component.entities = grind only (known.entities_with-set.ensures.value, found) in
     let same_members : members ≡ component.entities.members = grind only (known.members-members.ensures.value, same_set) in
     let all : known.loop-position.position ≡ length members =
@@ -404,7 +449,8 @@ capture_component-returns generics known storage component is_ok found =
     let world = known.args.registry.now in
     let ends = known.this-call.ends in
     let id = known.args.id in
-    let payload = entry_payload (baseline_now known.args.baseline) in
+    let Saves = generics.T-Serializers.Saves known.args.serializers.now ends world in
+    let baseline = (baseline_now known.args.baseline) in
     let entries = generics.T-Serializers.entries known.args.serializers.now in
     let keeps = generics.K-RowFilter.keeps known.args.kept.now in
     let removed = known.removals-removed.result.now in
@@ -412,7 +458,7 @@ capture_component-returns generics known storage component is_ok found =
     let rows = known.if-tag.rows in
     let same_id : component.id ≡ id = component_is world id component found in
     let same_set : known.entities_with.result.now ≡ component.entities = grind only (known.entities_with.ensures.value, found) in
-    let Wanted = λ (tag : Bool). IsRow entry_id payload ends world (serializer_if entry_id payload ends world tag entries component.id)
+    let Wanted = λ (tag : Bool). IsRow baseline ends world Saves keeps (serializer_if tag entries component.id)
         component.entities in
     let Kept = λ (tag : Bool). (every : List Row) × Pairwise (Wanted tag) members every × (rows ≡ kept_rows keeps every) in
     let rows_wanted : Kept known.is_tag-tag.result =
@@ -424,7 +470,7 @@ capture_component-returns generics known storage component is_ok found =
               let saved = way.save_rows-rows.ensures.value way.in_ok-rows.field-0 component way.in_ok-rows.is found in
               subst Kept (sym way.if-tag.is)
                 ( saved.0
-                , subst (λ e. Pairwise (IsRow entry_id payload ends world (first_serializer entry_id payload ends world entries e)
+                , subst (λ e. Pairwise (IsRow baseline ends world Saves keeps (first_serializer entries e)
                       component.entities) members saved.0) (sym same_id) saved.1
                 , way.rows-is ∙ saved.2 )
         ] in
@@ -437,7 +483,7 @@ capture_component-returns generics known storage component is_ok found =
       rows = rows;
       removals = known.loop-place.removals;
     } in
-    let built : IsKeptStorageOf entry_id payload ends world keeps entries component literal = record {
+    let built : IsKeptStorageOf baseline ends world Saves keeps entries component literal = record {
       tag = subst (λ entity. known.is_tag-tag.result ≡ true ↔ IsTag world entity) (sym same_id) known.is_tag-tag.ensures.value;
       singleton = grind only (known.is_singleton.ensures.value, found);
       every = rows_wanted.0;
@@ -448,5 +494,5 @@ capture_component-returns generics known storage component is_ok found =
         paired_all IsSaved removed known.loop-place.removals
           (subst (λ k. Pairwise IsSaved (take k removed) known.loop-place.removals) every_removal known.loop-place.invariant));
     } in
-    subst (λ it. IsKeptStorageOf entry_id payload ends world keeps entries component it × (it.name ≡ known.args.name)) (grind only is_ok)
+    subst (λ it. IsKeptStorageOf baseline ends world Saves keeps entries component it × (it.name ≡ known.args.name)) (grind only is_ok)
       (built, refl)

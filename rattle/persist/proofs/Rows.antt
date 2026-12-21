@@ -141,7 +141,7 @@ rows-impl-Rows-push_value-invariant_of-self generics known =
     let bits = known.fields_of-self.bits.bits in
     let heads = known.fields_of-self.heads in
     let more = generics.P-Payload.bits known.args.value.now known.this-call.ends in
-    let grown : known.borrow-write.new.bits ≡ bits ++ more = ap (λ (it : Buffer). it.bits) known.write.ensures.value in
+    let grown : known.borrow-write.new.bits ≡ bits ++ more = ap (λ (it : Buffer). it.bits) known.write.ensures.writes in
     let start_is = known.bit_size-start.ensures.value in
     let end_is : known.bit_size.result ≡ length (bits ++ more) = known.bit_size.ensures.value ∙ ap length grown in
     let head : Head = record { index = known.args.index; dirty = known.args.dirty;
@@ -153,12 +153,12 @@ rows-impl-Rows-push_value-invariant_of-self generics known =
             (omega only (start_is, end_is, length-append bits more), omega only end_is)));
     }
 
-pub rows-impl-Rows-push_value-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Rows-push_value-returns-goal {𝓁}
-rows-impl-Rows-push_value-returns generics known =
+pub rows-impl-Rows-push_value-returns-clause-adds {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Rows-push_value-returns-clause-adds-goal {𝓁}
+rows-impl-Rows-push_value-returns-clause-adds generics known =
     let bits = known.fields_of-self.bits.bits in
     let heads = known.fields_of-self.heads in
     let more = generics.P-Payload.bits known.args.value.now known.this-call.ends in
-    let grown : known.borrow-write.new.bits ≡ bits ++ more = ap (λ (it : Buffer). it.bits) known.write.ensures.value in
+    let grown : known.borrow-write.new.bits ≡ bits ++ more = ap (λ (it : Buffer). it.bits) known.write.ensures.writes in
     let start_is = known.bit_size-start.ensures.value in
     let end_is : known.bit_size.result ≡ length (bits ++ more) = known.bit_size.ensures.value ∙ ap length grown in
     let head : Head = record { index = known.args.index; dirty = known.args.dirty;

@@ -3,7 +3,7 @@
 from Rattle.registry.specs use is_internal, is_singleton
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
+    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
 from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
@@ -35,6 +35,11 @@ mod _ {T C Q : Type 0} where
   payload_of quantized encoded codec _ None = []
   payload_of quantized encoded codec previous (Some value) =
       encoded codec (quantized_if quantized codec previous) (quantized codec value)
+
+  -- A value, if there is one, quantizes to one that the codec can write.
+  abbrev pub Quantizes : (quantized : C → T → Q) (Fits : C → Q → Type 0) → C → Option T → Type 0
+  Quantizes _ _ _ None = ⊤
+  Quantizes quantized Fits codec (Some value) = Fits codec (quantized codec value)
 
   -- A value read from a row: what the codec restores from the row's payload, if that is one of its encodings against
   -- the baseline's quantized value at the row's index.
@@ -86,20 +91,14 @@ IsLoaded _ saved removal = saved ≡ persisted removal
 abbrev pub IsRowOf : ℕ → Row → MemberRow → Type 0
 IsRowOf _ row member = member ≡ record { index = row.index; dirty = row.dirty }
 
--- What capture needs of a serializer: the component it is for and the bits it saves of an entity.
+-- What capture needs of a serializer: the component it is for, and the bits it saves of an entity, relative to those of a
+-- baseline if there is one.
 pub record Entry : Type 0 where
   pub id : Entity
-  -- Given the world the bits are relative to, if any.
-  pub payload : Ends → Option World → World → Entity → List Bool
+  pub payload : Ends → (baseline : Option World) → World → Entity → List Bool
 
 abbrev pub entry_of : Entity → (Ends → Option World → World → Entity → List Bool) → Entry
 entry_of id payload = record { id = id; payload = payload }
-
-abbrev pub entry_id : Entry → Entity
-entry_id entry = entry.id
-
-abbrev pub entry_payload : Option World → Entry → Ends → World → Entity → List Bool
-entry_payload baseline entry ends = entry.payload ends baseline
 
 -- The value at an entity index in the baseline, if there is a baseline, whatever the version of the entity there: C++
 -- looks a baseline's values up by index alone.
@@ -174,50 +173,57 @@ SendsEntities previous bits free_head has sent sent_head =
     ((has ≡ true) × (sent ≡ bits) × (sent_head ≡ free_head) × (HasSent previous bits → ⊥))
     ⊎ ((has ≡ false) × (sent ≡ []) × (sent_head ≡ previous.free_head) × HasSent previous bits)
 
-mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → Entity → List Bool) (ends : Ends) (world : World) where
-  abbrev pub first_serializer : List S → Entity → Option S
-  first_serializer [] _ = None
-  first_serializer (serializer ∷ rest) id = cond (is_entity (id_of serializer) id) (Some serializer) (first_serializer rest id)
+abbrev pub first_serializer : List Entry → Entity → Option Entry
+first_serializer [] _ = None
+first_serializer (serializer ∷ rest) id = cond (is_entity serializer.id id) (Some serializer) (first_serializer rest id)
 
+abbrev pub serializer_if : (tag : Bool) → List Entry → Entity → Option Entry
+serializer_if true _ _ = None
+serializer_if false serializers id = first_serializer serializers id
+
+-- `Saves` is what is so of a component's member once its serializer has saved it.
+mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (component member : Entity) → Type 0) where
   -- What a row holds for the member at this index: nothing for a tag's, which has no serializer.
-  abbrev pub payload_at : Option S → ℕ → Option Buffer
+  abbrev pub payload_at : Option Entry → ℕ → Option Buffer
   payload_at None _ = None
   payload_at (Some serializer) index = Some (record {
-    bits = elim (entity_at world.entities.entities index) [ None ↦ [] | Some entity ↦ payload serializer ends world entity ];
+    bits = elim (entity_at world.entities.entities index) [ None ↦ [] | Some entity ↦ serializer.payload ends baseline world entity ];
     cursor = 0;
   })
 
-  abbrev pub IsRow : (serializer : Option S) (set : Set) → ℕ → ℕ → Row → Type 0
-  IsRow serializer set place index row =
-      row ≡ record { index = index; dirty = is_dirty_at set place; payload = payload_at serializer index }
+  abbrev pub IsSavedAt : Option Entry → ℕ → Type 0
+  IsSavedAt None _ = ⊤
+  IsSavedAt (Some serializer) index =
+      elim (entity_at world.entities.entities index) [ None ↦ ⊤ | Some entity ↦ Saves serializer.id entity ]
 
-  abbrev pub serializer_if : (tag : Bool) → List S → Entity → Option S
-  serializer_if true _ _ = None
-  serializer_if false serializers id = first_serializer serializers id
+  -- The row of a member, which was saved if `keeps` wants it by its dirty flag.
+  abbrev pub IsRow : (keeps : Bool → Bool) (serializer : Option Entry) (set : Set) → ℕ → ℕ → Row → Type 0
+  IsRow keeps serializer set place index row =
+      (row ≡ record { index = index; dirty = is_dirty_at set place; payload = payload_at serializer index }) × (keeps (is_dirty_at set place) ≡ true → IsSavedAt serializer index)
 
-  pub record IsStorageOf (serializers : List S) (component : Component) (name : ℕ) (storage : Storage) : Type 0 where
+  pub record IsStorageOf (serializers : List Entry) (component : Component) (name : ℕ) (storage : Storage) : Type 0 where
     pub name_is : storage.name ≡ name
     pub tag : storage.tag ≡ true ↔ IsTag world component.id
     pub singleton : storage.singleton ≡ is_singleton component.role
-    pub rows : Pairwise (IsRow (serializer_if storage.tag serializers component.id) component.entities) component.entities.members storage.rows
+    pub rows : Pairwise (IsRow every_row (serializer_if storage.tag serializers component.id) component.entities) component.entities.members storage.rows
     pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
 
   -- A component's storage of the rows `keeps` wants by their dirty flag: every row for a full snapshot, the dirty ones
   -- for a delta. The name is the body's to give.
-  pub record IsKeptStorageOf (keeps : Bool → Bool) (serializers : List S) (component : Component) (storage : Storage) : Type 0 where
+  pub record IsKeptStorageOf (keeps : Bool → Bool) (serializers : List Entry) (component : Component) (storage : Storage) : Type 0 where
     pub tag : storage.tag ≡ true ↔ IsTag world component.id
     pub singleton : storage.singleton ≡ is_singleton component.role
     pub every : List Row
-    pub rows_of : Pairwise (IsRow (serializer_if storage.tag serializers component.id) component.entities) component.entities.members every
+    pub rows_of : Pairwise (IsRow keeps (serializer_if storage.tag serializers component.id) component.entities) component.entities.members every
     pub rows : storage.rows ≡ kept_rows keeps every
     pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
 
-  abbrev pub IsDeltaStored : (serializers : List S) → ℕ → Component → Storage → Type 0
+  abbrev pub IsDeltaStored : (serializers : List Entry) → ℕ → Component → Storage → Type 0
   IsDeltaStored serializers _ component storage = IsKeptStorageOf dirty_only serializers component storage
 
   -- Of these components, every one's delta storage, of which the changed ones are the storages, renumbered, and their
   -- components' names are the names.
-  pub record IsDeltaSoFar (serializers : List S) (components : List Component) (names : List (List ℕ)) (storages : List Storage)
+  pub record IsDeltaSoFar (serializers : List Entry) (components : List Component) (names : List (List ℕ)) (storages : List Storage)
       : Type 0 where
     pub every : List Storage
     pub each : Pairwise (IsDeltaStored serializers) components every
@@ -226,7 +232,7 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
 
   -- A delta snapshot of the world against the previous body, at this state: the entities if they changed, and each
   -- component that has dirty rows or removals, with just those.
-  pub record IsDeltaOf (serializers : List S) (selected : Entity → Bool) (previous : Body) (state_token : ℕ) (body : Body)
+  pub record IsDeltaOf (serializers : List Entry) (selected : Entity → Bool) (previous : Body) (state_token : ℕ) (body : Body)
       : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
     pub baseline_token : body.baseline_token ≡ previous.state_token
@@ -237,11 +243,11 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
     pub entities : SendsEntities previous bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
     pub changes : IsDeltaSoFar serializers (components_below selected world (length bits)) body.names body.storages
 
-  abbrev pub IsStored : (serializers : List S) → ℕ → Component → Storage → Type 0
+  abbrev pub IsStored : (serializers : List Entry) → ℕ → Component → Storage → Type 0
   IsStored serializers place component storage = IsStorageOf serializers component place storage
 
   -- A full snapshot of the world, at this state.
-  pub record IsCaptureOf (serializers : List S) (selected : Entity → Bool) (state_token : ℕ) (body : Body) : Type 0 where
+  pub record IsCaptureOf (serializers : List Entry) (selected : Entity → Bool) (state_token : ℕ) (body : Body) : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
     pub baseline_token : body.baseline_token ≡ 0
     pub has_entities : body.has_entities ≡ true

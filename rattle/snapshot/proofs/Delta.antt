@@ -4,14 +4,14 @@ from Rattle.registry.specs use is_internal
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Delta ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
+from RattleGenerated.Prelude use Option, Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
 from Rattle.snapshot.crate.needs use same_bits-loop-place-preserved-goal, same_bits-returns-goal,
     capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
 from Rattle.snapshot.crate.proofs.Pairs use paired_all
 from Rattle.snapshot.specs use selects, HasSent, IsDeltaOf, SendsEntities
 from Rattle.persist.specs use Body
 from Rattle.snapshot.crate.proofs.Pairs use listed_saved, listed_skipped, below_count, no_component, own_component, paired_taken, some_component
-from Rattle.snapshot.specs use IsSlot, component_at, components_below, entry_id, entry_payload, listed
+from Rattle.snapshot.specs use IsSlot, component_at, components_below, Entry, listed
 from Rattle.registry.specs use id_if_some
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.persist.contracts use rows-Rows-read-Hidden
@@ -96,22 +96,23 @@ changed_at_most (first ∷ rest) = grind only (changed_at_most rest)
 pub renamed_same : (storage : Storage) (name : ℕ) → storage.name ≡ name → record storage { name = name } ≡ storage
 renamed_same storage name named = grind only named
 
-mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → Entity → List Bool) (ends : Ends) (world : World)
-    (serializers : List S) where
+mod _ (baseline : Option World) (ends : Ends) (world : World)
+    (Saves : (component member : Entity) → Type 0)
+    (serializers : List Entry) where
   -- The next component's delta: kept, as the next storage and name, if it is changed.
   pub so_far_changed : (components : List Component) (names : List (List ℕ)) (storages : List Storage)
       (component : Component) (storage : Storage) (text : List ℕ)
-      → IsDeltaSoFar id_of payload ends world serializers components names storages
-      → IsDeltaStored id_of payload ends world serializers (length components) component storage
+      → IsDeltaSoFar baseline ends world Saves serializers components names storages
+      → IsDeltaStored baseline ends world Saves serializers (length components) component storage
       → is_changed storage ≡ true → storage.name ≡ length names → IsNamed (length names) component text
-      → IsDeltaSoFar id_of payload ends world serializers (components ++ [ component ]) (names ++ [ text ]) (storages ++ [ storage ])
+      → IsDeltaSoFar baseline ends world Saves serializers (components ++ [ component ]) (names ++ [ text ]) (storages ++ [ storage ])
   so_far_changed components names storages component storage text so_far stored changed named is_named =
       let lengths : length components ≡ length so_far.every = sym so_far.each.count in
       let counted : length names ≡ length (changed_storages so_far.every) =
           so_far.names_are.count ∙ changed_lengths components so_far.every lengths in
       record {
         every = so_far.every ++ [ storage ];
-        each = paired_next (IsDeltaStored id_of payload ends world serializers) components so_far.every component storage so_far.each stored;
+        each = paired_next (IsDeltaStored baseline ends world Saves serializers) components so_far.every component storage so_far.each stored;
         storages_are =
             ap (λ them. them ++ [ storage ]) so_far.storages_are
             ∙ ap (λ s. numbered 0 (changed_storages so_far.every) ++ [ s ])
@@ -127,15 +128,15 @@ mod _ {S : Type 0} (id_of : S → Entity) (payload : S → Ends → World → En
   -- The next component's delta, left out because nothing of it changed.
   pub so_far_unchanged : (components : List Component) (names : List (List ℕ)) (storages : List Storage)
       (component : Component) (storage : Storage)
-      → IsDeltaSoFar id_of payload ends world serializers components names storages
-      → IsDeltaStored id_of payload ends world serializers (length components) component storage
+      → IsDeltaSoFar baseline ends world Saves serializers components names storages
+      → IsDeltaStored baseline ends world Saves serializers (length components) component storage
       → is_changed storage ≡ false
-      → IsDeltaSoFar id_of payload ends world serializers (components ++ [ component ]) names storages
+      → IsDeltaSoFar baseline ends world Saves serializers (components ++ [ component ]) names storages
   so_far_unchanged components names storages component storage so_far stored unchanged =
       let lengths : length components ≡ length so_far.every = sym so_far.each.count in
       record {
         every = so_far.every ++ [ storage ];
-        each = paired_next (IsDeltaStored id_of payload ends world serializers) components so_far.every component storage so_far.each stored;
+        each = paired_next (IsDeltaStored baseline ends world Saves serializers) components so_far.every component storage so_far.each stored;
         storages_are = so_far.storages_are ∙ ap (numbered 0) (sym (changed_pushed so_far.every storage ∙ grind only unchanged));
         names_are = subst (λ them. Pairwise IsNamed them names)
             (sym (components_pushed components so_far.every component storage lengths ∙ grind only unchanged)) so_far.names_are;
@@ -167,7 +168,7 @@ capture_delta-returns generics known body is_ok =
       names = known.loop-index.names;
       storages = known.loop-index.storages;
     } in
-    let built : IsDeltaOf entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
+    let built : IsDeltaOf (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
         (generics.T-Serializers.entries known.args.serializers.now) selected previous known.args.state_token literal = record {
       state_token_is = refl;
       baseline_token = refl;
@@ -177,11 +178,11 @@ capture_delta-returns generics known body is_ok =
       store = known.entity_slots-slots.ensures.image;
       entities = subst (λ head. SendsEntities previous bits head sent.0 sent.2 sent.1) known.first_free.ensures.value
           known.sent_entities-has_entities.ensures.value;
-      changes = subst (λ k. IsDeltaSoFar entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
+      changes = subst (λ k. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
           (generics.T-Serializers.entries known.args.serializers.now) (components_below selected world k) known.loop-index.names known.loop-index.storages)
         counted so_far.2;
     } in
-    subst (λ it. IsDeltaOf entry_id (entry_payload (Some known.args.baseline.now)) known.this-call.ends world
+    subst (λ it. IsDeltaOf (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
         (generics.T-Serializers.entries known.args.serializers.now) selected previous known.args.state_token it) (grind only is_ok) built
 
 -- The slot's bits are pushed, and the component at the index, if any, has its delta kept if it changed.
@@ -191,14 +192,15 @@ capture_delta-loop-index-preserved generics known =
     let world = known.args.registry.now in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
     let ends = known.this-call.ends in
-    let payload = entry_payload (Some known.args.baseline.now) in
+    let Saves = generics.T-Serializers.Saves known.args.serializers.now ends world in
+    let baseline = (Some known.args.baseline.now) in
     let serializers = generics.T-Serializers.entries known.args.serializers.now in
     let slots = known.entity_slots-slots.result.now in
     let index = known.loop-index.index in
     let so_far = known.loop-index.invariant in
     let after = known.after-match-component_at_index in
     let below = components_below selected world index in
-    let SoFar = IsDeltaSoFar entry_id payload ends world serializers in
+    let SoFar = IsDeltaSoFar baseline ends world Saves serializers in
     let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
     let one_more : index + 1 ≡ suc index = omega in
     let next_below : components_below selected world (index + 1) ≡ below ++ listed selected (world.components index) =
@@ -227,14 +229,14 @@ capture_delta-loop-index-preserved generics known =
                         next_below ∙ ap (λ it. below ++ listed selected it) found.1 ∙ ap (λ it. below ++ it) (listed_saved selected component saved) in
                     let storage = kept_one.in_ok-storage.field-0 in
                     let kept = kept_one.capture_component-storage.ensures.value storage component kept_one.in_ok-storage.is own in
-                    let stored : IsDeltaStored entry_id payload ends world serializers (length below) component storage = kept.0 in
+                    let stored : IsDeltaStored baseline ends world Saves serializers (length below) component storage = kept.0 in
                     let grown_so_far : SoFar (below ++ [ component ]) after.names after.storages =
                         elim kept_one.if-is_changed.branch [
                           | inl inner ↦
                               let changed : is_changed storage ≡ true = sym kept_one.is_changed.ensures.value ∙ inner.if-is_changed.is in
                               let named : IsNamed (length known.loop-index.names) component inner.from.result =
                                   grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
-                              let pushed = so_far_changed entry_id payload ends world serializers below known.loop-index.names
+                              let pushed = so_far_changed baseline ends world Saves serializers below known.loop-index.names
                                   known.loop-index.storages component storage inner.from.result so_far.2 stored changed
                                   (kept.1 ∙ kept_one.len-then-is_saved.ensures.value) named in
                               subst (λ names. SoFar (below ++ [ component ]) names after.storages)
@@ -244,7 +246,7 @@ capture_delta-loop-index-preserved generics known =
                                   pushed)
                           | inr inner ↦
                               let unchanged : is_changed storage ≡ false = sym kept_one.is_changed.ensures.value ∙ inner.if-is_changed.is in
-                              let kept_so_far = so_far_unchanged entry_id payload ends world serializers below known.loop-index.names
+                              let kept_so_far = so_far_unchanged baseline ends world Saves serializers below known.loop-index.names
                                   known.loop-index.storages component storage so_far.2 stored unchanged in
                               subst (λ names. SoFar (below ++ [ component ]) names after.storages)
                                 (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is))
