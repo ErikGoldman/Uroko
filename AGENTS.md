@@ -1,66 +1,42 @@
-# Benchmarking Guide
+# Working in this repository
 
-Use this repo's benchmark target for performance work. The older `scripts/bench/*.sh` helpers are not present in this checkout, so do not rely on them unless the script tree is restored.
+The library is the Rattle crates in `rattle/`; see `rattle/README.md` for how to build them. `tools/debugger` is the
+C++ Dear ImGui debugger, built with CMake from the repository's root.
 
-## Rules
+## Proofs and tests
 
-- Build benchmark numbers with `RelWithDebInfo`.
-- Run benchmark configurations serially. Never overlap long benchmark jobs when collecting numbers.
-- For confirmation runs, prefer an exact benchmark filter over a broad suite.
-- Keep the machine idle for benchmark runs.
-- If writing benchmark output to `.json` or `.log`, do not read it until the process exits successfully.
-- Treat partially written benchmark artifacts as invalid.
-- Record the command and artifact path used in any summary.
-- Direct benchmark executable runs are acceptable in this checkout because the benchmark scripts are absent. Call out when a run is only a smoke test rather than authoritative timing data.
+- `cd rattle && bazel test //...` proves every crate and runs every test. A change is done only when that passes.
+- Answer unproved goals in a crate's `proofs/`, and loop invariants in its `proofs/Invariants.antt`.
+- To check that a contract has teeth, plant a bug in a copy of the tree, built with its own `--output_base`, and
+  confirm the build refuses it. A failure on a proof goal is a real catch. A missing name in a proof is only
+  structural.
+- Never run two Bazel builds against the same output base at once.
 
-## Recommended Workflow
+## Parity with C++
 
-Configure a `RelWithDebInfo` benchmark build:
+The C++ library is on `main`, and with fixes at commit `d5cca47`. The differential test (`rattle/difftest`), the
+debug server comparison (`rattle/debug_server/cpp`) and the snapshot fixtures (`rattle/persist/cpp`) build it from
+`d5cca47`, as their first lines say. Run the differential test in all three modes after changing registry or
+snapshot behaviour.
 
-```bash
-cmake -S . -B build-bench \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DBUILD_TESTING=ON \
-  -DASHIATO_BUILD_BENCHMARKS=ON
-```
+## Benchmarks
 
-Build the benchmark target:
+Build the Rattle benchmark binary:
 
 ```bash
-cmake --build build-bench --target basic_operations_benchmark
+cd rattle && bazel build //bench:basic_operations_benchmark
 ```
 
-Focused benchmark run:
+Run one case by its exact name:
 
 ```bash
-build-bench/benchmarks/basic_operations_benchmark \
-  --benchmark_filter='^BM_Snapshot/16384$' \
-  --benchmark_min_time=0.2s
+rattle/bazel-bin/bench/basic_operations_benchmark BM_Snapshot/16384
 ```
 
-Focused snapshot comparison set:
-
-```bash
-build-bench/benchmarks/basic_operations_benchmark \
-  --benchmark_filter='^(BM_Snapshot/16384|BM_DeltaSnapshotDirtyValues/16384|BM_DeltaSnapshotStructuralChanges/16384)$' \
-  --benchmark_min_time=0.2s
-```
-
-## Comparison Discipline
-
-- Compare the same benchmark names only.
-- Prefer fresh before/after runs on the same machine state over historical artifacts.
+- Run benchmark cases serially, on an idle machine. Never overlap long benchmark jobs when collecting numbers.
+- Compare the same benchmark names only, and prefer fresh before and after runs on the same machine state over
+  historical numbers.
 - If a number looks extreme, rerun that exact case in isolation before treating it as real.
-- If a suite is long, use isolated exact-case reruns to validate the interesting regressions or wins.
-- Do not mix `Debug` smoke-test timings with `RelWithDebInfo` benchmark numbers.
-
-## Job Orchestrator Notes
-
-- `run_jobs()` is wired through the orchestrator-generated `JobGraph`; `RunJobsOptions::force_single_threaded`
-  keeps execution inline/serial but still uses the scheduled graph.
-- Registered jobs are represented by entities for schedule identity. These job entities are identity-only in the current design and are not a job-removal/lifecycle API.
-
-## Linters
-
-- Ashiato CMake targets compile with strict warnings: `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Werror` on GCC/Clang and `/W4 /WX` on MSVC.
-- Run `scripts/lint.sh` before changing ECS code. It configures a lint build with `ASHIATO_ENABLE_CLANG_TIDY=ON` and `ASHIATO_ENABLE_CPPCHECK=ON`, then builds the `ashiato` target so both tools run through CMake.
+- Record the command used in any summary, and say when a run was only a smoke test.
+- To compare with C++, build its `basic_operations_benchmark` from `d5cca47` with `RelWithDebInfo`. Rattle's snapshot
+  cases also encode the values, so they compare with C++'s persistent write, not with `create_snapshot`.

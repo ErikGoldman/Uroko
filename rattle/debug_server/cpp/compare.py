@@ -9,11 +9,13 @@ Rattle's lacks, so ids differ. Ids are replaced by names before answers are comp
 are dropped from its lists. Headers are compared byte for byte, but for the body's length, and bodies as JSON with
 their keys in order.
 
-To run it, from the repository's root, with OUT any scratch folder:
+To run it, from the repository's root, with OUT any scratch folder. The C++ library was deleted after commit d5cca47,
+which has the fixes that `main` lacks, so it is built from that commit:
 
-    cmake -S . -B OUT/cpp -DASHIATO_ENABLE_DEBUG_SERVER=ON -DASHIATO_BUILD_TESTING=OFF
+    git worktree add OUT/cpp-source d5cca47
+    cmake -S OUT/cpp-source -B OUT/cpp -DASHIATO_ENABLE_DEBUG_SERVER=ON -DASHIATO_BUILD_TESTING=OFF
     cmake --build OUT/cpp --target ashiato
-    g++ -std=c++17 -DASHIATO_ENABLE_DEBUG_SERVER=1 -Iinclude rattle/debug_server/cpp/compare_server.cpp \
+    g++ -std=c++17 -DASHIATO_ENABLE_DEBUG_SERVER=1 -IOUT/cpp-source/include rattle/debug_server/cpp/compare_server.cpp \
         OUT/cpp/libashiato.a -lpthread -o OUT/compare_server
     (cd rattle && bazel build //debug_server/example:compare_server)
     python3 rattle/debug_server/cpp/compare.py OUT/compare_server rattle/bazel-bin/debug_server/example/compare_server

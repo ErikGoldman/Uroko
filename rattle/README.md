@@ -1,6 +1,6 @@
 # Ashiato in Rattle
 
-A port of the C++ library in this repository to [Rattle](https://github.com/anthropics/rattle). Building a crate proves that it is memory safe and that it does what its contracts say. To see what that is, read the contracts in its `src/` and the definitions in its `specs/`.
+A port of the C++ Ashiato library to [Rattle](https://github.com/anthropics/rattle); the C++ is on `main` and, with fixes that `main` lacks, at commit `d5cca47`. Building a crate proves that it is memory safe and that it does what its contracts say. To see what that is, read the contracts in its `src/` and the definitions in its `specs/`.
 
 | Crate | Contents | What is proved, in short |
 |---|---|---|
@@ -21,7 +21,7 @@ A port of the C++ library in this repository to [Rattle](https://github.com/anth
 
 ## Building
 
-You need x86-64 Linux with AVX2, Bazelisk installed as `bazel`, and a checkout of Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` with its compiler at `rattle/build/rattle`. Bootstrapping that compiler takes hours. The result is reproducible, and its SHA-256 is `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`.
+You need x86-64 Linux with AVX2, Bazelisk installed as `bazel`, and a checkout of Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` with its compiler at `rattle/build/rattle`. Bootstrapping that compiler takes hours. The result is reproducible, and its SHA-256 is `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`; a community build with that hash is the asset `rattle-3237c1496-x86_64-linux.tar.zst` of the release `rattle-3237c1496` of `CS21B043/rattle-bench`, whose archive's SHA-256 is `05c736b843a8db2713e532f3c047bb35ba4d3f7d05e24341dc5c36dc4b74af8d`. Check both hashes before using it.
 
 Name the checkout's `rattle` folder in `user.bazelrc`, which Git ignores:
 
