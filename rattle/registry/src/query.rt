@@ -6,7 +6,7 @@ use core::marker::Unconditional;
 
 use storage::{Entity, EntityStore};
 
-use crate::{Lent, Shared};
+use crate::{Filter, Lent, Shared};
 
 /// One part of a request, or a pair of them, named by keys.
 pub trait Ask {
@@ -19,13 +19,8 @@ pub trait Ask {
     /// Adds the indices of the components that it reads and that it writes.
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>);
 
-    /// Adds the indices of the components that an entity has to have, and has not to have, to be kept.
-    fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>);
-
-    /// Whether the request walks every live entity: none of its terms requires a component or is a singleton.
-    fn keeps_every(&self) -> bool {
-        false
-    }
+    /// Adds the components that an entity has to have, and has not to have, to be kept.
+    fn filter(&self, filter: &mut Filter);
 
     /// The query, holding no component yet.
     fn query<'a>(&self) -> Self::Query<'a>;
@@ -156,6 +151,14 @@ impl<'a, A: Ask> View<'a, A> {
             Walk::Once => {}
         }
         found
+    }
+
+    /// Whether it walks every live entity, as a request whose terms require nothing does.
+    pub fn walks_every(&self) -> bool {
+        match A::driver(&self.query) {
+            Walk::Every => true,
+            Walk::Members(_) | Walk::Once => false,
+        }
     }
 
     /// The entity's item, if it is alive and passes the request's filters.

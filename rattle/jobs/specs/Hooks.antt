@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ℤ, ◌≤◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≢◌
-from Rattle.jobs.specs.Effects use Declared
+from Rattle.jobs.specs.Effects use Declared, requiring
 from Rattle.jobs.types use job-Job as Job, runner-Dispatch as Dispatch, runner-Dispatched as Dispatched, runner-Ran as Ran, runner-Stage as Stage
 from Rattle.registry.specs use Kept, KeyValue, World as Registry, is_entity, job_of
 from Rattle.storage.specs.Handles use Creates
@@ -50,12 +50,12 @@ pub record Dispatches (handlers : List Entity) (first : List ComponentEvent) (do
 -- ---- Jobs
 
 abbrev pub declared_of : {T : Type 0} → KeyValue T → Declared
-declared_of key = record { reads = []; writes = key.id.index ∷ []; structural = false; required = key.id.index ∷ []; excluded = []; reaches_any = false; keeps_every = false }
+declared_of key = record { reads = []; writes = key.id.index ∷ []; structural = false; filter = requiring (key.id.index ∷ []); reaches_any = false }
 
 abbrev pub declared_of_pair : {A B : Type 0} → KeyValue A × KeyValue B → Declared
 declared_of_pair keys = record {
     reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ []; structural = false;
-    required = keys.0.id.index ∷ keys.1.id.index ∷ []; excluded = []; reaches_any = false; keeps_every = false;
+    filter = requiring (keys.0.id.index ∷ keys.1.id.index ∷ []); reaches_any = false;
 }
 
 abbrev pub record_of : Job → Declared → JobRecord
@@ -67,14 +67,12 @@ record_of job declared = record {
     structural = declared.structural;
     max_threads = job.max_threads;
     min_entities_per_thread = job.min_entities_per_thread;
-    required = declared.required;
-    excluded = declared.excluded;
+    filter = declared.filter;
     reaches_any = declared.reaches_any;
-    keeps_every = declared.keeps_every;
 }
 
 abbrev pub structural : Declared
-structural = record { reads = []; writes = []; structural = true; required = []; excluded = []; reaches_any = true; keeps_every = false }
+structural = record { reads = []; writes = []; structural = true; filter = requiring []; reaches_any = true }
 
 -- The registry has a new entity, which is a job with this record, and keeps every key and user entity.
 abbrev pub IsJob : Ends → MutValue Registry → Job → Declared → Entity → Type 0

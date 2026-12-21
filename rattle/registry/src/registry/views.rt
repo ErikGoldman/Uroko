@@ -2,7 +2,7 @@ use storage::Entity;
 
 use super::{Registry, component_mut};
 use crate::query::{Ask, View};
-use crate::{Borrower, Key, Lent, Read, Write};
+use crate::{Borrower, Filter, Key, Lent, Read, Write};
 
 ghost { from native.List use get_elem? };
 
@@ -136,6 +136,20 @@ pub struct SameComponent {
 }
 
 impl Registry {
+    /// Which entities a job of the request runs for: whether it keeps every one comes from how its view walks.
+    #[partial]
+    pub fn filter_of<A: Ask>(&mut self, ask: &A) -> Filter
+        panics_only_if { ⊤ }
+    {
+        let mut filter = Filter::default();
+        ask.filter(&mut filter);
+        filter.keeps_every = match self.view(ask) {
+            Some(view) => view.walks_every(),
+            None => false,
+        };
+        filter
+    }
+
     /// Lends what the request asks for, as a view. None if it names a component twice, one that the registry doesn't
     /// have, or one at another type.
     #[partial]

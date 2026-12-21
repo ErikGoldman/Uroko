@@ -1,6 +1,6 @@
 use std::marker::Model;
 
-use registry::{Ask, JobRecord, Key};
+use registry::{Ask, Filter, JobRecord, Key};
 use storage::Entity;
 
 use crate::{Job, Reach};
@@ -12,53 +12,59 @@ pub struct Access {
     reads: Vec<u32>,
     writes: Vec<u32>,
     structural: bool,
-    required: Vec<u32>,
-    excluded: Vec<u32>,
+    filter: Filter,
     reaches_any: bool,
-    keeps_every: bool,
 }
 
 impl Model for Access {
     ghost Value = { specs.Declared };
     ghost Access = {
-        λ reads writes structural required excluded reaches_any keeps_every. record {
-            reads = reads; writes = writes; structural = structural; required = required; excluded = excluded;
-            reaches_any = reaches_any; keeps_every = keeps_every
-        }
+        λ reads writes structural filter reaches_any.
+            record { reads = reads; writes = writes; structural = structural; filter = filter; reaches_any = reaches_any }
     };
 }
 
 impl Access {
     pub fn new() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = false; required = []; excluded = []; reaches_any = false; keeps_every = false } }
+        ensures { result ≡ record { reads = []; writes = []; structural = false; filter = specs.requiring []; reaches_any = false } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: false, required: Vec::new(), excluded: Vec::new(), reaches_any: false, keeps_every: false }
+        Access { reads: Vec::new(), writes: Vec::new(), structural: false, filter: Filter::default(), reaches_any: false }
     }
 
     /// For a job that is given the registry itself, so that nothing may run beside it, and that may edit any entity.
     pub fn structural() -> Access
-        ensures { result ≡ record { reads = []; writes = []; structural = true; required = []; excluded = []; reaches_any = true; keeps_every = false } }
+        ensures { result ≡ record { reads = []; writes = []; structural = true; filter = specs.requiring []; reaches_any = true } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), structural: true, required: Vec::new(), excluded: Vec::new(), reaches_any: true, keeps_every: false }
+        Access { reads: Vec::new(), writes: Vec::new(), structural: true, filter: Filter::default(), reaches_any: true }
     }
 
+    /// Reads the component, and requires it, as `read` in a request does: the job runs only for entities that have
+    /// it.
     pub fn read<T>(mut self, key: &Key<T>) -> Access
         ensures {
-            result ≡ record self { reads = self.reads ++ [ key.now.id.index ]; required = self.required ++ [ key.now.id.index ] }
+            result ≡ record self {
+                reads = self.reads ++ [ key.now.id.index ];
+                filter = record self.filter { required = self.filter.required ++ [ key.now.id.index ] }
+            }
         }
     {
         self.reads.push(key.id().index());
-        self.required.push(key.id().index());
+        self.filter.required.push(key.id().index());
         self
     }
 
+    /// Writes the component, and requires it, as `write` in a request does: the job runs only for entities that have
+    /// it.
     pub fn write<T>(mut self, key: &Key<T>) -> Access
         ensures {
-            result ≡ record self { writes = self.writes ++ [ key.now.id.index ]; required = self.required ++ [ key.now.id.index ] }
+            result ≡ record self {
+                writes = self.writes ++ [ key.now.id.index ];
+                filter = record self.filter { required = self.filter.required ++ [ key.now.id.index ] }
+            }
         }
     {
         self.writes.push(key.id().index());
-        self.required.push(key.id().index());
+        self.filter.required.push(key.id().index());
         self
     }
 
@@ -80,19 +86,19 @@ impl Access {
         lists(&self.reads, component)
     }
 
-    /// The access that the request declares.
-    pub fn of<A: Ask>(ask: &A) -> Access
+    /// The access that the request declares, for a job that runs for the entities that the filter keeps.
+    pub fn of<A: Ask>(ask: &A, filter: Filter) -> Access
         ensures { result.structural ≡ false }
     {
         let mut reads = Vec::new();
         let mut writes = Vec::new();
         ask.declare(&mut reads, &mut writes);
-        let (required, excluded) = filter_of(ask);
-        Access { reads, writes, structural: false, required, excluded, reaches_any: false, keeps_every: ask.keeps_every() }
+        Access { reads, writes, structural: false, filter, reaches_any: false }
     }
 
-    /// The access of a structural job that the request filters, and that adds and removes the declared components.
-    pub fn structural_of<A: Ask>(ask: &A, reach: Reach, declared: &[Entity]) -> Access
+    /// The access of a structural job that runs for the entities that the filter keeps, and that adds and removes the
+    /// declared components.
+    pub fn structural_of<A: Ask>(ask: &A, filter: Filter, reach: Reach, declared: &[Entity]) -> Access
         ensures { result.structural ≡ true }
     {
         let mut reads = Vec::new();
@@ -101,8 +107,7 @@ impl Access {
         for which in 0..declared.len() {
             writes.push(declared[which].index());
         }
-        let (required, excluded) = filter_of(ask);
-        Access { reads, writes, structural: true, required, excluded, reaches_any: reach == Reach::Any, keeps_every: ask.keeps_every() }
+        Access { reads, writes, structural: true, filter, reaches_any: reach == Reach::Any }
     }
 
     /// What the registry records of the job.
@@ -117,10 +122,8 @@ impl Access {
             structural: self.structural,
             max_threads: job.max_threads,
             min_entities_per_thread: job.min_entities_per_thread,
-            required: self.required.clone(),
-            excluded: self.excluded.clone(),
+            filter: self.filter.clone(),
             reaches_any: self.reaches_any,
-            keeps_every: self.keeps_every,
         }
     }
 
@@ -130,13 +133,6 @@ impl Access {
     {
         JobAccess { reads: self.reads.clone(), writes: self.writes.clone(), structural: self.structural }
     }
-}
-
-fn filter_of<A: Ask>(ask: &A) -> (Vec<u32>, Vec<u32>) {
-    let mut required = Vec::new();
-    let mut excluded = Vec::new();
-    ask.filter(&mut required, &mut excluded);
-    (required, excluded)
 }
 
 fn lists(components: &[u32], component: u32) -> bool

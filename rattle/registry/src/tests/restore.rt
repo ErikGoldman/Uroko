@@ -2,7 +2,7 @@ use std::any::Any;
 
 use storage::Removal;
 
-use crate::{JobRecord, Key, Registry, RestoreError, Row, RowError};
+use crate::{Filter, JobRecord, Key, Registry, RestoreError, Row, RowError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
 struct Position {
@@ -99,10 +99,8 @@ fn record(name: &str) -> JobRecord {
         structural: true,
         max_threads: 1,
         min_entities_per_thread: 1024,
-        required: Vec::new(),
-        excluded: Vec::new(),
+        filter: Filter { required: Vec::new(), excluded: Vec::new(), keeps_every: false },
         reaches_any: true,
-        keeps_every: false,
     }
 }
 

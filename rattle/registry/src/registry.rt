@@ -20,7 +20,7 @@ mod views;
 
 pub use events::{ComponentEvent, EventKind};
 pub use groups::GroupError;
-pub use jobs::{EntityKind, JobRecord};
+pub use jobs::{EntityKind, Filter, JobRecord};
 use jobs::JOBS;
 pub use loans::{Borrower, Lent, Shared};
 pub use restore::{RestoreError, Row, RowError};

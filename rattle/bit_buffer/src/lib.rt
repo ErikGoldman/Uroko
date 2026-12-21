@@ -17,7 +17,7 @@ use core::marker::Model;
 use std::alloc::out_of_memory;
 
 pub use error::BitBufferError;
-pub use trace::{Trace, TraceScope};
+pub use trace::{ScopeId, Trace, TraceScope};
 
 const MAX_BITS_PER_CALL: usize = 64;
 
@@ -120,25 +120,27 @@ impl BitBuffer {
         ensures { self.new ≡ self.old }
     {
         let mut trace = Trace::default();
-        trace.open(root, self.bit_size);
+        let _root = trace.open(root, self.bit_size);
         self.trace = Some(trace);
     }
 
-    /// While tracing, opens a scope inside the one opened last, as C++'s `ASHIATO_SERIALIZATION_TRACE_SCOPE`.
-    pub fn open_scope(&mut self, name: &str)
+    /// While tracing, opens a scope inside the innermost open one, as C++'s `ASHIATO_SERIALIZATION_TRACE_SCOPE`.
+    /// Its id is meaningless when the buffer isn't tracing.
+    pub fn open_scope(&mut self, name: &str) -> ScopeId
         ensures { self.new ≡ self.old }
     {
-        if let Some(trace) = &mut self.trace {
-            trace.open(name, self.bit_size);
+        match &mut self.trace {
+            Some(trace) => trace.open(name, self.bit_size),
+            None => ScopeId::UNTRACED,
         }
     }
 
-    /// While tracing, ends the scope opened last.
-    pub fn close_scope(&mut self)
+    /// While tracing, ends the scope, and those opened inside it that are still open.
+    pub fn close_scope(&mut self, scope: ScopeId)
         ensures { self.new ≡ self.old }
     {
         if let Some(trace) = &mut self.trace {
-            trace.close(self.bit_size);
+            trace.close(scope, self.bit_size);
         }
     }
 

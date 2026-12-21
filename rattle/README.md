@@ -8,7 +8,7 @@ comparison check against; its snapshot format and debugger protocol are Uroko's 
 
 | Crate | Contents | What is proved, in short |
 |---|---|---|
-| `bit_buffer` | Bit-level serialization, and C++'s serialization tracing: after `start_trace`, a codec's `open_scope` and `close_scope` record which bits each named part took, and truncating the buffer forgets the scopes that it rolls back (`take_trace`) | Reads give back the bits that were written |
+| `bit_buffer` | Bit-level serialization, and C++'s serialization tracing: after `start_trace`, a codec's `open_scope` and `close_scope` (given the id that `open_scope` returned, so that a stray close can't end another scope) record which bits each named part took, and truncating the buffer forgets the scopes that it rolls back (`take_trace`) | Reads give back the bits that were written |
 | `codec` | How a component's values are quantized and serialized, and `Raw32`/`Raw64`, which send a value's own bits as C++'s default serialization does | For any type whose author proves the codec laws, reading gives back each value as its quantizer rounds it |
 | `codec/example` | A codec that rounds heights to steps and sends differences from a baseline | Its laws, and so that any value arrives as it was rounded, whatever baseline each side has |
 | `persist` | A snapshot's frame, name table and body (entities, free list, each component's rows and removals), bit for bit as C++ writes them | Reading gives back exactly what was written, and succeeds only on a frame of the expected kind, a table whose names are distinct and non-empty, and a body whose parts would be written as they are read; writing refuses exactly the bodies that wouldn't read back |

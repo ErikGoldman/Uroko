@@ -399,14 +399,17 @@ fn a_trace_records_nested_bit_ranges_as_cpp_does()
     let mut payload = BitBuffer::new();
     payload.write_bool(true);
     payload.start_trace("packet");
-    payload.open_scope("header");
+    let header = payload.open_scope("header");
     payload.write_bits(0xab, 8);
-    payload.close_scope();
-    payload.open_scope("body");
-    payload.open_scope("x");
+    payload.close_scope(header);
+    let body = payload.open_scope("body");
+    let x = payload.open_scope("x");
     payload.write_bits(0xcd, 8);
-    payload.close_scope();
+    payload.close_scope(x);
+    // Closing it again doesn't end its parent.
+    payload.close_scope(x);
     payload.write_bits(0xef, 8);
+    let _still_open = body;
     let Some(trace) = payload.take_trace() else { panic!() };
 
     assert!(trace.payload_bits() == 24);
@@ -427,14 +430,14 @@ fn a_trace_forgets_the_scopes_that_a_truncation_rolls_back()
 {
     let mut payload = BitBuffer::new();
     payload.start_trace("packet");
-    payload.open_scope("kept");
+    let kept = payload.open_scope("kept");
     payload.write_bits(0xab, 8);
-    payload.close_scope();
+    payload.close_scope(kept);
     let rollback = payload.bit_size();
-    payload.open_scope("rolled_back");
+    let rolled_back = payload.open_scope("rolled_back");
     payload.write_bits(0xcdef, 16);
     payload.truncate_bits(rollback);
-    payload.close_scope();
+    payload.close_scope(rolled_back);
     let Some(trace) = payload.take_trace() else { panic!() };
 
     assert!(trace.payload_bits() == 8);
@@ -447,8 +450,28 @@ fn an_untraced_buffer_ignores_scopes()
     panics_only_if { ⊤ }
 {
     let mut payload = BitBuffer::new();
-    payload.open_scope("field");
+    let field = payload.open_scope("field");
     payload.write_bits(0xab, 8);
-    payload.close_scope();
+    payload.close_scope(field);
     assert!(payload.take_trace().is_none() && payload.bit_size() == 8);
+}
+
+#[test]
+#[partial]
+fn closing_a_scope_closes_those_still_open_inside_it()
+    panics_only_if { ⊤ }
+{
+    let mut payload = BitBuffer::new();
+    payload.start_trace("packet");
+    let outer = payload.open_scope("outer");
+    let _inner = payload.open_scope("inner");
+    payload.write_bits(0xab, 8);
+    payload.close_scope(outer);
+    payload.write_bits(0xcd, 8);
+    let Some(trace) = payload.take_trace() else { panic!() };
+    assert!(trace.scopes() == &[
+        scope(None, "packet", 0, 16),
+        scope(Some(0), "outer", 0, 8),
+        scope(Some(1), "inner", 0, 8),
+    ][..]);
 }

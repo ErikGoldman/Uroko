@@ -3,7 +3,7 @@
 use storage::{Entity, SparseSet};
 
 use crate::query::{Ask, Walk};
-use crate::{Key, Lent, Shared, SingletonKey, Values, Write};
+use crate::{Filter, Key, Lent, Shared, SingletonKey, Values, Write};
 
 // ---- Pairs
 
@@ -13,7 +13,7 @@ impl Ask for () {
 
     fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
-    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+    fn filter(&self, _: &mut Filter) {}
 
     fn query<'a>(&self) {}
 
@@ -31,10 +31,6 @@ impl Ask for () {
         Walk::Every
     }
 
-    fn keeps_every(&self) -> bool {
-        true
-    }
-
     fn fetch<'a: 'r, 'r>(_: &'r mut (), _: Entity) -> Option<()> {
         Some(())
     }
@@ -49,13 +45,9 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         self.1.declare(reads, writes);
     }
 
-    fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>) {
-        self.0.filter(required, excluded);
-        self.1.filter(required, excluded);
-    }
-
-    fn keeps_every(&self) -> bool {
-        self.0.keeps_every() && self.1.keeps_every()
+    fn filter(&self, filter: &mut Filter) {
+        self.0.filter(filter);
+        self.1.filter(filter);
     }
 
     fn query<'a>(&self) -> (A::Query<'a>, B::Query<'a>) {
@@ -140,8 +132,8 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         reads.push(self.0.id().index());
     }
 
-    fn filter(&self, required: &mut Vec<u32>, _: &mut Vec<u32>) {
-        required.push(self.0.id().index());
+    fn filter(&self, filter: &mut Filter) {
+        filter.required.push(self.0.id().index());
     }
 
     fn query<'a>(&self) -> Option<Values<'a, T>> {
@@ -186,8 +178,8 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         writes.push(self.0.id().index());
     }
 
-    fn filter(&self, required: &mut Vec<u32>, _: &mut Vec<u32>) {
-        required.push(self.0.id().index());
+    fn filter(&self, filter: &mut Filter) {
+        filter.required.push(self.0.id().index());
     }
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
@@ -256,11 +248,11 @@ impl Ask for Tag {
         reads.push(self.id.index());
     }
 
-    fn filter(&self, required: &mut Vec<u32>, excluded: &mut Vec<u32>) {
+    fn filter(&self, filter: &mut Filter) {
         if self.has {
-            required.push(self.id.index());
+            filter.required.push(self.id.index());
         } else {
-            excluded.push(self.id.index());
+            filter.excluded.push(self.id.index());
         }
     }
 
@@ -290,10 +282,6 @@ impl Ask for Tag {
         }
     }
 
-    fn keeps_every(&self) -> bool {
-        !self.has
-    }
-
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Tagged<'a>>, entity: Entity) -> Option<()> {
         let tagged = (*query)?;
         if tagged.members.contains(entity.index()) == tagged.has { Some(()) } else { None }
@@ -316,7 +304,7 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
         reads.push(self.0.id().index());
     }
 
-    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+    fn filter(&self, _: &mut Filter) {}
 
     fn query<'a>(&self) -> Option<&'a T> {
         None
@@ -363,7 +351,7 @@ impl<A: Ask> Ask for Maybe<A> {
         self.0.declare(reads, writes);
     }
 
-    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+    fn filter(&self, _: &mut Filter) {}
 
     fn query<'a>(&self) -> A::Query<'a> {
         self.0.query()
@@ -383,10 +371,6 @@ impl<A: Ask> Ask for Maybe<A> {
 
     fn driver<'a>(_: &A::Query<'a>) -> Walk<'a> {
         Walk::Every
-    }
-
-    fn keeps_every(&self) -> bool {
-        true
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut A::Query<'a>, entity: Entity) -> Option<Option<A::Item<'r>>> {
@@ -411,7 +395,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         self.0.declare(reads, writes);
     }
 
-    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+    fn filter(&self, _: &mut Filter) {}
 
     fn query<'a>(&self) -> Option<Values<'a, T>> {
         None
@@ -433,10 +417,6 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         Walk::Every
     }
 
-    fn keeps_every(&self) -> bool {
-        true
-    }
-
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Values<'a, T>>, _: Entity) -> Option<Values<'r, T>> {
         *query
     }
@@ -450,7 +430,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         self.0.declare(reads, writes);
     }
 
-    fn filter(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
+    fn filter(&self, _: &mut Filter) {}
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
         None
@@ -468,10 +448,6 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
 
     fn driver<'a>(_: &Option<Write<'a, T>>) -> Walk<'a> {
         Walk::Every
-    }
-
-    fn keeps_every(&self) -> bool {
-        true
     }
 
     fn fetch<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: Entity) -> Option<Write<'r, T>> {

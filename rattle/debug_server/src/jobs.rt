@@ -69,8 +69,8 @@ pub fn write_matching_jobs(out: &mut Vec<u8>, registry: &Registry, entity: Entit
 /// Whether the job's view has the entity: it has each component that the job reads or writes, and the job
 /// reads or writes at least one that isn't a singleton, which is all that a singleton's holder has.
 fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
-    let mut constrained = record.keeps_every;
-    for &index in record.required.as_slice() {
+    let mut constrained = record.filter.keeps_every;
+    for &index in record.filter.required.as_slice() {
         if let Some(id) = registry.component_at_index(index) {
             if !registry.is_singleton(id) {
                 if !registry.contains(id, entity) {
@@ -80,7 +80,7 @@ fn matches(registry: &Registry, record: &JobRecord, entity: Entity) -> bool {
             }
         }
     }
-    constrained && !has_any(registry, record.excluded.as_slice(), entity)
+    constrained && !has_any(registry, record.filter.excluded.as_slice(), entity)
 }
 
 fn has_any(registry: &Registry, components: &[u32], entity: Entity) -> bool {
@@ -143,7 +143,7 @@ fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, reco
     out.extend_from_bytes(b"],\"accesses\":[");
     write_component_refs(out, registry, unrequired(record).as_slice());
     out.extend_from_bytes(b"],\"without\":[");
-    write_component_refs(out, registry, record.excluded.as_slice());
+    write_component_refs(out, registry, record.filter.excluded.as_slice());
     out.push(b']');
 }
 
@@ -151,7 +151,7 @@ fn write_job_fields(out: &mut Vec<u8>, registry: &Registry, entity: Entity, reco
 fn unrequired(record: &JobRecord) -> Vec<u32> {
     let mut found = Vec::new();
     for &index in record.reads.as_slice().iter().chain(record.writes.as_slice().iter()) {
-        if !record.required.contains(&index) && !record.excluded.contains(&index) && !found.contains(&index) {
+        if !record.filter.required.contains(&index) && !record.filter.excluded.contains(&index) && !found.contains(&index) {
             found.push(index);
         }
     }

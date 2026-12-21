@@ -20,13 +20,19 @@ pub struct JobRecord {
     /// How many threads it may walk its entities on at once, and the least number of entities that each is given.
     pub max_threads: usize,
     pub min_entities_per_thread: usize,
-    /// The components that an entity has to have, and has not to have, for the job to run for it.
-    pub required: Vec<u32>,
-    pub excluded: Vec<u32>,
+    /// Which entities it runs for.
+    pub filter: Filter,
     /// Whether a structural job may edit entities other than the one that it is called for, as C++'s
     /// `structural_any`. A job that is given the whole registry may.
     pub reaches_any: bool,
-    /// Whether the job runs for entities that have none of the components that it requires, as `every()` makes it.
+}
+
+/// Which entities a job runs for: those that have every component that it requires and none that it excludes, or,
+/// if it keeps every one, every live entity that it doesn't exclude, as a request that requires nothing walks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct Filter {
+    pub required: Vec<u32>,
+    pub excluded: Vec<u32>,
     pub keeps_every: bool,
 }
 

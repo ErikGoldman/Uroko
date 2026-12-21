@@ -18,7 +18,7 @@ pub use ask::{Shareable,
 };
 pub use key::{Key, SingletonKey};
 pub use registry::{
-    Borrower, ComponentEvent, EntityKind, EventKind, GroupError, JobRecord, Lent, NameTaken, Registry, RestoreError, Row,
+    Borrower, ComponentEvent, EntityKind, EventKind, Filter, GroupError, JobRecord, Lent, NameTaken, Registry, RestoreError, Row,
     RowError,
     SameComponent, Shared,
 };
