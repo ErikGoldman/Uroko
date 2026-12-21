@@ -14,16 +14,6 @@ use crate::receipt::{Receipt, are_of};
 
 ghost { from native.List use get_elem? };
 
-/// Which entities a job runs for, as `RunOptions` says.
-#[derive(Clone, Copy, Drop)]
-pub(crate) enum Scope<'a> {
-    All,
-    /// Only these, in this order, each once.
-    Listed(&'a [Entity]),
-    /// None: its turn calls nothing, and its receipt says only that its turn came.
-    Skipped,
-}
-
 /// A job's body as `Jobs` holds it.
 pub(crate) enum Body {
     Typed(Box<dyn Typed + Drop>),
@@ -71,9 +61,9 @@ pub(crate) trait Taker<'a> {
     /// Keeps a component that the job reads.
     fn show(&mut self, shared: Shared<'a>);
 
-    /// The job's turn, as one piece or as several that may run at once. None if a component that the request names
-    /// was not lent, or was another registry's.
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>>;
+    /// The job's turn, for the listed entities only if there is a list, as one piece or as several that may run at
+    /// once. None if a component that the request names was not lent, or was another registry's.
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>>;
 }
 
 /// A job that calls its body for each entity that its request keeps.
@@ -148,10 +138,10 @@ where
     }
 
     #[partial]
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>> {
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>> {
         let query = take_ready::<A>(&mut self.query)?;
         let body = self.body.take()?;
-        let turn: Turn<'a> = Box::new(EachTurn::<'a, A, F> { job, entities, scope, query, body: Some(body) });
+        let turn: Turn<'a> = Box::new(EachTurn::<'a, A, F> { job, entities, listed, query, body: Some(body) });
         Some(vec![turn])
     }
 }
@@ -162,7 +152,7 @@ where
 struct EachTurn<'a, A: Ask, F> {
     job: usize,
     entities: &'a EntityStore,
-    scope: Scope<'a>,
+    listed: Option<&'a [Entity]>,
     query: A::Query<'a>,
     body: Option<&'a mut F>,
 }
@@ -178,19 +168,33 @@ where
     {
         let body = self.body.take()?;
         let (entities, query) = (self.entities, &mut self.query);
-        Some(match self.scope {
-            Scope::All => Receipt::of_call(self.job, || each_of::<A, &mut F>(entities, query, body)),
-            Scope::Listed(listed) => {
-                Receipt::of_call(self.job, || each_listed::<A, &mut F>(entities, query, listed, body))
-            }
-            Scope::Skipped => Receipt::of_call(self.job, || {}),
+        Some(match self.listed {
+            None => Receipt::of_call(self.job, || each_of::<A, &mut F>(entities, query, body)),
+            Some(listed) => Receipt::of_call(self.job, || each_listed::<A, &mut F>(entities, query, listed, body)),
         })
     }
 }
 
-/// The turn of a job that the options skip: it calls nothing, and its receipt says only that its turn came.
-pub(crate) struct SkippedTurn {
-    pub(crate) job: usize,
+/// The taker of a job that the options skip: it takes nothing, and its turn calls nothing.
+#[derive(Drop)]
+struct Skips;
+
+impl<'a> Taker<'a> for Skips {
+    fn offer(&mut self, lent: Lent<'a>) {
+        lent.decline();
+    }
+
+    fn show(&mut self, _: Shared<'a>) {}
+
+    fn turn(&mut self, job: usize, _: &'a EntityStore, _: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>> {
+        let turn: Turn<'a> = Box::new(SkippedTurn { job });
+        Some(vec![turn])
+    }
+}
+
+/// The turn of a job that the options skip: its receipt says only that its turn came.
+struct SkippedTurn {
+    job: usize,
 }
 
 impl Drop for SkippedTurn {
@@ -241,20 +245,23 @@ impl<'a> Borrower<'a> for Takers<'a> {
     }
 }
 
-/// Runs these jobs, the typed ones at once on the pool if they are lent at least `min_shared_values`. A typed job
-/// changes only the components that its access writes, since it is lent views of no others. A structural job has to be
-/// alone in its stage. Returns a receipt for each job, in order, and panics if any is missing.
+/// Runs these jobs, for the listed entities only if there is a list, the typed ones at once on the pool if there is
+/// one and they are lent at least `min_shared_values`. A job that `skipped` marks has its turn, which calls nothing. A
+/// typed job changes only the components that its access writes, since it is lent views of no others. A structural
+/// job has to be alone in its stage. Returns a receipt for each job, in order, and panics if any is missing.
 #[partial]
 pub(crate) fn run_stage<P: Pool>(
     registry: &mut Registry,
     accesses: &[Access],
     bodies: &mut [Body],
     jobs: &[usize],
-    scopes: &[Scope],
-    pool: &P,
+    skipped: &[bool],
+    listed: Option<&[Entity]>,
+    pool: Option<&P>,
     min_shared_values: usize,
 ) -> Vec<Receipt>
     requires fits { length bodies.old ≡ length accesses.now }
+    requires skips { length skipped.now ≡ length accesses.now }
     requires named { (next job : ℕ) → get_elem? jobs.now next ≡ Some job → job < length accesses.now }
     ensures ran { result ≡ jobs.now }
     ensures framed {
@@ -276,31 +283,35 @@ pub(crate) fn run_stage<P: Pool>(
         match body {
             Body::Structural(run) => {
                 assert!(accesses[job].is_structural(), "only a structural job is given the registry");
-                match scope_of(scopes, job) {
-                    Scope::Skipped => receipts.push(Receipt::of_call(job, || {})),
-                    Scope::Listed(listed) => receipts.push(Receipt::of_call(job, || run.run(registry, Some(listed)))),
-                    Scope::All => receipts.push(Receipt::of_call(job, || run.run(registry, None))),
+                if skipped[job] {
+                    receipts.push(Receipt::of_call(job, || {}));
+                } else {
+                    receipts.push(Receipt::of_call(job, || run.run(registry, listed)));
                 }
             }
-            Body::Typed(typed) => takers.takers.push((job, &accesses[job], typed.taker())),
+            Body::Typed(typed) => {
+                let taker: Box<dyn Taker<'_> + Drop + '_> = if skipped[job] { Box::new(Skips) } else { typed.taker() };
+                takers.takers.push((job, &accesses[job], taker));
+            }
         }
     }
     let entities = registry.lend_each(&mut takers);
-    let mut turns = Vec::new();
+    let mut turns: Vec<Turn> = Vec::new();
     let Takers { takers, values } = takers;
     for (job, _, mut taker) in takers {
-        let Some(pieces) = taker.turn(job, entities, scope_of(scopes, job)) else {
+        let Some(pieces) = taker.turn(job, entities, listed) else {
             panic!("a job's request names the registry's components")
         };
         turns.extend(pieces);
     }
     let mut pieces = Vec::new();
-    if values >= min_shared_values {
-        run_on_pool(turns, pool, &mut pieces);
-    } else {
-        for mut turn in turns {
-            let Some(receipt) = turn.run() else { panic!("a turn runs once") };
-            pieces.push(receipt);
+    match pool {
+        Some(pool) if values >= min_shared_values => run_on_pool(turns, pool, &mut pieces),
+        _ => {
+            for mut turn in turns {
+                let Some(receipt) = turn.run() else { panic!("a turn runs once") };
+                pieces.push(receipt);
+            }
         }
     }
     receipts.extend(one_per_job(pieces));
@@ -331,14 +342,6 @@ pub(crate) fn matching_of<A: Ask>(registry: &mut Registry, ask: &A) -> Vec<Entit
     match registry.view(ask) {
         Some(mut view) => view.entities(),
         None => Vec::new(),
-    }
-}
-
-/// A job runs for all entities unless the options say otherwise.
-fn scope_of<'a>(scopes: &[Scope<'a>], job: usize) -> Scope<'a> {
-    match scopes.get(job) {
-        Some(scope) => *scope,
-        None => Scope::All,
     }
 }
 

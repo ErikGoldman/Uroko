@@ -7,7 +7,7 @@ use schedule::{JobAccess, schedule};
 use storage::Entity;
 
 use crate::receipt::Receipt;
-use crate::stage::{Body, ForEach, Scope, run_stage};
+use crate::stage::{Body, ForEach, run_stage};
 use crate::split::ForEachSplit;
 use crate::structural::{Edits, Reach, Structural, WholeRegistry};
 use crate::{Access, Job};
@@ -407,15 +407,24 @@ impl Jobs {
         let first = dispatch(registry, handlers);
         registry.pack_groups();
         let listed = options.listed();
-        let min_shared_values = if options.single_threaded { usize::MAX } else { self.min_shared_values };
+        let pool = if options.single_threaded { None } else { Some(pool) };
         let accesses = self.job_accesses();
         let stages = schedule(&accesses);
         let mut ran = Vec::new();
         let mut stage = 0;
         while stage < stages.len() {
             let jobs = &stages[stage];
-            let scopes = self.scopes(registry, options, &listed);
-            let receipts = run_stage(registry, &self.accesses, &mut self.bodies, jobs, &scopes, pool, min_shared_values);
+            let skipped = self.skipped(registry, options);
+            let receipts = run_stage(
+                registry,
+                &self.accesses,
+                &mut self.bodies,
+                jobs,
+                &skipped,
+                listed.as_deref(),
+                pool,
+                self.min_shared_values,
+            );
             let handled = if has_structural(&accesses, jobs) { Some(dispatch(registry, handlers)) } else { None };
             ran.push(Stage { jobs: receipts, handled });
             stage += 1;
@@ -423,20 +432,15 @@ impl Jobs {
         Ran { first, stages: ran }
     }
 
-    /// Which entities each job runs for, by position, as the options say now.
-    fn scopes<'a>(&self, registry: &Registry, options: &RunOptions, listed: &'a Option<Vec<Entity>>) -> Vec<Scope<'a>> {
-        let mut scopes = Vec::new();
+    /// Whether the options skip each job, by position, as its entity's tags are now.
+    fn skipped(&self, registry: &Registry, options: &RunOptions) -> Vec<bool>
+        ensures { length result ≡ length self.now }
+    {
+        let mut skipped = Vec::new();
         for which in 0..self.entities.len() {
-            scopes.push(if options.excludes(registry, self.entities[which]) {
-                Scope::Skipped
-            } else {
-                match listed {
-                    Some(entities) => Scope::Listed(entities),
-                    None => Scope::All,
-                }
-            });
+            skipped.push(options.excludes(registry, self.entities[which]));
         }
-        scopes
+        skipped
     }
 }
 

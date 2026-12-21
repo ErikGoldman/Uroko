@@ -170,7 +170,7 @@ fn prune(component: &mut Component, old: &EntityStore, new: &EntityStore)
     while which < members.len() {
         if let Some(entity) = old.at(members[which]) {
             if !new.is_alive(entity) {
-                component.remove_untyped(entity, true);
+                component.remove_destroyed(entity);
             }
         }
         which += 1;
@@ -237,7 +237,7 @@ fn remove_tags(component: &mut Component, removals: &[Removal])
     while next < removals.len() {
         let removal = removals[next];
         if !removal.entity_destroyed {
-            component.remove_untyped(removal.entity, false);
+            component.remove_row(removal.entity);
         }
         next += 1;
     }

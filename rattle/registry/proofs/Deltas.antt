@@ -191,7 +191,7 @@ registry-delta-remove_tags-loop-next-preserved known =
     elim known.if-not-entity_destroyed.branch [
       | inl way ↦
           let after : known.if-not-entity_destroyed.component ≡ without_row current removal.entity false =
-            way.component-is ∙ way.remove_untyped.ensures.unnamed-2 in
+            way.component-is ∙ way.remove_row.ensures.unnamed-2 in
           (after ∙ ap (λ it. without_row it removal.entity false) so_far
               ∙ sym (tag_removed (without_tag_removals start (take here removals)) removal way.if-not-entity_destroyed.is)
               ∙ sym taken ∙ next,
@@ -367,7 +367,7 @@ registry-delta-prune-loop-which-preserved known =
           elim way.if-not-is_alive.branch [
             | inl dead ↦
                 let after : known.after-match-at.component ≡ without_row current entity true =
-                  way.component-is ∙ dead.component-is ∙ dead.remove_untyped.ensures.unnamed-2 in
+                  way.component-is ∙ dead.component-is ∙ dead.remove_destroyed.ensures.unnamed-2 in
                 let gone : is_alive new entity ≡ false = sym way.is_alive.ensures.value ∙ dead.if-not-is_alive.is in
                 let still = λ (n : ℕ) (is_in : IsIn n known.after-match-at.component.entities.members).
                       still_in current.entities entity true n (subst (λ it. IsIn n it.entities.members) after is_in) in
@@ -380,8 +380,8 @@ registry-delta-prune-loop-which-preserved known =
                   λ n is_in. within n (still n is_in),
                   λ n is_in in_taken. elim (one_more n in_taken) [
                     | inl before ↦ live n (still n is_in) before
-                    | inr is ↦ absurd (dead.remove_untyped.ensures.is_gone
-                        (subst (λ it. IsIn it dead.borrow-remove_untyped.new.entities.members) (is ∙ sym entity_index)
+                    | inr is ↦ absurd (dead.remove_destroyed.ensures.is_gone
+                        (subst (λ it. IsIn it dead.borrow-remove_destroyed.new.entities.members) (is ∙ sym entity_index)
                           (subst (λ it. IsIn n it.entities.members) (way.component-is ∙ dead.component-is) is_in)))
                   ])
             | inr alive ↦

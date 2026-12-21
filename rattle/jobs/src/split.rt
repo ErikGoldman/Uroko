@@ -7,7 +7,7 @@ use storage::{Entity, EntityStore};
 
 use crate::Job;
 use crate::receipt::Receipt;
-use crate::stage::{Run, Scope, SkippedTurn, Taker, Turn, Typed, matching_of, offer_to, show_to, take_ready};
+use crate::stage::{Run, Taker, Turn, Typed, matching_of, offer_to, show_to, take_ready};
 
 /// A job whose request writes the component that it walks, and only reads others, so that the members of that
 /// component can be cut into runs for threads to walk at once.
@@ -63,23 +63,22 @@ where
         show_to(self.ask, &mut self.query, shared);
     }
 
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, scope: Scope<'a>) -> Option<Vec<Turn<'a>>> {
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>> {
         let (write, rest) = take_ready::<(Writes<T>, B)>(&mut self.query)?;
         let write = write?;
         let body = self.body;
         let mut pieces: Vec<Turn<'a>> = Vec::new();
-        match scope {
-            Scope::All => {
+        match listed {
+            None => {
                 let threads = self.job.threads_for(write.len());
                 for run in write.into_runs(threads) {
                     pieces.push(Box::new(Piece::<'a, T, B, F> { job, run: Some(run), rest: B::copied(&rest), body }));
                 }
             }
-            Scope::Listed(listed) => {
+            Some(listed) => {
                 let query = (Some(write), rest);
                 pieces.push(Box::new(Listed::<'a, T, B, F> { job, entities, query, listed, body: Some(body) }));
             }
-            Scope::Skipped => pieces.push(Box::new(SkippedTurn { job })),
         }
         Some(pieces)
     }

@@ -6,7 +6,7 @@ from Rattle.jobs.crate.given use
     receipt-are_of-given,
     access-lists-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
-    runner-impl-Jobs-run_jobs_with-given, runner-impl-Jobs-job_accesses-given, runner-has_structural-given
+    runner-impl-Jobs-run_jobs_with-given, runner-impl-Jobs-job_accesses-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
 from Rattle.jobs.specs use After, Framed, as_jobs, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use registry-Registry-read-Hidden
@@ -33,6 +33,11 @@ runner-dispatch generics = record {
       × (now.trace ≡ dispatched_rounds now.args.handlers.old now.rounds)
       × (((now.rounds ≡ []) × (now.registry.old ≡ now.args.registry.old))
         ⊎ ((later : List (List ComponentEvent)) × (now.rounds ≡ now.args.registry.old.events ∷ later)));
+}
+
+abbrev pub runner-impl-Jobs-skipped {𝓁} : runner-impl-Jobs-skipped-given {𝓁, _}
+runner-impl-Jobs-skipped = record {
+  loop-which = λ now. length now.skipped ≡ now.which;
 }
 
 abbrev pub runner-impl-Jobs-job_accesses {𝓁} : runner-impl-Jobs-job_accesses-given {𝓁, _}

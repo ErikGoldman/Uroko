@@ -191,7 +191,7 @@ fn remove_from_all(components: &mut [Component], entity: Entity, events: &mut Ve
         if components[which].is_watched() && components[which].has(entity.index()) {
             events.push(ComponentEvent { kind: EventKind::Removed, component: components[which].id(), entity });
         }
-        components[which].remove_untyped(entity, true);
+        components[which].remove_destroyed(entity);
         which += 1;
     }
 }
@@ -211,12 +211,7 @@ impl Registry {
         }
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
-        if let Some(component) = self.find(name) {
-            return Err(NameTaken { component });
-        }
-        let type_key = TypeKey::new();
-        let id = self.add_component(name, Some(ErasedColumn::new(&type_key)));
-        Ok(Key { id, type_key })
+        self.register_with(name, TypeKey::new())
     }
 
     /// Registers a component without values, or finds the one that has the name.
@@ -249,17 +244,7 @@ impl Registry {
         }
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
-        if let Some(component) = self.find(name) {
-            return Err((NameTaken { component }, value));
-        }
-        let type_key = TypeKey::new();
-        let id = self.entities.create();
-        let mut component = Component::singleton(id, name, &type_key, self.holder, value);
-        component.clear_added(self.holder.index());
-        match self.components.insert(id, component) {
-            None => Ok(SingletonKey(Key { id, type_key })),
-            Some(_) => unreachable!(),
-        }
+        self.register_singleton_with(name, TypeKey::new(), value)
     }
 
     /// `register`, but the new component's values have the type that the key's do, as `owns` sees it. So a second
@@ -276,12 +261,7 @@ impl Registry {
         }
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
-        if let Some(component) = self.find(name) {
-            return Err(NameTaken { component });
-        }
-        let type_key = key.type_key.clone();
-        let id = self.add_component(name, Some(ErasedColumn::new(&type_key)));
-        Ok(Key { id, type_key })
+        self.register_with(name, key.type_key.clone())
     }
 
     /// `register_singleton`, but with the type that the key's values have, as `register_like` does it.
@@ -297,10 +277,44 @@ impl Registry {
         }
         panics_only_if { specs.IsFull self.old.entities.entities }
     {
+        self.register_singleton_with(name, key.0.type_key.clone(), value)
+    }
+
+    /// Registers a component whose values the type key reads.
+    fn register_with<T: Any + Drop>(&mut self, name: &str, type_key: TypeKey<T>) -> Result<Key<T>, NameTaken>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok key ↦
+                (key.reading ≡ type_key) × specs.IsKeyOf self.new key
+                × specs.Registers self (specs.new_component key.id name.now (Some key.reading.component))
+            | Err taken ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
+        if let Some(component) = self.find(name) {
+            return Err(NameTaken { component });
+        }
+        let id = self.add_component(name, Some(ErasedColumn::new(&type_key)));
+        Ok(Key { id, type_key })
+    }
+
+    /// Registers a singleton whose value the type key reads. Its value is dirty and not added, as in C++.
+    fn register_singleton_with<T: Any + Drop>(&mut self, name: &str, type_key: TypeKey<T>, value: T)
+        -> Result<SingletonKey<T>, (NameTaken, T)>
+        ensures keys { specs.Kept self.old self.new }
+        ensures registers {
+            elim result [
+              Ok key ↦
+                (key.reading ≡ type_key) × specs.IsSingletonOf self.new key
+                × (specs.value_of key this-call.ends self.new self.new.holder ≡ Some value)
+            | Err (taken, back) ↦ (self.new ≡ self.old) × specs.HasName self.old taken.component name.now × (back ≡ value) ]
+        }
+        panics_only_if { specs.IsFull self.old.entities.entities }
+    {
         if let Some(component) = self.find(name) {
             return Err((NameTaken { component }, value));
         }
-        let type_key = key.0.type_key.clone();
         let id = self.entities.create();
         let mut component = Component::singleton(id, name, &type_key, self.holder, value);
         component.clear_added(self.holder.index());
@@ -608,7 +622,7 @@ impl Registry {
         }
         let component = component_mut(&mut self.components, id);
         let fires = component.is_watched() && component.has(entity.index());
-        let had_it = component.remove_untyped(entity, false);
+        let had_it = component.remove_row(entity);
         self.fire_if(fires, EventKind::Removed, id, entity);
         had_it
     }

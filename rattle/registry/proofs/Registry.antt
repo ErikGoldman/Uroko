@@ -50,7 +50,7 @@ registry-remove_from_all-loop-which-preserved known =
 
     let here = known.loop-which.which in
     let now = known.loop-which.components in
-    let after = known.borrow-remove_untyped.new in
+    let after = known.borrow-remove_destroyed.new in
     elim (same_or_not place here) [
       | inl same ↦
           let inside = at_bound now here known.element-components.is in
@@ -59,8 +59,8 @@ registry-remove_from_all-loop-which-preserved known =
           let before = (known.loop-which.invariant.0 place was known.element-components.value at_old
                 (ap (get_elem? now) same ∙ known.element-components.is)).1 (omega only same) in
           (λ _. subst (IsWithout known.args.entity was) is_after
-              (known.remove_untyped.ensures.unnamed-2 ∙ ap (λ it. without_row it known.args.entity true) before,
-                known.remove_untyped.ensures.is_gone),
+              (known.remove_destroyed.ensures.unnamed-2 ∙ ap (λ it. without_row it known.args.entity true) before,
+                known.remove_destroyed.ensures.is_gone),
             λ later. absurd (omega only (later, same, known.which.is)))
       | inr apart ↦
           let unchanged = sym (at_set_other now here place after apart) ∙ at_new in
@@ -394,7 +394,7 @@ registry-impl-Registry-4-add_tag-invariant_of-self known =
 pub registry-impl-Registry-4-remove_by_id-invariant_of-self {𝓁} :
     needs.registry-impl-Registry-4-remove_by_id-invariant_of-self-goal {𝓁}
 registry-impl-Registry-4-remove_by_id-invariant_of-self known =
-    let is_new = known.remove_untyped-had_it.ensures.unnamed-2 in
+    let is_new = known.remove_row-had_it.ensures.unnamed-2 in
     let old = known.component_mut-component.result.old in
     record {
       valid = still_valid known.invariant_of-self.valid known.component_mut-component.ensures.lends

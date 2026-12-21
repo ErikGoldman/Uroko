@@ -276,9 +276,31 @@ impl Component {
         }
     }
 
-    /// Returns whether the entity was there. Drops its value if it had one.
+    /// Removes the entity's row, recording that it was removed while the entity lived on. Returns whether the entity
+    /// was there. Drops its value if it had one.
     #[partial]
-    pub(crate) fn remove_untyped(&mut self, entity: Entity, entity_destroyed: bool) -> bool
+    pub(crate) fn remove_row(&mut self, entity: Entity) -> bool
+        ensures was_in { result ≡ specs.has self.old entity.index }
+        ensures { self.new ≡ specs.without_row self.old entity false }
+        ensures is_gone { ¬ specs.IsIn entity.index self.new.entities.members }
+        panics_only_if { ⊤ }
+    {
+        self.remove_untyped(entity, false)
+    }
+
+    /// `remove_row`, for an entity that is being destroyed, as its record of the removal says.
+    #[partial]
+    pub(crate) fn remove_destroyed(&mut self, entity: Entity) -> bool
+        ensures was_in { result ≡ specs.has self.old entity.index }
+        ensures { self.new ≡ specs.without_row self.old entity true }
+        ensures is_gone { ¬ specs.IsIn entity.index self.new.entities.members }
+        panics_only_if { ⊤ }
+    {
+        self.remove_untyped(entity, true)
+    }
+
+    #[partial]
+    fn remove_untyped(&mut self, entity: Entity, entity_destroyed: bool) -> bool
         ensures was_in { result ≡ specs.has self.old entity.index }
         ensures { self.new ≡ specs.without_row self.old entity entity_destroyed }
         ensures is_gone { ¬ specs.IsIn entity.index self.new.entities.members }
