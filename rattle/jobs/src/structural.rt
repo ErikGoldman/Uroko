@@ -16,7 +16,13 @@ pub enum Reach {
     Any,
 }
 
-type Edit = Box<dyn FnOnce(&mut Registry) + Unconditional + Drop>;
+/// An edit that is waiting. A tag's needs no allocation; a value's carries the value, so it is boxed.
+#[derive(Drop)]
+enum Edit {
+    AddTag { tag: Entity, target: Entity },
+    RemoveTag { tag: Entity, target: Entity },
+    Typed(Box<dyn FnOnce(&mut Registry) + Unconditional + Drop>),
+}
 
 /// The adds and removes that a structural job's body asks for. Each is made before the body is called for the next
 /// entity, so an entity that stops matching is skipped, as in C++. Each refuses a component that the job didn't
@@ -54,11 +60,11 @@ impl Edits {
             return false;
         }
         let key = key.clone();
-        self.pending.push(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
+        self.pending.push(Edit::Typed(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
             if registry.owns(&key) {
                 let _ = registry.add(&key, target, value);
             }
-        }));
+        })));
         true
     }
 
@@ -72,11 +78,11 @@ impl Edits {
             return false;
         }
         let key = key.clone();
-        self.pending.push(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
+        self.pending.push(Edit::Typed(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
             if registry.owns(&key) {
                 let _ = registry.remove(&key, target);
             }
-        }));
+        })));
         true
     }
 
@@ -89,11 +95,7 @@ impl Edits {
         if !self.may_change(tag, target) {
             return false;
         }
-        self.pending.push(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
-            if registry.is_tag(tag) {
-                let _ = registry.add_tag(tag, target);
-            }
-        }));
+        self.pending.push(Edit::AddTag { tag, target });
         true
     }
 
@@ -112,23 +114,31 @@ impl Edits {
         if !self.may_change(tag, target) {
             return false;
         }
-        self.pending.push(Box::new(move |registry: &mut Registry| panics_only_if { ⊤ } {
-            if registry.is_tag(tag) {
-                let _ = registry.remove_by_id(tag, target);
-            }
-        }));
+        self.pending.push(Edit::RemoveTag { tag, target });
         true
     }
 
-    /// Makes the edits that are waiting, in the order that they were asked for. Returns whether there were any.
+    /// Makes the edits that are waiting, in the order that they were asked for, keeping the list's room for the
+    /// next ones. Returns whether there were any.
     #[partial]
     fn apply(&mut self, registry: &mut Registry) -> bool
         panics_only_if { ⊤ }
     {
-        let pending = core::mem::take(&mut self.pending);
-        let any = !pending.is_empty();
-        for edit in pending {
-            edit(registry);
+        let any = !self.pending.is_empty();
+        for edit in self.pending.drain(..) {
+            match edit {
+                Edit::AddTag { tag, target } => {
+                    if registry.is_tag(tag) {
+                        let _ = registry.add_tag(tag, target);
+                    }
+                }
+                Edit::RemoveTag { tag, target } => {
+                    if registry.is_tag(tag) {
+                        let _ = registry.remove_by_id(tag, target);
+                    }
+                }
+                Edit::Typed(edit) => edit(registry),
+            }
         }
         any
     }

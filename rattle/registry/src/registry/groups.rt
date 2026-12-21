@@ -66,20 +66,28 @@ impl Registry {
         ensures { specs.Regrouped self.old self.new }
         panics_only_if { ⊤ }
     {
-        for which in self.stale_groups() {
-            self.pack_group(which);
+        for which in 0..self.groups.len() {
+            if self.is_stale(which) {
+                self.pack_group(which);
+            }
         }
     }
 
-    /// The groups whose components' members changed since they were last packed, by position.
-    fn stale_groups(&self) -> Vec<usize> {
-        let mut stale = Vec::new();
-        for (which, group) in self.groups.iter().enumerate() {
-            if group.packed_at.as_ref() != Some(&self.reshapes_of(&group.owned)) {
-                stale.push(which);
+    /// Whether the group's components' members changed since it was last packed. Views ask this of every group, so
+    /// it allocates nothing.
+    fn is_stale(&self, which: usize) -> bool {
+        let Some(group) = self.groups.get(which) else { return false };
+        let Some(packed_at) = &group.packed_at else { return true };
+        for (id, &packed) in group.owned.iter().zip(packed_at.iter()) {
+            let now = match self.component_at(*id) {
+                Some(component) => component.entities().reshapes(),
+                None => 0,
+            };
+            if now != packed {
+                return true;
             }
         }
-        stale
+        false
     }
 
     #[partial]
