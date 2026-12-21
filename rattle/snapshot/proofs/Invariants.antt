@@ -8,13 +8,14 @@ from Rattle.snapshot.crate.proofs.Pairs use serializer_of
 from native.List use drop, get_elem?, take
 from RattleGenerated.Prelude use Some, None, false, ◌≡◌
 from Rattle.snapshot.specs use now_of, quantized_if, baseline_value, kept_rows, IsDeltaSoFar
-from Rattle.persist.types use body-Row as Row
+from Rattle.persist.types use rows-Row as Row
 from RattleGenerated.Prelude use List
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.std.contracts use string-String-read-Hidden
 
-abbrev pub capture {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+abbrev pub capture {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → capture-given {𝓁, _} generics
 capture generics = record {
   loop-index = λ now.
@@ -28,22 +29,21 @@ capture generics = record {
 
 
 -- The removals so far are those of the component's removals so far.
-abbrev pub capture_component {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+abbrev pub capture_component {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → capture_component-given {𝓁, _} generics
 capture_component generics = record {
   loop-place = λ now. Pairwise IsSaved (take now.place now.removed.now) now.removals;
 }
 
 -- The slots so far stand for the body's entities so far, and once installed, for the registry's entities.
-abbrev pub restore-restore {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+abbrev pub restore-restore {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → restore-restore-given {𝓁, _} generics
 restore-restore generics = record {
-  -- The storages so far are installed, each into its own component, and the rest are still the body's.
-  loop-place = λ now. (now.body.names ≡ now.args.body.names)
-      × HasEntitiesOf now.args.body now.registry
+  -- The storages so far are installed, each into its own component.
+  loop-place = λ now. HasEntitiesOf now.args.body now.registry
       × IsInstalling
           (λ id storage. IsInstalled storage (generics.T-Serializers.Installs now.args.serializers.now id now.this-call.ends None storage))
-          now.args.body.names now.args.body.storages now.registry-initial now.registry now.body.storages now.place now.restored;
+          now.args.body.names now.args.body.storages now.registry-initial now.registry now.place now.restored;
 }
 
 
@@ -57,21 +57,18 @@ restore-removals_of = record {
   loop-place = λ now. Pairwise IsLoaded (take now.place now.storage.now.removals) now.removals;
 }
 
--- Decoding moves each payload's cursor, so the values match the rows as they were before the loop.
--- The values so far are those of the rows so far, which are as they were, as are the rest.
-abbrev pub decoded_rows {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
+-- The values so far are those of the rows so far.
+abbrev pub decoded_rows {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
     ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → decoded_rows-given {𝓁, _} generics
 decoded_rows generics = record {
-  loop-place = λ now. (length now.storage.old.rows ≡ length now.args.storage.old.rows)
-    × ((k : ℕ) → now.place ≤ k → get_elem? now.storage.old.rows k ≡ get_elem? now.args.storage.old.rows k)
-    × Pairwise (IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored now.args.codec.now
+  loop-place = λ now. Pairwise (IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored now.args.codec.now
         (λ index. quantized_if generics.C-Codec.quantized now.args.codec.now
           (baseline_value now.args.key.now now.this-call.ends (now_of now.args.baseline) index)))
-        (take now.place now.args.storage.old.rows) now.values;
+        (take now.place now.args.storage.now.rows) now.values;
 }
 
 -- The rows so far are those of the members so far that are kept.
-abbrev pub rows_saved_by {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+abbrev pub rows_saved_by {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → rows_saved_by-given {𝓁, _} generics
 rows_saved_by generics = record {
   loop-position = λ now.
@@ -79,16 +76,16 @@ rows_saved_by generics = record {
       × Pairwise (IsRow entry_id (entry_payload (now_of now.baseline)) now.this-call.ends now.registry.now
           (Some (entry_of (generics.S-Serializer.id now.serializer.now) (generics.S-Serializer.payload now.serializer.now))) now.set.now)
         (take now.position now.members.now) every
-      × (now.rows ≡ kept_rows (generics.K-Rows.keeps now.kept.now) every);
+      × (now.rows ≡ kept_rows (generics.K-RowFilter.keeps now.kept.now) every);
 }
 
-abbrev pub tag_rows {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+abbrev pub tag_rows {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → tag_rows-given {𝓁, _} generics
 tag_rows generics = record {
   loop-position = λ now.
       (every : List Row)
       × Pairwise (IsRow entry_id (entry_payload None) now.this-call.ends now.registry.now None now.set.now) (take now.position now.members.now) every
-      × (now.rows ≡ kept_rows (generics.K-Rows.keeps now.kept.now) every);
+      × (now.rows ≡ kept_rows (generics.K-RowFilter.keeps now.kept.now) every);
 }
 
 -- The bits so far are the same.
@@ -99,7 +96,7 @@ same_bits = record {
 }
 
 -- The slots so far are the body's entities so far, and the components below the index have their deltas.
-abbrev pub capture_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+abbrev pub capture_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → capture_delta-given {𝓁, _} generics
 capture_delta generics = record {
   loop-index = λ now.
@@ -116,19 +113,18 @@ restore-slots_of = record {
   loop-index = λ now. Pairwise IsSlot now.slots (take now.index now.args.body.now.entities);
 }
 
--- The entities are taken, the storages so far are applied, each to its own component, and the rest are still the body's.
-abbrev pub apply-apply_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+-- The entities are taken, the storages so far are applied, each to its own component.
+abbrev pub apply-apply_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → apply-apply_delta-given {𝓁, _} generics
 apply-apply_delta generics = record {
   loop-place = λ now.
       let pruned = now.registry-initial in
-      (now.body.names ≡ now.args.body.names)
-      × TakesEntities now.args.body now.args.registry pruned
+      TakesEntities now.args.body now.args.registry pruned
       × IsInstalling
           (λ id storage. IsApplied storage
             (generics.T-Serializers.Applies now.args.serializers.now id now.this-call.ends now.args.baseline.now pruned.entities.entities storage)
             pruned.entities.entities)
-          now.args.body.names now.args.body.storages pruned now.registry now.body.storages now.place now.applied;
+          now.args.body.names now.args.body.storages pruned now.registry now.place now.applied;
 }
 
 -- No entity before `which` is the one looked for.

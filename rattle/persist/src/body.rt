@@ -3,6 +3,7 @@
 use bit_buffer::{BitBuffer, BitBufferError};
 
 use crate::names::{NameError, read_names, write_names};
+use crate::rows::Rows;
 use crate::wire::{Wire, WireError, are_valid, read_list, write_list};
 
 impl From<BitBufferError> for WireError {
@@ -32,61 +33,6 @@ impl Wire for u64 {
 
     fn read(_: &(), input: &mut BitBuffer) -> Result<u64, WireError> {
         Ok(input.read_unsigned_bits(64)?)
-    }
-}
-
-/// One entity of a component: its index, whether its value changed, and the value's bits unless the
-/// component is a tag.
-#[derive(Clone, PartialEq, Drop)]
-pub struct Row {
-    pub index: u32,
-    pub dirty: bool,
-    pub payload: Option<BitBuffer>,
-}
-
-impl Wire for Row {
-    /// Whether the component is a tag.
-    type Context = bool;
-
-    ghost bits = { specs.row_bits };
-    ghost Valid = { specs.RowValid };
-
-    fn is_valid(&self, is_tag: &bool) -> bool {
-        match &self.payload {
-            None => *is_tag,
-            Some(payload) => {
-                !*is_tag && payload.bit_size() <= u32::MAX as usize && payload.remaining_bits() == payload.bit_size()
-            }
-        }
-    }
-
-    /// The index and the flag, and for a value, its size.
-    fn fewest_bits(is_tag: &bool) -> usize {
-        if *is_tag { 33 } else { 65 }
-    }
-
-    fn write(&self, _: &bool, out: &mut BitBuffer) {
-        out.write_unsigned_bits(self.index as u64, 32);
-        out.write_bool(self.dirty);
-        if let Some(payload) = &self.payload {
-            out.write_unsigned_bits(payload.bit_size() as u64, 32);
-            out.write_buffer_bits(payload);
-        }
-    }
-
-    fn read(is_tag: &bool, input: &mut BitBuffer) -> Result<Row, WireError> {
-        let index = input.read_unsigned_bits(32)? as u32;
-        let dirty = input.read_bool()?;
-        if *is_tag {
-            return Ok(Row { index, dirty, payload: None });
-        }
-        let size = input.read_unsigned_bits(32)? as usize;
-        let mut payload = BitBuffer::new();
-        // A read of no bits proves nothing about where the reader is, so there is none.
-        if size != 0 {
-            input.read_buffer_bits(&mut payload, size)?;
-        }
-        Ok(Row { index, dirty, payload: Some(payload) })
     }
 }
 
@@ -124,12 +70,12 @@ impl Wire for Removal {
 }
 
 /// One component: its name's place in the name table, its kind, its rows and its removals.
-#[derive(Clone, PartialEq, Drop)]
+#[derive(Clone, Drop)]
 pub struct Storage {
     pub name: u32,
     pub tag: bool,
     pub singleton: bool,
-    pub rows: Vec<Row>,
+    pub rows: Rows,
     pub removals: Vec<Removal>,
 }
 
@@ -141,7 +87,7 @@ impl Wire for Storage {
     ghost Valid = { specs.StorageValid };
 
     fn is_valid(&self, names: &usize) -> bool {
-        (self.name as usize) < *names && are_valid(&self.tag, &self.rows) && are_valid(&(), &self.removals)
+        (self.name as usize) < *names && self.rows.is_valid(&self.tag) && are_valid(&(), &self.removals)
     }
 
     /// The name, the kinds and the two counts.
@@ -153,7 +99,7 @@ impl Wire for Storage {
         out.write_unsigned_bits(self.name as u64, 32);
         out.write_bool(self.tag);
         out.write_bool(self.singleton);
-        write_list(&self.tag, &self.rows, out);
+        self.rows.write(&self.tag, out);
         write_list(&(), &self.removals, out);
     }
 
@@ -164,13 +110,13 @@ impl Wire for Storage {
         }
         let tag = input.read_bool()?;
         let singleton = input.read_bool()?;
-        let rows = read_list(&tag, input)?;
+        let rows = Rows::read(&tag, input)?;
         let removals = read_list(&(), input)?;
         Ok(Storage { name, tag, singleton, rows, removals })
     }
 }
 
-#[derive(Clone, PartialEq, Drop)]
+#[derive(Clone, Drop)]
 pub struct Body {
     pub state_token: u64,
     pub baseline_token: u64,

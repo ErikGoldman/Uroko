@@ -10,6 +10,7 @@ from Rattle.snapshot.crate.proofs.Pairs use component_is, take_all
 from Rattle.snapshot.specs use Excludes, IsApplied, IsDeltaApplyOf, IsInstalledIn, IsInstalling, Pairwise
 from Rattle.registry.specs use with_component
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.std.contracts use string-String-read-Hidden
 from RattleLanguage.Target use address_space
@@ -18,59 +19,52 @@ from std.Path use ap, subst, sym, ◌∙◌
 
 -- The storage at this place is applied to a component that none before it was.
 pub apply-apply_delta-loop-place-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → apply-apply_delta-loop-place-preserved-goal {𝓁}
 apply-apply_delta-loop-place-preserved generics known =
-    let inv = known.loop-place.invariant.2 in
+    let inv = known.loop-place.invariant.1 in
     let pruned = known.if-has_entities.registry in
     let before = known.loop-place.registry in
     let after = known.borrow-apply_storage.new in
     let id = known.in_ok-id.field-0 in
     let place = known.loop-place.place in
-    let current = known.loop-place.body-storages in
     let names = known.args.body.names in
     let original = known.args.body.storages in
     let applied = known.loop-place.applied in
     let storage = known.element-value-2.value in
-    let replaced = known.borrow-apply_storage-2.new in
     let Applies = λ (other : _) (storage : _).
         IsApplied storage
           (generics.T-Serializers.Applies known.args.serializers.now other known.this-call.ends known.args.baseline.now
             pruned.entities.entities storage)
           pruned.entities.entities in
-    let Progress = λ (world : _) (storages : _) (n : ℕ) (ids : _). IsInstalling Applies names original pruned world storages n ids in
+    let Progress = λ (world : _) (n : ℕ) (ids : _). IsInstalling Applies names original pruned world n ids in
     let wraps : (place + 1) % address_space known.target ≡ place + 1 = grind only (known.loop-place-test.is, known.len.range) in
-    let at_current : get_elem? current place ≡ Some storage = grind only (known.deref_mut.ensures.before, known.element-value-2.is) in
+    let at_current : get_elem? original place ≡ Some storage = grind only (known.deref-3.ensures.value, known.element-value-2.is) in
     let same_storage : known.element-value.value ≡ storage =
         grind only (known.deref-name.ensures.value, known.element-value.is, at_current) in
     let changes = (known.apply_storage.ensures.applies (grind only known.in_ok-apply_storage.is)).1 in
     let named = known.component_named-id.ensures.named id known.in_ok-id.is in
     let fresh : Excludes applied id = λ k found.
         absurd (grind only (known.if-contains.is, known.contains.ensures.value, known.deref-2.ensures.value, found)) in
-    let storages_after : known.borrow-deref_mut.new ≡ set current place replaced =
-        grind only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
     let holds : Applies id storage changes.old changes.new =
         subst (λ entities. IsApplied storage
             (generics.T-Serializers.Applies known.args.serializers.now id known.this-call.ends known.args.baseline.now entities storage)
             entities changes.old changes.new)
           (ap (λ w. w.entities) inv.entities) changes.holds in
-    let next = installing_next Applies names original pruned before current place applied id storage named.0 changes.old changes.new
-        replaced inv at_current (grind only (named.1, known.deref.ensures.value, same_storage)) named.2 fresh changes.found
+    let next = installing_next Applies names original pruned before place applied id storage named.0 changes.old changes.new
+        inv at_current (grind only (named.1, known.deref.ensures.value, same_storage)) named.2 fresh changes.found
         (changes.same.id ∙ component_is before id changes.old changes.found) changes.same.name holds in
     (known.loop-place.invariant.0,
-     known.loop-place.invariant.1,
-     subst (λ n. Progress after known.borrow-deref_mut.new n known.borrow-push.new) (sym wraps)
-       (subst (λ world. Progress world known.borrow-deref_mut.new (place + 1) known.borrow-push.new) (sym changes.world_is)
-         (subst (λ storages. Progress (with_component before id changes.new) storages (place + 1) known.borrow-push.new) (sym storages_after)
-           (subst (λ ids. Progress (with_component before id changes.new) (set current place replaced) (place + 1) ids)
-             (sym known.push.ensures.value) next))))
+     subst (λ n. Progress after n known.borrow-push.new) (sym wraps)
+       (subst (λ world. Progress world (place + 1) known.borrow-push.new) (sym changes.world_is)
+         (subst (λ ids. Progress (with_component before id changes.new) (place + 1) ids) (sym known.push.ensures.value) next)))
 
 -- Once every storage is applied, the loop's registry is the delta applied.
 pub apply-apply_delta-returns-clause-applies {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → apply-apply_delta-returns-clause-applies-goal {𝓁}
 apply-apply_delta-returns-clause-applies generics known applied is_ok =
-    let inv = known.loop-place.invariant.2 in
+    let inv = known.loop-place.invariant.1 in
     let pruned = known.if-has_entities.registry in
     let original = known.args.body.storages in
     let final = known.loop-place.registry in
@@ -82,7 +76,7 @@ apply-apply_delta-returns-clause-applies generics known applied is_ok =
         known.args.body final = record {
       token_is = known.if-baseline_token-token.is;
       pruned = pruned;
-      takes = known.loop-place.invariant.1;
+      takes = known.loop-place.invariant.0;
       entities = sym inv.entities;
       ids = known.loop-place.applied;
       each = subst (λ them. Pairwise

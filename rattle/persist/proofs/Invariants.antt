@@ -3,8 +3,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, Some, drop, length, take, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.persist.crate.given use
+    rows-impl-Wire-for-Rows-is_valid-given, rows-impl-Wire-for-Rows-read-given, rows-impl-Wire-for-Rows-write-given,
     wire-are_valid-given, wire-read_list-given, wire-write_list-given, names-all_fit-given, names-contains-given, names-read_names-given, names-write_names-given
-from Rattle.persist.specs use each_item, AreNames, Buffer, IsName, IsNext, append, each_name, low_bits, past
+from Rattle.persist.specs use AreWithin, RowValid, row_bits, row_in, rows_in, each_item, AreNames, Buffer, IsName, IsNext, append, each_name, low_bits, past
+from Rattle.persist.specs use Row
 from native.List use get_elem?
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.persist.crate.proofs.Names use ReadSoFar
@@ -47,4 +49,25 @@ abbrev pub wire-are_valid {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden
 wire-are_valid generics = record {
   loop-index = λ now. (place : ℕ) (item : generics.T.Value) → place < now.index → get_elem? now.args.items.now place ≡ Some item
       → generics.T-Wire.Valid now.args.context.now item;
+}
+
+abbrev pub rows-impl-Wire-for-Rows-is_valid {𝓁} : rows-impl-Wire-for-Rows-is_valid-given {𝓁, _}
+rows-impl-Wire-for-Rows-is_valid = record {
+  loop-place = λ now. (place : ℕ) (row : Row) → place < now.place → get_elem? now.self.now place ≡ Some row
+      → RowValid now.is_tag.now row;
+}
+
+abbrev pub rows-impl-Wire-for-Rows-write {𝓁} : rows-impl-Wire-for-Rows-write-given {𝓁, _}
+rows-impl-Wire-for-Rows-write = record {
+  loop-place = λ now. now.out.old
+      ≡ append now.out-initial.old (each_item row_bits now.args.parameter-1.now (take now.place now.self.now));
+}
+
+-- The rows so far are a list's, and their values are in the buffer.
+abbrev pub rows-impl-Wire-for-Rows-read {𝓁} : rows-impl-Wire-for-Rows-read-given {𝓁, _}
+rows-impl-Wire-for-Rows-read = record {
+  loop-is_tag = λ now.
+      ListSoFar row_bits RowValid now.args.is_tag.now now.args.input.old now.input.old (rows_in now.bits.bits now.heads)
+        now.for-counter now.for-end
+      × AreWithin now.bits.bits now.heads;
 }

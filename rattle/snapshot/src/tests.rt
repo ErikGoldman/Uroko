@@ -1,6 +1,6 @@
 use bit_buffer::BitBuffer;
 use codec_example::Steps;
-use persist::{read_body, write_body};
+use persist::{Rows, read_body, write_body};
 use registry::{DirtyFrames, Registry};
 
 use crate::{
@@ -47,7 +47,7 @@ fn a_capture_holds_entities_rows_and_removals() {
 
     let mut bits = BitBuffer::new();
     write_body(&body, &mut bits).unwrap();
-    assert!(read_body(&mut bits).unwrap() == body);
+    assert!(are_same(&read_body(&mut bits).unwrap(), &body));
 }
 
 #[test]
@@ -201,10 +201,23 @@ fn a_singleton_has_only_the_holder_row() {
     let time = registry_with_time(&mut source, 5);
     let times = (Singleton { key: time, codec: Steps::new(1) }, ());
     let mut body = capture(&source, &times, &Selection::every(), 0).unwrap();
-    body.storages.get_mut(0).unwrap().rows.get_mut(0).unwrap().index = 1000;
+    let mut rows = Rows::new();
+    rows.push_tag(1000, true);
+    body.storages.get_mut(0).unwrap().rows = rows;
     let mut schema = Registry::new();
     let schema_times = (Singleton { key: registry_with_time(&mut schema, 0), codec: Steps::new(1) }, ());
     assert!(matches!(restore(schema, body, &schema_times), Err(RestoreError::Singleton(_))));
+}
+
+/// Whether two bodies are the same: a body reads back from its bits, so only the same body writes them.
+#[partial]
+fn are_same(left: &persist::Body, right: &persist::Body) -> bool
+    panics_only_if { ⊤ }
+{
+    let (mut left_bits, mut right_bits) = (BitBuffer::new(), BitBuffer::new());
+    write_body(left, &mut left_bits).unwrap();
+    write_body(right, &mut right_bits).unwrap();
+    left_bits == right_bits
 }
 
 #[partial]
@@ -315,7 +328,7 @@ fn a_delta_holds_only_what_changed() {
 
     let mut bits = BitBuffer::new();
     write_body(&delta, &mut bits).unwrap();
-    assert!(read_body(&mut bits).unwrap() == delta);
+    assert!(are_same(&read_body(&mut bits).unwrap(), &delta));
 }
 
 #[test]

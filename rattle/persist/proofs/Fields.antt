@@ -7,7 +7,7 @@ from Rattle.bit_buffer.specs use Buffer, Read, low_bits, number
 from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
 from Rattle.codec.specs.Lemmas.Reading use first_then_second, read_next, read_number
 from Rattle.persist.specs use HasPayload, IsNext, list_bits, past, removal_bits, row_bits, storage_bits
-from Rattle.persist.types use body-Storage as Storage
+from Rattle.persist.specs use Storage
 from Rattle.codec.specs.Lemmas.Reading use past_both
 from std.Path use ap, subst, sym, ◌∙◌
 

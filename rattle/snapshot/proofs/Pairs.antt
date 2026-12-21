@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use not, ◌&&◌,
 from Rattle.registry.specs use World, alive, component_at, id_if_some, is_entity
 from Rattle.registry.specs.Components use Component
 from Rattle.snapshot.specs use Entity, Pairwise, components_below, kept_rows, listed
-from Rattle.persist.types use body-Row as Row
+from Rattle.persist.types use rows-Row as Row
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lemmas.Lists use at_pushed
 from native.List use get_elem?, length-append

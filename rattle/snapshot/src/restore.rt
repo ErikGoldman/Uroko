@@ -40,7 +40,7 @@ pub enum RestoreError {
 /// in part, so the registry is taken and only given back whole. Emptying components drops values whose types are
 /// erased, which can't be proved to end, so neither can this.
 #[partial]
-pub fn restore<T: Serializers>(mut registry: Registry, mut body: Body, serializers: &T) -> Result<Registry, RestoreError>
+pub fn restore<T: Serializers>(mut registry: Registry, body: Body, serializers: &T) -> Result<Registry, RestoreError>
     ensures entities { (restored : _) → result ≡ Ok restored → specs.HasEntitiesOf body restored }
     ensures installs {
         (restored : _) → result ≡ Ok restored
@@ -61,7 +61,7 @@ pub fn restore<T: Serializers>(mut registry: Registry, mut body: Body, serialize
         if restored.contains(&id) {
             return Err(RestoreError::Repeated(name));
         }
-        restore_storage(&mut registry, None, serializers, id, &mut body.storages[place])?;
+        restore_storage(&mut registry, None, serializers, id, &body.storages[place])?;
         restored.push(id);
     }
     Ok(registry)
@@ -96,14 +96,14 @@ fn restore_storage<T: Serializers>(
     baseline: Option<&Registry>,
     serializers: &T,
     id: Entity,
-    storage: &mut Storage,
+    storage: &Storage,
 ) -> Result<(), RestoreError>
     requires { specs.IsComponent registry.old id }
     ensures entities { result ≡ Ok tt → registry.new.entities ≡ registry.old.entities }
     ensures installs {
         result ≡ Ok tt → specs.Kept registry.old registry.new
           × specs.Changes registry id
-              (specs.IsInstalled storage.old (T-Serializers.Installs serializers.now id this-call.ends (specs.now_of baseline) storage.old))
+              (specs.IsInstalled storage.now (T-Serializers.Installs serializers.now id this-call.ends (specs.now_of baseline) storage.now))
     }
 {
     let tag = registry.is_tag(id);
@@ -125,7 +125,8 @@ pub(crate) fn rows_of(storage: &Storage) -> Vec<Row>
 {
     let mut rows: Vec<Row> = Vec::new();
     for place in 0..storage.rows.len() {
-        rows.push(Row { index: storage.rows[place].index, dirty: storage.rows[place].dirty });
+        let (index, dirty) = storage.rows.member_at(place);
+        rows.push(Row { index, dirty });
     }
     rows
 }
@@ -148,16 +149,15 @@ pub(crate) fn removals_of(id: Entity, storage: &Storage) -> Result<Vec<Removal>,
 
 /// The one value of a row's payload, read against the baseline's quantized value if there is one, which has to be
 /// all of it.
-pub(crate) fn decoded<C: Codec>(codec: &C, previous: Option<C::Quantized>, id: Entity, payload: &mut Option<BitBuffer>)
+pub(crate) fn decoded<C: Codec>(codec: &C, previous: Option<C::Quantized>, id: Entity, bits: &mut BitBuffer)
     -> Result<C::Value, RestoreError>
     requires { specs.IfSome (C-Codec.Fits codec.now) previous }
     ensures reads_back {
         (quantized : C-Quantized) → C-Codec.Fits codec.now quantized
-        → payload.old ≡ Some (record { bits = C-Codec.encoded codec.now previous quantized; cursor = 0 })
+        → bits.old ≡ record { bits = C-Codec.encoded codec.now previous quantized; cursor = 0 }
         → result ≡ Ok (C-Codec.restored codec.now quantized)
     }
 {
-    let Some(bits) = payload else { return Err(RestoreError::Payload(id)) };
     let Ok(quantized) = read_against(codec, previous, bits) else { return Err(RestoreError::Payload(id)) };
     if bits.remaining_bits() != 0 {
         return Err(RestoreError::Payload(id));

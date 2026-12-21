@@ -16,7 +16,7 @@ pub use tracker::{DirtySnapshotTracker, FrameKind, TrackerError};
 
 use bit_buffer::BitBuffer;
 use codec::Codec;
-use persist::{Body, Removal, Row, Storage};
+use persist::{Body, Payload, Removal, Rows, Storage};
 use registry::{Key, Registry, SingletonKey};
 use storage::Entity;
 
@@ -46,15 +46,15 @@ pub trait Serializer {
         ensures { out.new ≡ specs.append out.old (payload self.now this-call.ends (specs.now_of baseline) registry.now entity) };
 
     /// Installs a storage's rows and values, and these removals, after `Registry::restore_entities`, with each
-    /// value read against the baseline's if there is one. Reading a row's value moves its payload's cursor.
-    fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &mut Storage, removals: &[storage::Removal])
+    /// value read against the baseline's if there is one.
+    fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &Storage, removals: &[storage::Removal])
         -> Result<(), RestoreError>
         requires { Serves self.now registry.old }
         requires baseline { specs.IfSome (Serves self.now) (specs.now_of baseline) }
         ensures entities { result ≡ Ok tt → registry.new.entities ≡ registry.old.entities }
         ensures installs {
             result ≡ Ok tt → specs.Kept registry.old registry.new
-              × specs.Changes registry (id self.now) (Installs self.now this-call.ends (specs.now_of baseline) storage.old removals.now)
+              × specs.Changes registry (id self.now) (Installs self.now this-call.ends (specs.now_of baseline) storage.now removals.now)
         };
 
     /// What `apply` makes of its component from a delta's storage and its removals, against the baseline, in a
@@ -65,7 +65,7 @@ pub trait Serializer {
 
     /// Merges a delta's rows and values, and these removals, into the component after `Registry::apply_entities`,
     /// with each value read against the baseline's.
-    fn apply(&self, registry: &mut Registry, baseline: &Registry, storage: &mut Storage, removals: &[storage::Removal])
+    fn apply(&self, registry: &mut Registry, baseline: &Registry, storage: &Storage, removals: &[storage::Removal])
         -> Result<(), RestoreError>
         requires { Serves self.now registry.old }
         requires baseline { Serves self.now baseline.now }
@@ -73,7 +73,7 @@ pub trait Serializer {
         ensures applies {
             result ≡ Ok tt → specs.Kept registry.old registry.new
               × specs.Changes registry (id self.now)
-                  (Applies self.now this-call.ends baseline.now registry.old.entities.entities storage.old removals.now)
+                  (Applies self.now this-call.ends baseline.now registry.old.entities.entities storage.now removals.now)
         };
 }
 
@@ -127,7 +127,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
         }
     }
 
-    fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &mut Storage, removals: &[storage::Removal])
+    fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &Storage, removals: &[storage::Removal])
         -> Result<(), RestoreError>
     {
         let id = self.key.id();
@@ -139,7 +139,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
         }
     }
 
-    fn apply(&self, registry: &mut Registry, baseline: &Registry, storage: &mut Storage, removals: &[storage::Removal])
+    fn apply(&self, registry: &mut Registry, baseline: &Registry, storage: &Storage, removals: &[storage::Removal])
         -> Result<(), RestoreError>
     {
         let id = self.key.id();
@@ -153,7 +153,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
 }
 
 /// The value of each of a storage's rows, read against the baseline's at its index if there is a baseline.
-fn decoded_rows<T: Drop, C: Codec<Value = T>>(codec: &C, key: &Key<T>, baseline: Option<&Registry>, storage: &mut Storage)
+fn decoded_rows<T: Drop, C: Codec<Value = T>>(codec: &C, key: &Key<T>, baseline: Option<&Registry>, storage: &Storage)
     -> Result<Vec<T>, RestoreError>
     requires { specs.IfSome (λ world. specs.IsKeyOf world key.now) (specs.now_of baseline) }
     ensures values {
@@ -161,14 +161,18 @@ fn decoded_rows<T: Drop, C: Codec<Value = T>>(codec: &C, key: &Key<T>, baseline:
         → specs.Pairwise
             (specs.IsValueOf C-Codec.Fits C-Codec.encoded C-Codec.restored codec.now
               (λ index. specs.quantized_if C-Codec.quantized codec.now (specs.baseline_value key.now this-call.ends (specs.now_of baseline) index)))
-            storage.old.rows values
+            storage.now.rows values
     }
 {
     let id = key.id();
     let mut values: Vec<T> = Vec::new();
+    let mut bits = BitBuffer::new();
     for place in 0..storage.rows.len() {
-        let previous = quantized_at(codec, key, baseline, storage.rows[place].index);
-        values.push(decoded(codec, previous, id, &mut storage.rows[place].payload)?);
+        let (index, _) = storage.rows.member_at(place);
+        if !storage.rows.copy_value(place, &mut bits) {
+            return Err(RestoreError::Payload(id));
+        }
+        values.push(decoded(codec, quantized_at(codec, key, baseline, index), id, &mut bits)?);
     }
     Ok(values)
 }
@@ -219,7 +223,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
         }
     }
 
-    fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &mut Storage, removals: &[storage::Removal])
+    fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &Storage, removals: &[storage::Removal])
         -> Result<(), RestoreError>
     {
         let id = self.key.id();
@@ -227,18 +231,22 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
         if storage.rows.len() != 1 || !removals.is_empty() {
             return Err(RestoreError::Singleton(id));
         }
-        let Some(row) = storage.rows.first_mut() else { return Err(RestoreError::Singleton(id)) };
-        if row.index != holder.index() {
+        let (index, dirty) = storage.rows.member_at(0);
+        if index != holder.index() {
             return Err(RestoreError::Singleton(id));
         }
-        let previous = singleton_quantized_at(&self.codec, &self.key, baseline, row.index);
-        let value = decoded(&self.codec, previous, id, &mut row.payload)?;
-        let _replaced = registry.restore_singleton(&self.key, value, row.dirty);
+        let mut bits = BitBuffer::new();
+        if !storage.rows.copy_value(0, &mut bits) {
+            return Err(RestoreError::Payload(id));
+        }
+        let previous = singleton_quantized_at(&self.codec, &self.key, baseline, index);
+        let value = decoded(&self.codec, previous, id, &mut bits)?;
+        let _replaced = registry.restore_singleton(&self.key, value, dirty);
         Ok(())
     }
 
     /// A delta's singleton is set as a full snapshot's is.
-    fn apply(&self, registry: &mut Registry, baseline: &Registry, storage: &mut Storage, removals: &[storage::Removal])
+    fn apply(&self, registry: &mut Registry, baseline: &Registry, storage: &Storage, removals: &[storage::Removal])
         -> Result<(), RestoreError>
     {
         self.load(registry, Some(baseline), storage, removals)
@@ -451,7 +459,7 @@ fn same_bits(left: &[u64], right: &[u64]) -> bool
 }
 
 /// Which rows of a component a body keeps, by their dirty flags.
-pub(crate) trait Rows {
+pub(crate) trait RowFilter {
     ghost keeps: { Self → Bool → Bool };
 
     fn keeps(&self, dirty: bool) -> bool
@@ -462,7 +470,7 @@ pub(crate) trait Rows {
 #[derive(Drop)]
 pub(crate) struct EveryRow;
 
-impl Rows for EveryRow {
+impl RowFilter for EveryRow {
     ghost keeps = { λ _ _. true };
 
     fn keeps(&self, dirty: bool) -> bool {
@@ -475,7 +483,7 @@ impl Rows for EveryRow {
 #[derive(Drop)]
 pub(crate) struct DirtyRows;
 
-impl Rows for DirtyRows {
+impl RowFilter for DirtyRows {
     ghost keeps = { λ _ dirty. dirty };
 
     fn keeps(&self, dirty: bool) -> bool {
@@ -483,7 +491,7 @@ impl Rows for DirtyRows {
     }
 }
 
-fn capture_component<T: Serializers, K: Rows>(
+fn capture_component<T: Serializers, K: RowFilter>(
     registry: &Registry,
     baseline: Option<&Registry>,
     serializers: &T,
@@ -495,7 +503,7 @@ fn capture_component<T: Serializers, K: Rows>(
     ensures {
         (storage : _) (component : _) → result ≡ Ok storage → specs.component_at registry.now id ≡ Some component
         → specs.IsKeptStorageOf specs.entry_id (specs.entry_payload (specs.now_of baseline)) this-call.ends registry.now
-            (K-Rows.keeps kept.now) (T-Serializers.entries serializers.now) component storage
+            (K-RowFilter.keeps kept.now) (T-Serializers.entries serializers.now) component storage
           × (storage.name ≡ name)
     }
 {
@@ -512,31 +520,31 @@ fn capture_component<T: Serializers, K: Rows>(
 }
 
 /// A tag's rows that are kept, which hold no payload.
-fn tag_rows<K: Rows>(registry: &Registry, kept: &K, id: Entity) -> Vec<Row>
+fn tag_rows<K: RowFilter>(registry: &Registry, kept: &K, id: Entity) -> Rows
     requires { specs.IsComponent registry.now id }
     ensures {
         (component : _) → specs.component_at registry.now id ≡ Some component
         → (every : _)
           × specs.Pairwise (specs.IsRow specs.entry_id (specs.entry_payload None) this-call.ends registry.now None component.entities)
               component.entities.members every
-          × (result ≡ specs.kept_rows (K-Rows.keeps kept.now) every)
+          × (result ≡ specs.kept_rows (K-RowFilter.keeps kept.now) every)
     }
 {
     let set = registry.entities_with(id);
     let members = set.members();
-    let mut rows: Vec<Row> = Vec::new();
+    let mut rows = Rows::new();
     for position in 0..members.len() {
         let dirty = set.is_dirty_at(position);
         if kept.keeps(dirty) {
-            rows.push(Row { index: members[position], dirty, payload: None });
+            rows.push_tag(members[position], dirty);
         }
     }
     rows
 }
 
 /// The kept rows of a component that has values, each with what the serializer saves of its member.
-fn rows_saved_by<S: Serializer, K: Rows>(registry: &Registry, baseline: Option<&Registry>, serializer: &S, kept: &K, id: Entity)
-    -> Vec<Row>
+fn rows_saved_by<S: Serializer, K: RowFilter>(registry: &Registry, baseline: Option<&Registry>, serializer: &S, kept: &K, id: Entity)
+    -> Rows
     requires component { specs.IsComponent registry.now id }
     requires serves { S-Serializer.Serves serializer.now registry.now }
     requires baseline { specs.IfSome (S-Serializer.Serves serializer.now) (specs.now_of baseline) }
@@ -546,21 +554,43 @@ fn rows_saved_by<S: Serializer, K: Rows>(registry: &Registry, baseline: Option<&
           × specs.Pairwise (specs.IsRow specs.entry_id (specs.entry_payload (specs.now_of baseline)) this-call.ends registry.now
                 (Some (specs.entry_of (S-Serializer.id serializer.now) (S-Serializer.payload serializer.now))) component.entities)
               component.entities.members every
-          × (result ≡ specs.kept_rows (K-Rows.keeps kept.now) every)
+          × (result ≡ specs.kept_rows (K-RowFilter.keeps kept.now) every)
     }
 {
     let set = registry.entities_with(id);
     let members = set.members();
-    let mut rows: Vec<Row> = Vec::new();
+    let mut rows = Rows::new();
     for position in 0..members.len() {
         let dirty = set.is_dirty_at(position);
         if kept.keeps(dirty) {
-            let mut bits = BitBuffer::new();
-            serializer.save(registry, baseline, registry.member_entity(id, position), &mut bits);
-            rows.push(Row { index: members[position], dirty, payload: Some(bits) });
+            let entity = registry.member_entity(id, position);
+            rows.push_value(members[position], dirty, &Saved { registry, baseline, serializer, entity });
         }
     }
     rows
+}
+
+/// An entity's value, as its serializer saves it.
+#[derive_where(Drop)]
+struct Saved<'a, S: Serializer> {
+    registry: &'a Registry,
+    baseline: Option<&'a Registry>,
+    serializer: &'a S,
+    entity: Entity,
+}
+
+impl<'a, S: Serializer> Payload for Saved<'a, S> {
+    ghost bits = {
+        λ saved ends. S-Serializer.payload saved.serializer.now ends (specs.now_of saved.baseline) saved.registry.now saved.entity
+    };
+    ghost can_write = {
+        λ saved. S-Serializer.Serves saved.serializer.now saved.registry.now
+          × specs.IfSome (S-Serializer.Serves saved.serializer.now) (specs.now_of saved.baseline)
+    };
+
+    fn write(&self, out: &mut BitBuffer) {
+        self.serializer.save(self.registry, self.baseline, self.entity, out);
+    }
 }
 
 /// Whether the serializer is for the baseline too, if there is one.
@@ -586,8 +616,8 @@ pub trait Serializers {
 
     /// The rows of the component, with each payload relative to the baseline if there is one, which has to be of
     /// the same schema.
-    fn save_rows<K: Rows>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
-        -> Result<Vec<Row>, SerializerError>
+    fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
+        -> Result<Rows, SerializerError>
         requires { specs.IsComponent registry.now id }
         ensures {
             (rows : _) (component : _) → result ≡ Ok rows → specs.component_at registry.now id ≡ Some component
@@ -598,7 +628,7 @@ pub trait Serializers {
                       (entries self.now) id)
                     component.entities)
                   component.entities.members every
-              × (rows ≡ specs.kept_rows (K-Rows.keeps kept.now) every)
+              × (rows ≡ specs.kept_rows (K-RowFilter.keeps kept.now) every)
         };
 
     fn load(
@@ -606,14 +636,14 @@ pub trait Serializers {
         registry: &mut Registry,
         baseline: Option<&Registry>,
         id: Entity,
-        storage: &mut Storage,
+        storage: &Storage,
         removals: &[storage::Removal],
     ) -> Result<(), RestoreError>
         requires { specs.IsComponent registry.old id }
         ensures entities { result ≡ Ok tt → registry.new.entities ≡ registry.old.entities }
         ensures installs {
             result ≡ Ok tt → specs.Kept registry.old registry.new
-              × specs.Changes registry id (Installs self.now id this-call.ends (specs.now_of baseline) storage.old removals.now)
+              × specs.Changes registry id (Installs self.now id this-call.ends (specs.now_of baseline) storage.now removals.now)
         };
 
     /// What `apply` makes of the component, by the first serializer for it.
@@ -627,7 +657,7 @@ pub trait Serializers {
         registry: &mut Registry,
         baseline: &Registry,
         id: Entity,
-        storage: &mut Storage,
+        storage: &Storage,
         removals: &[storage::Removal],
     ) -> Result<(), RestoreError>
         requires { specs.IsComponent registry.old id }
@@ -635,7 +665,7 @@ pub trait Serializers {
         ensures applies {
             result ≡ Ok tt → specs.Kept registry.old registry.new
               × specs.Changes registry id
-                  (Applies self.now id this-call.ends baseline.now registry.old.entities.entities storage.old removals.now)
+                  (Applies self.now id this-call.ends baseline.now registry.old.entities.entities storage.now removals.now)
         };
 }
 
@@ -644,8 +674,8 @@ impl Serializers for () {
     ghost Installs = { λ _ _ _ _ _ _ _ _. ⊥ };
     ghost Applies = { λ _ _ _ _ _ _ _ _ _. ⊥ };
 
-    fn save_rows<K: Rows>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
-        -> Result<Vec<Row>, SerializerError>
+    fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
+        -> Result<Rows, SerializerError>
     {
         let _ = (registry, baseline, kept);
         Err(SerializerError::NoSerializer(id))
@@ -656,7 +686,7 @@ impl Serializers for () {
         registry: &mut Registry,
         baseline: Option<&Registry>,
         id: Entity,
-        storage: &mut Storage,
+        storage: &Storage,
         removals: &[storage::Removal],
     ) -> Result<(), RestoreError> {
         let _ = (registry, baseline, storage, removals);
@@ -668,7 +698,7 @@ impl Serializers for () {
         registry: &mut Registry,
         baseline: &Registry,
         id: Entity,
-        storage: &mut Storage,
+        storage: &Storage,
         removals: &[storage::Removal],
     ) -> Result<(), RestoreError> {
         let _ = (registry, baseline, storage, removals);
@@ -693,8 +723,8 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
               × Rest-Serializers.Applies pair.1 id ends baseline entities storage removals old new)
     };
 
-    fn save_rows<K: Rows>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
-        -> Result<Vec<Row>, SerializerError>
+    fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
+        -> Result<Rows, SerializerError>
     {
         if self.0.id() != id {
             return self.1.save_rows(registry, baseline, kept, id);
@@ -710,7 +740,7 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
         registry: &mut Registry,
         baseline: Option<&Registry>,
         id: Entity,
-        storage: &mut Storage,
+        storage: &Storage,
         removals: &[storage::Removal],
     ) -> Result<(), RestoreError> {
         if self.0.id() != id {
@@ -727,7 +757,7 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
         registry: &mut Registry,
         baseline: &Registry,
         id: Entity,
-        storage: &mut Storage,
+        storage: &Storage,
         removals: &[storage::Removal],
     ) -> Result<(), RestoreError> {
         if self.0.id() != id {

@@ -6,7 +6,8 @@ from RattleGenerated.Prelude use
     eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
 from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
-from Rattle.persist.types use body-Removal as Saved, body-Row as Row, body-Body as Body
+from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
+from Rattle.persist.specs use Body
 from Rattle.storage.specs.Handles use entity_at, first_or, store_in
 pub from Rattle.storage.specs.Handles use Entities
 from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
@@ -18,7 +19,7 @@ pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
 pub from Rattle.registry.specs use value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
     AllPruned, AllCleared, HasName, Changes, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, internal_at, is_entity, value_of
 pub from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
-pub from Rattle.persist.types use body-Storage as Storage
+pub from Rattle.persist.specs use Storage
 pub from Rattle.registry.specs.Components use Component
 pub from RattleOwnership.Ends use Ends
 
@@ -276,12 +277,10 @@ pub record IsInstalledIn (Installs : Entity → Storage → (old new : Component
   pub is : component_at restored id ≡ Some new
   pub installed : Installs id storage old new
 
--- Partway through installing a body's storages: those before `place` are installed, each into its own component, the
--- rest are still the body's, and every other component and the entities are as they were before.
+-- Partway through installing a body's storages: those before `place` are installed, each into its own component, and
+-- every other component and the entities are as they were before.
 pub record IsInstalling (Installs : Entity → Storage → (old new : Component) → Type 0) (names : List (List ℕ))
-    (sent : List Storage) (cleared now : World) (storages : List Storage) (place : ℕ) (ids : List Entity) : Type 0 where
-  pub count : length storages ≡ length sent
-  pub rest : (k : ℕ) → place ≤ k → get_elem? storages k ≡ get_elem? sent k
+    (sent : List Storage) (cleared now : World) (place : ℕ) (ids : List Entity) : Type 0 where
   pub installed : Pairwise (IsInstalledIn Installs names cleared now) (take place sent) ids
   pub others : (id : Entity) → Excludes ids id → component_at now id ≡ component_at cleared id
   pub entities : now.entities ≡ cleared.entities

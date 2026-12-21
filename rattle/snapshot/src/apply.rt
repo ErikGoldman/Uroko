@@ -12,7 +12,7 @@ use crate::restore::{RestoreError, component_named, removals_of, rows_of, slots_
 /// against the baseline's. The delta has to be of the registry's state, `token`. A refused delta would have been
 /// applied in part, so the registry is taken and only given back whole.
 #[partial]
-pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, mut body: Body, serializers: &T, token: u64)
+pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, body: Body, serializers: &T, token: u64)
     -> Result<Registry, RestoreError>
     ensures applies {
         (applied : _) → result ≡ Ok applied
@@ -35,22 +35,22 @@ pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, 
         if applied.contains(&id) {
             return Err(RestoreError::Repeated(name));
         }
-        apply_storage(&mut registry, baseline, serializers, id, &mut body.storages[place])?;
+        apply_storage(&mut registry, baseline, serializers, id, &body.storages[place])?;
         applied.push(id);
     }
     Ok(registry)
 }
 
 #[partial]
-fn apply_storage<T: Serializers>(registry: &mut Registry, baseline: &Registry, serializers: &T, id: Entity, storage: &mut Storage)
+fn apply_storage<T: Serializers>(registry: &mut Registry, baseline: &Registry, serializers: &T, id: Entity, storage: &Storage)
     -> Result<(), RestoreError>
     requires { specs.IsComponent registry.old id }
     ensures entities { result ≡ Ok tt → registry.new.entities ≡ registry.old.entities }
     ensures applies {
         result ≡ Ok tt → specs.Kept registry.old registry.new
           × specs.Changes registry id
-              (specs.IsApplied storage.old
-                (T-Serializers.Applies serializers.now id this-call.ends baseline.now registry.old.entities.entities storage.old)
+              (specs.IsApplied storage.now
+                (T-Serializers.Applies serializers.now id this-call.ends baseline.now registry.old.entities.entities storage.now)
                 registry.old.entities.entities)
     }
     panics_only_if { ⊤ }

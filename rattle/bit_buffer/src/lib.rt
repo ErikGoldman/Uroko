@@ -260,7 +260,7 @@ impl BitBuffer {
     pub fn write_buffer_bits(&mut self, source: &BitBuffer)
         ensures { self.new ≡ specs.append self.old source.now.bits }
     {
-        self.append_slice(source, 0, source.bit_size);
+        self.write_range_of(source, 0, source.bit_size);
     }
 
     /// Moves the next `num_bits` to the end of `out`, or nothing if there are too few.
@@ -269,7 +269,7 @@ impl BitBuffer {
         ensures failure { (error : _) → result ≡ Err error → out.new ≡ out.old }
     {
         let end = self.read_end(num_bits)?;
-        out.append_slice(self, self.read_bit, end);
+        out.write_range_of(self, self.read_bit, end);
         self.read_bit = end;
         Ok(())
     }
@@ -345,7 +345,8 @@ impl BitBuffer {
         Ok(self.read_bit + num_bits)
     }
 
-    fn append_slice(&mut self, source: &BitBuffer, start: usize, end: usize)
+    /// Appends the bits of `source` from `start` to `end`.
+    pub fn write_range_of(&mut self, source: &BitBuffer, start: usize, end: usize)
         requires { start ≤ end × end ≤ length source.now.bits }
         ensures { self.new ≡ specs.append self.old (specs.slice start end source.now.bits) }
     {

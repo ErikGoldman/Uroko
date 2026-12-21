@@ -9,7 +9,7 @@ from Rattle.bit_buffer.crate.proofs.Packed use
 from Prim.Native.Nat use suc
 from Rattle.alloc.specs.Vec use All
 from Rattle.bit_buffer.crate.needs use
-    impl-BitBuffer-append_slice-loop-at-init-goal, impl-BitBuffer-append_slice-loop-at-preserved-goal,
+    impl-BitBuffer-write_range_of-loop-at-init-goal, impl-BitBuffer-write_range_of-loop-at-preserved-goal,
     impl-BitBuffer-bit_size-returns-goal, impl-BitBuffer-byte_size-returns-goal,
     impl-BitBuffer-bytes-returns-clause-bits-goal, impl-BitBuffer-bytes-returns-clause-padding-goal,
     impl-BitBuffer-bytes-returns-clause-size-goal, impl-BitBuffer-clear-invariant_of-self-goal,
@@ -21,7 +21,7 @@ from Rattle.bit_buffer.crate.needs use
     impl-BitBuffer-remaining_bits-returns-clause-left-goal, impl-BitBuffer-remaining_bits-returns-clause-within-goal,
     impl-BitBuffer-truncate_bits-returns-clause-keeps-goal,
     impl-BitBuffer-truncate_bits-returns-clause-within-goal,
-    impl-BitBuffer-write_buffer_bits-append_slice-requires-goal, impl-BitBuffer-write_buffer_bits-returns-goal,
+    impl-BitBuffer-write_buffer_bits-write_range_of-requires-goal, impl-BitBuffer-write_buffer_bits-returns-goal,
     impl-BitBuffer-write_bytes-invariant_of-self-goal, impl-BitBuffer-write_bytes-loop-byte-preserved-goal,
     impl-BitBuffer-write_bytes-returns-goal, impl-BitBuffer-write_bytes-returns-then-bit_size-eq0-goal,
     impl-BitBuffer-write_unsigned_bits-invariant_of-self-goal,

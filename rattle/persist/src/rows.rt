@@ -1,0 +1,238 @@
+//! A component's rows. The values' bits are one after another in one buffer, since a buffer for each value would be an
+//! allocation for each.
+
+use std::marker::Model;
+
+use bit_buffer::BitBuffer;
+
+use crate::wire::{Wire, WireError};
+
+ghost { from native.List use get_elem? };
+
+/// One entity of a component: its index, whether its value changed, and the value's bits unless the
+/// component is a tag.
+#[derive(Clone, Drop)]
+pub struct Row {
+    pub index: u32,
+    pub dirty: bool,
+    pub payload: Option<BitBuffer>,
+}
+
+/// Something that a row's value is written from.
+pub trait Payload {
+    ghost bits: { Self → specs.Ends → List Bool };
+    /// What writing it needs.
+    ghost can_write: { Self → Type 0 } = { λ _. ⊤ };
+
+    fn write(&self, out: &mut BitBuffer)
+        requires { can_write self.now }
+        ensures { out.new ≡ specs.append out.old (bits self.now this-call.ends) };
+}
+
+/// Where in the buffer a value's bits are.
+#[derive(Clone, Copy, Drop)]
+struct Span {
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Head {
+    index: u32,
+    dirty: bool,
+    value: Option<Span>,
+}
+
+#[derive(Drop)]
+pub struct Rows {
+    heads: Vec<Head>,
+    bits: BitBuffer,
+    ghost within: { specs.AreWithin bits.bits heads },
+}
+
+impl Model for Rows {
+    ghost Value = { List specs.Row };
+    ghost Rows = { λ heads bits. specs.rows_in bits.bits heads };
+}
+
+impl Clone for Rows {
+    ghost is_clone = { λ it clone. clone ≡ it };
+
+    fn clone(&self) -> Rows {
+        Rows { heads: self.heads.clone(), bits: self.bits.clone() }
+    }
+}
+
+impl Rows {
+    pub fn new() -> Rows
+        ensures { result ≡ [] }
+    {
+        Rows { heads: Vec::new(), bits: BitBuffer::new() }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.heads.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.heads.is_empty()
+    }
+
+    /// The entity index of the row at this place, and whether its value changed.
+    pub fn member_at(&self, place: usize) -> (u32, bool)
+        requires { place < length self.now }
+        ensures { (row : _) → get_elem? self.now place ≡ Some row → result ≡ (row.index, row.dirty) }
+    {
+        let head = self.heads[place];
+        (head.index, head.dirty)
+    }
+
+    /// The row at this place, with a buffer of its own for its value.
+    pub fn get(&self, place: usize) -> Option<Row> {
+        let head = *self.heads.get(place)?;
+        let mut value = BitBuffer::new();
+        let payload = if self.copy_value(place, &mut value) { Some(value) } else { None };
+        Some(Row { index: head.index, dirty: head.dirty, payload })
+    }
+
+    /// Makes `out` the value of the row at this place, or gives false if the row has none.
+    pub fn copy_value(&self, place: usize, out: &mut BitBuffer) -> bool
+        requires { place < length self.now }
+        ensures { (row : _) → get_elem? self.now place ≡ Some row → specs.CopiesValue row.payload result out.new }
+    {
+        out.clear();
+        let Some(span) = self.heads[place].value else { return false };
+        out.write_range_of(&self.bits, span.start, span.end);
+        true
+    }
+
+    fn is_valid_at(&self, place: usize, is_tag: bool) -> bool
+        requires { place < length self.now }
+        ensures { (row : _) → get_elem? self.now place ≡ Some row → specs.Decides (specs.RowValid is_tag row) result }
+    {
+        let head = self.heads[place];
+        match head.value {
+            None => is_tag,
+            Some(span) => !is_tag && span.end - span.start <= u32::MAX as usize,
+        }
+    }
+
+    /// Adds a tag's row.
+    pub fn push_tag(&mut self, index: u32, dirty: bool)
+        ensures { self.new ≡ self.old ++ [ record { index = index; dirty = dirty; payload = None } ] }
+    {
+        self.heads.push(Head { index, dirty, value: None });
+    }
+
+    pub fn push_value<P: Payload>(&mut self, index: u32, dirty: bool, value: &P)
+        requires { P-Payload.can_write value.now }
+        ensures {
+            self.new ≡ self.old ++ [ record {
+              index = index; dirty = dirty;
+              payload = Some (record { bits = P-Payload.bits value.now this-call.ends; cursor = 0 })
+            } ]
+        }
+    {
+        let start = self.bits.bit_size();
+        value.write(&mut self.bits);
+        self.heads.push(Head { index, dirty, value: Some(Span { start, end: self.bits.bit_size() }) });
+    }
+}
+
+/// The count in 32 bits, and then each row: its index and flag, and for a value, its size and its bits.
+impl Wire for Rows {
+    /// Whether the component is a tag.
+    type Context = bool;
+
+    ghost bits = { specs.list_bits specs.row_bits };
+    ghost Valid = { specs.AreValid specs.RowValid };
+
+    fn is_valid(&self, is_tag: &bool) -> bool {
+        if self.heads.len() > u32::MAX as usize {
+            return false;
+        }
+        for place in 0..self.heads.len() {
+            if !self.is_valid_at(place, *is_tag) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn fewest_bits(_: &bool) -> usize {
+        32
+    }
+
+    fn write(&self, _: &bool, out: &mut BitBuffer) {
+        out.write_unsigned_bits(self.heads.len() as u64, 32);
+        for place in 0..self.heads.len() {
+            write_row(self.heads[place], &self.bits, out);
+        }
+    }
+
+    fn read(is_tag: &bool, input: &mut BitBuffer) -> Result<Rows, WireError> {
+        let count = input.read_unsigned_bits(32)?;
+        if count as usize > input.remaining_bits() / fewest_row_bits(*is_tag) {
+            return Err(WireError::Truncated);
+        }
+        let mut heads: Vec<Head> = Vec::with_capacity(count as usize);
+        let mut bits = BitBuffer::new();
+        for _ in 0..count {
+            heads.push(read_row(*is_tag, &mut bits, input)?);
+        }
+        Ok(Rows { heads, bits })
+    }
+}
+
+/// The index and the flag, and for a value, its size.
+fn fewest_row_bits(is_tag: bool) -> usize
+    ensures positive { 0 < result }
+    ensures fewest { (row : specs.Row) → specs.RowValid is_tag row → result ≤ length (specs.row_bits is_tag row) }
+{
+    if is_tag { 33 } else { 65 }
+}
+
+fn write_row(head: Head, bits: &BitBuffer, out: &mut BitBuffer)
+    requires { specs.IsWithin bits.now.bits head.value }
+    ensures {
+        (is_tag : Bool) → out.new ≡ specs.append out.old (specs.row_bits is_tag (specs.row_in bits.now.bits head))
+    }
+{
+    out.write_unsigned_bits(head.index as u64, 32);
+    out.write_bool(head.dirty);
+    if let Some(span) = head.value {
+        out.write_unsigned_bits((span.end - span.start) as u64, 32);
+        out.write_range_of(bits, span.start, span.end);
+    }
+}
+
+/// Reads a row, adding its value's bits to `bits`.
+fn read_row(is_tag: bool, bits: &mut BitBuffer, input: &mut BitBuffer) -> Result<Head, WireError>
+    ensures reads_back {
+        (row : specs.Row) → specs.RowValid is_tag row → specs.IsNext (specs.row_bits is_tag row) input.old
+        → (head : _) × (result ≡ Ok head) × (specs.row_in bits.new.bits head ≡ row)
+          × (input.new ≡ specs.past (specs.row_bits is_tag row) input.old)
+    }
+    ensures checked {
+        (head : _) → result ≡ Ok head
+        → specs.RowValid is_tag (specs.row_in bits.new.bits head) × specs.IsWithin bits.new.bits head.value
+    }
+    ensures extends { (head : _) → result ≡ Ok head → (more : List Bool) × (bits.new ≡ specs.append bits.old more) }
+{
+    let index = input.read_unsigned_bits(32)? as u32;
+    let dirty = input.read_bool()?;
+    if is_tag {
+        return Ok(Head { index, dirty, value: None });
+    }
+    let size = input.read_unsigned_bits(32)? as usize;
+    let start = bits.bit_size();
+    // A read of no bits proves nothing about where the reader is, so there is none.
+    if size != 0 {
+        input.read_buffer_bits(bits, size)?;
+    }
+    Ok(Head { index, dirty, value: Some(Span { start, end: bits.bit_size() }) })
+}

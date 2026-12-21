@@ -10,7 +10,7 @@ from Packed use cut_partly, cut_whole, loaded_more, mask_bits, merged, stored_mo
 from Prim.Native.Nat use suc
 from Rattle.alloc.specs.Vec use All
 from Rattle.bit_buffer.crate.needs use
-    impl-BitBuffer-append_slice-loop-at-init-goal, impl-BitBuffer-append_slice-loop-at-preserved-goal,
+    impl-BitBuffer-write_range_of-loop-at-init-goal, impl-BitBuffer-write_range_of-loop-at-preserved-goal,
     impl-BitBuffer-bit_size-returns-goal, impl-BitBuffer-byte_size-returns-goal,
     impl-BitBuffer-bytes-returns-clause-bits-goal, impl-BitBuffer-bytes-returns-clause-padding-goal,
     impl-BitBuffer-bytes-returns-clause-size-goal, impl-BitBuffer-clear-invariant_of-self-goal,
@@ -22,7 +22,7 @@ from Rattle.bit_buffer.crate.needs use
     impl-BitBuffer-remaining_bits-returns-clause-left-goal, impl-BitBuffer-remaining_bits-returns-clause-within-goal,
     impl-BitBuffer-truncate_bits-returns-clause-keeps-goal,
     impl-BitBuffer-truncate_bits-returns-clause-within-goal,
-    impl-BitBuffer-write_buffer_bits-append_slice-requires-goal, impl-BitBuffer-write_buffer_bits-returns-goal,
+    impl-BitBuffer-write_buffer_bits-write_range_of-requires-goal, impl-BitBuffer-write_buffer_bits-returns-goal,
     impl-BitBuffer-write_bytes-invariant_of-self-goal, impl-BitBuffer-write_bytes-loop-byte-preserved-goal,
     impl-BitBuffer-write_bytes-returns-goal, impl-BitBuffer-write_bytes-returns-then-bit_size-eq0-goal,
     impl-BitBuffer-write_unsigned_bits-invariant_of-self-goal,
@@ -64,16 +64,16 @@ pub ruleset default_tactic = with_powers
 
 -- ---- Whole buffers and bytes
 
-pub impl-BitBuffer-append_slice-loop-at-init {𝓁} : impl-BitBuffer-append_slice-loop-at-init-goal {𝓁}
-impl-BitBuffer-append_slice-loop-at-init known =
+pub impl-BitBuffer-write_range_of-loop-at-init {𝓁} : impl-BitBuffer-write_range_of-loop-at-init-goal {𝓁}
+impl-BitBuffer-write_range_of-loop-at-init known =
     (omega, known.requires.0, same_buffer _ _
       (sym (append-nil known.args.self.old.bits)
         ∙ ap (λ count. known.args.self.old.bits ++ take count (drop known.args.start known.args.source.now.bits))
             {x = 0} (omega))
       refl)
 
-pub impl-BitBuffer-append_slice-loop-at-preserved {𝓁} : impl-BitBuffer-append_slice-loop-at-preserved-goal {𝓁}
-impl-BitBuffer-append_slice-loop-at-preserved known =
+pub impl-BitBuffer-write_range_of-loop-at-preserved {𝓁} : impl-BitBuffer-write_range_of-loop-at-preserved-goal {𝓁}
+impl-BitBuffer-write_range_of-loop-at-preserved known =
     let (after, within, so_far) = known.loop-at.invariant in
     let is = known.fields_of-source.is in
     let size = length_is _ _ _ _ known.invariant_of-source.exact_length is in
@@ -94,15 +94,15 @@ impl-BitBuffer-append_slice-loop-at-preserved known =
             ∙ ap (λ bits. known.args.self.old.bits ++ bits) (slices_meet _ _ _ source after forward))
           refl)
 
-pub impl-BitBuffer-write_buffer_bits-append_slice-requires {𝓁} : impl-BitBuffer-write_buffer_bits-append_slice-requires-goal {𝓁}
-impl-BitBuffer-write_buffer_bits-append_slice-requires known =
+pub impl-BitBuffer-write_buffer_bits-write_range_of-requires {𝓁} : impl-BitBuffer-write_buffer_bits-write_range_of-requires-goal {𝓁}
+impl-BitBuffer-write_buffer_bits-write_range_of-requires known =
     let size = length_is _ _ _ _ known.invariant_of-source.exact_length known.fields_of-source.is in
     (omega, omega only size)
 
 pub impl-BitBuffer-write_buffer_bits-returns {𝓁} : impl-BitBuffer-write_buffer_bits-returns-goal {𝓁}
 impl-BitBuffer-write_buffer_bits-returns known =
     let size = length_is _ _ _ _ known.invariant_of-source.exact_length known.fields_of-source.is in
-    known.append_slice.ensures.value
+    known.write_range_of.ensures.value
     ∙ ap (append known.args.self.old) (take_of_length-le known.args.source.now.bits (omega only size))
 
 -- The vector's new bytes are whole, so it ends where they do.

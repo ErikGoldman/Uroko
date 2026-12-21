@@ -49,22 +49,20 @@ excluded_differs ids id other place excludes found = go (is_entity other id) ref
 
 -- One more storage installed, into a component that none before it was: the installing goes on to the next place.
 pub installing_next : (Installs : Entity → Storage → (old new : Component) → Type 0) (names : List (List ℕ)) (sent : List Storage)
-    (cleared before : World) (storages : List Storage) (place : ℕ) (ids : List Entity)
-    (id : Entity) (storage : Storage) (text : List ℕ) (old new : Component) (replaced : Storage)
-    → IsInstalling Installs names sent cleared before storages place ids
-    → get_elem? storages place ≡ Some storage
+    (cleared before : World) (place : ℕ) (ids : List Entity)
+    (id : Entity) (storage : Storage) (text : List ℕ) (old new : Component)
+    → IsInstalling Installs names sent cleared before place ids
+    → get_elem? sent place ≡ Some storage
     → get_elem? names storage.name ≡ Some text → HasName before id text
     → Excludes ids id
     → component_at before id ≡ Some old → new.id ≡ id → new.name ≡ old.name
     → Installs id storage old new
-    → IsInstalling Installs names sent cleared (with_component before id new) (set storages place replaced) (place + 1) (ids ++ [ id ])
-installing_next Installs names sent cleared before storages place ids id storage text old new replaced
-    inv at_current named named_before fresh found same_id same_name holds =
+    → IsInstalling Installs names sent cleared (with_component before id new) (place + 1) (ids ++ [ id ])
+installing_next Installs names sent cleared before place ids id storage text old new
+    inv at_sent named named_before fresh found same_id same_name holds =
     let after = with_component before id new in
     let Before = IsInstalledIn Installs names cleared before in
     let After = IsInstalledIn Installs names cleared after in
-    let inside : place < length sent = grind only (inv.count, at_bound storages place at_current) in
-    let at_sent : get_elem? sent place ≡ Some storage = sym (inv.rest place (omega)) ∙ at_current in
     let was_cleared : component_at before id ≡ component_at cleared id = inv.others id fresh in
     let new_one : After place storage id = record {
       text = text;
@@ -88,8 +86,6 @@ installing_next Installs names sent cleared before storages place ids id storage
             })
           inv.installed in
     record {
-      count = grind only (inv.count, length-set storages place replaced);
-      rest = λ k later. at_set_other storages place k replaced (λ same. omega only (same, later)) ∙ inv.rest k (omega only later);
       installed = paired_pushed After sent place storage ids (ids ++ [ id ]) id at_sent refl kept_ones new_one;
       others = λ other excludes.
           moved other (excluded_new ids id other excludes) ∙ inv.others other (excluded_before ids id other excludes);

@@ -1,7 +1,7 @@
 use bit_buffer::BitBuffer;
 
 use crate::{
-    Body, DELTA, WriteError, FULL, FrameError, NameError, Removal, Row, Storage, WireError, read_body, read_frame,
+    Body, DELTA, WriteError, FULL, FrameError, NameError, Payload, Removal, Rows, Storage, WireError, read_body, read_frame,
     read_list, read_names, write_body, write_frame, write_names,
 };
 
@@ -131,6 +131,14 @@ fn counts_that_the_bits_left_could_not_hold_are_refused() {
     assert!(matches!(read_list::<Storage>(&1, &mut storages), Err(WireError::Truncated)));
 }
 
+impl Payload for BitBuffer {
+    ghost bits = { λ buffer _. buffer.bits };
+
+    fn write(&self, out: &mut BitBuffer) {
+        out.write_buffer_bits(self);
+    }
+}
+
 fn payload(bits: &[bool]) -> BitBuffer {
     let mut buffer = BitBuffer::new();
     for bit in bits {
@@ -139,27 +147,40 @@ fn payload(bits: &[bool]) -> BitBuffer {
     buffer
 }
 
+/// Whether two bodies are the same: a body reads back from its bits, so only the same body writes them.
+#[partial]
+fn are_same(left: &Body, right: &Body) -> bool
+    panics_only_if { ⊤ }
+{
+    let (mut left_bits, mut right_bits) = (BitBuffer::new(), BitBuffer::new());
+    write_body(left, &mut left_bits).unwrap();
+    write_body(right, &mut right_bits).unwrap();
+    left_bits == right_bits
+}
+
 fn sample_body() -> Body {
     body_naming(1)
 }
 
 /// The sample body, with its first component naming the name at this place in the table.
 fn body_naming(position_name: u32) -> Body {
+    let mut rows = Rows::new();
+    rows.push_value(0, true, &payload(&[true, false, true]));
+    rows.push_value(2, false, &BitBuffer::new());
     let position = Storage {
         name: position_name,
         tag: false,
         singleton: false,
-        rows: vec![
-            Row { index: 0, dirty: true, payload: Some(payload(&[true, false, true])) },
-            Row { index: 2, dirty: false, payload: Some(BitBuffer::new()) },
-        ],
+        rows,
         removals: vec![Removal { entity: (3u64 << 32) | 1, flags: 3 }],
     };
+    let mut frozen_rows = Rows::new();
+    frozen_rows.push_tag(2, false);
     let frozen = Storage {
         name: 0,
         tag: true,
         singleton: false,
-        rows: vec![Row { index: 2, dirty: false, payload: None }],
+        rows: frozen_rows,
         removals: Vec::new(),
     };
     Body {
@@ -181,7 +202,7 @@ fn bodies_read_back() {
     write_body(&body, &mut out).unwrap();
     out.write_bool(true);
     let read = read_body(&mut out).unwrap();
-    assert!(read == body);
+    assert!(are_same(&read, &body));
     assert!(out.remaining_bits() == 1);
 }
 

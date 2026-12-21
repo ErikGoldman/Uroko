@@ -1,13 +1,22 @@
 -- The bytes of a frame.
 
-from Rattle.persist.types use body-Body as Body, body-Removal as Removal, body-Row as Row, body-Storage as Storage
-from RattleGenerated.Prelude use Err, Ok, Result, ⊤, Bool, List, None, Option, Some, [], false, true, length, take, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌
+from Rattle.persist.types use body-Body, body-Removal as Removal, body-Storage, rows-Head as Head, rows-Span as Span
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤, Bool, List, None, Option, Some, [], false, true, length, take, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from Rattle.bit_buffer.specs use ZeroFrom, bits_of, bytes_for
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 pub from Rattle.bit_buffer.specs use Buffer, append, low_bits
+from Rattle.bit_buffer.specs use slice
+pub from RattleOwnership.Ends use Ends
+pub from Rattle.persist.types use rows-Row as Row
 pub from Rattle.codec.specs use IsNext, past
 from native.List use get_elem?, get_or
 from Rattle.core.specs.Numbers.Bits use little_endian
+
+abbrev pub Storage : Type 0
+Storage = body-Storage (List Row)
+
+abbrev pub Body : Type 0
+Body = body-Body (List Row)
 
 abbrev pub MAGIC : ℕ
 MAGIC = 1347633989
@@ -90,6 +99,31 @@ row_bits _ row = low_bits 32 row.index ++ ([ row.dirty ] ++ payload_bits row.pay
 
 abbrev pub RowValid : Bool → Row → Type 0
 RowValid is_tag row = (row.index < 2 ^ 32) × HasPayload is_tag row.payload
+
+-- ---- Rows whose values are in one buffer
+
+abbrev pub value_in : List Bool → Option Span → Option Buffer
+value_in _ None = None
+value_in bits (Some span) = Some (record { bits = slice span.start span.end bits; cursor = 0 })
+
+abbrev pub row_in : List Bool → Head → Row
+row_in bits head = record { index = head.index; dirty = head.dirty; payload = value_in bits head.value }
+
+abbrev pub rows_in : List Bool → List Head → List Row
+rows_in _ [] = []
+rows_in bits (head ∷ rest) = row_in bits head ∷ rows_in bits rest
+
+abbrev pub IsWithin : List Bool → Option Span → Type 0
+IsWithin _ None = ⊤
+IsWithin bits (Some span) = (span.start ≤ span.end) × (span.end ≤ length bits)
+
+abbrev pub AreWithin : List Bool → List Head → Type 0
+AreWithin bits heads = (place : ℕ) (head : Head) → get_elem? heads place ≡ Some head → IsWithin bits head.value
+
+-- Whether a value was found, and what copying it gave.
+abbrev pub CopiesValue : Option Buffer → Bool → Buffer → Type 0
+CopiesValue None found _ = found ≡ false
+CopiesValue (Some value) found copy = (found ≡ true) × (copy ≡ value)
 
 abbrev pub removal_bits : ⊤ → Removal → List Bool
 removal_bits _ removal = low_bits 64 removal.entity ++ low_bits 8 removal.flags

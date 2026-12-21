@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.bit_buffer.crate.given use
-    impl-BitBuffer-append_slice-given, impl-BitBuffer-read_bytes-given, impl-BitBuffer-write_bytes-given,
+    impl-BitBuffer-write_range_of-given, impl-BitBuffer-read_bytes-given, impl-BitBuffer-write_bytes-given,
     packed-load_bytes-given, packed-store-given, trace-impl-Trace-close-given, trace-impl-Trace-close_all-given, trace-impl-Trace-truncate-given
 use Rattle.bit_buffer.specs as specs
 from RattleGenerated.Prelude use length, ltb, take, ⊤, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
@@ -24,8 +24,8 @@ packed-load_bytes = record {
   loop-at-measure = λ now. now.end - now.at;
 }
 
-abbrev pub impl-BitBuffer-append_slice {𝓁} : impl-BitBuffer-append_slice-given {𝓁, _}
-impl-BitBuffer-append_slice = record {
+abbrev pub impl-BitBuffer-write_range_of {𝓁} : impl-BitBuffer-write_range_of-given {𝓁, _}
+impl-BitBuffer-write_range_of = record {
   loop-at = λ now.
       (now.start ≤ now.at) × (now.at ≤ now.end)
       × (now.self.old ≡ specs.append now.args.self.old (specs.slice now.start now.at now.source.now.bits));

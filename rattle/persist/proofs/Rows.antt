@@ -1,0 +1,520 @@
+-- Rows read and written with their values in one buffer.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Result, Some, [], false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+use Rattle.persist.crate.needs as needs
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.bit_buffer.specs use Buffer, append, slice
+from Rattle.persist.specs use AreWithin, CopiesValue, Decides, IsWithin, Row, RowValid, row_in, rows_in, value_in
+from Rattle.persist.types use rows-Head as Head
+from native.List use get_elem?, take_of_length-le
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+from Rattle.bit_buffer.specs use Read, low_bits
+from Rattle.bit_buffer.specs.Lemmas.Views use length-slice
+from Rattle.codec.specs.Lemmas.Reading use never_both, number_fits, past_both, read_next, same_ok
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.persist.specs use AreValid, HasPayload, IsNext, each_item, list_bits, past, payload_bits, row_bits
+from Rattle.persist.crate.proofs.Fields use bool_then, from_start, no_bits, number_then, payload_of
+from Rattle.persist.crate.proofs.Names use append_nothing, append_twice
+use Rattle.persist.crate.proofs.Lists as L
+from std.List use append-nil
+from Rattle.persist.crate.proofs.RowLists use
+    all_within, length-rows_in, row_at, rows_kept, rows_pushed, same_row, added_within, tag_with, too_long, valid_with,
+    valid_without, value_added
+from native.List use length-append
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub rows-impl-Rows-len-returns {𝓁} : needs.rows-impl-Rows-len-returns-goal {𝓁}
+rows-impl-Rows-len-returns known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    known.len.ensures.value ∙ sym total
+
+pub rows-impl-Rows-member_at-in_bounds-value {𝓁} : needs.rows-impl-Rows-member_at-in_bounds-value-goal {𝓁}
+rows-impl-Rows-member_at-in_bounds-value known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    grind only (known.deref-head.ensures.value, known.requires, total)
+
+pub rows-impl-Rows-member_at-returns {𝓁} : needs.rows-impl-Rows-member_at-returns-goal {𝓁}
+rows-impl-Rows-member_at-returns known row at_row =
+    let bits = known.fields_of-self.bits.bits in
+    let heads = known.fields_of-self.heads in
+    let head = known.element-value.value in
+    let found : get_elem? heads known.args.place ≡ Some head = grind only (known.deref-head.ensures.value, known.element-value.is) in
+    let same : row ≡ row_in bits head =
+      same_row bits heads known.args.place head row found (subst (λ them. get_elem? them known.args.place ≡ Some row) known.fields_of-self.is at_row) in
+    λ i. ((sym same i).index, (sym same i).dirty)
+
+pub rows-impl-Rows-get-copy_value-requires {𝓁} : needs.rows-impl-Rows-get-copy_value-requires-goal {𝓁}
+rows-impl-Rows-get-copy_value-requires known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    grind only (known.deref.ensures.value, known.get-head.ensures.value, known.in_ok-head.is, total)
+
+pub rows-impl-Rows-copy_value-in_bounds-value {𝓁} : needs.rows-impl-Rows-copy_value-in_bounds-value-goal {𝓁}
+rows-impl-Rows-copy_value-in_bounds-value known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    grind only (known.deref.ensures.value, known.requires, total)
+
+pub rows-impl-Rows-copy_value-returns-else-value {𝓁} : needs.rows-impl-Rows-copy_value-returns-else-value-goal {𝓁}
+rows-impl-Rows-copy_value-returns-else-value known row at_row =
+    let bits = known.fields_of-self.bits.bits in
+    let heads = known.fields_of-self.heads in
+    let head = known.element-value.value in
+    let found : get_elem? heads known.args.place ≡ Some head = grind only (known.deref.ensures.value, known.element-value.is) in
+    let same : row ≡ row_in bits head =
+      same_row bits heads known.args.place head row found (subst (λ them. get_elem? them known.args.place ≡ Some row) known.fields_of-self.is at_row) in
+    subst (λ (it : Row). CopiesValue it.payload false known.args.out.new) (sym same)
+      (subst (λ value. CopiesValue (value_in bits value) false known.args.out.new) (sym known.in-None.is) refl)
+
+pub rows-impl-Rows-copy_value-returns {𝓁} : needs.rows-impl-Rows-copy_value-returns-goal {𝓁}
+rows-impl-Rows-copy_value-returns known row at_row =
+    let bits = known.fields_of-self.bits.bits in
+    let heads = known.fields_of-self.heads in
+    let head = known.element-value.value in
+    let found : get_elem? heads known.args.place ≡ Some head = grind only (known.deref.ensures.value, known.element-value.is) in
+    let same : row ≡ row_in bits head =
+      same_row bits heads known.args.place head row found (subst (λ them. get_elem? them known.args.place ≡ Some row) known.fields_of-self.is at_row) in
+    let span = known.in-Some.field-0 in
+    subst (λ (it : Row). CopiesValue it.payload true known.args.out.new) (sym same)
+      (subst (λ value. CopiesValue (value_in bits value) true known.args.out.new) (sym known.in-Some.is)
+        (refl, known.write_range_of.ensures.value ∙ ap (λ out. append out (slice span.start span.end bits)) known.clear.ensures.value))
+
+pub rows-impl-Rows-is_valid_at-in_bounds-value {𝓁} : needs.rows-impl-Rows-is_valid_at-in_bounds-value-goal {𝓁}
+rows-impl-Rows-is_valid_at-in_bounds-value known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    grind only (known.deref-head.ensures.value, known.requires, total)
+
+pub rows-impl-Rows-is_valid_at-returns {𝓁} : needs.rows-impl-Rows-is_valid_at-returns-goal {𝓁}
+rows-impl-Rows-is_valid_at-returns known row at_row =
+    let bits = known.fields_of-self.bits.bits in
+    let heads = known.fields_of-self.heads in
+    let head = known.element-value.value in
+    let found : get_elem? heads known.args.place ≡ Some head = grind only (known.deref-head.ensures.value, known.element-value.is) in
+    let same : row ≡ row_in bits head =
+      same_row bits heads known.args.place head row found (subst (λ them. get_elem? them known.args.place ≡ Some row) known.fields_of-self.is at_row) in
+    let within = known.invariant_of-self.within known.args.place head found in
+    let tag = known.args.is_tag in
+    let Answers = λ (answer : Bool). Decides (RowValid tag (row_in bits head)) answer in
+    subst (λ it. Decides (RowValid tag it) known.match-value.value) (sym same)
+      (elim known.match-value.branch [
+        | inl way ↦ subst Answers (sym way.value-is) (valid_without bits head tag (known.ranges-value.head-index) way.in-None.is)
+        | inr way ↦
+            let span_within = subst (IsWithin bits) way.in-Some.is within in
+            subst Answers (sym way.value-is) (elim way.after-if-not-is_tag.branch [
+              | inl some ↦
+                  subst Answers (sym some.value-is)
+                    (subst (λ it. RowValid it (row_in bits head)) (sym some.if-not-is_tag.is)
+                      (valid_with bits head way.in-Some.field-0 (known.ranges-value.head-index) way.in-Some.is span_within some.if-end.is))
+              | inr none ↦
+                  subst Answers (sym none.value-is) (elim none.not-then-not-is_tag.branch [
+                    | inl tagged ↦ λ valid. tag_with bits head way.in-Some.field-0 way.in-Some.is
+                        (subst (λ it. RowValid it (row_in bits head)) tagged.if-not-is_tag.is valid)
+                    | inr long ↦ λ valid. too_long bits head way.in-Some.field-0 way.in-Some.is span_within long.if-end.is
+                        (subst (λ it. RowValid it (row_in bits head)) long.if-not-is_tag.is valid)
+                  ])
+            ])
+      ])
+
+pub rows-impl-Rows-push_tag-invariant_of-self {𝓁} : needs.rows-impl-Rows-push_tag-invariant_of-self-goal {𝓁}
+rows-impl-Rows-push_tag-invariant_of-self known =
+    let bits = known.fields_of-self.bits.bits in
+    record {
+      within = subst (AreWithin bits) (sym known.push.ensures.value) (λ place it found.
+        elim (at_pushed known.fields_of-self.heads _ place it found) [
+          | inl (_, is) ↦ subst (λ (h : Head). IsWithin bits h.value) (sym is) tt
+          | inr old ↦ known.invariant_of-self.within place it old
+        ]);
+    }
+
+pub rows-impl-Rows-push_tag-returns {𝓁} : needs.rows-impl-Rows-push_tag-returns-goal {𝓁}
+rows-impl-Rows-push_tag-returns known =
+    let bits = known.fields_of-self.bits.bits in
+    known.end-self ∙ ap (rows_in bits) known.push.ensures.value ∙ rows_pushed bits known.fields_of-self.heads _
+    ∙ ap (λ them. them ++ [ record { index = known.args.index; dirty = known.args.dirty; payload = None } ]) (sym known.fields_of-self.is)
+
+pub rows-impl-Rows-push_value-invariant_of-self {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Rows-push_value-invariant_of-self-goal {𝓁}
+rows-impl-Rows-push_value-invariant_of-self generics known =
+    let bits = known.fields_of-self.bits.bits in
+    let heads = known.fields_of-self.heads in
+    let more = generics.P-Payload.bits known.args.value.now known.this-call.ends in
+    let grown : known.borrow-write.new.bits ≡ bits ++ more = ap (λ (it : Buffer). it.bits) known.write.ensures.value in
+    let start_is = known.bit_size-start.ensures.value in
+    let end_is : known.bit_size.result ≡ length (bits ++ more) = known.bit_size.ensures.value ∙ ap length grown in
+    let head : Head = record { index = known.args.index; dirty = known.args.dirty;
+                               value = Some (record { start = known.bit_size-start.result; end = known.bit_size.result }) } in
+    record {
+      within = subst (λ them. AreWithin them known.borrow-push.new) (sym grown)
+        (subst (AreWithin (bits ++ more)) (sym known.push.ensures.value)
+          (all_within bits more heads head known.invariant_of-self.within
+            (omega only (start_is, end_is, length-append bits more), omega only end_is)));
+    }
+
+pub rows-impl-Rows-push_value-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Rows-push_value-returns-goal {𝓁}
+rows-impl-Rows-push_value-returns generics known =
+    let bits = known.fields_of-self.bits.bits in
+    let heads = known.fields_of-self.heads in
+    let more = generics.P-Payload.bits known.args.value.now known.this-call.ends in
+    let grown : known.borrow-write.new.bits ≡ bits ++ more = ap (λ (it : Buffer). it.bits) known.write.ensures.value in
+    let start_is = known.bit_size-start.ensures.value in
+    let end_is : known.bit_size.result ≡ length (bits ++ more) = known.bit_size.ensures.value ∙ ap length grown in
+    let head : Head = record { index = known.args.index; dirty = known.args.dirty;
+                               value = Some (record { start = known.bit_size-start.result; end = known.bit_size.result }) } in
+    let value_is : value_in (bits ++ more) head.value ≡ Some (record { bits = more; cursor = 0 }) =
+      value_added known.fields_of-self.bits (append known.fields_of-self.bits more) more known.bit_size-start.result
+        known.bit_size.result refl start_is end_is in
+    known.end-self ∙ (λ i. rows_in (grown i) (known.push.ensures.value i)) ∙ rows_pushed (bits ++ more) heads head
+    ∙ (λ i. (rows_kept bits more heads known.invariant_of-self.within ∙ sym known.fields_of-self.is) i
+        ++ [ record { index = known.args.index; dirty = known.args.dirty; payload = value_is i } ])
+
+pub rows-impl-Wire-for-Rows-is_valid-returns-then-len {𝓁} : needs.rows-impl-Wire-for-Rows-is_valid-returns-then-len-goal {𝓁}
+rows-impl-Wire-for-Rows-is_valid-returns-then-len known are =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    absurd (omega only (are.few, known.if-len.is, known.len.ensures.value, total))
+
+pub rows-impl-Wire-for-Rows-is_valid-is_valid_at-requires {𝓁} : needs.rows-impl-Wire-for-Rows-is_valid-is_valid_at-requires-goal {𝓁}
+rows-impl-Wire-for-Rows-is_valid-is_valid_at-requires known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    omega only (known.loop-place-test.is, known.len-2.ensures.value, total)
+
+pub rows-impl-Wire-for-Rows-is_valid-returns-then-not-is_valid_at {𝓁} : needs.rows-impl-Wire-for-Rows-is_valid-returns-then-not-is_valid_at-goal {𝓁}
+rows-impl-Wire-for-Rows-is_valid-returns-then-not-is_valid_at known are =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    let (row, at_row) = has_some known.args.self.now known.loop-place.place
+          (omega only (known.loop-place-test.is, known.len-2.ensures.value, total)) in
+    subst (Decides (RowValid known.args.is_tag.now row)) known.if-not-is_valid_at.is
+      (known.is_valid_at.ensures.value row at_row) (are.each known.loop-place.place row at_row)
+
+pub rows-impl-Wire-for-Rows-is_valid-returns {𝓁} : needs.rows-impl-Wire-for-Rows-is_valid-returns-goal {𝓁}
+rows-impl-Wire-for-Rows-is_valid-returns known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    record {
+      few = omega only (known.if-len.is, known.len.ensures.value, total);
+      each = λ place row at_row. known.loop-place.invariant place row
+          (omega only (at_bound known.args.self.now place at_row, known.loop-place-test.is, known.len-2.ensures.value, total)) at_row;
+    }
+
+pub rows-impl-Wire-for-Rows-write-loop-place-init {𝓁} : needs.rows-impl-Wire-for-Rows-write-loop-place-init-goal {𝓁}
+rows-impl-Wire-for-Rows-write-loop-place-init known =
+    sym (append_nothing known.borrow-write_unsigned_bits.new)
+
+pub rows-impl-Wire-for-Rows-write-loop-place-preserved {𝓁} : needs.rows-impl-Wire-for-Rows-write-loop-place-preserved-goal {𝓁}
+rows-impl-Wire-for-Rows-write-loop-place-preserved known =
+    let rows = known.args.self.now in
+    let place = known.loop-place.place in
+    let tag = known.args.parameter-1.now in
+    let row = row_in known.fields_of-self.bits.bits known.element-value.value in
+    let start = known.borrow-write_unsigned_bits.new in
+    let next : (place + 1) % address_space known.target ≡ place + 1 =
+      mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-2.range)) in
+    let at_row : get_elem? rows place ≡ Some row =
+      ap (λ them. get_elem? them place) known.fields_of-self.is
+      ∙ row_at known.fields_of-self.bits.bits known.fields_of-self.heads place known.element-value.value
+          (grind only (known.deref.ensures.value, known.element-value.is)) in
+    known.write_row.ensures.value tag
+    ∙ ap (λ it. append it (row_bits tag row)) known.loop-place.invariant
+    ∙ append_twice start (each_item row_bits tag (take place rows)) (row_bits tag row)
+    ∙ ap (append start) (sym (L.each_item_snoc row_bits RowValid tag rows place row at_row))
+    ∙ ap (λ it. append start (each_item row_bits tag (take it rows))) (sym next)
+
+pub rows-impl-Wire-for-Rows-write-returns {𝓁} : needs.rows-impl-Wire-for-Rows-write-returns-goal {𝓁}
+rows-impl-Wire-for-Rows-write-returns known =
+    let total = ap length known.fields_of-self.is ∙ length-rows_in known.fields_of-self.bits.bits known.fields_of-self.heads in
+    let rows = known.args.self.now in
+    let tag = known.args.parameter-1.now in
+    let all : take known.loop-place.place rows ≡ rows =
+      take_of_length-le rows (omega only (known.loop-place-test.is, known.len-2.ensures.value, total)) in
+    known.end-out ∙ known.loop-place.invariant
+    ∙ ap (λ it. append known.borrow-write_unsigned_bits.new (each_item row_bits tag it)) all
+    ∙ ap (λ it. append it (each_item row_bits tag rows)) known.write_unsigned_bits.ensures.appends
+    ∙ append_twice known.args.out.old (low_bits 32 known.len.result) (each_item row_bits tag rows)
+    ∙ ap (λ it. append known.args.out.old (low_bits 32 it ++ each_item row_bits tag rows)) (known.len.ensures.value ∙ sym total)
+
+-- What reading a head says of the row it stands for.
+abbrev as_row : {E : Type 0} → List Bool → Result Head E → Result Row E
+as_row bits (Ok head) = Ok (row_in bits head)
+as_row bits (Err error) = Err error
+
+pub rows-impl-Wire-for-Rows-read-returns-then-count-remaining_bits {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Wire-for-Rows-read-returns-then-count-remaining_bits-goal {𝓁}
+rows-impl-Wire-for-Rows-read-returns-then-count-remaining_bits known =
+    record {
+      reads_back = λ rows are next.
+        let fits = L.count_fits row_bits RowValid known.args.is_tag.now known.fewest_row_bits.result
+              known.fewest_row_bits.ensures.positive known.fewest_row_bits.ensures.fewest known.args.input.old
+              known.borrow-read_unsigned_bits.new known.read_unsigned_bits-count.result known.in_ok-count.field-0
+              known.remaining_bits.result known.read_unsigned_bits-count.ensures.reads known.in_ok-count.is
+              known.remaining_bits.ensures.left rows are next in
+        absurd (omega only (fits, known.if-count-remaining_bits.is));
+      checked = λ rows is_ok. absurd (never_both rows _ is_ok refl);
+    }
+
+pub rows-impl-Wire-for-Rows-read-loop-is_tag-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Wire-for-Rows-read-loop-is_tag-init-goal {𝓁}
+rows-impl-Wire-for-Rows-read-loop-is_tag-init known =
+    let tag = known.args.is_tag.now in
+    let none = known.with_capacity-heads.ensures.value in
+    (subst (λ them. L.ListSoFar row_bits RowValid tag known.args.input.old known.borrow-read_unsigned_bits.new
+        (rows_in known.new-bits.result.bits them) 0 known.in_ok-count.field-0) (sym none)
+      (L.started row_bits RowValid tag known.args.input.old known.borrow-read_unsigned_bits.new
+        known.read_unsigned_bits-count.result known.in_ok-count.field-0 known.read_unsigned_bits-count.ensures.reads
+        known.in_ok-count.is),
+      subst (AreWithin known.new-bits.result.bits) (sym none) (λ place head found. absurd (grind only found)))
+
+pub rows-impl-Wire-for-Rows-read-returns-in_err-read_row {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Wire-for-Rows-read-returns-in_err-read_row-goal {𝓁}
+rows-impl-Wire-for-Rows-read-returns-in_err-read_row known =
+    let tag = known.args.is_tag.now in
+    let bits = known.loop-is_tag.bits.bits in
+    let grown = known.borrow-read_row.new.bits in
+    let result = as_row grown known.read_row.result in
+    let reads_back : (row : Row) → RowValid tag row → IsNext (row_bits tag row) known.loop-is_tag.input
+          → (result ≡ Ok row) × (known.borrow-read_row-2.new ≡ past (row_bits tag row) known.loop-is_tag.input) =
+      λ row valid next.
+        let (head, is_ok, row_is, moved) = known.read_row.ensures.reads_back row valid next in
+        (ap (as_row grown) is_ok ∙ ap Ok row_is, moved) in
+    record {
+      reads_back = λ rows are next.
+        absurd (L.item_failed row_bits RowValid tag known.args.input.old known.loop-is_tag.input known.borrow-read_row-2.new
+          (rows_in bits known.loop-is_tag.heads) known.loop-is_tag.for-counter known.in_ok-count.field-0 result
+          known.in_err-read_row.field-0 known.loop-is_tag.invariant.0 known.loop-is_tag-test.is reads_back
+          (ap (as_row grown) known.in_err-read_row.is) rows are next);
+      checked = λ rows is_ok. absurd (never_both rows _ is_ok refl);
+    }
+
+pub rows-impl-Wire-for-Rows-read-loop-is_tag-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Wire-for-Rows-read-loop-is_tag-preserved-goal {𝓁}
+rows-impl-Wire-for-Rows-read-loop-is_tag-preserved known =
+    let tag = known.args.is_tag.now in
+    let bits = known.loop-is_tag.bits.bits in
+    let grown = known.borrow-read_row.new.bits in
+    let result = as_row grown known.read_row.result in
+    let reads_back : (row : Row) → RowValid tag row → IsNext (row_bits tag row) known.loop-is_tag.input
+          → (result ≡ Ok row) × (known.borrow-read_row-2.new ≡ past (row_bits tag row) known.loop-is_tag.input) =
+      λ row valid next.
+        let (head, is_ok, row_is, moved) = known.read_row.ensures.reads_back row valid next in
+        (ap (as_row grown) is_ok ∙ ap Ok row_is, moved) in
+    let count = known.loop-is_tag.for-counter in
+    let heads = known.loop-is_tag.heads in
+    let head = known.in_ok-read_row.field-0 in
+    let row = row_in grown head in
+    let (so_far, within) = known.loop-is_tag.invariant in
+    let (more, extends) = known.read_row.ensures.extends head known.in_ok-read_row.is in
+    let grown_is : grown ≡ bits ++ more = ap (λ (it : Buffer). it.bits) extends in
+    let (valid, head_within) = known.read_row.ensures.checked head known.in_ok-read_row.is in
+    let is_ok : result ≡ Ok row = ap (as_row grown) known.in_ok-read_row.is in
+    let next : (count + 1) % 2 ^ 64 ≡ count + 1 =
+      mod-eq_of_lt (omega only (known.loop-is_tag-test.is, known.ranges-value-field-0.value)) in
+    let rows_are : rows_in grown known.borrow-push.new ≡ rows_in bits heads ++ [ row ] =
+      ap (rows_in grown) known.push.ensures.value ∙ rows_pushed grown heads head
+      ∙ ap (λ them. them ++ [ row ]) (ap (λ them. rows_in them heads) grown_is ∙ rows_kept bits more heads within) in
+    (subst (λ it. L.ListSoFar row_bits RowValid tag known.args.input.old known.borrow-read_row-2.new
+          (rows_in grown known.borrow-push.new) it known.in_ok-count.field-0) (sym next)
+        (subst (λ it. L.ListSoFar row_bits RowValid tag known.args.input.old known.borrow-read_row-2.new it (count + 1)
+            known.in_ok-count.field-0) (sym rows_are)
+          (L.next_item row_bits RowValid tag known.args.input.old known.loop-is_tag.input known.borrow-read_row-2.new
+            (rows_in bits heads) count known.in_ok-count.field-0 result row so_far known.loop-is_tag-test.is reads_back
+            (λ it it_is. subst (RowValid tag) (same_ok row it is_ok it_is) valid) is_ok)),
+      subst (λ them. AreWithin them known.borrow-push.new) (sym grown_is)
+        (subst (AreWithin (bits ++ more)) (sym known.push.ensures.value)
+          (all_within bits more heads head within (subst (λ them. IsWithin them head.value) grown_is head_within))))
+
+pub rows-impl-Wire-for-Rows-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-impl-Wire-for-Rows-read-returns-goal {𝓁}
+rows-impl-Wire-for-Rows-read-returns known =
+    let tag = known.args.is_tag.now in
+    let read = rows_in known.loop-is_tag.bits.bits known.loop-is_tag.heads in
+    let so_far = known.loop-is_tag.invariant.0 in
+    record {
+      reads_back = λ rows are next.
+        let (same, ends) = L.finished row_bits RowValid tag known.args.input.old known.loop-is_tag.input read
+              known.loop-is_tag.for-counter known.in_ok-count.field-0 so_far known.loop-is_tag-test.is
+              known.loop-is_tag.is-between rows are next in
+        (ap Ok same, known.end-input ∙ ends);
+      checked = λ rows is_ok.
+        let few = number_fits 32 known.in_ok-count.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+              known.read_unsigned_bits-count.result known.read_unsigned_bits-count.ensures.reads known.in_ok-count.is in
+        subst (AreValid RowValid tag) (same_ok read rows refl is_ok)
+          (L.all_valid row_bits RowValid tag known.args.input.old known.loop-is_tag.input read
+            known.loop-is_tag.for-counter known.in_ok-count.field-0 so_far known.loop-is_tag.is-between few);
+    }
+
+pub rows-write_row-returns {𝓁} : needs.rows-write_row-returns-goal {𝓁}
+rows-write_row-returns known tag =
+    let row = row_in known.args.bits.now.bits known.args.head in
+    let out = known.args.out.old in
+    let index_bits = low_bits 32 row.index in
+    let indexed = known.borrow-write_unsigned_bits.new in
+    let flagged = known.borrow-write_bool.new in
+    let head : append flagged (payload_bits row.payload) ≡ append out (index_bits ++ ([ row.dirty ] ++ payload_bits row.payload)) =
+      ap (λ it. append it (payload_bits row.payload)) known.write_bool.ensures.value
+      ∙ append_twice indexed [ row.dirty ] (payload_bits row.payload)
+      ∙ ap (λ it. append it ([ row.dirty ] ++ payload_bits row.payload)) known.write_unsigned_bits.ensures.appends
+      ∙ append_twice out index_bits ([ row.dirty ] ++ payload_bits row.payload) in
+    let bits_when : (value : _) → known.args.head.value ≡ value
+          → payload_bits (value_in known.args.bits.now.bits value) ≡ payload_bits row.payload =
+      λ value is. ap (λ it. payload_bits (value_in known.args.bits.now.bits it)) (sym is) in
+    elim known.after-match-value.branch [
+      | inl way ↦
+          let span = way.in-Some.field-0 in
+          let value = slice span.start span.end known.args.bits.now.bits in
+          let size = span.end - span.start in
+          let (order, within) = subst (IsWithin known.args.bits.now.bits) way.in-Some.is known.requires in
+          way.write_range_of.ensures.value
+          ∙ ap (λ it. append it value) way.write_unsigned_bits-in-Some.ensures.appends
+          ∙ append_twice flagged (low_bits 32 size) value
+          ∙ ap (λ count. append flagged (low_bits 32 count ++ value)) (sym (length-slice span.start span.end known.args.bits.now.bits order within))
+          ∙ ap (append flagged) (bits_when _ way.in-Some.is)
+          ∙ head
+      | inr way ↦
+          way.end-out
+          ∙ sym (ap (append flagged) (sym (bits_when _ way.in-None.is)) ∙ append_nothing flagged)
+          ∙ head
+    ]
+
+pub rows-read_row-cast-index {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-cast-index-goal {𝓁}
+rows-read_row-cast-index known =
+    number_fits 32 known.in_ok-read_unsigned_bits.field-0 known.args.input.old known.borrow-read_unsigned_bits.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub rows-read_row-returns-then-is_tag-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-returns-then-is_tag-clause-reads_back-goal {𝓁}
+rows-read_row-returns-then-is_tag-clause-reads_back known row (fits, has) next =
+    let old = known.args.input.old in
+    let indexed = known.borrow-read_unsigned_bits.new in
+    let flagged = known.borrow-read_bool.new in
+    let (index_ok, indexed_is, after_index) = number_then 32 row.index ([ row.dirty ] ++ payload_bits row.payload) old indexed
+          known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+    let (dirty_ok, flagged_is, after_flag) = bool_then row.dirty (payload_bits row.payload) indexed flagged
+          known.read_bool-dirty.result after_index known.read_bool-dirty.ensures.value in
+    let same_index = known.index.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 row.index known.in_ok-read_unsigned_bits.is index_ok in
+    let same_dirty = same_ok known.in_ok-dirty.field-0 row.dirty known.in_ok-dirty.is dirty_ok in
+    let none : row.payload ≡ None = subst (λ it. HasPayload it row.payload) known.if-is_tag.is has in
+    let rest_is : [ row.dirty ] ≡ [ row.dirty ] ++ payload_bits row.payload =
+      sym (append-nil [ row.dirty ]) ∙ ap (λ it. [ row.dirty ] ++ payload_bits it) (sym none) in
+    (_, refl, (λ i. record { index = same_index i; dirty = same_dirty i; payload = sym none i }),
+      known.end-input ∙ flagged_is ∙ ap (past [ row.dirty ]) indexed_is
+        ∙ past_both (low_bits 32 row.index) [ row.dirty ] old
+        ∙ ap (λ it. past (low_bits 32 row.index ++ it) old) rest_is)
+
+pub rows-read_row-returns-then-is_tag-clause-extends {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-returns-then-is_tag-clause-extends-goal {𝓁}
+rows-read_row-returns-then-is_tag-clause-extends known head is_ok =
+    ([], known.end-bits ∙ sym (append_nothing known.args.bits.old))
+
+pub rows-read_row-returns-in_err-read_buffer_bits-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-returns-in_err-read_buffer_bits-clause-reads_back-goal {𝓁}
+rows-read_row-returns-in_err-read_buffer_bits-clause-reads_back known row (fits, has) next =
+    let old = known.args.input.old in
+    let indexed = known.borrow-read_unsigned_bits.new in
+    let flagged = known.borrow-read_bool.new in
+    let (index_ok, indexed_is, after_index) = number_then 32 row.index ([ row.dirty ] ++ payload_bits row.payload) old indexed
+          known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+    let (dirty_ok, flagged_is, after_flag) = bool_then row.dirty (payload_bits row.payload) indexed flagged
+          known.read_bool-dirty.result after_index known.read_bool-dirty.ensures.value in
+    let same_index = known.index.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 row.index known.in_ok-read_unsigned_bits.is index_ok in
+    let same_dirty = same_ok known.in_ok-dirty.field-0 row.dirty known.in_ok-dirty.is dirty_ok in
+    let sized = known.borrow-read_unsigned_bits-2.new in
+    let payload = payload_of row.payload (subst (λ it. HasPayload it row.payload) known.if-is_tag.is has) in
+    let bits = payload.buffer.bits in
+    let size_bits = low_bits 32 (length bits) in
+    let bits_is : payload_bits row.payload ≡ size_bits ++ bits = ap payload_bits payload.is_some in
+    let (size_ok, sized_is, after_size) = number_then 32 (length bits) bits flagged sized known.read_unsigned_bits-2.result
+          (subst (λ it. IsNext it flagged) bits_is after_flag) payload.few omega known.read_unsigned_bits-2.ensures.reads in
+    let size_is : known.size.result ≡ length bits =
+      known.size.is ∙ same_ok known.in_ok-read_unsigned_bits-2.field-0 (length bits) known.in_ok-read_unsigned_bits-2.is size_ok in
+    let (_, is_ok, _, _) = read_next (λ _ read. known.borrow-read_buffer_bits.new ≡ append known.args.bits.old read)
+          bits known.size.result sized known.args.input.new known.read_buffer_bits.result after_size (sym size_is)
+          (omega only (known.if-size-ne0.is)) known.read_buffer_bits.ensures.value in
+    absurd (never_both _ known.in_err-read_buffer_bits.field-0 is_ok known.in_err-read_buffer_bits.is)
+
+pub rows-read_row-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-returns-clause-reads_back-goal {𝓁}
+rows-read_row-returns-clause-reads_back known row (fits, has) next =
+    let old = known.args.input.old in
+    let indexed = known.borrow-read_unsigned_bits.new in
+    let flagged = known.borrow-read_bool.new in
+    let (index_ok, indexed_is, after_index) = number_then 32 row.index ([ row.dirty ] ++ payload_bits row.payload) old indexed
+          known.read_unsigned_bits.result next fits omega known.read_unsigned_bits.ensures.reads in
+    let (dirty_ok, flagged_is, after_flag) = bool_then row.dirty (payload_bits row.payload) indexed flagged
+          known.read_bool-dirty.result after_index known.read_bool-dirty.ensures.value in
+    let same_index = known.index.is ∙ same_ok known.in_ok-read_unsigned_bits.field-0 row.index known.in_ok-read_unsigned_bits.is index_ok in
+    let same_dirty = same_ok known.in_ok-dirty.field-0 row.dirty known.in_ok-dirty.is dirty_ok in
+    let sized = known.borrow-read_unsigned_bits-2.new in
+    let payload = payload_of row.payload (subst (λ it. HasPayload it row.payload) known.if-is_tag.is has) in
+    let bits = payload.buffer.bits in
+    let size_bits = low_bits 32 (length bits) in
+    let bits_is : payload_bits row.payload ≡ size_bits ++ bits = ap payload_bits payload.is_some in
+    let (size_ok, sized_is, after_size) = number_then 32 (length bits) bits flagged sized known.read_unsigned_bits-2.result
+          (subst (λ it. IsNext it flagged) bits_is after_flag) payload.few omega known.read_unsigned_bits-2.ensures.reads in
+    let size_is : known.size.result ≡ length bits =
+      known.size.is ∙ same_ok known.in_ok-read_unsigned_bits-2.field-0 (length bits) known.in_ok-read_unsigned_bits-2.is size_ok in
+    let (grown, ends) : (known.args.bits.new ≡ append known.args.bits.old bits)
+          × (known.args.input.new ≡ past (size_bits ++ bits) flagged) =
+      elim known.if-size-ne0.branch [
+        | inl way ↦
+            let (_, _, gives, moved) = read_next (λ _ read. way.borrow-read_buffer_bits.new ≡ append known.args.bits.old read)
+                  bits known.size.result sized known.args.input.new way.read_buffer_bits.result after_size (sym size_is)
+                  (omega only (way.if-size-ne0.is)) way.read_buffer_bits.ensures.value in
+            (known.end-bits ∙ way.bits-is ∙ gives, moved ∙ ap (past bits) sized_is ∙ past_both size_bits bits flagged)
+        | inr way ↦
+            let nothing : bits ≡ [] = no_bits bits (sym size_is ∙ way.if-size-ne0.is) in
+            (known.end-bits ∙ way.bits-is ∙ sym (append_nothing known.args.bits.old) ∙ ap (append known.args.bits.old) (sym nothing),
+              way.end-input ∙ sized_is
+                ∙ ap (λ it. past it flagged) (sym (append-nil size_bits))
+                ∙ ap (λ it. past (size_bits ++ it) flagged) (sym nothing))
+      ] in
+    let value_is = value_added known.args.bits.old known.args.bits.new bits known.bit_size-start.result known.bit_size.result
+          grown known.bit_size-start.ensures.value
+          (known.bit_size.ensures.value ∙ ap (λ (it : Buffer). length it.bits) (sym known.end-bits)) in
+    let rest = [ row.dirty ] ++ (size_bits ++ bits) in
+    (_, refl,
+      (λ i. record {
+        index = same_index i; dirty = same_dirty i;
+        payload = (value_is ∙ ap Some (from_start payload.buffer payload.at_start) ∙ sym payload.is_some) i;
+      }),
+      ends ∙ ap (past (size_bits ++ bits)) flagged_is
+        ∙ past_both [ row.dirty ] (size_bits ++ bits) indexed
+        ∙ ap (past rest) indexed_is
+        ∙ past_both (low_bits 32 row.index) rest old
+        ∙ ap (λ it. past (low_bits 32 row.index ++ ([ row.dirty ] ++ it)) old) (sym bits_is))
+
+pub rows-read_row-returns-clause-checked {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-returns-clause-checked-goal {𝓁}
+rows-read_row-returns-clause-checked known head is_ok =
+    let flagged = known.borrow-read_bool.new in
+    let sized = known.borrow-read_unsigned_bits-2.new in
+    let size_fits = number_fits 32 known.in_ok-read_unsigned_bits-2.field-0 flagged sized
+          known.read_unsigned_bits-2.result known.read_unsigned_bits-2.ensures.reads known.in_ok-read_unsigned_bits-2.is in
+    let (more, grown, few) : (more : List Bool) × (known.args.bits.new ≡ append known.args.bits.old more) × (length more < 2 ^ 32) =
+      elim known.if-size-ne0.branch [
+        | inl way ↦
+            let (inside, _, gives) = subst
+                  (λ it. Read known.size.result sized known.args.input.new it
+                    (λ _ read. way.borrow-read_buffer_bits.new ≡ append known.args.bits.old read))
+                  way.in_ok-read_buffer_bits.is way.read_buffer_bits.ensures.value in
+            let long = length-slice sized.cursor (sized.cursor + known.size.result) sized.bits (omega) inside in
+            (_, known.end-bits ∙ way.bits-is ∙ gives, omega only (long, size_fits, known.size.is))
+        | inr way ↦ ([], known.end-bits ∙ way.bits-is ∙ sym (append_nothing known.args.bits.old), omega)
+      ] in
+    let start_is = known.bit_size-start.ensures.value in
+    let end_is = known.bit_size.ensures.value ∙ ap (λ (it : Buffer). length it.bits) (sym known.end-bits) in
+    let value_is = value_added known.args.bits.old known.args.bits.new more known.bit_size-start.result known.bit_size.result
+          grown start_is end_is in
+    subst (λ (it : Head). RowValid known.args.is_tag (row_in known.args.bits.new.bits it) × IsWithin known.args.bits.new.bits it.value)
+      (same_ok _ head refl is_ok)
+      ((known.index.range,
+          subst (λ it. HasPayload it (value_in known.args.bits.new.bits (Some (record { start = known.bit_size-start.result; end = known.bit_size.result })))) (sym known.if-is_tag.is) (subst (HasPayload false) (sym value_is) (few, refl))),
+        added_within known.args.bits.old known.args.bits.new more _ _ grown start_is end_is)
+
+pub rows-read_row-returns-clause-extends {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.rows-read_row-returns-clause-extends-goal {𝓁}
+rows-read_row-returns-clause-extends known head is_ok =
+    let flagged = known.borrow-read_bool.new in
+    let sized = known.borrow-read_unsigned_bits-2.new in
+    let size_fits = number_fits 32 known.in_ok-read_unsigned_bits-2.field-0 flagged sized
+          known.read_unsigned_bits-2.result known.read_unsigned_bits-2.ensures.reads known.in_ok-read_unsigned_bits-2.is in
+    let (more, grown, few) : (more : List Bool) × (known.args.bits.new ≡ append known.args.bits.old more) × (length more < 2 ^ 32) =
+      elim known.if-size-ne0.branch [
+        | inl way ↦
+            let (inside, _, gives) = subst
+                  (λ it. Read known.size.result sized known.args.input.new it
+                    (λ _ read. way.borrow-read_buffer_bits.new ≡ append known.args.bits.old read))
+                  way.in_ok-read_buffer_bits.is way.read_buffer_bits.ensures.value in
+            let long = length-slice sized.cursor (sized.cursor + known.size.result) sized.bits (omega) inside in
+            (_, known.end-bits ∙ way.bits-is ∙ gives, omega only (long, size_fits, known.size.is))
+        | inr way ↦ ([], known.end-bits ∙ way.bits-is ∙ sym (append_nothing known.args.bits.old), omega)
+      ] in
+    (more, grown)

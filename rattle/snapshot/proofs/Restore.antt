@@ -30,14 +30,17 @@ from Rattle.snapshot.crate.proofs.Pairs use nothing_yet
 from Rattle.snapshot.specs use IsValueOf, Restored, baseline_value, quantized_if
 from Rattle.snapshot.specs use now_of as baseline_now
 from Rattle.snapshot.crate.proofs.Pairs use paired_all
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, has_some
+from Rattle.persist.specs use CopiesValue
+from Rattle.snapshot.specs use RestoresMember, World, baseline_singleton, typed_items
+from RattleGenerated.Prelude use List, eqb
 from native.List use length-set, set
 from Rattle.snapshot.crate.needs use
     restore-decoded-returns-else-read_against-clause-reads_back-goal, restore-decoded-returns-then-remaining_bits-ne0-clause-reads_back-goal,
     restore-decoded-returns-clause-reads_back-goal
 from Rattle.snapshot.specs use HasEntitiesOf
 from Rattle.snapshot.specs use entry_id, entry_payload, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
-from Rattle.persist.types use body-Body as Body
+from Rattle.persist.specs use Body
 from Rattle.registry.specs use id_if_some
 from Prim.Native.Nat use suc
 from Rattle.snapshot.crate.needs use
@@ -46,19 +49,21 @@ from Rattle.snapshot.specs use entry_of, first_serializer
 from RattleGenerated.Prelude use Bool
 from Rattle.snapshot.crate.needs use capture_component-returns-goal, capture_component-loop-place-preserved-goal
 from Rattle.snapshot.specs use IsRow, IsSaved, IsStorageOf, IsTag, Pairwise, serializer_if
-from Rattle.persist.types use body-Removal as Saved, body-Row as Row, body-Storage as Storage
+from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
+from Rattle.persist.specs use Storage
 from native.List use length
 from Rattle.storage.specs.Handles use entity_at, store_in
 from std.List use append-nil
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.registry.specs use is_entity
 from RattleLanguage.Target use address_space
-from RattleGenerated.Prelude use None, Some, [], cond, false, ◌++◌, refl, take, true, ◌↔◌, ◌≤◌, ◌∷◌, ◌%◌, ◌+◌, ◌≡◌
+from RattleGenerated.Prelude use None, Some, [], cond, false, ◌++◌, ◌<◌, refl, take, true, ◌↔◌, ◌≤◌, ◌∷◌, ◌%◌, ◌+◌, ◌≡◌
 from native.List use get_elem?
 
 
 use Rattle.snapshot.crate.needs as needs
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
 from Rattle.bit_buffer.specs use append
 from Rattle.snapshot.specs use payload_of
@@ -95,14 +100,13 @@ pub restore-rows_of-loop-place-preserved {𝓁} : restore-rows_of-loop-place-pre
 restore-rows_of-loop-place-preserved known =
     let rows = known.args.storage.now.rows in
     let place = known.loop-place.place in
-    let item = known.element-value.value in
-    let found : get_elem? rows place ≡ Some item = grind only (known.deref.ensures.value, known.element-value.is) in
-    let same : known.element-value-2.value ≡ item =
-        grind only (known.deref-2.ensures.value, known.element-value-2.is, found) in
+    let inside : place < length rows = grind only (known.loop-place-test.is, known.len.ensures.value) in
+    let (item, found) = has_some rows place inside in
+    let member = known.member_at-index.ensures.value item found in
     let wraps : (place + 1) % address_space known.target ≡ place + 1 = grind only (known.loop-place-test.is, known.len.range) in
     subst (λ k. Pairwise IsRowOf (take k rows) known.borrow-push.new) (sym wraps)
       (paired_pushed IsRowOf rows place item known.loop-place.rows known.borrow-push.new _ found known.push.ensures.value
-        known.loop-place.invariant (grind only same))
+        known.loop-place.invariant (λ i. record { index = (member i).0; dirty = (member i).1 }))
 
 pub restore-rows_of-returns {𝓁} : restore-rows_of-returns-goal {𝓁}
 restore-rows_of-returns known =
@@ -145,16 +149,16 @@ restore-removals_of-returns known removals is_ok =
 pub restore-decoded-returns-else-read_against-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → restore-decoded-returns-else-read_against-clause-reads_back-goal {𝓁}
 restore-decoded-returns-else-read_against-clause-reads_back generics known quantized fits is_encoding =
     let bits = generics.C-Codec.encoded known.args.codec.now known.args.previous quantized in
-    let next : IsNext bits known.in-Some.field-0 = ([], grind only (is_encoding, known.in-Some.is, append-nil bits)) in
+    let next : IsNext bits known.args.bits.old = ([], grind only (is_encoding, append-nil bits)) in
     let read = known.read_against-quantized.ensures.reads_back quantized fits next in
     absurd (grind only (read.0, known.in-Err.is))
 
 pub restore-decoded-returns-then-remaining_bits-ne0-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → restore-decoded-returns-then-remaining_bits-ne0-clause-reads_back-goal {𝓁}
 restore-decoded-returns-then-remaining_bits-ne0-clause-reads_back generics known quantized fits is_encoding =
     let bits = generics.C-Codec.encoded known.args.codec.now known.args.previous quantized in
-    let next : IsNext bits known.in-Some.field-0 = ([], grind only (is_encoding, known.in-Some.is, append-nil bits)) in
+    let next : IsNext bits known.args.bits.old = ([], grind only (is_encoding, append-nil bits)) in
     let read = known.read_against-quantized.ensures.reads_back quantized fits next in
-    let start : known.in-Some.field-0 ≡ record { bits = bits; cursor = 0 } = grind only (is_encoding, known.in-Some.is) in
+    let start : known.args.bits.old ≡ record { bits = bits; cursor = 0 } = is_encoding in
     let after : known.borrow-read_against.new ≡ record { bits = bits; cursor = 0 + length bits } =
         grind only (read.1, known.end-bits, start) in
     let none_left : known.remaining_bits.result ≡ 0 = grind only (after, known.remaining_bits.ensures.left) in
@@ -163,67 +167,108 @@ restore-decoded-returns-then-remaining_bits-ne0-clause-reads_back generics known
 pub restore-decoded-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → restore-decoded-returns-clause-reads_back-goal {𝓁}
 restore-decoded-returns-clause-reads_back generics known quantized fits is_encoding =
     let bits = generics.C-Codec.encoded known.args.codec.now known.args.previous quantized in
-    let next : IsNext bits known.in-Some.field-0 = ([], grind only (is_encoding, known.in-Some.is, append-nil bits)) in
+    let next : IsNext bits known.args.bits.old = ([], grind only (is_encoding, append-nil bits)) in
     let read = known.read_against-quantized.ensures.reads_back quantized fits next in
     grind only (read.0, known.in-Ok.is, known.dequantize.ensures.value)
 
-pub decoded_rows-loop-place-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+pub decoded_rows-loop-place-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → decoded_rows-loop-place-init-goal {𝓁}
-decoded_rows-loop-place-init generics known =
-    (refl, λ _ _. refl, grind only (known.new-values.ensures.value, nothing_yet))
+decoded_rows-loop-place-init generics known = grind only (known.new-values.ensures.value, nothing_yet)
 
-pub decoded_rows-loop-place-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+pub decoded_rows-loop-place-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → decoded_rows-loop-place-preserved-goal {𝓁}
 decoded_rows-loop-place-preserved generics known =
-    let cur = known.loop-place.storage-rows in
-    let orig = known.args.storage.old.rows in
+    let rows = known.args.storage.now.rows in
     let place = known.loop-place.place in
     let codec = known.args.codec.now in
     let Previous = λ (index : ℕ). quantized_if generics.C-Codec.quantized codec
         (baseline_value known.args.key.now known.this-call.ends (baseline_now known.args.baseline) index) in
     let Reads = IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored codec Previous in
-    let row = known.element-value-2.value in
-    let changed : Row = record { index = row.index; dirty = row.dirty; payload = known.borrow-decoded.new } in
-    let inv = known.loop-place.invariant in
-    let at_cur : get_elem? cur place ≡ Some row = grind only (known.deref_mut.ensures.before, known.element-value-2.is) in
-    let same_row : known.element-value.value ≡ row = grind only (known.deref.ensures.value, known.element-value.is, at_cur) in
-    let previous : known.quantized_at-previous.result ≡ Previous row.index =
-        known.quantized_at-previous.ensures.value ∙ ap (λ r. Previous r.index) same_row in
-    let rows_after : known.borrow-deref_mut.new ≡ set cur place changed =
-        grind only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
-    let at_orig : get_elem? orig place ≡ Some row = grind only (inv.1 place (omega), at_cur) in
+    let inside : place < length rows = grind only (known.loop-place-test.is, known.len.ensures.value) in
+    let (row, found) = has_some rows place inside in
+    let member = known.member_at-index.ensures.value row found in
+    let previous : known.quantized_at.result ≡ Previous row.index =
+        known.quantized_at.ensures.value ∙ ap (λ (it : ℕ × Bool). Previous it.0) member in
+    let copied = known.copy_value.ensures.value row found in
     let wraps : (place + 1) % address_space known.target ≡ place + 1 = grind only (known.loop-place-test.is, known.len.range) in
     let read : Reads place row known.in_ok-decoded.field-0 =
         λ quantized fits is_encoding.
           let encoding = subst (λ p. row.payload ≡ Some (record { bits = generics.C-Codec.encoded codec p quantized; cursor = 0 }))
               (sym previous) is_encoding in
-          grind only (known.decoded.ensures.reads_back quantized fits (grind only (encoding, at_cur, known.element-value-2.is)), known.in_ok-decoded.is) in
-    let pairs = paired_pushed Reads orig place row known.loop-place.values known.borrow-push.new known.in_ok-decoded.field-0 at_orig known.push.ensures.value
-        inv.2 read in
-    ( grind only (rows_after, inv.0, length-set cur place changed)
-    , λ k later. grind only (rows_after, at_set_other cur place k changed (λ same. omega only (same, later, wraps)),
-          inv.1 k (omega only (later, wraps)))
-    , subst (λ n. Pairwise Reads (take n orig) known.borrow-push.new) (sym wraps) pairs )
+          let (_, copy) = subst (λ it. CopiesValue it known.copy_value.result known.borrow-copy_value.new) encoding copied in
+          grind only (known.decoded.ensures.reads_back quantized fits copy, known.in_ok-decoded.is) in
+    subst (λ n. Pairwise Reads (take n rows) known.borrow-push.new) (sym wraps)
+      (paired_pushed Reads rows place row known.loop-place.values known.borrow-push.new known.in_ok-decoded.field-0 found
+        known.push.ensures.value known.loop-place.invariant read)
 
-pub decoded_rows-returns-clause-values {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+pub decoded_rows-returns-clause-values {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → decoded_rows-returns-clause-values-goal {𝓁}
 decoded_rows-returns-clause-values generics known values is_ok =
-    let orig = known.args.storage.old.rows in
+    let rows = known.args.storage.now.rows in
     let Previous = λ (index : ℕ). quantized_if generics.C-Codec.quantized known.args.codec.now
         (baseline_value known.args.key.now known.this-call.ends (baseline_now known.args.baseline) index) in
     let Reads = IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored known.args.codec.now Previous in
-    let every : known.loop-place.place ≡ length orig =
+    let every : known.loop-place.place ≡ length rows =
         grind only (known.loop-place.is-between, known.loop-place-test.is, known.len.ensures.value) in
-    let read : Pairwise Reads orig known.loop-place.values =
-        paired_all Reads orig known.loop-place.values
-          (subst (λ k. Pairwise Reads (take k orig) known.loop-place.values) every known.loop-place.invariant.2) in
-    subst (λ them. Pairwise Reads orig them) (grind only is_ok) read
+    subst (λ them. Pairwise Reads rows them) (grind only is_ok)
+      (paired_all Reads rows known.loop-place.values
+        (subst (λ k. Pairwise Reads (take k rows) known.loop-place.values) every known.loop-place.invariant))
+
+only_one : {A : Type 0} (items : List A) → length items ≡ 1 → (item : A) × (items ≡ [ item ])
+only_one [] one = absurd (grind only one)
+only_one (item ∷ []) _ = (item, refl)
+only_one (_ ∷ _ ∷ _) one = absurd (omega only one)
+
+none_of : {A : Type 0} (items : List A) → eqb (length items) 0 ≡ true → items ≡ []
+none_of [] _ = refl
+none_of (_ ∷ _) none = absurd (grind only none)
+
+pub impl-Serializer-for-Singleton-T-C-load-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.impl-Serializer-for-Singleton-T-C-load-returns-goal {𝓁}
+impl-Serializer-for-Singleton-T-C-load-returns generics known =
+    let codec = known.args.self.now.codec in
+    let key = known.args.self.now.key in
+    let rows = known.args.storage.now.rows in
+    let (row, only) = only_one rows (sym known.len.ensures.value ∙ known.if-len-ne1.is) in
+    let found : get_elem? rows 0 ≡ Some row = ap (λ them. get_elem? them 0) only in
+    let none = none_of known.args.removals.now (sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is) in
+    let member = known.member_at-index.ensures.value row found in
+    let index_is : known.member_at-index.result.0 ≡ row.index = λ i. (member i).0 in
+    let dirty_is : known.member_at-index.result.1 ≡ row.dirty = λ i. (member i).1 in
+    let at_holder : known.args.registry.old.holder.index ≡ row.index =
+      ap (λ (it : Entity). it.index) (sym known.holder-holder.ensures.value) ∙ sym known.index.ensures.value
+      ∙ sym known.if-index-index.is ∙ index_is in
+    let Previous = λ (index : ℕ). quantized_if generics.C-Codec.quantized codec
+        (baseline_singleton key known.this-call.ends (baseline_now known.args.baseline) index) in
+    let previous : known.singleton_quantized_at-previous.result ≡ Previous row.index =
+      known.singleton_quantized_at-previous.ensures.value ∙ ap Previous index_is in
+    let read : IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored codec Previous 0 row known.in_ok-value.field-0 =
+      λ quantized fits is_encoding.
+        let encoding = subst (λ p. row.payload ≡ Some (record { bits = generics.C-Codec.encoded codec p quantized; cursor = 0 }))
+            (sym previous) is_encoding in
+        let (_, copy) = subst (λ it. CopiesValue it known.copy_value.result known.borrow-copy_value.new) encoding
+            (known.copy_value.ensures.value row found) in
+        grind only (known.decoded-value.ensures.reads_back quantized fits copy, known.in_ok-value.is) in
+    let changes = known.restore_singleton-_replaced.ensures.restores in
+    record {
+      entities = λ _. ap (λ (it : World). it.entities) changes.world_is;
+      installs = λ _. (known.restore_singleton-_replaced.ensures.keys, record {
+        old = changes.old; new = changes.new; found = changes.found; same = changes.same; world_is = changes.world_is;
+        holds = (row, known.in_ok-value.field-0, known.restore_singleton-_replaced.result, only, none, read,
+          subst (λ index. RestoresMember (typed_items key.reading known.this-call.ends) changes.old changes.new index
+              known.in_ok-value.field-0 row.dirty known.restore_singleton-_replaced.result) at_holder
+            (subst (λ dirty. RestoresMember (typed_items key.reading known.this-call.ends) changes.old changes.new
+                known.args.registry.old.holder.index known.in_ok-value.field-0 dirty known.restore_singleton-_replaced.result)
+              dirty_is changes.holds));
+      });
+    }
 
 -- The cleared registry has the body's entities, and nothing is installed yet.
-pub restore-restore-loop-place-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+pub restore-restore-loop-place-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → restore-restore-loop-place-init-goal {𝓁}
 restore-restore-loop-place-init generics known =
     let restored = known.restore_entities.ensures.restores known.in-Ok.field-0 known.in-Ok.is in
@@ -236,62 +281,53 @@ restore-restore-loop-place-init generics known =
     let Installed = IsInstalledIn
         (λ id storage. IsInstalled storage (generics.T-Serializers.Installs known.args.serializers.now id known.this-call.ends None storage))
         known.args.body.names cleared cleared in
-    (refl, has, record {
-      count = refl;
-      rest = λ _ _. refl;
+    (has, record {
       installed = subst (λ it. Pairwise Installed [] it) (sym known.new-restored.ensures.value) (nothing_yet Installed);
       others = λ _ _. refl;
       entities = refl;
     })
 
 pub restore-restore-loop-place-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → restore-restore-loop-place-preserved-goal {𝓁}
 restore-restore-loop-place-preserved generics known =
-    let inv = known.loop-place.invariant.2 in
-    let entities_of = known.loop-place.invariant.1 in
+    let inv = known.loop-place.invariant.1 in
+    let entities_of = known.loop-place.invariant.0 in
     let cleared = known.borrow-restore_entities.new in
     let before = known.loop-place.registry in
     let after = known.borrow-restore_storage.new in
     let id = known.in_ok-id.field-0 in
     let place = known.loop-place.place in
-    let current = known.loop-place.body-storages in
     let names = known.args.body.names in
     let original = known.args.body.storages in
     let restored = known.loop-place.restored in
     let storage = known.element-value-2.value in
-    let replaced = known.borrow-restore_storage-2.new in
     let Installs = λ (other : _) (storage : _).
         IsInstalled storage (generics.T-Serializers.Installs known.args.serializers.now other known.this-call.ends None storage) in
-    let Progress = λ (world : _) (storages : _) (n : ℕ) (ids : _). IsInstalling Installs names original cleared world storages n ids in
+    let Progress = λ (world : _) (n : ℕ) (ids : _). IsInstalling Installs names original cleared world n ids in
     let wraps : (place + 1) % address_space known.target ≡ place + 1 = grind only (known.loop-place-test.is, known.len.range) in
-    let at_current : get_elem? current place ≡ Some storage = grind only (known.deref_mut.ensures.before, known.element-value-2.is) in
+    let at_current : get_elem? original place ≡ Some storage = grind only (known.deref-3.ensures.value, known.element-value-2.is) in
     let same_storage : known.element-value.value ≡ storage =
         grind only (known.deref-name.ensures.value, known.element-value.is, at_current) in
     let changes = (known.restore_storage.ensures.installs (grind only known.in_ok-restore_storage.is)).1 in
     let named = known.component_named-id.ensures.named id known.in_ok-id.is in
     let fresh : Excludes restored id = λ k found.
         absurd (grind only (known.if-contains.is, known.contains.ensures.value, known.deref-2.ensures.value, found)) in
-    let storages_after : known.borrow-deref_mut.new ≡ set current place replaced =
-        grind only (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
     let entities_kept : after.entities ≡ before.entities = known.restore_storage.ensures.entities (grind only known.in_ok-restore_storage.is) in
-    let next = installing_next Installs names original cleared before current place restored id storage named.0 changes.old changes.new
-        replaced inv at_current (grind only (named.1, known.deref.ensures.value, same_storage)) named.2 fresh changes.found
+    let next = installing_next Installs names original cleared before place restored id storage named.0 changes.old changes.new
+        inv at_current (grind only (named.1, known.deref.ensures.value, same_storage)) named.2 fresh changes.found
         (changes.same.id ∙ component_is before id changes.old changes.found) changes.same.name changes.holds in
-    (known.loop-place.invariant.0,
-     record { slots = entities_of.slots; bits = entities_of.bits; store = entities_kept ∙ entities_of.store },
-     subst (λ n. Progress after known.borrow-deref_mut.new n known.borrow-push.new) (sym wraps)
-       (subst (λ world. Progress world known.borrow-deref_mut.new (place + 1) known.borrow-push.new) (sym changes.world_is)
-         (subst (λ storages. Progress (with_component before id changes.new) storages (place + 1) known.borrow-push.new) (sym storages_after)
-           (subst (λ ids. Progress (with_component before id changes.new) (set current place replaced) (place + 1) ids)
-             (sym known.push.ensures.value) next))))
+    (record { slots = entities_of.slots; bits = entities_of.bits; store = entities_kept ∙ entities_of.store },
+     subst (λ n. Progress after n known.borrow-push.new) (sym wraps)
+       (subst (λ world. Progress world (place + 1) known.borrow-push.new) (sym changes.world_is)
+         (subst (λ ids. Progress (with_component before id changes.new) (place + 1) ids) (sym known.push.ensures.value) next)))
 
 -- Once every storage is installed, the loop's registry is the restore of the body.
 pub restore-restore-returns-clause-installs {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → restore-restore-returns-clause-installs-goal {𝓁}
 restore-restore-returns-clause-installs generics known restored is_ok =
-    let inv = known.loop-place.invariant.2 in
+    let inv = known.loop-place.invariant.1 in
     let cleared = known.borrow-restore_entities.new in
     let original = known.args.body.storages in
     let final = known.loop-place.registry in
