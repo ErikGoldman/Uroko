@@ -8,7 +8,7 @@ use storage::Entity;
 
 use crate::receipt::Receipt;
 use crate::stage::{Body, ForEach, Scope, run_stage};
-use crate::structural::{Edits, Reach, Structural};
+use crate::structural::{Edits, Reach, Structural, WholeRegistry};
 use crate::{Access, Job};
 
 ghost { from native.List use get_elem? };
@@ -214,9 +214,7 @@ impl Jobs {
         ensures records { specs.IsJob this-call.ends registry job.name job.order specs.structural result }
         panics_only_if { ⊤ }
     {
-        let mut body = body;
-        let run = move |registry: &mut Registry, _: Option<&[Entity]>| panics_only_if { ⊤ } { body(registry) };
-        self.push(registry, job, Access::structural(), Body::Structural(Box::new(run)))
+        self.push(registry, job, Access::structural(), Body::Structural(Box::new(WholeRegistry(body))))
     }
 
     /// A job that calls its body for each entity that the request keeps, as `each` does, and that may add and
@@ -242,11 +240,8 @@ impl Jobs {
         panics_only_if { ⊤ }
     {
         let access = Access::structural_of(&ask, declared);
-        let mut structural = Structural { ask, body, edits: Edits::new(reach, declared.to_vec()) };
-        let run = move |registry: &mut Registry, listed: Option<&[Entity]>| panics_only_if { ⊤ } {
-            structural.run(registry, listed)
-        };
-        self.push(registry, job, access, Body::Structural(Box::new(run)))
+        let structural = Structural { ask, body, edits: Edits::new(reach, declared.to_vec()) };
+        self.push(registry, job, access, Body::Structural(Box::new(structural)))
     }
 
     /// Adds the job after every job whose order isn't greater, so that the jobs stay in their orders.
@@ -276,20 +271,48 @@ impl Jobs {
         self.orders.len()
     }
 
+    /// The entities that the job's request keeps now, as C++'s `job_matching_entities`. None if it isn't one of
+    /// these jobs, or if it is given the whole registry and so has no request.
+    #[partial]
+    pub fn matching_entities(&self, registry: &mut Registry, job: Entity) -> Option<Vec<Entity>>
+        panics_only_if { ⊤ }
+    {
+        let position = self.entities.iter().position(|entity| *entity == job)?;
+        match self.bodies.get(position)? {
+            Body::Typed(typed) => Some(typed.matching(registry)),
+            Body::Structural(restructure) => restructure.matching(registry),
+        }
+    }
+
     /// The stages that `run_jobs` runs, each as its jobs' entities, as C++'s `Orchestrator::schedule` gives them.
     pub fn schedule(&self) -> Vec<Vec<Entity>> {
-        let stages = schedule(&self.job_accesses());
-        let mut named = Vec::new();
-        for stage in stages {
+        self.schedule_of(&self.entities)
+    }
+
+    /// The stages that these of the jobs would run in by themselves, in the order that they were added, as C++'s
+    /// `compile_job_graph`. An entity that isn't one of the jobs is left out.
+    pub fn schedule_of(&self, jobs: &[Entity]) -> Vec<Vec<Entity>> {
+        let mut chosen: Vec<usize> = Vec::new();
+        let mut accesses = Vec::new();
+        for which in 0..self.entities.len() {
+            if jobs.contains(&self.entities[which]) {
+                if let Some(access) = self.accesses.get(which) {
+                    chosen.push(which);
+                    accesses.push(access.job_access());
+                }
+            }
+        }
+        let mut stages = Vec::new();
+        for stage in schedule(&accesses) {
             let mut entities = Vec::new();
             for job in stage {
-                if let Some(entity) = self.entities.get(job) {
+                if let Some(entity) = chosen.get(job).and_then(|&which| self.entities.get(which)) {
                     entities.push(*entity);
                 }
             }
-            named.push(entities);
+            stages.push(entities);
         }
-        named
+        stages
     }
 
     /// What the scheduler is told of each job.

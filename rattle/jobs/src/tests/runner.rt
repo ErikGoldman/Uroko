@@ -353,3 +353,31 @@ fn a_structural_any_job_skips_entities_that_stop_matching() {
     assert!(visited.len() == 3 && !visited.contains(&third));
     assert!(registry.owns(&velocity) && registry.get(&velocity, third).is_none());
 }
+
+#[test]
+#[partial]
+fn a_job_lists_the_entities_that_its_request_matches_and_a_subset_has_its_own_schedule() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let Ok(velocity) = registry.register::<Velocity>("Velocity") else { panic!() };
+    let moving = registry.create();
+    let still = registry.create();
+    assert!(registry.owns(&position) && registry.add(&position, moving, Position { x: 0 }).is_ok());
+    assert!(registry.owns(&position) && registry.add(&position, still, Position { x: 0 }).is_ok());
+    assert!(registry.owns(&velocity) && registry.add(&velocity, moving, Velocity { dx: 1 }).is_ok());
+
+    let mut jobs = Jobs::sharing_from(0);
+    let integrate = jobs.each(&mut registry, Job::named("integrate"), (write(&position), (read(&velocity), ())), |_, _| {});
+    let reset = jobs.each(&mut registry, Job::named("reset"), (write(&position), ()), |_, _| {});
+    let damp = jobs.each(&mut registry, Job::named("damp"), (write(&velocity), ()), |_, _| {});
+    let whole = jobs.add_structural(&mut registry, Job::named("whole"), |_| {});
+
+    assert!(jobs.matching_entities(&mut registry, integrate) == Some(vec![moving]));
+    assert!(jobs.matching_entities(&mut registry, reset) == Some(vec![moving, still]));
+    assert!(jobs.matching_entities(&mut registry, whole).is_none());
+    assert!(jobs.matching_entities(&mut registry, moving).is_none());
+
+    // Without `integrate`, which reads what `damp` writes, `reset` and `damp` share a stage.
+    assert!(jobs.schedule_of(&[reset, damp]) == vec![vec![reset, damp]]);
+    assert!(jobs.schedule_of(&[integrate, damp]) == vec![vec![integrate], vec![damp]]);
+}

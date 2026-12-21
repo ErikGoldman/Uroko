@@ -3,6 +3,8 @@
 use core::marker::Unconditional;
 
 use registry::{Ask, Entry, Key, Registry};
+
+use crate::stage::{Restructure, matching_of};
 use storage::Entity;
 
 /// Which entities a structural job may change.
@@ -132,6 +134,48 @@ impl Edits {
     }
 }
 
+/// A job that is given the whole registry, as `Jobs::add_structural` adds it.
+pub(crate) struct WholeRegistry<F>(pub(crate) F);
+
+impl<F: Drop> Drop for WholeRegistry<F> {
+    #[partial]
+    fn drop(&mut self)
+        panics_only_if { ⊤ };
+}
+
+impl<F: FnMut(&mut Registry) + Unconditional> Restructure for WholeRegistry<F> {
+    #[partial]
+    fn run(&mut self, registry: &mut Registry, _: Option<&[Entity]>)
+        panics_only_if { ⊤ }
+    {
+        (self.0)(registry)
+    }
+
+    fn matching(&self, _: &mut Registry) -> Option<Vec<Entity>> {
+        None
+    }
+}
+
+impl<A, F> Restructure for Structural<A, F>
+where
+    A: Ask,
+    F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional,
+{
+    #[partial]
+    fn run(&mut self, registry: &mut Registry, listed: Option<&[Entity]>)
+        panics_only_if { ⊤ }
+    {
+        self.run_for(registry, listed)
+    }
+
+    #[partial]
+    fn matching(&self, registry: &mut Registry) -> Option<Vec<Entity>>
+        panics_only_if { ⊤ }
+    {
+        Some(matching_of(registry, &self.ask))
+    }
+}
+
 /// A structural job's request, body and edits, which `Jobs` holds as a structural body.
 pub(crate) struct Structural<A, F> {
     pub(crate) ask: A,
@@ -153,7 +197,7 @@ where
     /// Calls the body for each entity that the request keeps when the job starts, or for each listed one, if it
     /// still matches when its turn comes.
     #[partial]
-    pub(crate) fn run(&mut self, registry: &mut Registry, listed: Option<&[Entity]>)
+    fn run_for(&mut self, registry: &mut Registry, listed: Option<&[Entity]>)
         panics_only_if { ⊤ }
     {
         let targets = match listed {
