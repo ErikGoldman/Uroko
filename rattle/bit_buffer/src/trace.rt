@@ -3,6 +3,8 @@
 use std::string::String;
 use std::vec::Vec;
 
+ghost { from native.List use get_elem? };
+
 /// A named run of bits, inside its parent's if it has one.
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct TraceScope {
@@ -14,7 +16,9 @@ pub struct TraceScope {
 }
 
 impl TraceScope {
-    pub fn payload_bits(&self) -> usize {
+    pub fn payload_bits(&self) -> usize
+        ensures { result ≡ self.now.end_bits - self.now.begin_bits }
+    {
         self.end_bits.saturating_sub(self.begin_bits)
     }
 }
@@ -37,12 +41,19 @@ pub struct Trace {
 }
 
 impl Trace {
-    pub fn scopes(&self) -> &[TraceScope] {
+    pub fn scopes(&self) -> &[TraceScope]
+        ensures { result.now ≡ self.now.scopes }
+    {
         &self.scopes
     }
 
     /// The bits of the first scope, which is the trace's root.
-    pub fn payload_bits(&self) -> usize {
+    pub fn payload_bits(&self) -> usize
+        ensures empty { self.now.scopes ≡ [] → result ≡ 0 }
+        ensures root {
+            (root : _) → get_elem? self.now.scopes 0 ≡ Some root → result ≡ root.end_bits - root.begin_bits
+        }
+    {
         match self.scopes.first() {
             Some(root) => root.payload_bits(),
             None => 0,

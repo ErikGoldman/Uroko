@@ -1,6 +1,6 @@
 -- What a component lent for writing holds, and what writing through it does.
 
-from RattleGenerated.Prelude use List, None, Option, Some, cond, length, true, ℕ, ⊤, ◌<◌, ◌≡◌
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, length, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌
 from Rattle.storage.specs.Columns use value_in
 from Rattle.storage.specs.Handles use Entities, is_alive
 from Rattle.storage.specs.Lists use changed_at, place_of
@@ -55,6 +55,29 @@ LentWritesAt old place it new =
         values = record { old = set old.values.old place it.new; new = old.values.new };
         changes = record { old = dirty_at old.changes.old (Some place); new = old.changes.new };
       })
+
+-- The value at a position, or nothing past the end.
+abbrev pub WritesAt : {T : Type 0} → (old : Lent T) → ℕ → Option (MutValue T) → (new : Lent T) → Type 0
+WritesAt old place None new = (length old.members ≤ place) × (new ≡ old)
+WritesAt old place (Some it) new = (place < length old.members) × LentWritesAt old place it new
+
+-- What each run has, one run's after another's.
+abbrev pub joined : {Run A : Type 0} → (of : Run → List A) → List Run → List A
+joined _ [] = []
+joined of (run ∷ rest) = of run ++ joined of rest
+
+-- The runs have what was lent between them, in order and nothing twice, and it ends with what they leave.
+pub record AreCutFrom {T : Type 0} (whole : Lent T) (runs : List (Lent T)) : Type 0 where
+  pub alive : (place : ℕ) (run : Lent T) → get_elem? runs place ≡ Some run → run.alive ≡ whole.alive
+  pub members : joined (λ (run : Lent T). run.members) runs ≡ whole.members
+  pub values : joined (λ (run : Lent T). run.values.old) runs ≡ whole.values.old
+  pub changes : joined (λ (run : Lent T). run.changes.old) runs ≡ whole.changes.old
+  pub values_left : joined (λ (run : Lent T). run.values.new) runs ≡ whole.values.new
+  pub changes_left : joined (λ (run : Lent T). run.changes.new) runs ≡ whole.changes.new
+
+-- As many as each of `count` runs has, or one more.
+abbrev pub IsShare : (total count share : ℕ) → Type 0
+IsShare total count share = (total / count ≤ share) × (share ≤ total / count + 1)
 
 -- What is lent again for a shorter time, and what the first loan has once that ends.
 abbrev pub LendsOn : {T : Type 0} → (old item : Lent T) → Type 0

@@ -172,7 +172,9 @@ impl Walked {
         self.entity
     }
 
-    pub fn position(&self) -> usize {
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.position }
+    {
         self.position
     }
 }

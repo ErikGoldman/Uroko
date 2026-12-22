@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, length, ◌++◌, ◌≡◌
-from Rattle.parallel.crate.given use results_of-given, run_in_order-given, slots_for-given, spawn_each-given
+from Rattle.parallel.crate.given use results_of-given, run_in_order-given, slots_for-given, spawn_each-given, workers-impl-Workers-new-given
 from Rattle.parallel.specs use Agree, AreEach, IsFor
 from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
 
@@ -26,3 +26,6 @@ run_in_order generics = record {
   loop-task = λ now. (done : List generics.F.Value) × (now.args.tasks ≡ done ++ now.task-iterator)
       × AreEach (λ task. generics.F-FnOnce.post task tt) done now.results;
 }
+
+abbrev pub workers-impl-Workers-new {𝓁} : workers-impl-Workers-new-given {𝓁, _}
+workers-impl-Workers-new = record { loop-shared = λ now. length now.started ≡ now.for-counter }

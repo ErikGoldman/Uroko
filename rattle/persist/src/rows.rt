@@ -97,7 +97,9 @@ impl Rows {
     }
 
     /// The row at this place, with a buffer of its own for its value.
-    pub fn get(&self, place: usize) -> Option<Row> {
+    pub fn get(&self, place: usize) -> Option<Row>
+        ensures { result ≡ get_elem? self.now place }
+    {
         let head = *self.heads.get(place)?;
         let mut value = BitBuffer::new();
         let payload = if self.copy_value(place, &mut value) { Some(value) } else { None };

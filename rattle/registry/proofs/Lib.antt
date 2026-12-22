@@ -20,6 +20,8 @@ pub mod Listing
 pub mod Changes
 pub mod Restore
 pub mod Queries
+pub mod Frames
+pub mod Runs
 pub mod Walks
 pub mod Iterating
 pub mod Viewing

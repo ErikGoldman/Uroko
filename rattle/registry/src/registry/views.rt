@@ -61,6 +61,21 @@ impl Registry {
             && self.has_none(filter.excluded.as_slice(), entity)
     }
 
+    /// The entities that a job with the filter runs for, in the order of their indices.
+    pub fn kept_by(&self, filter: &Filter) -> Vec<Entity>
+        ensures { specs.IsEach (specs.Keeps self.now filter.now) result }
+    {
+        let mut found = Vec::new();
+        for index in 0..self.entities.slots().len() {
+            if let Some(entity) = self.entities.at(index as u32) {
+                if self.keeps(filter, entity) {
+                    found.push(entity);
+                }
+            }
+        }
+        found
+    }
+
     fn has_each(&self, indices: &[u32], entity: Entity) -> bool
         ensures { result ≡ true ↔ specs.HasEach self.now indices.now entity }
     {

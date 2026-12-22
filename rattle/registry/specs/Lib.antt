@@ -26,3 +26,4 @@ pub from Rattle.storage.types use entity-Entity as Entity
 pub from Rattle.registry.types use Ordinary, Singleton, Internal
 pub from Rattle.erased.specs.Raw use Reading
 pub from RattleOwnership.Ends use Ends
+pub from Rattle.storage.specs.Handles use entity_at

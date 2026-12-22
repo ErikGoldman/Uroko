@@ -1,0 +1,64 @@
+-- That the listeners are named by their places.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Frames ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, None, Option, Some, length, refl, ℕ, [], ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_set_other
+from Prim.Native.Nat use suc, zero
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.types use frames-DirtyFrames as DirtyFrames
+from native.List use get_elem?, get_or, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+none_past : {A : Type 0} (list : List (Option A)) (place : ℕ) → length list ≤ place → get_or list place None ≡ None
+none_past [] _ _ = refl
+none_past (_ ∷ _) zero never = absurd (omega only never)
+none_past (_ ∷ rest) (suc place) past = none_past rest place (omega only past)
+
+there : {A : Type 0} (list : List (Option A)) (place : ℕ) (x : Option A) → get_elem? list place ≡ Some x → get_or list place None ≡ x
+there [] _ _ found = absurd (grind only found)
+there (_ ∷ _) zero _ found = grind only found
+there (_ ∷ rest) (suc place) x found = there rest place x found
+
+emptied : {A : Type 0} (list : List (Option A)) (place : ℕ) → get_or (set list place None) place None ≡ None
+emptied [] _ = refl
+emptied (_ ∷ _) zero = refl
+emptied (_ ∷ rest) (suc place) = emptied rest place
+
+pub frames-impl-DirtyFrames-subscribe-returns-clause-names {𝓁} : needs.frames-impl-DirtyFrames-subscribe-returns-clause-names-goal {𝓁}
+frames-impl-DirtyFrames-subscribe-returns-clause-names known =
+    let old = known.args.self.old.listeners in
+    ap (λ place. get_elem? known.args.self.new.listeners place) known.len-place.ensures.value
+    ∙ ap (λ list. get_elem? list (length old)) (ap (λ (self : DirtyFrames). self.listeners) known.end-self ∙ known.push.ensures.value) ∙ at_end old (Some known.args.listener)
+
+pub frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-gives {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-gives-goal {𝓁}
+frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-gives known =
+    sym (none_past known.args.self.old.listeners known.args.subscription.field-0 (grind only (known.len.ensures.value, known.if-subscription-len.is)))
+
+pub frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-ends {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-ends-goal {𝓁}
+frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-ends known =
+    ap (λ (self : DirtyFrames). get_or self.listeners known.args.subscription.field-0 None) known.end-self
+    ∙ none_past known.args.self.old.listeners known.args.subscription.field-0 (grind only (known.len.ensures.value, known.if-subscription-len.is))
+
+pub frames-impl-DirtyFrames-unsubscribe-returns-clause-gives {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-clause-gives-goal {𝓁}
+frames-impl-DirtyFrames-unsubscribe-returns-clause-gives known =
+    known.take.ensures.value ∙ sym (there known.args.self.old.listeners known.args.subscription.field-0 known.element-value.value
+      (subst (λ list. get_elem? list known.args.subscription.field-0 ≡ Some known.element-value.value) known.deref_mut.ensures.before known.element-value.is))
+
+-- What is left is the old listeners with nothing at the place.
+left : {A : Type 0} {now taken was : List A} {place : ℕ} {new none : A} → now ≡ taken → taken ≡ set was place new → new ≡ none
+    → now ≡ set was place none
+left {was = was} {place = place} is ends emptied_is = is ∙ ends ∙ ap (λ it. set was place it) emptied_is
+
+pub frames-impl-DirtyFrames-unsubscribe-returns-clause-others {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-clause-others-goal {𝓁}
+frames-impl-DirtyFrames-unsubscribe-returns-clause-others known place apart =
+    ap (λ list. get_elem? list place) (left (ap (λ (self : DirtyFrames). self.listeners) known.end-self ∙ sym known.deref_mut.ensures.after)
+      (known.end-value ∙ ap (λ list. set list known.args.subscription.field-0 known.borrow-take.new) known.deref_mut.ensures.before) known.take.ensures.unnamed-2)
+    ∙ at_set_other known.args.self.old.listeners known.args.subscription.field-0 place None apart
+
+pub frames-impl-DirtyFrames-unsubscribe-returns-clause-ends {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-clause-ends-goal {𝓁}
+frames-impl-DirtyFrames-unsubscribe-returns-clause-ends known =
+    ap (λ list. get_or list known.args.subscription.field-0 None) (left (ap (λ (self : DirtyFrames). self.listeners) known.end-self ∙ sym known.deref_mut.ensures.after)
+      (known.end-value ∙ ap (λ list. set list known.args.subscription.field-0 known.borrow-take.new) known.deref_mut.ensures.before) known.take.ensures.unnamed-2)
+    ∙ emptied known.args.self.old.listeners known.args.subscription.field-0

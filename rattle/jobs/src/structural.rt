@@ -6,7 +6,7 @@ use std::marker::Model;
 use registry::{Ask, Entry, Key, Reach, Registry, filter_of};
 
 use crate::Access;
-use crate::stage::{Restructure, matching_of};
+use crate::stage::Restructure;
 use storage::Entity;
 
 /// An add or a remove of a component, which is waiting to be made.
@@ -288,13 +288,6 @@ where
         panics_only_if { ⊤ }
     {
         self.run_for(registry, listed, access)
-    }
-
-    #[partial]
-    fn matching(&self, registry: &mut Registry) -> Vec<Entity>
-        panics_only_if { ⊤ }
-    {
-        matching_of(registry, &self.ask)
     }
 }
 

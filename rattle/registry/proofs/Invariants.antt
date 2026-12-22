@@ -2,12 +2,12 @@ from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use None, Some, true, length, min, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use None, Some, [], true, length, min, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.registry.crate.given use registry-impl-Registry-show_valid-given
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-has_each-given, registry-views-impl-Registry-has_none-given,
-    registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
+    registry-views-impl-Registry-kept_by-given, registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, view-Run-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
     registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
@@ -20,7 +20,7 @@ from Rattle.registry.crate.given use
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
 from Rattle.registry.specs use AreTracked, IsPaired
 from Rattle.registry.specs use
-    AllAlive, IsComponent, has_at, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    AllAlive, AreCutFrom, IsComponent, has_at, IsIn, IsTag, Keeps, Kept, Lent, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lists use is_some
@@ -87,6 +87,11 @@ abbrev pub registry-views-impl-Registry-matching {𝓁} : registry-views-impl-Re
 registry-views-impl-Registry-matching = record {
   loop-which = λ now. Visited (Matches now.self.now now.ids.now) (get_elem? now.members.now) now.which now.found;
   loop-which-measure = λ now. length now.members - now.which;
+}
+
+abbrev pub registry-views-impl-Registry-kept_by {𝓁} : registry-views-impl-Registry-kept_by-given {𝓁, _}
+registry-views-impl-Registry-kept_by = record {
+  loop-index = λ now. Visited (Keeps now.args.self.now now.args.filter.now) Some now.index now.found;
 }
 
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
@@ -273,7 +278,10 @@ abbrev pub view-impl-Write-a-T-2-into_runs {𝓁} : ⦃the-entity-EntityStore-re
     → ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ → (generics : _) → view-impl-Write-a-T-2-into_runs-given {𝓁, _} generics
 view-impl-Write-a-T-2-into_runs generics = record {
   loop-which = λ now.
-      length now.rest.members ≡ (now.count - now.which) * now.shortest + now.shortest + (now.longer - min (now.which - 1) now.longer);
+      length now.rest.members ≡ (now.count - now.which) * now.shortest + now.shortest + (now.longer - min (now.which - 1) now.longer)
+      × (length now.runs ≡ now.which - 1) × AreCutFrom now.rest-initial (now.runs ++ [ now.rest ])
+      × ((place : ℕ) (run : Lent generics.T.Value) → get_elem? now.runs place ≡ Some run
+          → (now.shortest ≤ length run.members) × (length run.members ≤ now.shortest + 1));
 }
 
 abbrev pub registry-impl-Registry-show_valid {𝓁} : registry-impl-Registry-show_valid-given {𝓁, _}

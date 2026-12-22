@@ -3,6 +3,8 @@
 
 use crate::Registry;
 
+ghost { from native.List use get_elem?, get_or };
+
 /// Shown, once a frame, the registry, whose change state says what changed since the last frame: `dirty_entities`,
 /// `added_entities`, `removals` and `is_dirty`.
 pub trait DirtyFrameListener {
@@ -20,18 +22,33 @@ pub struct DirtyFrames {
 pub struct Subscription(usize);
 
 impl DirtyFrames {
-    pub fn new() -> DirtyFrames {
+    pub fn new() -> DirtyFrames
+        ensures { result.listeners ≡ [] }
+    {
         DirtyFrames { listeners: Vec::new() }
     }
 
-    pub fn subscribe(&mut self, listener: Box<dyn DirtyFrameListener + Drop>) -> Subscription {
+    pub fn subscribe(&mut self, listener: Box<dyn DirtyFrameListener + Drop>) -> Subscription
+        ensures adds { self.new.listeners ≡ self.old.listeners ++ [ Some listener ] }
+        ensures names { get_elem? self.new.listeners result.field-0 ≡ Some (Some listener) }
+    {
+        let place = self.listeners.len();
         self.listeners.push(Some(listener));
-        Subscription(self.listeners.len() - 1)
+        Subscription(place)
     }
 
     /// Gives the listener back, if it is still subscribed.
-    pub fn unsubscribe(&mut self, subscription: Subscription) -> Option<Box<dyn DirtyFrameListener + Drop>> {
-        self.listeners.get_mut(subscription.0)?.take()
+    pub fn unsubscribe(&mut self, subscription: Subscription) -> Option<Box<dyn DirtyFrameListener + Drop>>
+        ensures gives { result ≡ get_or self.old.listeners subscription.field-0 None }
+        ensures others {
+            (place : ℕ) → place ≢ subscription.field-0 → get_elem? self.new.listeners place ≡ get_elem? self.old.listeners place
+        }
+        ensures ends { get_or self.new.listeners subscription.field-0 None ≡ None }
+    {
+        if subscription.0 >= self.listeners.len() {
+            return None;
+        }
+        self.listeners[subscription.0].take()
     }
 
     /// Shows the frame to every listener, then clears what every component says has changed. A listener may panic.

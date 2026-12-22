@@ -180,26 +180,27 @@ pub struct Jobs {
     },
     ghost scheduling: {
         (scheduled ≡ specs.as_jobs accesses) × specs.EachOnce (length accesses) stages × specs.Ordered scheduled stages
+          × specs.Earliest scheduled stages
     },
 }
 
 impl Model for Jobs {
-    ghost Value = { List specs.Declared };
-    ghost Jobs = { λ accesses _ _ _ _ _ _. accesses };
+    ghost Value = { specs.Listed };
+    ghost Jobs = { λ accesses _ entities _ _ _ _. record { jobs = accesses; entities = entities } };
 }
 
 impl Jobs {
     /// A stage runs on the pool only if its jobs are lent `MIN_SHARED_VALUES`. For jobs that do much with few values,
     /// use `sharing_from`.
     pub fn new() -> Jobs
-        ensures { result ≡ [] }
+        ensures { result ≡ record { jobs = []; entities = [] } }
     {
         Jobs::sharing_from(MIN_SHARED_VALUES)
     }
 
     /// A stage runs on the pool if its jobs are lent at least this many values, so with 0 each stage does.
     pub fn sharing_from(min_shared_values: usize) -> Jobs
-        ensures { result ≡ [] }
+        ensures { result ≡ record { jobs = []; entities = [] } }
     {
         Jobs {
             accesses: Vec::new(),
@@ -214,7 +215,7 @@ impl Jobs {
 
     /// Each job's entity, by its position.
     pub fn entities(&self) -> &[Entity]
-        ensures { length result.now ≡ length self.now }
+        ensures { result.now ≡ self.now.entities }
     {
         &self.entities
     }
@@ -228,8 +229,9 @@ impl Jobs {
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
         ensures adds {
-            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × (access.whole_registry ≡ false)
-              × (access.writes ≡ A-Ask.written ask) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (access.filter ≡ specs.with_terms specs.no_filter (A-Ask.required ask) (A-Ask.excluded ask) (A-Ask.singletons ask))
+              × (specs.is_structural access.kind ≡ false) × (access.whole_registry ≡ false)
+              × (access.writes ≡ A-Ask.written ask) × specs.Inserted self.old access result self.new
         }
         panics_only_if { ⊤ }
     {
@@ -248,8 +250,10 @@ impl Jobs {
         B: Shareable + Drop + 'static,
         F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
         ensures adds {
-            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × (access.whole_registry ≡ false)
-              × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (access.writes ≡ ask.0.field-0.id.index ∷ B-Ask.written ask.1)
+              × (access.filter ≡ specs.with_terms specs.no_filter (ask.0.field-0.id.index ∷ B-Ask.required ask.1) (B-Ask.excluded ask.1) (B-Ask.singletons ask.1))
+              × (specs.is_structural access.kind ≡ false) × (access.whole_registry ≡ false)
+              × specs.Inserted self.old access result self.new
         }
         panics_only_if { ⊤ }
     {
@@ -267,7 +271,7 @@ impl Jobs {
         job: Job,
         body: F,
     ) -> Entity
-        ensures adds { specs.Inserted self.old specs.structural self.new }
+        ensures adds { specs.Inserted self.old specs.structural result self.new }
         ensures records { specs.IsJob this-call.ends registry job specs.structural result }
         panics_only_if { ⊤ }
     {
@@ -292,8 +296,9 @@ impl Jobs {
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional + Drop + 'static,
         ensures adds {
-            (access : specs.Declared) × (specs.is_structural access.kind ≡ true) × (access.whole_registry ≡ false)
-              × (access.writes ≡ specs.may_write (A-Ask.written ask) declared.now) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (access.filter ≡ specs.with_terms specs.no_filter (A-Ask.required ask) (A-Ask.excluded ask) (A-Ask.singletons ask))
+              × (specs.is_structural access.kind ≡ true) × (access.whole_registry ≡ false)
+              × (access.writes ≡ specs.may_write (A-Ask.written ask) declared.now) × specs.Inserted self.old access result self.new
         }
         panics_only_if { ⊤ }
     {
@@ -304,7 +309,7 @@ impl Jobs {
     /// Adds the job after every job whose order isn't greater, so that the jobs stay in their orders.
     #[partial]
     fn push(&mut self, registry: &mut Registry, job: Job, access: Access, body: Body) -> Entity
-        ensures adds { specs.Inserted self.old access self.new }
+        ensures adds { specs.Inserted self.old access result self.new }
         ensures records { specs.IsJob this-call.ends registry job access result }
         panics_only_if { ⊤ }
     {
@@ -321,7 +326,7 @@ impl Jobs {
     }
 
     fn place_for(&self, order: i32) -> usize
-        ensures { result ≤ length self.now }
+        ensures { result ≤ length self.now.jobs }
     {
         for place in 0..self.orders.len() {
             if self.orders[place] > order {
@@ -331,56 +336,51 @@ impl Jobs {
         self.orders.len()
     }
 
-    /// The entities that the job's request keeps now, as C++'s `job_matching_entities`. None if it isn't one of
-    /// these jobs, or if it is given the whole registry and so has no request.
-    #[partial]
-    pub fn matching_entities(&self, registry: &mut Registry, job: Entity) -> Option<Vec<Entity>>
-        panics_only_if { ⊤ }
+    /// The entities that the job's request keeps now, in the order of their indices, as C++'s
+    /// `job_matching_entities`. None if it isn't one of these jobs, or if it is given the whole registry and so has
+    /// no request.
+    pub fn matching_entities(&self, registry: &Registry, job: Entity) -> Option<Vec<Entity>>
+        ensures { specs.AreMatched registry.now (specs.declared_as self.now.entities self.now.jobs job) result }
     {
-        let position = self.entities.iter().position(|entity| *entity == job)?;
-        match self.bodies.get(position)? {
-            Body::Typed(typed) => Some(typed.matching(registry)),
-            Body::Structural(restructure) => Some(restructure.matching(registry)),
-            Body::WholeRegistry(_) => None,
+        let access = self.access_of(job)?;
+        if access.is_whole_registry() { None } else { Some(registry.kept_by(access.filter())) }
+    }
+
+    fn access_of(&self, job: Entity) -> Option<&Access>
+        ensures { specs.now_of result ≡ specs.declared_as self.now.entities self.now.jobs job }
+    {
+        for which in 0..self.entities.len() {
+            if self.entities[which] == job {
+                return Some(&self.accesses[which]);
+            }
         }
+        None
     }
 
     /// The stages that `run_jobs` runs, each as its jobs' entities, as C++'s `Orchestrator::schedule` gives them.
-    pub fn schedule(&self) -> Vec<Vec<Entity>> {
-        self.schedule_of(&self.entities)
+    pub fn schedule(&self) -> Vec<Vec<Entity>>
+        ensures { specs.Schedules self.now.jobs self.now.entities result }
+    {
+        entities_by_stage(&self.entities, &self.stages)
     }
 
     /// The stages that these of the jobs would run in by themselves, in the order that they were added, as C++'s
     /// `compile_job_graph`. An entity that isn't one of the jobs is left out.
-    pub fn schedule_of(&self, jobs: &[Entity]) -> Vec<Vec<Entity>> {
-        let chosen = self.positions_of(jobs);
-        let mut accesses = Vec::new();
-        for which in 0..chosen.len() {
-            accesses.push(self.accesses[chosen[which]].job_access());
+    pub fn schedule_of(&self, jobs: &[Entity]) -> Vec<Vec<Entity>>
+        ensures {
+            specs.Schedules (specs.chosen_jobs jobs.now self.now.entities self.now.jobs)
+              (specs.chosen (specs.is_among jobs.now) self.now.entities) result
         }
-        let stages = schedule(&accesses);
-        let mut named = Vec::new();
-        for at in 0..stages.len() {
-            let mut entities = Vec::new();
-            for place in 0..stages[at].len() {
-                entities.push(self.entities[chosen[stages[at][place]]]);
-            }
-            named.push(entities);
-        }
-        named
-    }
-
-    /// The positions of the jobs whose entities are listed, in the order that they were added.
-    fn positions_of(&self, jobs: &[Entity]) -> Vec<usize>
-        ensures { (place job : ℕ) → get_elem? result place ≡ Some job → job < length self.now }
     {
-        let mut positions = Vec::new();
+        let mut entities = Vec::new();
+        let mut accesses = Vec::new();
         for which in 0..self.entities.len() {
             if jobs.contains(&self.entities[which]) {
-                positions.push(which);
+                entities.push(self.entities[which]);
+                accesses.push(self.accesses[which].job_access());
             }
         }
-        positions
+        entities_by_stage(&entities, &schedule(&accesses))
     }
 
     /// Runs the jobs stage by stage. A stage's jobs run at once, one on this thread and the others on the pool's, if
@@ -396,14 +396,14 @@ impl Jobs {
     ) -> Ran
         ensures jobs { self.new ≡ self.old }
         ensures same { handlers.new ≡ handlers.old }
-        ensures runs { specs.Runs handlers.old self.old registry.old.events result }
+        ensures runs { specs.Runs handlers.old self.old.jobs registry.old.events result }
         ensures framed {
-            specs.NoneOf (λ job. specs.is_structural job.kind) self.old → registry.old.events ≡ []
-              → specs.Framed self.old registry.old registry.new
+            specs.NoneOf (λ job. specs.is_structural job.kind) self.old.jobs → registry.old.events ≡ []
+              → specs.Framed self.old.jobs registry.old registry.new
         }
         ensures changes {
-            specs.NoneOf (λ job. job.whole_registry) self.old → specs.NoneHandled result
-              → specs.ChangesOnly (specs.written_by self.old) registry.old registry.new
+            specs.NoneOf (λ job. job.whole_registry) self.old.jobs → specs.NoneHandled result
+              → specs.ChangesOnly (specs.written_by self.old.jobs) registry.old registry.new
         }
         panics_only_if { ⊤ }
     {
@@ -423,14 +423,14 @@ impl Jobs {
     ) -> Ran
         ensures jobs { self.new ≡ self.old }
         ensures same { handlers.new ≡ handlers.old }
-        ensures runs { specs.Runs handlers.old self.old registry.old.events result }
+        ensures runs { specs.Runs handlers.old self.old.jobs registry.old.events result }
         ensures framed {
-            specs.NoneOf (λ job. specs.is_structural job.kind) self.old → registry.old.events ≡ []
-              → specs.Framed self.old registry.old registry.new
+            specs.NoneOf (λ job. specs.is_structural job.kind) self.old.jobs → registry.old.events ≡ []
+              → specs.Framed self.old.jobs registry.old registry.new
         }
         ensures changes {
-            specs.NoneOf (λ job. job.whole_registry) self.old → specs.NoneHandled result
-              → specs.ChangesOnly (specs.written_by self.old) registry.old registry.new
+            specs.NoneOf (λ job. job.whole_registry) self.old.jobs → specs.NoneHandled result
+              → specs.ChangesOnly (specs.written_by self.old.jobs) registry.old registry.new
         }
         panics_only_if { ⊤ }
     {
@@ -462,7 +462,7 @@ impl Jobs {
 
     /// Whether the options skip each job, by position, as its entity's tags are now.
     fn skipped(&self, registry: &Registry, options: &RunOptions) -> Vec<bool>
-        ensures { length result ≡ length self.now }
+        ensures { length result ≡ length self.now.jobs }
     {
         let mut skipped = Vec::new();
         for which in 0..self.entities.len() {
@@ -508,6 +508,29 @@ impl RunOptions {
         listed.dedup();
         Some(listed)
     }
+}
+
+/// Each stage's jobs, which it names by position, as their entities.
+fn entities_by_stage(entities: &[Entity], stages: &[Vec<usize>]) -> Vec<Vec<Entity>>
+    requires { specs.EachOnce (length entities.now) stages.now }
+    ensures { specs.AreNamed entities.now stages.now result }
+{
+    let mut named = Vec::new();
+    for stage in 0..stages.len() {
+        named.push(entities_at(entities, &stages[stage]));
+    }
+    named
+}
+
+fn entities_at(entities: &[Entity], positions: &[usize]) -> Vec<Entity>
+    requires { (place position : ℕ) → get_elem? positions.now place ≡ Some position → position < length entities.now }
+    ensures { specs.AreAt entities.now positions.now result }
+{
+    let mut found = Vec::new();
+    for which in 0..positions.len() {
+        found.push(entities[positions[which]]);
+    }
+    found
 }
 
 /// What the scheduler is told of each job.

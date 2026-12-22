@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use
 use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.crate.proofs.Hooks use
     append_assoc, append_nothing, map_pushed, rounds_pushed, take_all
-from Rattle.jobs.specs use ChangesOnly, NoneHandled, written_by, After, Declared, Framed, Handles, as_jobs, is_structural, dispatched, dispatched_rounds, has_structural, LentEach, NoneOf, NoneWrites
+from Rattle.jobs.specs use ChangesOnly, NoneHandled, written_by, After, Declared, Listed, Framed, Handles, as_jobs, is_structural, dispatched, dispatched_rounds, has_structural, LentEach, NoneOf, NoneWrites
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.registry.specs use Regrouped, World
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
@@ -99,7 +99,7 @@ runner-has_structural-returns known =
       (sym (take_all known.args.jobs.now known.loop-which.which (omega only (known.loop-which-test.is, known.len.ensures.value))))
       ∙ known.loop-which.invariant)
 
-abbrev as_job : Declared → JobAccess
+abbrev pub as_job : Declared → JobAccess
 as_job job = record { reads = job.reads; writes = job.writes; structural = is_structural job.kind }
 
 pub mapped_more : {A B : Type 0} (f : A → B) (list : List A) (place : ℕ) (x : A) → get_elem? list place ≡ Some x
@@ -130,10 +130,15 @@ runner-job_accesses-returns known =
 pub runner-impl-Jobs-push-returns-clause-adds {𝓁} : needs.runner-impl-Jobs-push-returns-clause-adds-goal {𝓁}
 runner-impl-Jobs-push-returns-clause-adds known =
     let place = known.place_for-place.result in
+    let was = sym known.fields_of-self.is in
     ( place
     , known.place_for-place.ensures.value
-    , known.end-self ∙ known.insert.ensures.value
-      ∙ ap (λ it. take place it ++ known.args.access ∷ drop place it) (sym known.fields_of-self.is) )
+    , known.end-self
+      ∙ (λ i. record { jobs = known.insert.ensures.value i; entities = known.insert-3.ensures.value i })
+      ∙ (λ i. record {
+          jobs = take place (was i).jobs ++ known.args.access ∷ drop place (was i).jobs;
+          entities = take place (was i).entities ++ known.create_job-entity.result ∷ drop place (was i).entities;
+        }) )
 
 is_empty : {A : Type 0} (list : List A) → length list ≤ 0 → list ≡ []
 is_empty [] _ = refl
@@ -194,7 +199,7 @@ length_pushed : {A : Type 0} (list : List A) (x : A) → length (list ++ (x ∷ 
 length_pushed [] _ = refl
 length_pushed (_ ∷ rest) x = ap suc (length_pushed rest x)
 
-length_as_jobs : (jobs : List Declared) → length (as_jobs jobs) ≡ length jobs
+pub length_as_jobs : (jobs : List Declared) → length (as_jobs jobs) ≡ length jobs
 length_as_jobs [] = refl
 length_as_jobs (_ ∷ rest) = ap suc (length_as_jobs rest)
 
@@ -234,13 +239,14 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
   pub runner-impl-Jobs-run_jobs_with-loop-stage-preserved : needs.runner-impl-Jobs-run_jobs_with-loop-stage-preserved-goal {𝓁}
   runner-impl-Jobs-run_jobs_with-loop-stage-preserved _ known =
       let (handlers_same, _, lengths, within, each, bodies_fit, framed, changed) = known.loop-stage.invariant in
+      let jobs_same = ap (λ (it : Listed). it.jobs) known.fields_of-self.is in
       let ran = known.loop-stage.ran in
       let jobs = known.element-value.value in
-      let accesses_are : known.deref-4.result.now ≡ as_jobs known.args.self.old =
-        known.deref-4.ensures.value ∙ known.invariant_of-self.scheduling.0 ∙ ap as_jobs (sym known.fields_of-self.is) in
+      let accesses_are : known.deref-4.result.now ≡ as_jobs known.args.self.old.jobs =
+        known.deref-4.ensures.value ∙ known.invariant_of-self.scheduling.0 ∙ ap as_jobs (sym jobs_same) in
       let jobs_are : known.run_stage-receipts.result ≡ known.element-value.value =
         known.run_stage-receipts.ensures.ran ∙ known.deref-2.ensures.value in
-      let structural : has_structural (as_jobs known.args.self.old) known.run_stage-receipts.result ≡ known.has_structural.result =
+      let structural : has_structural (as_jobs known.args.self.old.jobs) known.run_stage-receipts.result ≡ known.has_structural.result =
         ap (λ it. has_structural it known.run_stage-receipts.result) (sym accesses_are)
         ∙ ap (has_structural known.deref-4.result.now) (jobs_are ∙ sym known.deref-5.ensures.value)
         ∙ sym known.has_structural.ensures.value in
@@ -268,15 +274,15 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
           | inr (here, is) ↦
               let place_is : place ≡ known.loop-stage.stage = here ∙ lengths in
               subst (λ (it : Stage ℕ). (get_elem? known.fields_of-self.stages place ≡ Some it.jobs)
-                  × After known.args.handlers.old (has_structural (as_jobs known.args.self.old) it.jobs) it.handled) (sym is)
+                  × After known.args.handlers.old (has_structural (as_jobs known.args.self.old.jobs) it.jobs) it.handled) (sym is)
                 (subst (λ p. get_elem? known.fields_of-self.stages p ≡ Some known.run_stage-receipts.result) (sym place_is) at_stage,
                   subst (λ b. After known.args.handlers.old b known.if-has_structural.handled) (sym structural) handled_after)
         ],
         ap length (sym known.deref_mut.ensures.after) ∙ known.deref_mut.range-last_length
           ∙ ap length known.deref_mut.ensures.before ∙ bodies_fit,
         λ none quiet.
-          let all = known.args.self.old in
-          let declared : known.deref.result.now ≡ all = known.deref.ensures.value ∙ sym known.fields_of-self.is in
+          let all = known.args.self.old.jobs in
+          let declared : known.deref.result.now ≡ all = known.deref.ensures.value ∙ sym jobs_same in
           let ran_alone : LentEach (λ old new. NoneWrites all old.id.index → new ≡ old) known.loop-stage.registry known.borrow-run_stage.new =
             lent_wider (λ index none_writes next place job _ at. none_writes place job (subst (λ it. get_elem? it place ≡ Some job) declared at))
               (known.run_stage-receipts.ensures.framed
@@ -290,8 +296,8 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
                   (packed, regrouped, one_after_other all lent ran_alone)
           ],
         λ none handled.
-          let all = known.args.self.old in
-          let declared : known.deref.result.now ≡ all = known.deref.ensures.value ∙ sym known.fields_of-self.is in
+          let all = known.args.self.old.jobs in
+          let declared : known.deref.result.now ≡ all = known.deref.ensures.value ∙ sym jobs_same in
           let before = known.args.registry.old in
           let earlier : NoneHandled (record { first = known.dispatch-first.result; stages = ran }) = record {
                 first = handled.first;
@@ -354,32 +360,3 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
       omega only (below, ap length known.deref.ensures.value)
 
 
--- ---- `Jobs::positions_of`
-
-pub runner-impl-Jobs-positions_of-loop-which-preserved {𝓁} : needs.runner-impl-Jobs-positions_of-loop-which-preserved-goal {𝓁}
-runner-impl-Jobs-positions_of-loop-which-preserved known place job at =
-    let lengths : length known.fields_of-self.accesses ≡ length known.args.self.now = ap length (sym known.fields_of-self.is) in
-    elim known.if-contains.branch [
-      | inl way ↦ elim (pushed_at known.loop-which.positions known.loop-which.which job place
-            (subst (λ it. get_elem? it place ≡ Some job) (way.positions-is ∙ way.push.ensures.value) at)) [
-          | inl before ↦ known.loop-which.invariant place job before
-          | inr (_, is) ↦ omega only (is, known.loop-which-test.is, known.len.ensures.value, known.invariant_of-self.aligned.0, lengths)
-        ]
-      | inr way ↦ known.loop-which.invariant place job (subst (λ it. get_elem? it place ≡ Some job) way.positions-is at)
-    ]
-
--- ---- `Jobs::schedule_of`
-
-pub runner-impl-Jobs-schedule_of-in_bounds-value-6 {𝓁} : needs.runner-impl-Jobs-schedule_of-in_bounds-value-6-goal {𝓁}
-runner-impl-Jobs-schedule_of-in_bounds-value-6 known =
-    let stages = known.schedule-stages.result in
-    let stage = known.element-value-2.value in
-    let job = known.element-value-3.value in
-    let at_stage : get_elem? stages known.loop-at.at ≡ Some stage =
-      subst (λ it. get_elem? it known.loop-at.at ≡ Some stage) known.deref-7.ensures.value known.element-value-2.is in
-    let at_job : get_elem? stage known.loop-place.place ≡ Some job =
-      subst (λ it. get_elem? it known.loop-place.place ≡ Some job) known.deref-8.ensures.value known.element-value-3.is in
-    let below = scheduled_below (length known.deref-3.result.now) stages known.schedule-stages.ensures.once
-          known.loop-at.at stage known.loop-place.place job at_stage at_job in
-    omega only (below, ap length known.deref-3.ensures.value, known.loop-which.invariant, known.loop-which-test.is,
-      known.loop-which.is-between, known.len.ensures.value, ap length known.deref-6.ensures.value)

@@ -24,7 +24,9 @@ pub struct Workers {
 }
 
 impl Workers {
-    pub fn new(threads: usize) -> Workers {
+    pub fn new(threads: usize) -> Workers
+        ensures { length result.threads ≡ threads }
+    {
         let queue = Queue { waiting: VecDeque::new(), is_closed: false };
         let shared = Arc::new(Shared { queue: Mutex::new(queue), changed: Condvar::new() });
         let mut started = Vec::new();

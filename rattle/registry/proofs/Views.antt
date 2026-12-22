@@ -8,12 +8,14 @@ from RattleGenerated.Prelude use
 from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
 from Rattle.registry.specs use
-    Component, Entity, IsRegistry, Matches, NoneTwice, World, alive, component_at, contains, indices_of, kind_if_some,
+    Component, Entity, IsRegistry, Keeps, Matches, NoneTwice, World, alive, component_at, contains, indices_of, kind_if_some,
     members_at
-from Rattle.registry.specs.Lemmas.Worlds use found_at, one_alive
+from Rattle.registry.specs.Lemmas.Worlds use found_at, is_live_of, one_alive
 from Rattle.storage.specs.Sets use Set
-from Rattle.registry.crate.proofs.Visits use Visited, at_is_alive, at_is_dead, both, kept, matches_alive, no_earlier, skipped
-from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.registry.crate.proofs.Visits use Visited, at_is_alive, at_is_dead, both, kept, live_inside, matches_alive, no_earlier, skipped
+from Rattle.registry.crate.proofs.Walks use finished
+from native.Nat use mod-eq_of_lt
+from Rattle.storage.specs.Handles use Entities, entities_in, entity_at, is_alive
 from Rattle.storage.specs.Lemmas.Lists use
     at_pushed, eqb_itself, is_in_at, is_in_if_placed, no_place, place_of_in, one_place, place_of_inverts, pushed_distinct
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of
@@ -201,3 +203,52 @@ view-impl-Read-a-T-get_walked-in_bounds-self-values generics known =
     let placed = at_place_of members known.index.result place
           (grind only (known.position_hinted-position.ensures.value, known.in_ok-position.is)) in
     grind only (at_bound members place placed, known.invariant_of-self.paired)
+
+-- ---- `kept_by`
+
+pub registry-views-impl-Registry-kept_by-loop-index-preserved {𝓁} : needs.registry-views-impl-Registry-kept_by-loop-index-preserved-goal {𝓁}
+registry-views-impl-Registry-kept_by-loop-index-preserved known =
+    let world = known.args.self.now in
+    let entities = world.entities.entities in
+    let Wanted : Entity → Type 0 = Keeps world known.args.filter.now in
+    let index = known.loop-index.index in
+    let found = known.loop-index.found in
+    let visited = known.loop-index.invariant in
+    let at_world : known.at.result ≡ entity_at entities index =
+      known.at.ensures.value ∙ ap (λ (it : World). entity_at it.entities.entities index) (sym known.fields_of-self.is) in
+    let Next : List Entity → Type 0 = Visited Wanted Some (index + 1) in
+    let result : Next known.after-match-at.found = elim known.after-match-at.branch [
+      | inl way ↦
+          let entity = way.in-Some.field-0 in
+          let (live, index_is) = at_is_alive entities index entity (sym at_world ∙ way.in-Some.is) in
+          let only : (other : Entity) → Wanted other → other.index ≡ index → other ≡ entity =
+            λ other wanted same. one_alive entities other entity (same ∙ sym index_is) wanted.alive live in
+          elim way.if-keeps.branch [
+            | inl pushed ↦ subst Next (sym (way.found-is ∙ pushed.found-is ∙ pushed.push.ensures.value))
+                (kept Wanted Some index found entity visited
+                  (λ place before at. let same : place ≡ entity.index = grind only at in absurd (omega only (before, index_is, same)))
+                  (ap Some (sym index_is)) ((way.keeps.ensures.value).0 pushed.if-keeps.is)
+                  (λ other wanted same. only other wanted (same ∙ index_is)))
+            | inr not ↦ subst Next (sym (way.found-is ∙ not.found-is))
+                (skipped Wanted Some index found visited λ other wanted at.
+                  absurd (grind only (not.if-keeps.is, (way.keeps.ensures.value).1
+                    (subst Wanted (only other wanted (grind only at)) wanted))))
+          ]
+      | inr way ↦ subst Next (sym way.found-is)
+          (skipped Wanted Some index found visited λ other wanted at.
+            absurd (grind only (wanted.alive, at_is_dead entities index other (sym at_world ∙ way.in-None.is) (grind only at))))
+    ] in
+    subst (λ next. Visited Wanted Some next known.after-match-at.found)
+      (sym (mod-eq_of_lt (omega only (known.loop-index-test.is, known.len.range)))) result
+
+pub registry-views-impl-Registry-kept_by-returns {𝓁} : needs.registry-views-impl-Registry-kept_by-returns-goal {𝓁}
+registry-views-impl-Registry-kept_by-returns known =
+    let world = known.args.self.now in
+    let slots = known.slots.result.now in
+    let slots_are : entities_in slots ≡ world.entities.entities =
+      known.slots.ensures.entities ∙ ap (λ (it : World). it.entities.entities) (sym known.fields_of-self.is) in
+    finished (Keeps world known.args.filter.now) Some known.loop-index.index known.loop-index.found known.loop-index.invariant
+      λ entity keeps.
+        let inside = live_inside slots entity.index
+          (ap (λ (them : Entities). (them entity.index).is_live) slots_are ∙ is_live_of world.entities.entities entity keeps.alive) in
+        (entity.index, omega only (inside, known.loop-index-test.is, known.len.ensures.value), refl)

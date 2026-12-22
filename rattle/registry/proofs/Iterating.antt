@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, inl, inr, length, not, refl, true, ⊤, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌
 use Rattle.registry.crate.needs as needs
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.registry.crate.proofs.Visits use Visited
+from Rattle.registry.crate.proofs.Visits use Visited, live_inside
 from Rattle.registry.crate.proofs.Walks use
     Called, all_taken, backwards, backwards_apart, backwards_reaches, called_too, chosen_next, finished, gets_to_all, on_past_kept, on_past_left_out, on_past_nobody, past_kept,
     past_left_out, past_nobody, still_same, walk_apart, walks_if_counted
@@ -39,12 +39,6 @@ query-impl-Walk-a-positions-returns-clause-counts known count is = elim known.ma
   where
     entities : Entities
     entities = known.args.entities.now.entities
-    live_inside : (slots : List Entity) (index : ℕ) → (entities_in slots index).is_live ≡ true → index < length slots
-    live_inside slots index live = go (get_elem? slots index) refl
-      where
-        go : (at : Option Entity) → get_elem? slots index ≡ at → index < length slots
-        go (Some slot) is = at_bound slots index is
-        go None is = absurd (grind only (live, is))
 
 fits_next : (which count space : ℕ) → which < count → count < space → (which + 1) % space ≡ which + 1
 fits_next which count space inside fits = mod-eq_of_lt (omega only (inside, fits))

@@ -7,7 +7,7 @@ use storage::{Entity, EntityStore};
 
 use crate::Job;
 use crate::receipt::Receipt;
-use crate::stage::{HiddenTurn, Taker, Turn, Typed, hidden, matching_of, offer_to, show_to, take_ready};
+use crate::stage::{HiddenTurn, Taker, Turn, Typed, hidden, offer_to, show_to, take_ready};
 
 /// A job whose request writes the component that it walks, and only reads others, so that the members of that
 /// component can be cut into runs for threads to walk at once.
@@ -31,13 +31,6 @@ where
 {
     fn taker<'a>(&'a mut self) -> Box<dyn Taker<'a> + Drop + 'a> {
         Box::new(TakesSplit::<'a, T, B, F> { ask: &self.ask, query: Some(self.ask.query()), body: &self.body, job: &self.job })
-    }
-
-    #[partial]
-    fn matching(&self, registry: &mut registry::Registry) -> Vec<Entity>
-        panics_only_if { ⊤ }
-    {
-        matching_of(registry, &self.ask)
     }
 }
 

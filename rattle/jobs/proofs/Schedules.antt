@@ -1,0 +1,299 @@
+-- The answers to the goals of `Jobs::matching_entities`, `schedule` and `schedule_of`.
+from RattleGenerated.Prelude use ThisTarget
+mod Schedules ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌, ◌↔◌
+use Rattle.jobs.crate.needs as needs
+from Rattle.jobs.crate.proofs.Hooks use map_pushed, take_all
+from Rattle.jobs.crate.proofs.Runs use as_job, counts_up, length_as_jobs, mapped_more, scheduled_below, take_more
+from Rattle.jobs.specs use AreNamed, Declared, Earliest, EachOnce, Entity, Listed, Ordered, as_jobs, chosen, chosen_jobs, declared_as, is_among
+from Rattle.registry.specs use is_entity
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb
+from Rattle.storage.contracts use entity-Entity-impl-PartialEq-members
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Sequences.Search use HasAny
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, take
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- `entities_at` and `entities_by_stage`
+
+pub runner-entities_at-loop-which-preserved {𝓁} : needs.runner-entities_at-loop-which-preserved-goal {𝓁}
+runner-entities_at-loop-which-preserved known = 
+    let entities = known.args.entities.now in
+    let positions = known.args.positions.now in
+    let which = known.loop-which.which in
+    let entity = known.element-entities.value in
+    ap (map Some) known.push.ensures.value ∙ map_pushed Some known.loop-which.found entity
+    ∙ (λ i. known.loop-which.invariant i ++ (sym known.element-entities.is i ∷ []))
+    ∙ sym (mapped_more (get_elem? entities) positions which known.element-positions.value known.element-positions.is)
+    ∙ ap (λ n. map (get_elem? entities) (take n positions))
+        (sym (counts_up which known.len.result (address_space known.target) known.loop-which-test.is known.len.range))
+
+pub runner-entities_at-returns {𝓁} : needs.runner-entities_at-returns-goal {𝓁}
+runner-entities_at-returns known = 
+    known.loop-which.invariant
+    ∙ ap (map (get_elem? known.args.entities.now)) (take_all known.args.positions.now known.loop-which.which
+        (omega only (known.loop-which-test.is, known.loop-which.is-between, known.len.ensures.value)))
+
+pub runner-entities_by_stage-entities_at-requires {𝓁} : needs.runner-entities_by_stage-entities_at-requires-goal {𝓁}
+runner-entities_by_stage-entities_at-requires known place position at = 
+    scheduled_below (length known.args.entities.now) known.args.stages.now known.requires
+      known.loop-stage.stage known.element-stages.value place position known.element-stages.is
+      (subst (λ positions. get_elem? positions place ≡ Some position) known.deref.ensures.value at)
+
+pub runner-entities_by_stage-loop-stage-preserved {𝓁} : needs.runner-entities_by_stage-loop-stage-preserved-goal {𝓁}
+runner-entities_by_stage-loop-stage-preserved known = 
+    let at = map (get_elem? known.args.entities.now) in
+    let stages = known.args.stages.now in
+    let stage = known.loop-stage.stage in
+    ap (map (map Some)) known.push.ensures.value ∙ map_pushed (map Some) known.loop-stage.named known.entities_at.result
+    ∙ (λ i. known.loop-stage.invariant i ++ ((known.entities_at.ensures.value ∙ ap at known.deref.ensures.value) i ∷ []))
+    ∙ sym (mapped_more at stages stage known.element-stages.value known.element-stages.is)
+    ∙ ap (λ n. map at (take n stages))
+        (sym (counts_up stage known.len.result (address_space known.target) known.loop-stage-test.is known.len.range))
+
+pub runner-entities_by_stage-returns {𝓁} : needs.runner-entities_by_stage-returns-goal {𝓁}
+runner-entities_by_stage-returns known = 
+    known.loop-stage.invariant
+    ∙ ap (map (map (get_elem? known.args.entities.now))) (take_all known.args.stages.now known.loop-stage.stage
+        (omega only (known.loop-stage-test.is, known.loop-stage.is-between, known.len.ensures.value)))
+
+as_many_entities : {listed : Listed} {jobs : List Declared} {entities : List Entity} → listed ≡ record { jobs = jobs; entities = entities }
+    → length entities ≡ length jobs → length listed.entities ≡ length listed.jobs
+as_many_entities is same = ap (λ (it : Listed). length it.entities) is ∙ same ∙ ap (λ (it : Listed). length it.jobs) (sym is)
+
+-- ---- `access_of`
+
+declared_next : (entities : List Entity) (jobs : List Declared) (wanted entity : Entity) (job : Declared) (place : ℕ)
+    → get_elem? entities place ≡ Some entity → get_elem? jobs place ≡ Some job
+    → declared_as (take place entities) (take place jobs) wanted ≡ None → is_entity entity wanted ≡ false
+    → declared_as (take (suc place) entities) (take (suc place) jobs) wanted ≡ None
+declared_next [] _ _ _ _ _ never _ _ _ = absurd (grind only never)
+declared_next (_ ∷ _) [] _ _ _ _ _ never _ _ = absurd (grind only never)
+declared_next (first ∷ _) (own ∷ _) wanted entity job zero at _ _ other = grind only (at, other)
+declared_next (first ∷ entities) (own ∷ jobs) wanted entity job (suc place) at at_job none other =
+    go (is_entity first wanted) refl (λ none. declared_next entities jobs wanted entity job place at at_job none other)
+  where
+    Rest : Type 0
+    Rest = declared_as (take place entities) (take place jobs) wanted ≡ None → declared_as (take (suc place) entities) (take (suc place) jobs) wanted ≡ None
+
+    go : (is : Bool) → is_entity first wanted ≡ is → Rest → declared_as (take (suc (suc place)) (first ∷ entities)) (take (suc (suc place)) (own ∷ jobs)) wanted ≡ None
+    go true is _ = absurd (grind only (none, is))
+    go false is rest = grind only (is, rest (grind only (none, is)))
+
+declared_here : (entities : List Entity) (jobs : List Declared) (wanted entity : Entity) (job : Declared) (place : ℕ)
+    → get_elem? entities place ≡ Some entity → get_elem? jobs place ≡ Some job
+    → declared_as (take place entities) (take place jobs) wanted ≡ None → is_entity entity wanted ≡ true
+    → declared_as entities jobs wanted ≡ Some job
+declared_here [] _ _ _ _ _ never _ _ _ = absurd (grind only never)
+declared_here (_ ∷ _) [] _ _ _ _ _ never _ _ = absurd (grind only never)
+declared_here (first ∷ _) (own ∷ _) wanted entity job zero at at_job _ is = grind only (at, at_job, is)
+declared_here (first ∷ entities) (own ∷ jobs) wanted entity job (suc place) at at_job none is =
+    go (is_entity first wanted) refl (λ none. declared_here entities jobs wanted entity job place at at_job none is)
+  where
+    go : (here : Bool) → is_entity first wanted ≡ here
+        → (declared_as (take place entities) (take place jobs) wanted ≡ None → declared_as entities jobs wanted ≡ Some job)
+        → declared_as (first ∷ entities) (own ∷ jobs) wanted ≡ Some job
+    go true here _ = absurd (grind only (none, here))
+    go false here rest = grind only (here, rest (grind only (none, here)))
+
+-- The derived `==` of entities ends in one more `&& true`.
+and_true : (one other : Bool) → (one && (other && true)) ≡ (one && other)
+and_true true true = refl
+and_true true false = refl
+and_true false _ = refl
+
+same_if_eq {𝓁} : (left right : Entity) → (entity-Entity-impl-PartialEq-members {𝓁}).eq left right ≡ is_entity left right
+same_if_eq left right =
+    (λ i. nat_eq_is_eqb i left.version right.version && (nat_eq_is_eqb i left.index right.index && true))
+    ∙ and_true (eqb left.version right.version) (eqb left.index right.index)
+
+pub runner-impl-Jobs-access_of-returns-then-eq {𝓁} : needs.runner-impl-Jobs-access_of-returns-then-eq-goal {𝓁}
+runner-impl-Jobs-access_of-returns-then-eq known =
+    let which = known.loop-which.which in
+    let entity = known.element-value.value in
+    let job = known.element-value-2.value in
+    sym (declared_here known.args.self.now.entities known.args.self.now.jobs known.args.job entity job which
+      (subst (λ list. get_elem? list which ≡ Some entity)
+        (known.deref.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) known.element-value.is)
+      (subst (λ list. get_elem? list which ≡ Some job)
+        (known.deref-then-eq.ensures.value ∙ ap (λ (it : Listed). it.jobs) (sym known.fields_of-self.is)) known.element-value-2.is)
+      known.loop-which.invariant
+      (sym (same_if_eq {𝓁} entity known.args.job) ∙ sym known.eq.ensures.value ∙ known.if-eq.is))
+
+pub runner-impl-Jobs-access_of-loop-which-preserved {𝓁} : needs.runner-impl-Jobs-access_of-loop-which-preserved-goal {𝓁}
+runner-impl-Jobs-access_of-loop-which-preserved known =
+    let which = known.loop-which.which in
+    let entity = known.element-value.value in
+    let entities = known.args.self.now.entities in
+    let jobs = known.args.self.now.jobs in
+    let at : get_elem? entities which ≡ Some entity = subst (λ list. get_elem? list which ≡ Some entity)
+          (known.deref.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) known.element-value.is in
+    let lengths = as_many_entities known.fields_of-self.is known.invariant_of-self.aligned.0 in
+    let (job, at_job) = has_some jobs which (omega only (at_bound entities which at, lengths)) in
+    ap (λ n. declared_as (take n entities) (take n jobs) known.args.job)
+        (counts_up which known.len.result (address_space known.target) known.loop-which-test.is known.len.range)
+    ∙ declared_next entities jobs known.args.job entity job which at at_job known.loop-which.invariant
+        (sym (same_if_eq {𝓁} entity known.args.job) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
+
+pub runner-impl-Jobs-access_of-returns {𝓁} : needs.runner-impl-Jobs-access_of-returns-goal {𝓁}
+runner-impl-Jobs-access_of-returns known =
+    let which = known.loop-which.which in
+    let entities_len : length known.args.self.now.entities ≤ which =
+      omega only (ap (λ (it : Listed). length it.entities) known.fields_of-self.is, known.loop-which-test.is, known.len.ensures.value) in
+    let jobs_len : length known.args.self.now.jobs ≤ which =
+      omega only (ap (λ (it : Listed). length it.jobs) known.fields_of-self.is, known.invariant_of-self.aligned.0,
+        ap (λ (it : Listed). length it.entities) known.fields_of-self.is, entities_len) in
+    sym known.loop-which.invariant
+    ∙ (λ i. declared_as (take_all known.args.self.now.entities which entities_len i) (take_all known.args.self.now.jobs which jobs_len i) known.args.job)
+
+-- ---- `schedule_of`
+
+chosen_next : (among entities : List Entity) (entity : Entity) (place : ℕ) → get_elem? entities place ≡ Some entity
+    → chosen (is_among among) (take (suc place) entities)
+      ≡ cond (is_among among entity) (chosen (is_among among) (take place entities) ++ (entity ∷ [])) (chosen (is_among among) (take place entities))
+chosen_next _ [] _ _ never = absurd (grind only never)
+chosen_next among (first ∷ _) entity zero at = grind only at
+chosen_next among (first ∷ rest) entity (suc place) at = grind (chosen_next among rest entity place at)
+
+jobs_next : (among entities : List Entity) (jobs : List Declared) (entity : Entity) (job : Declared) (place : ℕ)
+    → get_elem? entities place ≡ Some entity → get_elem? jobs place ≡ Some job
+    → chosen_jobs among (take (suc place) entities) (take (suc place) jobs)
+      ≡ cond (is_among among entity) (chosen_jobs among (take place entities) (take place jobs) ++ (job ∷ []))
+          (chosen_jobs among (take place entities) (take place jobs))
+jobs_next _ [] _ _ _ _ never _ = absurd (grind only never)
+jobs_next _ (_ ∷ _) [] _ _ _ _ never = absurd (grind only never)
+jobs_next among (first ∷ _) (own ∷ _) entity job zero at at_job = grind only (at, at_job)
+jobs_next among (first ∷ entities) (own ∷ jobs) entity job (suc place) at at_job =
+    grind (jobs_next among entities jobs entity job place at at_job)
+
+among_if {𝓁} : (list : List Entity) (entity : Entity) → is_among list entity ≡ true
+    → HasAny (λ x. (entity-Entity-impl-PartialEq-members {𝓁}).eq x entity) list
+among_if [] _ never = absurd (grind only never)
+among_if (first ∷ rest) entity is = go (is_entity first entity) refl (among_if {𝓁} rest entity)
+  where
+    Test : Entity → Bool
+    Test x = (entity-Entity-impl-PartialEq-members {𝓁}).eq x entity
+
+    go : (here : Bool) → is_entity first entity ≡ here → (is_among rest entity ≡ true → HasAny Test rest) → HasAny Test (first ∷ rest)
+    go true here _ = (0, first, refl, same_if_eq {𝓁} first entity ∙ here)
+    go false here later = let (i, x, at, test) = later (grind only (is, here)) in (suc i, x, at, test)
+
+among_each : (list : List Entity) (entity x : Entity) (i : ℕ) → get_elem? list i ≡ Some x → is_entity x entity ≡ true → is_among list entity ≡ true
+among_each [] _ _ _ never _ = absurd (grind only never)
+among_each (first ∷ _) entity x zero at is = grind only (at, is)
+among_each (first ∷ rest) entity x (suc i) at is = grind only (among_each rest entity x i at is)
+
+among_is {𝓁} : (list : List Entity) (entity : Entity) (found : Bool)
+    → (found ≡ true) ↔ HasAny (λ x. (entity-Entity-impl-PartialEq-members {𝓁}).eq x entity) list → is_among list entity ≡ found
+among_is list entity true (has, _) = let (i, x, at, test) = has refl in among_each list entity x i at (sym (same_if_eq {𝓁} x entity) ∙ test)
+among_is list entity false (_, all) = go (is_among list entity) refl
+  where
+    go : (is : Bool) → is_among list entity ≡ is → is_among list entity ≡ false
+    go false is = is
+    go true is = absurd (grind only (all (among_if {𝓁} list entity is)))
+
+found_once : {A : Type 0} (list : List A) (place : ℕ) (one other : A) → get_elem? list place ≡ Some one → get_elem? list place ≡ Some other → one ≡ other
+found_once list place one other at at_other = grind only (at, at_other)
+
+length_chosen : (among entities : List Entity) (jobs : List Declared) → length entities ≡ length jobs
+    → length (chosen (is_among among) entities) ≡ length (chosen_jobs among entities jobs)
+length_chosen _ [] [] _ = refl
+length_chosen _ [] (_ ∷ _) never = absurd (omega only never)
+length_chosen _ (_ ∷ _) [] never = absurd (omega only never)
+length_chosen among (entity ∷ entities) (job ∷ jobs) same = grind (length_chosen among entities jobs (omega only same))
+
+pub runner-impl-Jobs-schedule_of-loop-which-preserved {𝓁} : needs.runner-impl-Jobs-schedule_of-loop-which-preserved-goal {𝓁}
+runner-impl-Jobs-schedule_of-loop-which-preserved known =
+    let which = known.loop-which.which in
+    let entity = known.element-value.value in
+    let among = known.args.jobs.now in
+    let entities = known.args.self.now.entities in
+    let jobs = known.args.self.now.jobs in
+    let at : get_elem? entities which ≡ Some entity = subst (λ list. get_elem? list which ≡ Some entity)
+          (known.deref.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) known.element-value.is in
+    let lengths = as_many_entities known.fields_of-self.is known.invariant_of-self.aligned.0 in
+    let (job, at_job) = has_some jobs which (omega only (at_bound entities which at, lengths)) in
+    let is : is_among among entity ≡ known.contains.result = among_is {𝓁} among entity known.contains.result known.contains.ensures.value in
+    let next = counts_up which known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
+    let chosen_now = chosen_next among entities entity which at in
+    let jobs_now = jobs_next among entities jobs entity job which at at_job in
+    let (entities_are, accesses_are) = known.loop-which.invariant in
+    elim known.if-contains.branch [
+      | inl way ↦
+          let among_them : is_among among entity ≡ true = is ∙ way.if-contains.is in
+          let same_entity : way.element-value-2.value ≡ entity =
+            found_once entities which way.element-value-2.value entity
+              (subst (λ list. get_elem? list which ≡ Some way.element-value-2.value)
+                (way.deref-then-contains.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) way.element-value-2.is) at in
+          let same_job : way.element-value-3.value ≡ job =
+            found_once jobs which way.element-value-3.value job
+              (subst (λ list. get_elem? list which ≡ Some way.element-value-3.value)
+                (way.deref-then-contains-2.ensures.value ∙ ap (λ (it : Listed). it.jobs) (sym known.fields_of-self.is)) way.element-value-3.is) at_job in
+          (way.entities-is ∙ way.push.ensures.value ∙ (λ i. entities_are i ++ (same_entity i ∷ []))
+              ∙ sym (chosen_now ∙ ap (λ is. cond is (chosen (is_among among) (take which entities) ++ (entity ∷ [])) (chosen (is_among among) (take which entities))) among_them)
+              ∙ ap (λ n. chosen (is_among among) (take n entities)) (sym next),
+            way.accesses-is ∙ way.push-then-contains.ensures.value
+              ∙ (λ i. accesses_are i ++ ((way.job_access.ensures.value ∙ ap as_job same_job) i ∷ []))
+              ∙ sym (map_pushed as_job (chosen_jobs among (take which entities) (take which jobs)) job)
+              ∙ ap as_jobs (sym (jobs_now ∙ ap (λ is. cond is (chosen_jobs among (take which entities) (take which jobs) ++ (job ∷ []))
+                  (chosen_jobs among (take which entities) (take which jobs))) among_them))
+              ∙ ap (λ n. as_jobs (chosen_jobs among (take n entities) (take n jobs))) (sym next))
+      | inr way ↦
+          let not_among : is_among among entity ≡ false = is ∙ way.if-contains.is in
+          (way.entities-is ∙ entities_are
+              ∙ sym (chosen_now ∙ ap (λ is. cond is (chosen (is_among among) (take which entities) ++ (entity ∷ [])) (chosen (is_among among) (take which entities))) not_among)
+              ∙ ap (λ n. chosen (is_among among) (take n entities)) (sym next),
+            way.accesses-is ∙ accesses_are
+              ∙ ap as_jobs (sym (jobs_now ∙ ap (λ is. cond is (chosen_jobs among (take which entities) (take which jobs) ++ (job ∷ []))
+                  (chosen_jobs among (take which entities) (take which jobs))) not_among))
+              ∙ ap (λ n. as_jobs (chosen_jobs among (take n entities) (take n jobs))) (sym next))
+    ]
+
+mod _ {𝓁} (known : needs.runner-impl-Jobs-schedule_of-known-15 {𝓁}) where
+  chosen_all : (known.loop-which.entities ≡ chosen (is_among known.args.jobs.now) known.args.self.now.entities)
+      × (known.loop-which.accesses ≡ as_jobs (chosen_jobs known.args.jobs.now known.args.self.now.entities known.args.self.now.jobs))
+      × (length known.args.self.now.entities ≡ length known.args.self.now.jobs)
+  chosen_all =
+      let which = known.loop-which.which in
+      let among = known.args.jobs.now in
+      let entities = known.args.self.now.entities in
+      let jobs = known.args.self.now.jobs in
+      let lengths = as_many_entities known.fields_of-self.is known.invariant_of-self.aligned.0 in
+      let entities_len : length entities ≤ which =
+        omega only (ap (λ (it : Listed). length it.entities) known.fields_of-self.is, known.loop-which-test.is, known.len.ensures.value) in
+      let all_entities = take_all entities which entities_len in
+      let all_jobs = take_all jobs which (omega only (lengths, entities_len)) in
+      (known.loop-which.invariant.0 ∙ ap (chosen (is_among among)) all_entities,
+        known.loop-which.invariant.1 ∙ (λ i. as_jobs (chosen_jobs among (all_entities i) (all_jobs i))),
+        lengths)
+
+  -- As many entities as jobs are chosen, so what the scheduler says of the one holds of the other.
+  as_many : length known.deref-3.result.now ≡ length known.deref-2.result.now
+  as_many =
+      let (entities_are, accesses_are, lengths) = chosen_all in
+      ap length (known.deref-3.ensures.value ∙ accesses_are) ∙ length_as_jobs _
+      ∙ sym (length_chosen known.args.jobs.now known.args.self.now.entities known.args.self.now.jobs lengths)
+      ∙ ap length (sym (known.deref-2.ensures.value ∙ entities_are))
+
+pub runner-impl-Jobs-schedule_of-entities_by_stage-requires {𝓁} : needs.runner-impl-Jobs-schedule_of-entities_by_stage-requires-goal {𝓁}
+runner-impl-Jobs-schedule_of-entities_by_stage-requires known =
+    subst (λ stages. EachOnce (length known.deref-2.result.now) stages) (sym known.deref-4.ensures.value)
+      (subst (λ count. EachOnce count known.schedule.result) (as_many known.before) known.schedule.ensures.once)
+
+pub runner-impl-Jobs-schedule_of-returns {𝓁} : needs.runner-impl-Jobs-schedule_of-returns-goal {𝓁}
+runner-impl-Jobs-schedule_of-returns known =
+    let (entities_are, accesses_are, lengths) = chosen_all known.before.before in
+    let jobs = chosen_jobs known.args.jobs.now known.args.self.now.entities known.args.self.now.jobs in
+    let given : known.deref-3.result.now ≡ as_jobs jobs = known.deref-3.ensures.value ∙ accesses_are in
+    record {
+      stages = known.schedule.result;
+      once = subst (λ count. EachOnce count known.schedule.result) (ap length given ∙ length_as_jobs jobs) known.schedule.ensures.once;
+      ordered = subst (λ accesses. Ordered accesses known.schedule.result) given known.schedule.ensures.ordered;
+      earliest = subst (λ accesses. Earliest accesses known.schedule.result) given known.schedule.ensures.earliest;
+      names = subst (λ entities. AreNamed entities known.schedule.result known.entities_by_stage.result) (known.deref-2.ensures.value ∙ entities_are)
+        (subst (λ stages. AreNamed known.deref-2.result.now stages known.entities_by_stage.result) known.deref-4.ensures.value known.entities_by_stage.ensures.value);
+    }

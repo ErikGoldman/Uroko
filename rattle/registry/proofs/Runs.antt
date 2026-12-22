@@ -1,0 +1,176 @@
+-- That a component's members are cut into runs with nothing lost, and what each run gives.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Runs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, [], true, inl, inr, length, max, refl, ℕ, ◌++◌, ◌%◌, ◌+◌, ◌/◌, ◌≡◌, ◌<◌, ◌≤◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
+use Rattle.registry.crate.needs as needs
+from Rattle.registry.specs use AreCutFrom, Lent, dirty_at, joined
+from Rattle.storage.specs.Handles use Entities
+from Rattle.storage.types use sparse_set-Changes as Changes
+from RattleOwnership.References use MutValue
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, changed_at_is, past_end
+from RattleLanguage.Target use address_space
+from native.Nat use mod-eq_of_lt
+from native.List use drop, get_elem?, length-append, set, take, take-append-drop
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Cutting the last of what is joined changes nothing.
+joined_cut : {Run A : Type 0} (of : Run → List A) (runs : List Run) (rest front back : Run) → of front ++ (of back ++ []) ≡ of rest
+    → joined of ((runs ++ [ front ]) ++ [ back ]) ≡ joined of (runs ++ [ rest ])
+joined_cut of [] rest front back same = same ∙ sym (append-nil (of rest))
+joined_cut of (run ∷ runs) rest front back same = ap (λ all. of run ++ all) (joined_cut of runs rest front back same)
+
+cut_again : {T : Type 0} (whole : Lent T) (runs : List (Lent T)) (rest front back : Lent T)
+    → AreCutFrom whole (runs ++ [ rest ]) → AreCutFrom rest [ front, back ] → AreCutFrom whole ((runs ++ [ front ]) ++ [ back ])
+cut_again {T} whole runs rest front back cut again =
+    let of_rest : (run : Lent T) → run.alive ≡ rest.alive → run.alive ≡ whole.alive =
+      λ run same. same ∙ cut.alive (length runs) rest (at_end runs rest) in
+    record {
+      alive = λ place run at. elim (at_pushed (runs ++ [ front ]) back place run at) [
+        | inl last ↦ of_rest run (ap (λ (it : Lent T). it.alive) last.1 ∙ again.alive 1 back refl)
+        | inr before ↦ elim (at_pushed runs front place run before) [
+          | inl last ↦ of_rest run (ap (λ (it : Lent T). it.alive) last.1 ∙ again.alive 0 front refl)
+          | inr earlier ↦ cut.alive place run (at_front runs [ rest ] place (at_bound runs place earlier) ∙ earlier)
+        ]
+      ];
+      members = joined_cut (λ (run : Lent T). run.members) runs rest front back again.members ∙ cut.members;
+      values = joined_cut (λ (run : Lent T). run.values.old) runs rest front back again.values ∙ cut.values;
+      changes = joined_cut (λ (run : Lent T). run.changes.old) runs rest front back again.changes ∙ cut.changes;
+      values_left = joined_cut (λ (run : Lent T). run.values.new) runs rest front back again.values_left ∙ cut.values_left;
+      changes_left = joined_cut (λ (run : Lent T). run.changes.new) runs rest front back again.changes_left ∙ cut.changes_left;
+    }
+
+uncut : {T : Type 0} (whole : Lent T) → AreCutFrom whole [ whole ]
+uncut {T} whole = record {
+  alive = λ place run at. elim (at_pushed [] whole place run at) [
+    | inl it ↦ ap (λ (it : Lent T). it.alive) it.1
+    | inr never ↦ absurd (grind only never)
+  ];
+  members = append-nil whole.members;
+  values = append-nil whole.values.old;
+  changes = append-nil whole.changes.old;
+  values_left = append-nil whole.values.new;
+  changes_left = append-nil whole.changes.new;
+}
+
+halves : {A : Type 0} (list front back : List A) (middle : ℕ) → front ≡ take middle list → back ≡ drop middle list → front ++ (back ++ []) ≡ list
+halves list front back middle is_front is_back =
+    ap (λ it. front ++ it) (append-nil back) ∙ (λ i. is_front i ++ is_back i) ∙ take-append-drop middle list
+
+abbrev rewritten : {T : Type 0} → Entities → List ℕ → MutValue (List T) → MutValue (List Changes) → List T → List Changes → Lent T
+rewritten alive members values changes values_now changes_now = record {
+  alive = alive;
+  members = members;
+  values = record { old = values_now; new = values.new };
+  changes = record { old = changes_now; new = changes.new };
+}
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
+  pub view-impl-Run-a-T-walked-returns-then-position-len : needs.view-impl-Run-a-T-walked-returns-then-position-len-goal {𝓁}
+  view-impl-Run-a-T-walked-returns-then-position-len generics known index at =
+      absurd (let past = past_end known.args.self.now.members known.args.position 
+        (subst (λ members. length members ≤ known.args.position) (sym (ap (λ (it : Lent generics.T.Value). it.members) known.fields_of-self.is))
+          (grind only (known.len.ensures.value, known.if-position-len.is))) in grind only (past, at))
+
+  pub view-impl-Run-a-T-write_at-returns : needs.view-impl-Run-a-T-write_at-returns-goal {𝓁}
+  view-impl-Run-a-T-write_at-returns generics known =
+      let T = generics.T.Value in
+      let is = known.fields_of-self.is in
+      let place = known.args.position in
+      let marked = changed_at_is known.fields_of-self.changes.old place (λ it. record { dirty = true; added = it.added }) known.element-self-changes.value known.element-self-changes.is in
+      (subst (λ members. place < length members) (sym (ap (λ (it : Lent T). it.members) is)) (grind only (known.if-position-len.is, known.len.ensures.value)),
+        (ap (λ (it : Lent T). get_elem? it.values.old place) is ∙ known.element-self-values.is,
+          known.end-self
+            ∙ ap (λ changes. rewritten known.fields_of-self.entities.now.entities known.fields_of-self.members.now
+                known.fields_of-self.values known.fields_of-self.changes (set known.fields_of-self.values.old place known.borrow-values.new) changes) (sym marked)
+            ∙ sym (ap (λ (it : Lent T). rewritten it.alive it.members it.values it.changes
+                (set it.values.old place known.borrow-values.new) (dirty_at it.changes.old (Some place))) is)))
+
+  pub view-impl-Run-a-T-split-returns-clause-cuts : needs.view-impl-Run-a-T-split-returns-clause-cuts-goal {𝓁}
+  view-impl-Run-a-T-split-returns-clause-cuts generics known =
+      let T = generics.T.Value in
+      let is = known.fields_of-self.is in
+      let middle = known.args.middle in
+      let members = known.split_at-front_members in
+      let values = known.split_at_mut-front_values in
+      let changes = known.split_at_mut-front_changes in record {
+        alive = λ place run at. elim (at_pushed [ _ ] _ place run at) [
+          | inl last ↦ ap (λ (it : Lent T). it.alive) last.1 ∙ sym (ap (λ (it : Lent T). it.alive) is)
+          | inr before ↦ elim (at_pushed [] _ place run before) [
+            | inl first ↦ ap (λ (it : Lent T). it.alive) first.1 ∙ sym (ap (λ (it : Lent T). it.alive) is)
+            | inr never ↦ absurd (grind only never)
+          ]
+        ];
+        members = halves known.fields_of-self.members.now members.result.0.now members.result.1.now middle members.ensures.front members.ensures.rest
+          ∙ sym (ap (λ (it : Lent T). it.members) is);
+        values = halves known.fields_of-self.values.old values.result.0.old values.result.1.old middle values.ensures.front values.ensures.rest
+          ∙ sym (ap (λ (it : Lent T). it.values.old) is);
+        changes = halves known.fields_of-self.changes.old changes.result.0.old changes.result.1.old middle changes.ensures.front changes.ensures.rest
+          ∙ sym (ap (λ (it : Lent T). it.changes.old) is);
+        values_left = ap (λ it. known.borrow-front_values.new ++ it) (append-nil known.borrow-back_values.new)
+          ∙ (λ i. sym known.end-front_values i ++ sym known.end-back_values i) ∙ sym values.ensures.writes_back ∙ sym known.end-self-values
+          ∙ sym (ap (λ (it : Lent T). it.values.new) is);
+        changes_left = ap (λ it. known.borrow-front_changes.new ++ it) (append-nil known.borrow-back_changes.new)
+          ∙ (λ i. sym known.end-front_changes i ++ sym known.end-back_changes i) ∙ sym changes.ensures.writes_back ∙ sym known.end-self-changes
+          ∙ sym (ap (λ (it : Lent T). it.changes.new) is);
+      }
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+  pub view-impl-Write-a-T-2-into_runs-loop-which-init : needs.view-impl-Write-a-T-2-into_runs-loop-which-init-goal {𝓁}
+  view-impl-Write-a-T-2-into_runs-loop-which-init generics known =
+      let rest = known.into_run-rest.result in
+      let none : known.new-runs.result ≡ [] = known.new-runs.ensures.value in
+      (grind (known.len.ensures.value, known.len-2.ensures.value, known.max-count.ensures.value, auto), ap length none, subst (λ (runs : List (Lent generics.T.Value)). AreCutFrom rest (runs ++ [ rest ])) (sym none) (uncut rest),
+        λ place run at. absurd (grind only (none, at)))
+
+  pub view-impl-Write-a-T-2-into_runs-loop-which-preserved : needs.view-impl-Write-a-T-2-into_runs-loop-which-preserved-goal {𝓁}
+  view-impl-Write-a-T-2-into_runs-loop-which-preserved generics known =
+      let T = generics.T.Value in
+      let was = known.loop-which.invariant in
+      let pushed = known.push.ensures.value in
+      let front = known.split-front.result.0 in
+      let back = known.split-front.result.1 in
+      let share : (known.len.result / known.max-count.result ≤ length front.members) × (length front.members ≤ known.len.result / known.max-count.result + 1) =
+        elim known.if-which-longer.branch [
+          | inl way ↦ grind only (known.split-front.ensures.front, way.length-is, way.length.is)
+          | inr way ↦ grind only (known.split-front.ensures.front, way.length-is)
+        ] in
+      let next : (known.loop-which.which + 1) % address_space known.target ≡ known.loop-which.which + 1 =
+        mod-eq_of_lt (omega only (known.loop-which-test.is, known.max-count.range)) in
+      (elim known.if-which-longer.branch [
+          | inl way ↦ grind (next, was.0, known.split-front.ensures.back, way.length-is, way.length.is, way.if-which-longer.is, known.loop-which-test.is, known.loop-which.is-between, auto)
+          | inr way ↦ grind (next, was.0, known.split-front.ensures.back, way.length-is, way.if-which-longer.is, known.loop-which-test.is, known.loop-which.is-between, auto)
+        ],
+        ap length pushed ∙ grind (next, was.1, known.loop-which.is-between, length-append known.loop-which.runs [ front ]),
+        subst (λ (runs : List (Lent T)). AreCutFrom known.into_run-rest.result (runs ++ [ back ])) (sym pushed)
+          (cut_again known.into_run-rest.result known.loop-which.runs known.loop-which.rest front back was.2 known.split-front.ensures.cuts),
+        λ place run at. elim (at_pushed known.loop-which.runs front place run (ap (λ list. get_elem? list place) (sym pushed) ∙ at)) [
+          | inl last ↦ subst (λ (it : Lent T). (known.len.result / known.max-count.result ≤ length it.members) × (length it.members ≤ known.len.result / known.max-count.result + 1)) (sym last.1) share
+          | inr before ↦ was.3 place run before
+        ])
+
+  pub view-impl-Write-a-T-2-into_runs-returns-clause-cuts : needs.view-impl-Write-a-T-2-into_runs-returns-clause-cuts-goal {𝓁}
+  view-impl-Write-a-T-2-into_runs-returns-clause-cuts generics known =
+      let T = generics.T.Value in
+      subst (λ (it : Lent T). AreCutFrom it known.borrow-push-2.new) known.into_run-rest.ensures.value
+        (subst (λ (runs : List (Lent T)). AreCutFrom known.into_run-rest.result runs) (sym known.push-2.ensures.value) known.loop-which.invariant.2)
+
+  pub view-impl-Write-a-T-2-into_runs-returns-clause-evenly : needs.view-impl-Write-a-T-2-into_runs-returns-clause-evenly-goal {𝓁}
+  view-impl-Write-a-T-2-into_runs-returns-clause-evenly generics known place run at =
+      let T = generics.T.Value in
+      let was = known.loop-which.invariant in
+      let shortest = known.len.result / known.max-count.result in
+      let share : (shortest ≤ length run.members) × (length run.members ≤ shortest + 1) =
+        elim (at_pushed known.loop-which.runs known.loop-which.rest place run (ap (λ list. get_elem? list place) (sym known.push-2.ensures.value) ∙ at)) [
+          | inl last ↦ subst (λ (it : Lent T). (shortest ≤ length it.members) × (length it.members ≤ shortest + 1)) (sym last.1)
+              (grind (was.0, known.loop-which-test.is, known.loop-which.is-between, known.len.ensures.value, known.len-2.ensures.value, known.max-count.ensures.value, auto))
+          | inr before ↦ was.3 place run before
+        ] in
+      let same : shortest ≡ length known.args.self.members / max known.args.count 1 =
+        λ i. (known.len.ensures.value ∙ ap (λ (it : Lent T). length it.members) known.into_run-rest.ensures.value) i / known.max-count.ensures.value i in
+      subst (λ shortest. (shortest ≤ length run.members) × (length run.members ≤ shortest + 1)) same share

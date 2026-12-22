@@ -151,9 +151,15 @@ impl<'a, T> Write<'a, T> {
 impl<'a, T> Write<'a, T> {
     /// The component's members cut, by position, into `count` runs, in order, whose lengths differ by at most one,
     /// for as many threads to walk at once. Each run reaches only its own members' values.
-    pub fn into_runs(self, count: usize) -> Vec<Run<'a, T>> {
-        let (members, changes) = self.changes.into_parts();
-        let mut rest = Run { entities: self.entities, start: 0, members, values: self.values, changes };
+    pub fn into_runs(self, count: usize) -> Vec<Run<'a, T>>
+        ensures cuts { specs.AreCutFrom self result }
+        ensures as_many { length result ≡ max count 1 }
+        ensures evenly {
+            (place : ℕ) (run : _) → get_elem? result place ≡ Some run
+              → specs.IsShare (length self.members) (max count 1) (length run.members)
+        }
+    {
+        let mut rest = self.into_run();
         let count = count.max(1);
         let (shortest, longer) = (rest.len() / count, rest.len() % count);
         let mut runs = Vec::new();
@@ -165,6 +171,14 @@ impl<'a, T> Write<'a, T> {
         }
         runs.push(rest);
         runs
+    }
+
+    /// All of the members as one run.
+    fn into_run(self) -> Run<'a, T>
+        ensures { result ≡ self }
+    {
+        let (members, changes) = self.changes.into_parts();
+        Run { entities: self.entities, start: 0, members, values: self.values, changes }
     }
 }
 
@@ -202,7 +216,9 @@ impl<'a, T> Run<'a, T> {
     }
 
     /// The live entity at the position, as a walk of the component's members finds it.
-    pub fn walked(&self, position: usize) -> Option<Walked> {
+    pub fn walked(&self, position: usize) -> Option<Walked>
+        ensures { specs.FindsAt self.now.alive (get_elem? self.now.members position) (specs.entity_of result) }
+    {
         if position >= self.members.len() {
             return None;
         }
@@ -211,7 +227,9 @@ impl<'a, T> Run<'a, T> {
     }
 
     /// The value at the position, which is marked dirty.
-    pub fn write_at(&mut self, position: usize) -> Option<&mut T> {
+    pub fn write_at(&mut self, position: usize) -> Option<&mut T>
+        ensures { specs.WritesAt self.old position result self.new }
+    {
         if position >= self.members.len() {
             return None;
         }
@@ -221,7 +239,9 @@ impl<'a, T> Run<'a, T> {
 
     fn split(self, middle: usize) -> (Run<'a, T>, Run<'a, T>)
         requires { middle ≤ length self.members }
-        ensures { length result.1.members ≡ length self.members - middle }
+        ensures cuts { specs.AreCutFrom self [ result.0, result.1 ] }
+        ensures front { length result.0.members ≡ middle }
+        ensures back { length result.1.members ≡ length self.members - middle }
     {
         let (front_members, back_members) = self.members.split_at(middle);
         let (front_values, back_values) = self.values.split_at_mut(middle);
@@ -336,6 +356,9 @@ impl<'a, T> Read<'a, T> {
     /// The member at this position, as a live entity. Every member of a registered component is alive.
     pub fn entity_at(&self, position: usize) -> Option<Entity>
         requires { position < length self.now.members }
+        ensures {
+            (index : ℕ) → get_elem? self.now.members position ≡ Some index → result ≡ specs.entity_at self.now.alive index
+        }
     {
         self.entities.at(self.members.members()[position])
     }

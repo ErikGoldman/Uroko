@@ -11,7 +11,7 @@ from Rattle.registry.specs use Entity, Matches, NoneTwice, World, alive, contain
 from Rattle.registry.specs.Lemmas.Lists use indices_pushed
 from Rattle.registry.specs.Lemmas.Worlds use one_alive
 from Rattle.storage.specs.Sets use Set
-from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.storage.specs.Handles use Entities, entities_in, entity_at, is_alive
 from Rattle.storage.specs.Lemmas.Lists use
     at_pushed, eqb_itself, is_in_if_placed, no_place, place_of_in, one_place, place_of_inverts, pushed_distinct
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of
@@ -50,6 +50,13 @@ at_is_alive entities index entity at = go (entities index).is_live refl
         let made : record { version = (entities index).version; index = index } ≡ entity = grind only (at, is) in
         (subst (λ it. is_alive entities it ≡ true) made (grind only (is, eqb_itself (entities index).version)),
           sym (ap (λ it. it.index) made))
+
+pub live_inside : (slots : List Entity) (index : ℕ) → (entities_in slots index).is_live ≡ true → index < length slots
+live_inside slots index live = go (get_elem? slots index) refl
+  where
+    go : (at : Option Entity) → get_elem? slots index ≡ at → index < length slots
+    go (Some slot) is = at_bound slots index is
+    go None is = absurd (grind only (live, is))
 
 pub at_is_dead : (entities : Entities) (index : ℕ) (entity : Entity) → entity_at entities index ≡ None
     → entity.index ≡ index → is_alive entities entity ≡ false

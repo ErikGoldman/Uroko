@@ -269,6 +269,11 @@ is_in_if_placed list n placed = go (place_of list n) refl
     go None is = absurd (grind only (sym (ap is_some is) ∙ placed))
     go (Some place) is = is_in_at list place (at_place_of list n place is)
 
+pub past_end : {A : Type 0} (list : List A) (place : ℕ) → length list ≤ place → get_elem? list place ≡ None
+past_end [] _ _ = refl
+past_end (_ ∷ _) zero never = absurd (omega only never)
+past_end (_ ∷ rest) (suc place) past = past_end rest place (omega only past)
+
 pub changed_at_is : {A : Type 0} (list : List A) (place : ℕ) (f : A → A) (x : A)
     → get_elem? list place ≡ Some x → changed_at list place f ≡ set list place (f x)
 changed_at_is [] _ _ _ found = absurd (grind only found)

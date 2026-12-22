@@ -82,6 +82,12 @@ impl Access {
         self.kind.is_structural()
     }
 
+    pub(crate) fn filter(&self) -> &Filter
+        ensures { result.now ≡ self.now.filter }
+    {
+        &self.filter
+    }
+
     pub(crate) fn is_whole_registry(&self) -> bool
         ensures { result ≡ self.now.whole_registry }
     {
@@ -115,6 +121,7 @@ impl Access {
     /// The access that the request declares, for a job that runs for the entities that the filter keeps.
     pub fn of<A: Ask>(ask: &A, filter: Filter) -> Access
         ensures { result.kind ≡ specs.Typed }
+        ensures filters { result.filter ≡ filter }
         ensures writes { result.writes ≡ A-Ask.written ask.now }
         ensures lent { result.whole_registry ≡ false }
     {
@@ -128,6 +135,7 @@ impl Access {
     /// declared components.
     pub fn structural_of<A: Ask>(ask: &A, filter: Filter, reach: Reach, declared: &[Entity]) -> Access
         ensures { result.kind ≡ specs.Structural reach }
+        ensures filters { result.filter ≡ filter }
         ensures lent { result.whole_registry ≡ false }
         ensures writes { result.writes ≡ specs.may_write (A-Ask.written ask.now) declared.now }
     {

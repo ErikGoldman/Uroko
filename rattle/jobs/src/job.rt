@@ -12,24 +12,34 @@ pub const MIN_ENTITIES_PER_THREAD: usize = 1024;
 
 impl Job {
     /// A job of order 0.
-    pub fn named(name: &str) -> Job {
+    pub fn named(name: &str) -> Job
+        ensures {
+            result ≡ record { name = name.now; order = pos 0; max_threads = 1; min_entities_per_thread = types.job-MIN_ENTITIES_PER_THREAD }
+        }
+    {
         Job { name: String::from(name), order: 0, max_threads: 1, min_entities_per_thread: MIN_ENTITIES_PER_THREAD }
     }
 
     /// Jobs are scheduled in the order of this number, and those of one number in the order that they were added.
     /// A job may run before an earlier one that it doesn't conflict with.
-    pub fn order(self, order: i32) -> Job {
+    pub fn order(self, order: i32) -> Job
+        ensures { result ≡ record self { order = order } }
+    {
         Job { order, ..self }
     }
 
     /// How many threads a job that `Jobs::each_split` adds may walk its entities on at once, as C++'s
     /// `max_threads`. Other jobs run on one thread.
-    pub fn max_threads(self, max_threads: usize) -> Job {
+    pub fn max_threads(self, max_threads: usize) -> Job
+        ensures { result ≡ record self { max_threads = max_threads } }
+    {
         Job { max_threads, ..self }
     }
 
     /// The least number of entities that each of those threads is given, as C++'s `min_entities_per_thread`.
-    pub fn min_entities_per_thread(self, min_entities_per_thread: usize) -> Job {
+    pub fn min_entities_per_thread(self, min_entities_per_thread: usize) -> Job
+        ensures { result ≡ record self { min_entities_per_thread = min_entities_per_thread } }
+    {
         Job { min_entities_per_thread, ..self }
     }
 

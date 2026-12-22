@@ -4,11 +4,11 @@ from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, true, ℕ, ℤ, ◌≤◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≢◌
 from Rattle.jobs.specs.Effects use Declared, requiring
 from Rattle.jobs.types use job-Job as Job, runner-Dispatch as Dispatch, runner-Dispatched as Dispatched, runner-Ran as Ran, runner-Stage as Stage
-from Rattle.registry.specs use Kept, KeyValue, World as Registry, is_entity, is_structural, job_of
+from Rattle.registry.specs use IsEach, Keeps, Kept, KeyValue, World as Registry, is_entity, is_structural, job_of
 from Rattle.registry.types use Any, Typed, Structural
 from Rattle.storage.specs.Handles use Creates
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent, registry-jobs-JobRecord as JobRecord
-from Rattle.schedule.specs use EachOnce, Ordered, idle
+from Rattle.schedule.specs use Earliest, EachOnce, Ordered, idle
 from Rattle.schedule.types use JobAccess
 from Rattle.storage.types use entity-Entity as Entity
 from RattleOwnership.Ends use Ends
@@ -81,9 +81,39 @@ IsJob ends registry job declared entity =
     × Kept registry.old registry.new
     × (job_of ends registry.new entity ≡ Some (record_of job declared))
 
+-- The jobs in the order that they were put in, and each one's entity.
+pub record Listed : Type 0 where
+  pub jobs : List Declared
+  pub entities : List Entity
+
 -- The job was put somewhere among the others, which stay in their order.
-abbrev pub Inserted : List Declared → Declared → List Declared → Type 0
-Inserted old job new = (place : ℕ) × (place ≤ length old) × (new ≡ take place old ++ job ∷ drop place old)
+abbrev pub Inserted : Listed → Declared → Entity → Listed → Type 0
+Inserted old job entity new =
+    (place : ℕ) × (place ≤ length old.jobs)
+    × (new ≡ record {
+        jobs = take place old.jobs ++ job ∷ drop place old.jobs;
+        entities = take place old.entities ++ entity ∷ drop place old.entities;
+      })
+
+-- What the first job with this entity declares.
+abbrev pub declared_as : List Entity → List Declared → Entity → Option Declared
+declared_as (entity ∷ entities) (job ∷ jobs) wanted = cond (is_entity entity wanted) (Some job) (declared_as entities jobs wanted)
+declared_as _ _ _ = None
+
+-- The entities that a job runs for, or none if there is no such job or it is given the whole registry.
+abbrev pub AreMatched : Registry → Option Declared → Option (List Entity) → Type 0
+AreMatched _ None entities = entities ≡ None
+AreMatched registry (Some job) None = job.whole_registry ≡ true
+AreMatched registry (Some job) (Some entities) = (job.whole_registry ≡ false) × IsEach (Keeps registry job.filter) entities
+
+abbrev pub is_among : List Entity → Entity → Bool
+is_among [] _ = false
+is_among (first ∷ rest) entity = is_entity first entity || is_among rest entity
+
+-- The jobs whose entities are among these, in their order.
+abbrev pub chosen_jobs : (among entities : List Entity) → List Declared → List Declared
+chosen_jobs among (entity ∷ entities) (job ∷ jobs) = cond (is_among among entity) (job ∷ chosen_jobs among entities jobs) (chosen_jobs among entities jobs)
+chosen_jobs _ _ _ = []
 
 abbrev pub as_jobs : List Declared → List JobAccess
 as_jobs jobs = map (λ job. record { reads = job.reads; writes = job.writes; structural = is_structural job.kind }) jobs
@@ -113,3 +143,19 @@ pub record Runs (handlers : List Entity) (jobs : List Declared) (first : List Co
 pub record NoneHandled (ran : Ran ℕ) : Type 0 where
   pub first : ran.first.trace ≡ []
   pub after : (place : ℕ) (stage : Stage ℕ) (done : Dispatched) → get_elem? ran.stages place ≡ Some stage → stage.handled ≡ Some done → done.trace ≡ []
+
+-- ---- Schedules, by the jobs' entities
+
+abbrev pub AreAt : List Entity → (positions : List ℕ) → List Entity → Type 0
+AreAt entities positions found = map Some found ≡ map (get_elem? entities) positions
+
+abbrev pub AreNamed : List Entity → (stages : List (List ℕ)) → List (List Entity) → Type 0
+AreNamed entities stages named = map (map Some) named ≡ map (map (get_elem? entities)) stages
+
+-- The stages of a valid schedule of the jobs, in which no job could be a stage earlier.
+pub record Schedules (jobs : List Declared) (entities : List Entity) (named : List (List Entity)) : Type 0 where
+  pub stages : List (List ℕ)
+  pub once : EachOnce (length jobs) stages
+  pub ordered : Ordered (as_jobs jobs) stages
+  pub earliest : Earliest (as_jobs jobs) stages
+  pub names : AreNamed entities stages named

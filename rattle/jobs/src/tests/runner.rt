@@ -492,11 +492,11 @@ fn a_job_lists_the_entities_that_its_request_matches_and_a_subset_has_its_own_sc
 
     assert!(registry.is_component(position.id()));
     registry.clear_all_dirty(position.id());
-    assert!(jobs.matching_entities(&mut registry, integrate) == Some(vec![moving]));
+    assert!(jobs.matching_entities(&registry, integrate) == Some(vec![moving]));
     assert!(registry.is_component(position.id()) && registry.dirty_entities(position.id()).is_empty());
-    assert!(jobs.matching_entities(&mut registry, reset) == Some(vec![moving, still]));
-    assert!(jobs.matching_entities(&mut registry, whole).is_none());
-    assert!(jobs.matching_entities(&mut registry, moving).is_none());
+    assert!(jobs.matching_entities(&registry, reset) == Some(vec![moving, still]));
+    assert!(jobs.matching_entities(&registry, whole).is_none());
+    assert!(jobs.matching_entities(&registry, moving).is_none());
 
     // Without `integrate`, which reads what `damp` writes, `reset` and `damp` share a stage.
     assert!(jobs.schedule_of(&[reset, damp]) == vec![vec![reset, damp]]);
