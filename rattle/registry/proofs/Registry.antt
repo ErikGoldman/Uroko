@@ -18,15 +18,16 @@ from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_live_of
 from Rattle.registry.crate.proofs.Removals use removed_from
 from Rattle.registry.crate.proofs.Events use append_assoc, append_nothing, removal_of, removals_taken, take_all
 from Rattle.registry.crate.proofs.Worlds use
-    changed_valid, destroyed_is, joined, others_kept, place_of_value, same_kind, still_in, value_at_place
+    Steps, changed_valid, destroyed_is, flags_if_some, touches_rest, joined, others_kept, place_of_value, same_kind, still_in, value_at_place
 from Rattle.registry.specs.Components use Component, IsSame, kind_of, without_row
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent, registry-jobs-JobRecord as JobRecord
 from Rattle.registry.specs.Worlds use
     Destroys, HasName, IsFreeName, KeyValue, IsRegistry, RemovedFrom, fired_if, removals_from, with_events, IsWithout, World, alive, component_at, destroyed, destroys, if_is, Kind, kind_at, kind_if_some, without_everything
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
-from Rattle.storage.specs.Columns use AreValuesOf, now_of, with_entity_at
+from Rattle.storage.specs.Columns use OthersStay, AreValuesOf, now_of, with_entity_at
 from Rattle.storage.specs.Handles use Store, empty_store, is_alive, next_index
+from Rattle.storage.specs.Lemmas.Lists use no_place
 from Rattle.storage.specs.Lists use IsIn, place_of, updated
 from Rattle.storage.specs.Sets use Set, without_member
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
@@ -63,7 +64,8 @@ registry-remove_from_all-loop-which-preserved known =
                 (ap (get_elem? now) same ∙ known.element-components.is)).1 (omega only same) in
           (λ _. subst (IsWithout known.args.entity was) is_after
               (known.remove_destroyed.ensures.unnamed-2 ∙ ap (λ it. without_row it known.args.entity true) before,
-                known.remove_destroyed.ensures.is_gone),
+                known.remove_destroyed.ensures.is_gone,
+                subst (λ (it : Component). OthersStay it.entities after.entities known.args.entity.index) before known.remove_destroyed.ensures.others),
             λ later. absurd (omega only (later, same, known.which.is)))
       | inr apart ↦
           let unchanged = sym (at_set_other now here place after apart) ∙ at_new in
@@ -130,6 +132,27 @@ alive_of {live} {other} = go live
     go true _ = refl
     go false never = absurd (grind only never)
 
+steps_of {𝓁} : (known : needs.registry-impl-Registry-destroy_entity-known-4 {𝓁})
+    → Steps (record {
+        entities = known.fields_of-self.entities;
+        components = known.fields_of-self.components.value;
+        holder = known.fields_of-self.holder;
+        events = known.fields_of-self.events;
+        jobs = known.fields_of-self.jobs;
+      }) known.args.entity known.borrow-values_mut.new
+steps_of known = record {
+  old = known.fields_of-self.components;
+  between = known.borrow-remove.new;
+  before = known.values_mut.result.old;
+  after = known.borrow.new;
+  is_old = refl;
+  is_between = known.remove.ensures.unnamed-2;
+  are_before = known.values_mut.ensures.lends;
+  changed = known.remove_from_all.ensures.removes;
+  same = known.values_mut.ensures.entities;
+  are_after = subst (AreValuesOf known.borrow-values_mut.new) known.end-value known.values_mut.ensures.writes_back;
+}
+
 -- The invariant and the contract both follow from this.
 after_destroy {𝓁} : (known : needs.registry-impl-Registry-destroy_entity-known-4 {𝓁})
     → let world : World = record {
@@ -152,18 +175,7 @@ after_destroy known =
     destroyed_is known.args.entity known.invariant_of-self.valid
       (known.destroys.ensures.value ∙ ap (λ world. destroys world known.args.entity) known.fields_of-self.is)
       known.if-not-destroys.is known.destroy.ensures.destroys
-      (record {
-        old = known.fields_of-self.components;
-        between = known.borrow-remove.new;
-        before = known.values_mut.result.old;
-        after = known.borrow.new;
-        is_old = refl;
-        is_between = known.remove.ensures.unnamed-2;
-        are_before = known.values_mut.ensures.lends;
-        changed = known.remove_from_all.ensures.removes;
-        same = known.values_mut.ensures.entities;
-        are_after = subst (AreValuesOf known.borrow-values_mut.new) known.end-value known.values_mut.ensures.writes_back;
-      })
+      (steps_of known)
 
 -- `IsRegistry` is not about the events.
 any_events : {entities : Store} {components : ℕ → Option Component} {holder : Entity} {events events' : List ComponentEvent}
@@ -520,3 +532,23 @@ registry-impl-Registry-show_valid-returns-clause-paired known index component fo
           (sym (ap (λ (it : World). it.components index) known.fields_of-self.is) ∙ found) in
     known.loop-index.invariant place component
       (omega only (at_bound list place at, known.loop-index-test.is, known.len.ensures.value)) at
+
+-- ---- What `destroy` and `remove_by_id` leave
+
+pub registry-impl-Registry-destroy_entity-returns-clause-others_kept {𝓁} : needs.registry-impl-Registry-destroy_entity-returns-clause-others_kept-goal {𝓁}
+registry-impl-Registry-destroy_entity-returns-clause-others_kept known index member =
+    elim (same_or_not index known.args.entity.index) [
+      | inl same ↦ inr (inl same)
+      | inr apart ↦ elim (same_or_not member known.args.entity.index) [
+          | inl same ↦ inr (inr same)
+          | inr other ↦ inl (
+              ap (λ (it : World). flags_if_some (it.components index) member) known.end-self
+              ∙ touches_rest known.args.entity known.borrow-values_mut.new (steps_of known.at-invariant_of-self) index member apart other
+              ∙ sym (ap (λ (it : World). flags_if_some (it.components index) member) known.fields_of-self.is))
+        ]
+    ]
+
+pub registry-impl-Registry-4-remove_by_id-returns-clause-gone {𝓁} : needs.registry-impl-Registry-4-remove_by_id-returns-clause-gone-goal {𝓁}
+registry-impl-Registry-4-remove_by_id-returns-clause-gone known =
+    let absent = no_place _ known.args.entity.index known.remove_row-had_it.ensures.is_gone in
+    grind (absent, known.end-self, known.component_mut-component.ensures.writes_back, known.fields_of-self.is)

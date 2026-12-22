@@ -1,0 +1,100 @@
+-- `add_tag`'s `tagged`: afterwards a live entity has the tag; and for both `add_tag` and `remove_by_id`, `others_kept`:
+-- whether another entity has the component doesn't change. `get`'s and `destroy`'s are elsewhere.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tagging ⦃this_target : ThisTarget⦄ where
+
+use Rattle.registry.crate.needs as needs
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, false, inl, inr, refl, true, ℕ, ◌++◌, ◌≡◌, [], ◌∷◌
+from Rattle.storage.specs.Columns use with_entity_at
+from Rattle.storage.specs.Lemmas.Lists use has_place, is_in_if_placed
+from Rattle.storage.specs.Lists use IsIn, is_some, place_of
+from Rattle.storage.specs.Sets use Set, without_member
+from Rattle.registry.crate.proofs.Worlds use joined, kept_in, still_in
+from Rattle.storage.types use entity-Entity as Entity
+from std.Path use ap, sym, ◌∙◌
+
+-- What is pushed is in the list.
+pushed_in : (list : List ℕ) (n : ℕ) → IsIn n (list ++ [ n ])
+pushed_in [] n = inl refl
+pushed_in (_ ∷ rest) n = inr (pushed_in rest n)
+
+-- Something other than nothing is something.
+some_if_not_none : (it : Option ℕ) → (it ≡ None → ⊥) → is_some it ≡ true
+some_if_not_none None never = absurd (never refl)
+some_if_not_none (Some _) _ = refl
+
+-- Tagging an entity leaves its index among the set's members.
+pub tagged_in : (set : Set) (entity : Entity)
+    → is_some (place_of (with_entity_at set entity (place_of set.members entity.index)).members entity.index) ≡ true
+tagged_in set entity = go (place_of set.members entity.index) refl
+  where
+    go : (at : Option ℕ) → place_of set.members entity.index ≡ at
+        → is_some (place_of (with_entity_at set entity at).members entity.index) ≡ true
+    go None _ = some_if_not_none (place_of (set.members ++ [ entity.index ]) entity.index)
+        (has_place (set.members ++ [ entity.index ]) entity.index (pushed_in set.members entity.index))
+    go (Some _) placed = ap is_some placed
+
+-- What was in the list is in it with one more at the end.
+in_pushed : (list : List ℕ) (n m : ℕ) → IsIn n list → IsIn n (list ++ [ m ])
+in_pushed [] _ _ never = absurd never
+in_pushed (_ ∷ rest) n m (inl here) = inl here
+in_pushed (_ ∷ rest) n m (inr later) = inr (in_pushed rest n m later)
+
+-- Two booleans that are true together are the same.
+same_when_true : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same_when_true true true _ _ = refl
+same_when_true true false there _ = sym (there refl)
+same_when_true false true _ back = back refl
+same_when_true false false _ _ = refl
+
+placed : (list : List ℕ) (n : ℕ) → IsIn n list → is_some (place_of list n) ≡ true
+placed list n is_in = some_if_not_none (place_of list n) (has_place list n is_in)
+
+-- Tagging one entity leaves whether another index is a member.
+pub other_tagged : (set : Set) (entity : Entity) (other : ℕ) → (other ≡ entity.index → ⊥)
+    → is_some (place_of (with_entity_at set entity (place_of set.members entity.index)).members other)
+      ≡ is_some (place_of set.members other)
+other_tagged set entity other apart =
+    same_when_true _ _
+      (λ in_new. elim (joined set entity other (is_in_if_placed _ other in_new)) [
+         | inl was ↦ placed set.members other was
+         | inr same ↦ absurd (apart same)
+       ])
+      (λ in_old. placed _ other (go (place_of set.members entity.index) (is_in_if_placed set.members other in_old)))
+  where
+    go : (at : Option ℕ) → IsIn other set.members → IsIn other (with_entity_at set entity at).members
+    go None was = in_pushed set.members other entity.index was
+    go (Some _) was = was
+
+-- Taking one entity out leaves whether another index is a member.
+pub other_removed : (set : Set) (entity : Entity) (destroyed : Bool) (other : ℕ) → (other ≡ entity.index → ⊥)
+    → is_some (place_of (without_member set entity destroyed).members other) ≡ is_some (place_of set.members other)
+other_removed set entity destroyed other apart =
+    same_when_true _ _
+      (λ in_new. placed set.members other (still_in set entity destroyed other (is_in_if_placed _ other in_new)))
+      (λ in_old. placed _ other (kept_in set entity destroyed other (is_in_if_placed set.members other in_old) apart))
+
+pub registry-impl-Registry-4-add_tag-returns-clause-others_kept {𝓁} :
+    needs.registry-impl-Registry-4-add_tag-returns-clause-others_kept-goal {𝓁}
+registry-impl-Registry-4-add_tag-returns-clause-others_kept known other apart =
+    let is_new = known.insert_tag.ensures.value in
+    let same = other_tagged known.component_mut-component.result.old.entities known.args.entity other.index apart in
+    grind (same, is_new, known.end-self, known.component_mut-component.ensures.writes_back,
+      known.component_mut-component.ensures.lends, known.fields_of-self.is)
+
+pub registry-impl-Registry-4-remove_by_id-returns-clause-others_kept {𝓁} :
+    needs.registry-impl-Registry-4-remove_by_id-returns-clause-others_kept-goal {𝓁}
+registry-impl-Registry-4-remove_by_id-returns-clause-others_kept known other apart =
+    let is_new = known.remove_row-had_it.ensures.unnamed-2 in
+    let same = other_removed known.component_mut-component.result.old.entities known.args.entity false other.index apart in
+    grind (same, is_new, known.end-self, known.component_mut-component.ensures.writes_back,
+      known.component_mut-component.ensures.lends, known.fields_of-self.is)
+
+pub registry-impl-Registry-4-add_tag-returns-clause-tagged {𝓁} : needs.registry-impl-Registry-4-add_tag-returns-clause-tagged-goal {𝓁}
+registry-impl-Registry-4-add_tag-returns-clause-tagged known was_alive =
+    let is_new = known.insert_tag.ensures.value in
+    let placed = tagged_in known.component_mut-component.result.old.entities known.args.entity in
+    grind (placed, is_new, was_alive, known.end-self, known.component_mut-component.ensures.writes_back,
+      known.component_mut-component.ensures.lends, known.fields_of-self.is)

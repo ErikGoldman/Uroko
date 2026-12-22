@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
 from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, IsPaired, IsSame, has, is_internal, is_singleton, kind_of, typed, without_row
-from Rattle.storage.specs.Columns use Values, no_values
+from Rattle.storage.specs.Columns use OthersStay, Values, no_values
 from Rattle.storage.specs.Handles use Creates, Entities, Store, empty_store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
 from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, is_dirty_at, with_changes_at
@@ -377,7 +377,8 @@ pub record AreChanged (Holds : (old new : Component) → Type 0) (old new : List
       → get_elem? old place ≡ Some was → get_elem? new place ≡ Some is → Holds was is
 
 abbrev pub IsWithout : Entity → (old new : Component) → Type 0
-IsWithout entity old new = (new ≡ without_row old entity true) × ¬ IsIn entity.index new.entities.members
+IsWithout entity old new = (new ≡ without_row old entity true) × (¬ IsIn entity.index new.entities.members)
+    × OthersStay old.entities new.entities entity.index
 
 -- ---- Restoring a snapshot
 

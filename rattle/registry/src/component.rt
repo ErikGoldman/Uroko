@@ -160,6 +160,7 @@ impl Component {
     pub(crate) fn get<'a, T>(&'a self, key: &TypeKey<T>, index: u32) -> Option<&'a T>
         requires { specs.kind_of self.now.values ≡ Some key.now.component }
         ensures { specs.now_of result ≡ (specs.typed key.now this-call.ends self.now).value index }
+        ensures present { specs.is_some result ≡ specs.has self.now index }
     {
         match &self.values {
             Some(values) => rows::get(&self.entities, values.values(key), index),
@@ -309,6 +310,7 @@ impl Component {
         ensures was_in { result ≡ specs.has self.old entity.index }
         ensures { self.new ≡ specs.without_row self.old entity true }
         ensures is_gone { ¬ specs.IsIn entity.index self.new.entities.members }
+        ensures others { specs.OthersStay self.old.entities self.new.entities entity.index }
         panics_only_if { ⊤ }
     {
         self.remove_untyped(entity, true)

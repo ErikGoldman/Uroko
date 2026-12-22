@@ -136,6 +136,9 @@ impl Registry {
         requires not_component { specs.kind_at self.old entity ≡ None }
         ensures was_alive { result ≡ specs.destroys self.old entity }
         ensures destroys { specs.Destroys self entity }
+        ensures others_kept {
+            specs.TouchesOnly (λ index member. (index ≡ entity.index) ⊎ (member ≡ entity.index)) self.old self.new
+        }
         ensures keys { specs.KeysKept self.old self.new }
         ensures users { (other : specs.Entity) → other ≢ entity → specs.IsUser self.old other → specs.IsUser self.new other }
         panics_only_if { ⊤ }
@@ -162,6 +165,9 @@ impl Registry {
     fn destroy_entity(&mut self, entity: Entity) -> bool
         ensures was_alive { result ≡ specs.destroys self.old entity }
         ensures destroys { specs.Destroys self entity }
+        ensures others_kept {
+            specs.TouchesOnly (λ index member. (index ≡ entity.index) ⊎ (member ≡ entity.index)) self.old self.new
+        }
         ensures keys {
             (id : specs.Entity) → id ≢ entity → specs.kind_at self.new id ≡ specs.kind_at self.old id
         }
@@ -491,6 +497,7 @@ impl Registry {
     pub fn get<'a, T>(&'a self, key: &Key<T>, entity: Entity) -> Option<&'a T>
         requires { specs.IsKeyOf self.now key.now }
         ensures { specs.now_of result ≡ specs.value_of key.now this-call.ends self.now entity }
+        ensures present { specs.is_some result ≡ specs.contains self.now key.now.id entity }
     {
         if !self.entities.is_alive(entity) {
             return None;
@@ -602,6 +609,11 @@ impl Registry {
         ensures touches { specs.TouchesOnly (λ _ member. member ≡ entity.index) self.old self.new }
         ensures keys { specs.Kept self.old self.new }
         ensures is_alive { result ≡ specs.alive self.old entity }
+        ensures tagged { specs.alive self.old entity ≡ true → specs.contains self.new tag entity ≡ true }
+        ensures others_kept {
+            (other : specs.Entity) → (other.index ≡ entity.index → ⊥)
+              → specs.contains self.new tag other ≡ specs.contains self.old tag other
+        }
         ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
         ensures when_alive {
             specs.alive self.old entity ≡ true →
@@ -625,6 +637,11 @@ impl Registry {
         ensures touches { specs.TouchesOnly (λ _ member. member ≡ entity.index) self.old self.new }
         ensures keys { specs.Kept self.old self.new }
         ensures had_it { result ≡ specs.contains self.old id entity }
+        ensures gone { specs.contains self.new id entity ≡ false }
+        ensures others_kept {
+            (other : specs.Entity) → (other.index ≡ entity.index → ⊥)
+              → specs.contains self.new id other ≡ specs.contains self.old id other
+        }
         ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
         ensures when_alive {
             specs.alive self.old entity ≡ true →

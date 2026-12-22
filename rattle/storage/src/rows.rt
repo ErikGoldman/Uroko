@@ -8,6 +8,7 @@ use crate::{Entity, SparseSet};
 pub fn get<'a, T>(entities: &SparseSet, values: &'a [T], index: u32) -> Option<&'a T>
     requires { specs.ArePaired entities.now values.now }
     ensures { specs.now_of result ≡ specs.value_in entities.now.members values.now index }
+    ensures present { specs.is_some result ≡ specs.is_some (specs.place_of entities.now.members index) }
 {
     match entities.position(index) {
         Some(position) => Some(&values[position]),

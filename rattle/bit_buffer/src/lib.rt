@@ -351,6 +351,11 @@ impl BitBuffer {
         ensures { self.new ≡ specs.append self.old (specs.slice start end source.now.bits) }
     {
         let mut at = start;
+        // When both are at a byte's start, the whole bytes go in one copy.
+        if start % 8 == 0 && self.bit_size % 8 == 0 {
+            at = end - (end - start) % 8;
+            self.write_bytes(&source.bytes[start / 8..at / 8]);
+        }
         while at < end {
             let next = at + (end - at).min(MAX_BITS_PER_CALL);
             self.write_unsigned_bits(packed::load(&source.bytes, at, next), next - at);

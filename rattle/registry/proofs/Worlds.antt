@@ -12,14 +12,14 @@ from Rattle.registry.specs.Components use Component, IsSame, changed_items, kind
 from Rattle.registry.specs.Worlds use
     AreChanged, ChangedAt, IsRegistry, IsWithout, LeftBy, LentEach, World, alive, component_at, destroys, if_is, is_entity, kind_at, kind_if_some, row_gone,
     with_component, without_everything
-from Rattle.storage.specs.Columns use AreValuesOf, Values, value_at, value_in, with_entity_at, without_value
+from Rattle.storage.specs.Columns use flags_of, AreValuesOf, Values, value_at, value_in, with_entity_at, without_value
 from Rattle.storage.specs.Handles use Entities, Index, Store, is_alive, next_version, without_entity, without_live
 from Rattle.storage.specs.Lemmas.Lists use
     at_place_of, at_without, eqb_apart, eqb_itself, is_in_at, last_of, past_the_end, place_of_at, place_of_in,
     updated_at, updated_other, updated_same, without_at_other, without_at_place
 from Rattle.storage.specs.Lists use IsIn, place_of, updated, without_place
 from Rattle.storage.specs.Sets use Set, without_member, without_place_in
-from Rattle.storage.types use entity-Entity as Entity
+from Rattle.storage.types use sparse_set-Changes as Flags, entity-Entity as Entity
 from RattleOwnership.Model use Model
 from native.Bool use eqb-eq-true_iff
 from native.List use get_elem?
@@ -337,6 +337,17 @@ pub record Steps (world : World) (entity : Entity) (new : Values Component) : Ty
   pub same : new.entities ≡ between.entities
   pub are_after : AreValuesOf new after
 
+abbrev pub flags_if_some : Option Component → (member : ℕ) → Option Flags
+flags_if_some at member = elim at [ None ↦ None | Some component ↦ flags_of component.entities member ]
+
+none_past : {A : Type 0} (list : List A) (place : ℕ) → get_elem? list place ≡ None → length list ≤ place
+none_past list place none =
+    let cases : (place < length list) ⊎ (length list ≤ place) = omega in
+    elim cases [
+      | inl inside ↦ let (_, at) = has_some list place inside in absurd (grind only (sym none ∙ at))
+      | inr past ↦ past
+    ]
+
 mod _ {world : World} (entity : Entity) where
   all_without : (new : Values Component) → Steps world entity new → new.value ≡ (without_everything world entity).components
   all_without new steps = fun_ext λ index.
@@ -350,18 +361,10 @@ mod _ {world : World} (entity : Entity) where
       go index None = refl
       go index (Some place) = there (get_elem? steps.before place) refl
         where
-          not_before : get_elem? steps.before place ≡ None → length steps.before ≤ place
-          not_before none =
-              let cases : (place < length steps.before) ⊎ (length steps.before ≤ place) = omega in
-              elim cases [
-                | inl inside ↦ let (_, at) = has_some steps.before place inside in absurd (grind only (sym none ∙ at))
-                | inr past ↦ past
-              ]
-
           there : (was : Option Component) → get_elem? steps.before place ≡ was
               → get_elem? steps.after place ≡ row_gone entity (get_elem? steps.before place)
           there None was =
-              past_the_end steps.after place (omega only (not_before was, steps.changed.lengths)) ∙ ap (row_gone entity) (sym was)
+              past_the_end steps.after place (omega only (none_past steps.before place was, steps.changed.lengths)) ∙ ap (row_gone entity) (sym was)
           there (Some component) was =
               let (is, at) = has_some steps.after place (omega only (at_bound steps.before place was, steps.changed.lengths)) in
               at ∙ ap Some (steps.changed.each place component is was at).0 ∙ ap (row_gone entity) (sym was)
@@ -380,6 +383,30 @@ mod _ {world : World} (entity : Entity) where
         where
           is_same : index ≡ entity.index → eqb index entity.index ≡ true
           is_same = (eqb-eq-true_iff index entity.index).1
+
+  -- Every other component keeps every other entity index, with its changes.
+  pub touches_rest : (new : Values Component) → Steps world entity new → (index member : ℕ) → index ≢ entity.index → member ≢ entity.index
+      → flags_if_some (new.value index) member ≡ flags_if_some (world.components index) member
+  touches_rest new steps index member apart other =
+      ap (λ at. flags_if_some at member) (steps.are_after.each index ∙ ap (λ set. value_in set.members steps.after index) steps.same)
+      ∙ go (place_of steps.between.entities.members index)
+      ∙ ap (λ at. flags_if_some at member)
+          (sym (steps.are_before.each index) ∙ ap (λ it. it.value index) steps.is_between
+            ∙ updated_other steps.old.value entity.index None index apart ∙ sym (ap (λ all. all index) steps.is_old))
+    where
+      go : (at : Option ℕ) → flags_if_some (value_at steps.after at) member ≡ flags_if_some (value_at steps.before at) member
+      go None = refl
+      go (Some place) = there (get_elem? steps.before place) refl
+        where
+          there : (was : Option Component) → get_elem? steps.before place ≡ was
+              → flags_if_some (get_elem? steps.after place) member ≡ flags_if_some (get_elem? steps.before place) member
+          there None was = ap (λ at. flags_if_some at member)
+              (past_the_end steps.after place
+                (omega only (none_past steps.before place was, steps.changed.lengths)) ∙ sym was)
+          there (Some component) was =
+              let (is, at) = has_some steps.after place (omega only (at_bound steps.before place was, steps.changed.lengths)) in
+              ap (λ at. flags_if_some at member) at ∙ (steps.changed.each place component is was at).2 member other
+              ∙ sym (ap (λ at. flags_if_some at member) was)
 
   pub others_kept : (id : Entity) → id ≢ entity → IsRegistry world → alive world entity ≡ true
       → kind_at (without_everything world entity) id ≡ kind_at world id

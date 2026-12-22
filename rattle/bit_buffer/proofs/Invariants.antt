@@ -27,8 +27,8 @@ packed-load_bytes = record {
 abbrev pub impl-BitBuffer-write_range_of {𝓁} : impl-BitBuffer-write_range_of-given {𝓁, _}
 impl-BitBuffer-write_range_of = record {
   loop-at = λ now.
-      (now.start ≤ now.at) × (now.at ≤ now.end)
-      × (now.self.old ≡ specs.append now.args.self.old (specs.slice now.start now.at now.source.now.bits));
+      (now.args.start ≤ now.at) × (now.at ≤ now.end)
+      × (now.self.old ≡ specs.append now.args.self.old (specs.slice now.args.start now.at now.source.now.bits));
   loop-at-measure = λ now. now.end - now.at;
 }
 

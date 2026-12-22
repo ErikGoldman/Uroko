@@ -66,11 +66,39 @@ pub ruleset default_tactic = with_powers
 
 pub impl-BitBuffer-write_range_of-loop-at-init {𝓁} : impl-BitBuffer-write_range_of-loop-at-init-goal {𝓁}
 impl-BitBuffer-write_range_of-loop-at-init known =
-    (omega, known.requires.0, same_buffer _ _
-      (sym (append-nil known.args.self.old.bits)
-        ∙ ap (λ count. known.args.self.old.bits ++ take count (drop known.args.start known.args.source.now.bits))
-            {x = 0} (omega))
-      refl)
+    elim known.after-if-start-eq0.branch [
+      | inl aligned ↦
+          let first = known.args.start / 8 in
+          let last = aligned.at.result / 8 in
+          let bytes = known.fields_of-source.bytes in
+          let at_is = aligned.at-is in
+          let size = length_is _ _ _ _ known.invariant_of-source.exact_length known.fields_of-source.is in
+          let copied : bits_of aligned.index.result.now ≡ slice known.args.start known.after-if-start-eq0.at source =
+            ap bits_of (aligned.index.ensures.value ∙ ap (λ all. drop first (take last all)) aligned.deref.ensures.value)
+            ∙ bits_of-drop first (take last bytes)
+            ∙ ap (drop (8 * first)) (bits_of-take last bytes)
+            ∙ drop-take (8 * first) (8 * last) (bits_of bytes)
+            ∙ ap (λ from. slice from (8 * last) (bits_of bytes)) {y = known.args.start}
+                (omega only aligned.if-start-eq0.is)
+            ∙ ap (λ to. slice known.args.start to (bits_of bytes)) {y = known.after-if-start-eq0.at}
+                (omega only (at_is, aligned.at.is, known.requires, aligned.if-start-eq0.is))
+            ∙ slice_of _ _ _ _ _ _ known.fields_of-source.is
+                (omega only (at_is, aligned.at.is, known.requires, size)) in
+          (omega only (at_is, aligned.at.is, known.requires), omega only (at_is, aligned.at.is, known.requires),
+            aligned.self-is ∙ aligned.write_bytes.ensures.value ∙ ap (append known.args.self.old) copied)
+      | inr unaligned ↦
+          let at_is = unaligned.at-is in
+          (omega only at_is, omega only (at_is, known.requires.0),
+            unaligned.self-is
+            ∙ same_buffer _ _
+                (sym (append-nil known.args.self.old.bits)
+                  ∙ ap (λ count. known.args.self.old.bits ++ take count (drop known.args.start source))
+                      {x = 0} (omega only at_is))
+                refl)
+    ]
+  where
+    source : List Bool
+    source = known.args.source.now.bits
 
 pub impl-BitBuffer-write_range_of-loop-at-preserved {𝓁} : impl-BitBuffer-write_range_of-loop-at-preserved-goal {𝓁}
 impl-BitBuffer-write_range_of-loop-at-preserved known =
@@ -81,7 +109,7 @@ impl-BitBuffer-write_range_of-loop-at-preserved known =
     let forward : known.loop-at.at ≤ known.next.result = grind_qf in
     let inside : known.next.result ≤ known.args.end = grind_qf in
     let value_is = known.load.ensures.value
-          ∙ ap (λ bytes. number (slice known.loop-at.at known.next.result (bits_of bytes))) known.deref.ensures.value
+          ∙ ap (λ bytes. number (slice known.loop-at.at known.next.result (bits_of bytes))) known.deref-2.ensures.value
           ∙ ap number (slice_of _ _ _ _ _ _ is (omega only (inside, known.requires.1, size))) in
     let wrote = rewritten known.load.result known.loop-at.at known.next.result source forward
           (omega only (inside, known.requires.1)) value_is in

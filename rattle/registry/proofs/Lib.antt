@@ -23,5 +23,6 @@ pub mod Queries
 pub mod Walks
 pub mod Iterating
 pub mod Viewing
+pub mod Tagging
 pub from Component use *
 pub from Registry use *
