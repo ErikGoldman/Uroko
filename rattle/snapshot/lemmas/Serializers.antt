@@ -5,15 +5,15 @@ mod Serializers where
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
 from Rattle.persist.specs use Storage
+from Rattle.persist.types use rows-Row as Row
 from Rattle.registry.specs use Component, IsRegistry, World, component_at, is_entity, name_at, name_if_some
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, same_entity
-from Rattle.snapshot.specs.Bodies use Ends, Entity, Entry, IsRow, IsSavedAt, Pairwise, Removal, entry_of, dirty_only, every_row, first_serializer
+from Rattle.snapshot.specs.Bodies use Ends, Entity, Entry, IsRow, IsSavedAt, Pairwise, Removal, dirty_only, entry_of, every_row, first_serializer
 from Rattle.snapshot.specs.Copies use
-    AllClearedMark, AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, BringAllUpToDate, BringsUpToDate, ClearedMarks, CopiesAreCurrent,
-    CopiesShareBaseline, LoadsCopies, LoadsCopy, MarkedLags
+    AllClearedMark, AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, BringAllUpToDate, BringsUpToDate, ByFirst, ClearedMarks, CopiesAreCurrent,
+    CopiesShareBaseline, HasCopy, IsNamesake, IsSavedAs, LoadsCopies, LoadsCopy, MarkedLags, Sides, firsts, own_side, rests
 from Rattle.snapshot.specs.Lemmas.Pairs use weakened
 from Rattle.storage.specs.Handles use Entities, entity_at
-from Rattle.storage.specs.Sets use latest_in
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub first_is_for : (serializers : List Entry) (id : Entity) (serializer : Entry) → first_serializer serializers id ≡ Some serializer
@@ -57,10 +57,10 @@ named None name none = absurd (grind only none)
 named (Some component) name is = (component, refl, grind only is)
 
 -- A serializer is for a component exactly when its counterpart is for the component of that name.
-pub chosen_alike : (world restored : World) (sender receiver id : Entity) (saved copy : Component) → IsRegistry world → IsRegistry restored
-    → component_at world saved.id ≡ Some saved → component_at restored id ≡ Some copy → copy.name ≡ saved.name → saved.name ≢ []
+pub chosen_alike : (world restored : World) (sender receiver id : Entity) (saved copy : Component) → IsRegistry world
+    → component_at world saved.id ≡ Some saved → IsNamesake restored id saved copy
     → name_at world sender ≡ name_at restored receiver → is_entity receiver id ≡ is_entity sender saved.id
-chosen_alike world restored sender receiver id saved copy valid valid' found found' same some names =
+chosen_alike world restored sender receiver id saved copy valid found namesake names =
     decide (is_entity sender saved.id) refl (is_entity receiver id) refl
   where
     decide : (sends : Bool) → is_entity sender saved.id ≡ sends → (receives : Bool) → is_entity receiver id ≡ receives
@@ -71,234 +71,228 @@ chosen_alike world restored sender receiver id saved copy valid valid' found fou
         let here = same_entity sender saved.id is in
         let (it, at, named_it) = named (component_at restored receiver) saved.name
               (sym names ∙ ap (name_at world) here ∙ ap name_if_some found) in
-        let one = same_name restored receiver id it copy valid' at found' (λ none. some (sym named_it ∙ none)) (named_it ∙ sym same) in
+        let one = same_name restored receiver id it copy namesake.valid at namesake.found (λ none. namesake.named (sym named_it ∙ none))
+              (named_it ∙ sym namesake.same_name) in
         absurd (grind only (is', subst (λ e. is_entity e id ≡ true) (sym one) (is_itself id)))
     decide false is true is' =
         let here = same_entity receiver id is' in
         let (it, at, named_it) = named (component_at world sender) copy.name
-              (names ∙ ap (name_at restored) here ∙ ap name_if_some found') in
-        let one = same_name world sender saved.id it saved valid at found (λ none. some (sym same ∙ sym named_it ∙ none)) (named_it ∙ same) in
+              (names ∙ ap (name_at restored) here ∙ ap name_if_some namesake.found) in
+        let one = same_name world sender saved.id it saved valid at found (λ none. namesake.named (sym namesake.same_name ∙ sym named_it ∙ none))
+              (named_it ∙ namesake.same_name) in
         absurd (grind only (is, subst (λ e. is_entity e saved.id ≡ true) (sym one) (is_itself saved.id)))
 
 -- ---- Nested pairs
 
-mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option World → World → Entity → List Bool)
-    (fits : S → Ends → World → Entity → Type 0) (Installs : S → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
-    (Matches : (sender receiver : S) → Type 0) (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0)
-    (entries : Rest → List Entry) (Saves : Rest → Ends → World → (component member : Entity) → Type 0)
-    (InstallsRest : Rest → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
-    (MatchesRest : (sender receiver : Rest) → (world restored : World) → Type 0)
-    (CopiesRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0)
-    (first_loads : LoadsCopy id payload fits Installs Matches Copies)
-    (rest_loads : LoadsCopies entries Saves InstallsRest MatchesRest CopiesRest) where
-  pub pair_loads : LoadsCopies {S = S × Rest} (λ pair. entry_of (id pair.0) (payload pair.0) ∷ entries pair.1)
-      (λ pair ends world component member.
-        ((is_entity (id pair.0) component ≡ true) × fits pair.0 ends world member)
-        ⊎ ((is_entity (id pair.0) component ≡ false) × Saves pair.1 ends world component member))
-      (λ pair id' ends baseline storage removals old new.
-        ((is_entity (id pair.0) id' ≡ true) × Installs pair.0 ends baseline storage removals old new)
-        ⊎ ((is_entity (id pair.0) id' ≡ false) × InstallsRest pair.1 id' ends baseline storage removals old new))
-      (λ sender receiver world restored.
-        Matches sender.0 receiver.0 × (name_at world (id sender.0) ≡ name_at restored (id receiver.0))
-        × MatchesRest sender.1 receiver.1 world restored)
-      (λ sender receiver component sent got saved copy.
-        ((is_entity (id sender.0) component ≡ true) × Copies sender.0 receiver.0 sent got saved copy)
-        ⊎ ((is_entity (id sender.0) component ≡ false) × CopiesRest sender.1 receiver.1 component sent got saved copy))
-  pair_loads sender receiver sent got world restored id' saved old new storage removals (matches, names, matches_rest) valid valid' pairs found
-      found' same some rows removed installs =
-      decide (is_entity (id sender.0) saved.id) refl
-    where
-      alike : is_entity (id receiver.0) id' ≡ is_entity (id sender.0) saved.id
-      alike = chosen_alike world restored (id sender.0) (id receiver.0) id' saved new valid valid' found found' same some names
-      SavesPair : (component member : Entity) → Type 0
-      SavesPair component member =
-          ((is_entity (id sender.0) component ≡ true) × fits sender.0 sent world member)
-          ⊎ ((is_entity (id sender.0) component ≡ false) × Saves sender.1 sent world component member)
-      Result : Type 0
-      Result = ((is_entity (id sender.0) saved.id ≡ true) × Copies sender.0 receiver.0 sent got saved new)
-          ⊎ ((is_entity (id sender.0) saved.id ≡ false) × CopiesRest sender.1 receiver.1 saved.id sent got saved new)
-      entry : Entry
-      entry = entry_of (id sender.0) (payload sender.0)
-      decide : (first : Bool) → is_entity (id sender.0) saved.id ≡ first → Result
-      decide true is =
-          let here = same_entity (id sender.0) saved.id is in
-          let own = subst (λ e. is_entity (id sender.0) e ≡ true) (sym here) is in
-          let rows = subst (λ serializer. Pairwise (IsRow None sent world SavesPair every_row serializer saved.entities)
-                saved.entities.members storage.rows) (ap (λ it. cond it (Some entry) (first_serializer (entries sender.1) saved.id)) is) rows in
-          let rows = weakened (IsRow None sent world SavesPair every_row (Some entry) saved.entities)
-                (IsRow None sent world (λ _. fits sender.0 sent world) every_row (Some entry) saved.entities) saved.entities.members storage.rows
-                (λ place index row (row_is, saves).
-                  (row_is, λ kept. saved_as None sent world SavesPair (λ _. fits sender.0 sent world) (id sender.0) (Some entry) index
-                    (λ it same. grind only same)
-                    (λ member saved_it. elim saved_it [ | inl (_, it) ↦ it | inr (never, _) ↦ absurd (grind only (own, never)) ])
-                    (saves kept))) rows in
-          elim installs [
-            | inl (_, installed) ↦
-                inl (is, first_loads sender.0 receiver.0 sent got world saved old new storage removals matches valid pairs
-                  (ap (component_at world) here ∙ found) rows removed installed)
-            | inr (never, _) ↦ absurd (grind only (never, alike, is))
-          ]
-      decide false is =
-          let rows = subst (λ serializer. Pairwise (IsRow None sent world SavesPair every_row serializer saved.entities)
-                saved.entities.members storage.rows) (ap (λ it. cond it (Some entry) (first_serializer (entries sender.1) saved.id)) is) rows in
-          let chosen = first_serializer (entries sender.1) saved.id in
-          let rows = weakened (IsRow None sent world SavesPair every_row chosen saved.entities)
-                (IsRow None sent world (Saves sender.1 sent world) every_row chosen saved.entities) saved.entities.members storage.rows
-                (λ place index row (row_is, saves).
-                  (row_is, λ kept. saved_as None sent world SavesPair (Saves sender.1 sent world) saved.id chosen index
-                    (first_is_for (entries sender.1) saved.id)
-                    (λ member saved_it. elim saved_it [ | inl (never, _) ↦ absurd (grind only (is, never)) | inr (_, it) ↦ it ])
-                    (saves kept))) rows in
-          elim installs [
-            | inl (never, _) ↦ absurd (grind only (never, alike, is))
-            | inr (_, installed) ↦
-                inr (is, rest_loads sender.1 receiver.1 sent got world restored id' saved old new storage removals matches_rest valid valid' pairs
-                  found found' same some rows removed installed)
-          ]
+mod _ {First Rest : Type 0} (is_first : Bool) where
+  of_first : is_first ≡ true → ByFirst is_first First Rest → First
+  of_first is (inl (_, it)) = it
+  of_first is (inr (never, _)) = absurd (grind only (never, is))
+
+  of_rest : is_first ≡ false → ByFirst is_first First Rest → Rest
+  of_rest is (inl (never, _)) = absurd (grind only (never, is))
+  of_rest is (inr (_, it)) = it
+
+by_first : (is_first : Bool) (First Rest : Type 0) → (is_first ≡ true → First) → (is_first ≡ false → Rest) → ByFirst is_first First Rest
+by_first true _ _ first _ = inl (refl, first refl)
+by_first false _ _ _ rest = inr (refl, rest refl)
+
+-- What a pair saved of a component was saved by its first serializer, if that is for the component, or else by the rest.
+mod _ (first : Entry) (rest : List Entry) (Fits : Entity → Type 0) (SavesRest : (component member : Entity) → Type 0)
+    (baseline : Option World) (ends : Ends) (world : World) (keeps : Bool → Bool) (saved : Component) (rows : List Row) where
+  abbrev SavesPair : (component member : Entity) → Type 0
+  SavesPair component member = ByFirst (is_entity first.id component) (Fits member) (SavesRest component member)
+
+  abbrev SavedByPair : Type 0
+  SavedByPair = IsSavedAs baseline ends world SavesPair keeps (first_serializer (first ∷ rest) saved.id) saved.id saved rows
+
+  rows_of_one : (Saves : (component member : Entity) → Type 0) (id : Entity) (serializer : Option Entry)
+      → first_serializer (first ∷ rest) saved.id ≡ serializer → ((it : Entry) → serializer ≡ Some it → it.id ≡ id)
+      → ((member : Entity) → SavesPair id member → Saves id member) → SavedByPair
+      → Pairwise (IsRow baseline ends world Saves keeps serializer saved.entities) saved.entities.members rows
+  rows_of_one Saves id serializer chosen is_for shows saved_by_pair =
+      weakened (IsRow baseline ends world SavesPair keeps serializer saved.entities) (IsRow baseline ends world Saves keeps serializer saved.entities)
+        saved.entities.members rows
+        (λ place index row (row_is, saves).
+          (row_is, λ kept. saved_as baseline ends world SavesPair Saves id serializer index is_for shows (saves kept)))
+        (subst (λ serializer. Pairwise (IsRow baseline ends world SavesPair keeps serializer saved.entities) saved.entities.members rows) chosen
+          saved_by_pair.rows_of)
+
+  saved_by_first : is_entity first.id saved.id ≡ true → SavedByPair
+      → IsSavedAs baseline ends world (λ _. Fits) keeps (Some first) first.id saved rows
+  saved_by_first is saved_by_pair = record {
+    valid = saved_by_pair.valid;
+    pairs = saved_by_pair.pairs;
+    found = ap (component_at world) (same_entity first.id saved.id is) ∙ saved_by_pair.found;
+    rows_of = rows_of_one (λ _. Fits) first.id (Some first) (ap (λ it. cond it (Some first) (first_serializer rest saved.id)) is)
+      (λ it same. grind only same) (λ member. of_first (is_entity first.id first.id) (is_itself first.id)) saved_by_pair;
+  }
+
+  saved_by_rest : is_entity first.id saved.id ≡ false → SavedByPair
+      → IsSavedAs baseline ends world SavesRest keeps (first_serializer rest saved.id) saved.id saved rows
+  saved_by_rest is saved_by_pair = record {
+    valid = saved_by_pair.valid;
+    pairs = saved_by_pair.pairs;
+    found = saved_by_pair.found;
+    rows_of = rows_of_one SavesRest saved.id (first_serializer rest saved.id) (ap (λ it. cond it (Some first) (first_serializer rest saved.id)) is)
+      (first_is_for rest saved.id) (λ member. of_rest (is_entity first.id saved.id) is) saved_by_pair;
+  }
 
 mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option World → World → Entity → List Bool)
-    (fits : S → Ends → World → Entity → Type 0)
-    (Applies : S → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
-    (Matches : (sender receiver : S) → Type 0) (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
-    (Lags : (sender receiver : S) → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
-    (IsUpToDate : (sender receiver : S) → (sent got : Ends) → World → (saved copy : Component) → Type 0)
+    (fits : S → Ends → World → Entity → Type 0) (Matches : (sender receiver : S) → Type 0)
     (entries : Rest → List Entry) (Saves : Rest → Ends → World → (component member : Entity) → Type 0)
-    (AppliesRest : Rest → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
-    (MatchesRest : (sender receiver : Rest) → (world restored : World) → Type 0)
-    (SharesRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
-    (LagsRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
-    (IsUpToDateRest : (sender receiver : Rest) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0)
-    (first_brings : BringsUpToDate id payload fits Applies Matches SharesBaseline Lags IsUpToDate)
-    (rest_brings : BringAllUpToDate entries Saves AppliesRest MatchesRest SharesRest LagsRest IsUpToDateRest) where
-  pub pair_brings : BringAllUpToDate {S = S × Rest} (λ pair. entry_of (id pair.0) (payload pair.0) ∷ entries pair.1)
-      (λ pair ends world component member.
-        ((is_entity (id pair.0) component ≡ true) × fits pair.0 ends world member)
-        ⊎ ((is_entity (id pair.0) component ≡ false) × Saves pair.1 ends world component member))
-      (λ pair id' ends baseline entities storage removals old new.
-        ((is_entity (id pair.0) id' ≡ true) × Applies pair.0 ends baseline entities storage removals old new)
-        ⊎ ((is_entity (id pair.0) id' ≡ false) × AppliesRest pair.1 id' ends baseline entities storage removals old new))
-      (λ sender receiver world restored.
-        Matches sender.0 receiver.0 × (name_at world (id sender.0) ≡ name_at restored (id receiver.0))
-        × MatchesRest sender.1 receiver.1 world restored)
-      (λ sender receiver component sent got holder baseline baseline'.
-        ((is_entity (id sender.0) component ≡ true) × SharesBaseline sender.0 receiver.0 sent got holder baseline baseline')
-        ⊎ ((is_entity (id sender.0) component ≡ false) × SharesRest sender.1 receiver.1 component sent got holder baseline baseline'))
-      (λ sender receiver component sent got was world saved lagging.
-        ((is_entity (id sender.0) component ≡ true) × Lags sender.0 receiver.0 sent got was world saved lagging)
-        ⊎ ((is_entity (id sender.0) component ≡ false) × LagsRest sender.1 receiver.1 component sent got was world saved lagging))
-      (λ sender receiver component sent got world saved copy.
-        ((is_entity (id sender.0) component ≡ true) × IsUpToDate sender.0 receiver.0 sent got world saved copy)
-        ⊎ ((is_entity (id sender.0) component ≡ false) × IsUpToDateRest sender.1 receiver.1 component sent got world saved copy))
-  pair_brings sender receiver sent got world baseline baseline' applied was id' saved lagging new storage removals every (matches, names, matches_rest)
-      shares valid valid' pairs found found' same some paired latest once lags rows follows =
-      decide (is_entity (id sender.0) saved.id) refl
+    (MatchesRest : (sender receiver : Rest) → (world restored : World) → Type 0) where
+  abbrev pair_entries : S × Rest → List Entry
+  pair_entries pair = entry_of (id pair.0) (payload pair.0) ∷ entries pair.1
+
+  abbrev PairSaves : S × Rest → Ends → World → (component member : Entity) → Type 0
+  PairSaves pair ends world component member =
+      ByFirst (is_entity (id pair.0) component) (fits pair.0 ends world member) (Saves pair.1 ends world component member)
+
+  abbrev PairMatches : (sender receiver : S × Rest) → (world restored : World) → Type 0
+  PairMatches sender receiver world restored = Matches sender.0 receiver.0
+      × (name_at world (id sender.0) ≡ name_at restored (id receiver.0)) × MatchesRest sender.1 receiver.1 world restored
+
+  pub pair_loads : (Installs : S → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+      (InstallsRest : Rest → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+      (Copies : Sides S → (saved copy : Component) → Type 0) (CopiesRest : Sides Rest → Entity → (saved copy : Component) → Type 0)
+      → LoadsCopy id payload fits Installs Matches Copies → LoadsCopies entries Saves InstallsRest MatchesRest CopiesRest
+      → LoadsCopies pair_entries PairSaves
+          (λ pair component ends baseline storage removals old new. ByFirst (is_entity (id pair.0) component)
+            (Installs pair.0 ends baseline storage removals old new) (InstallsRest pair.1 component ends baseline storage removals old new))
+          PairMatches
+          (λ sides component saved copy. ByFirst (is_entity (id sides.sender.0) component)
+            (Copies (firsts sides) saved copy) (CopiesRest (rests sides) component saved copy))
+  pair_loads Installs InstallsRest Copies CopiesRest first_loads rest_loads sides world restored there saved new (matches, names, matches_rest)
+      namesake loaded =
+      by_first (is_entity (id sides.sender.0) saved.id) (Copies (firsts sides) saved new) (CopiesRest (rests sides) saved.id saved new)
+        (λ is. first_loads (firsts sides) world saved new matches (record {
+          old = loaded.old; storage = loaded.storage; removals = loaded.removals; latest = loaded.latest;
+          saved_as = saved_by_first first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world
+            every_row saved loaded.storage.rows is loaded.saved_as;
+          installs = of_first (is_entity (id sides.receiver.0) there) (alike ∙ is) loaded.installs;
+        }))
+        (λ is. rest_loads (rests sides) world restored there saved new matches_rest namesake (record {
+          old = loaded.old; storage = loaded.storage; removals = loaded.removals; latest = loaded.latest;
+          saved_as = saved_by_rest first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world
+            every_row saved loaded.storage.rows is loaded.saved_as;
+          installs = of_rest (is_entity (id sides.receiver.0) there) (alike ∙ is) loaded.installs;
+        }))
     where
-      alike : is_entity (id receiver.0) id' ≡ is_entity (id sender.0) saved.id
-      alike = chosen_alike world applied (id sender.0) (id receiver.0) id' saved new valid valid' found found' same some names
-      SavesPair : (component member : Entity) → Type 0
-      SavesPair component member =
-          ((is_entity (id sender.0) component ≡ true) × fits sender.0 sent world member)
-          ⊎ ((is_entity (id sender.0) component ≡ false) × Saves sender.1 sent world component member)
-      Result : Type 0
-      Result = ((is_entity (id sender.0) saved.id ≡ true) × IsUpToDate sender.0 receiver.0 sent got world saved new)
-          ⊎ ((is_entity (id sender.0) saved.id ≡ false) × IsUpToDateRest sender.1 receiver.1 saved.id sent got world saved new)
-      entry : Entry
-      entry = entry_of (id sender.0) (payload sender.0)
-      decide : (first : Bool) → is_entity (id sender.0) saved.id ≡ first → Result
-      decide true is =
-          let here = same_entity (id sender.0) saved.id is in
-          let own = subst (λ e. is_entity (id sender.0) e ≡ true) (sym here) is in
-          let rows = subst (λ serializer. Pairwise (IsRow (Some baseline) sent world SavesPair dirty_only serializer saved.entities)
-                saved.entities.members every) (ap (λ it. cond it (Some entry) (first_serializer (entries sender.1) saved.id)) is) rows in
-          let rows = weakened (IsRow (Some baseline) sent world SavesPair dirty_only (Some entry) saved.entities)
-                (IsRow (Some baseline) sent world (λ _. fits sender.0 sent world) dirty_only (Some entry) saved.entities) saved.entities.members every
-                (λ place index row (row_is, saves).
-                  (row_is, λ kept. saved_as (Some baseline) sent world SavesPair (λ _. fits sender.0 sent world) (id sender.0) (Some entry) index
-                    (λ it same. grind only same)
-                    (λ member saved_it. elim saved_it [ | inl (_, it) ↦ it | inr (never, _) ↦ absurd (grind only (own, never)) ])
-                    (saves kept))) rows in
-          let lags : Lags sender.0 receiver.0 sent got was world saved lagging = elim lags [ | inl (_, it) ↦ it | inr (never, _) ↦ absurd (grind only (never, is)) ] in
-          let shares : SharesBaseline sender.0 receiver.0 sent got world.holder baseline baseline' =
-            elim shares [ | inl (_, it) ↦ it | inr (never, _) ↦ absurd (grind only (never, is)) ] in
-          inl (is, first_brings sender.0 receiver.0 sent got world baseline baseline' was saved lagging new storage removals every matches shares
-            valid pairs (ap (component_at world) here ∙ found) paired latest once lags rows
-            (elim follows [
+      first : Entry
+      first = entry_of (id sides.sender.0) (payload sides.sender.0)
+      rest : List Entry
+      rest = entries sides.sender.1
+      alike : is_entity (id sides.receiver.0) there ≡ is_entity (id sides.sender.0) saved.id
+      alike = chosen_alike world restored (id sides.sender.0) (id sides.receiver.0) there saved new loaded.saved_as.valid loaded.saved_as.found
+          namesake names
+
+  mod _ (Applies : S → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
+      (AppliesRest : Rest → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
+      (SharesBaseline : Sides S → (holder : Entity) → (baseline baseline' : World) → Type 0)
+      (SharesRest : Sides Rest → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0)
+      (Lags : Sides S → (was : Entities) → World → (saved lagging : Component) → Type 0)
+      (LagsRest : Sides Rest → Entity → (was : Entities) → World → (saved lagging : Component) → Type 0)
+      (IsUpToDate : Sides S → World → (saved copy : Component) → Type 0)
+      (IsUpToDateRest : Sides Rest → Entity → World → (saved copy : Component) → Type 0) where
+    pub pair_brings : BringsUpToDate id payload fits Applies Matches SharesBaseline Lags IsUpToDate
+        → BringAllUpToDate entries Saves AppliesRest MatchesRest SharesRest LagsRest IsUpToDateRest
+        → BringAllUpToDate pair_entries PairSaves
+            (λ pair component ends baseline entities storage removals old new. ByFirst (is_entity (id pair.0) component)
+              (Applies pair.0 ends baseline entities storage removals old new)
+              (AppliesRest pair.1 component ends baseline entities storage removals old new))
+            PairMatches
+            (λ sides component holder baseline baseline'. ByFirst (is_entity (id sides.sender.0) component)
+              (SharesBaseline (firsts sides) holder baseline baseline') (SharesRest (rests sides) component holder baseline baseline'))
+            (λ sides component was world saved lagging. ByFirst (is_entity (id sides.sender.0) component)
+              (Lags (firsts sides) was world saved lagging) (LagsRest (rests sides) component was world saved lagging))
+            (λ sides component world saved copy. ByFirst (is_entity (id sides.sender.0) component)
+              (IsUpToDate (firsts sides) world saved copy) (IsUpToDateRest (rests sides) component world saved copy))
+    pair_brings first_brings rest_brings sides world applied there saved new (matches, names, matches_rest) namesake followed =
+        by_first is_first (IsUpToDate (firsts sides) world saved new) (IsUpToDateRest (rests sides) saved.id world saved new)
+          (λ is. first_brings (firsts sides) world saved new matches (record {
+            baseline = followed.baseline; baseline' = followed.baseline'; was = followed.was; lagging = followed.lagging; storage = followed.storage;
+            removals = followed.removals; every = followed.every; paired = followed.paired; latest = followed.latest; once = followed.once;
+            shares = of_first is_first is followed.shares;
+            lags = of_first is_first is followed.lags;
+            saved_as = saved_by_first first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world)
+              (Some followed.baseline) sides.sent world dirty_only saved followed.every is followed.saved_as;
+            follows = elim followed.follows [
               | inl unchanged ↦ inl unchanged
-              | inr (are, applies) ↦ inr (are, elim applies [ | inl (_, it) ↦ it | inr (never, _) ↦ absurd (grind only (never, alike, is)) ])
-            ]))
-      decide false is =
-          let chosen = first_serializer (entries sender.1) saved.id in
-          let rows = subst (λ serializer. Pairwise (IsRow (Some baseline) sent world SavesPair dirty_only serializer saved.entities)
-                saved.entities.members every) (ap (λ it. cond it (Some entry) chosen) is) rows in
-          let rows = weakened (IsRow (Some baseline) sent world SavesPair dirty_only chosen saved.entities)
-                (IsRow (Some baseline) sent world (Saves sender.1 sent world) dirty_only chosen saved.entities) saved.entities.members every
-                (λ place index row (row_is, saves).
-                  (row_is, λ kept. saved_as (Some baseline) sent world SavesPair (Saves sender.1 sent world) saved.id chosen index
-                    (first_is_for (entries sender.1) saved.id)
-                    (λ member saved_it. elim saved_it [ | inl (never, _) ↦ absurd (grind only (is, never)) | inr (_, it) ↦ it ])
-                    (saves kept))) rows in
-          let lags : LagsRest sender.1 receiver.1 saved.id sent got was world saved lagging = elim lags [ | inl (never, _) ↦ absurd (grind only (never, is)) | inr (_, it) ↦ it ] in
-          let shares_rest : SharesRest sender.1 receiver.1 saved.id sent got world.holder baseline baseline' =
-            elim shares [ | inl (never, _) ↦ absurd (grind only (never, is)) | inr (_, it) ↦ it ] in
-          inr (is, rest_brings sender.1 receiver.1 sent got world baseline baseline' applied was id' saved lagging new storage removals every
-            matches_rest shares_rest valid valid' pairs found found' same some paired latest once lags rows
-            (elim follows [
+              | inr (are, applies) ↦ inr (are, of_first (is_entity (id sides.receiver.0) there) (alike ∙ is) applies)
+            ];
+          }))
+          (λ is. rest_brings (rests sides) world applied there saved new matches_rest namesake (record {
+            baseline = followed.baseline; baseline' = followed.baseline'; was = followed.was; lagging = followed.lagging; storage = followed.storage;
+            removals = followed.removals; every = followed.every; paired = followed.paired; latest = followed.latest; once = followed.once;
+            shares = of_rest is_first is followed.shares;
+            lags = of_rest is_first is followed.lags;
+            saved_as = saved_by_rest first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world)
+              (Some followed.baseline) sides.sent world dirty_only saved followed.every is followed.saved_as;
+            follows = elim followed.follows [
               | inl unchanged ↦ inl unchanged
-              | inr (are, applies) ↦ inr (are, elim applies [ | inl (never, _) ↦ absurd (grind only (never, alike, is)) | inr (_, it) ↦ it ])
-            ]))
+              | inr (are, applies) ↦ inr (are, of_rest (is_entity (id sides.receiver.0) there) (alike ∙ is) applies)
+            ];
+          }))
+      where
+        is_first : Bool
+        is_first = is_entity (id sides.sender.0) saved.id
+        first : Entry
+        first = entry_of (id sides.sender.0) (payload sides.sender.0)
+        rest : List Entry
+        rest = entries sides.sender.1
+        alike : is_entity (id sides.receiver.0) there ≡ is_first
+        alike = chosen_alike world applied (id sides.sender.0) (id sides.receiver.0) there saved new followed.saved_as.valid
+            followed.saved_as.found namesake names
 
 -- ---- Chains of deltas, for nested pairs
 
-mod _ {S Rest : Type 0} (id : S → Entity) (Matches : (sender receiver : S) → Type 0)
-    (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0)
-    (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
-    (Marks : S → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
-    (Lags : (sender receiver : S) → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
-    (IsUpToDate : (sender receiver : S) → (sent got : Ends) → World → (saved copy : Component) → Type 0)
-    (MatchesRest : (sender receiver : Rest) → (world restored : World) → Type 0)
-    (CopiesRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0)
-    (SharesRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
-    (MarksRest : Rest → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
-    (LagsRest : (sender receiver : Rest) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
-    (IsUpToDateRest : (sender receiver : Rest) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0) where
-  abbrev PairCopies : (sender receiver : S × Rest) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0
-  PairCopies sender receiver component sent got saved copy =
-      ((is_entity (id sender.0) component ≡ true) × Copies sender.0 receiver.0 sent got saved copy)
-      ⊎ ((is_entity (id sender.0) component ≡ false) × CopiesRest sender.1 receiver.1 component sent got saved copy)
-
-  abbrev PairMarks : S × Rest → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0
-  PairMarks sender component sent was now before after =
-      ((is_entity (id sender.0) component ≡ true) × Marks sender.0 sent was now before after)
-      ⊎ ((is_entity (id sender.0) component ≡ false) × MarksRest sender.1 component sent was now before after)
-
-  abbrev PairIsUpToDate : (sender receiver : S × Rest) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0
-  PairIsUpToDate sender receiver component sent got world saved copy =
-      ((is_entity (id sender.0) component ≡ true) × IsUpToDate sender.0 receiver.0 sent got world saved copy)
-      ⊎ ((is_entity (id sender.0) component ≡ false) × IsUpToDateRest sender.1 receiver.1 component sent got world saved copy)
-
+mod _ {S Rest : Type 0} (id : S → Entity)
+    (Copies : Sides S → (saved copy : Component) → Type 0) (CopiesRest : Sides Rest → Entity → (saved copy : Component) → Type 0)
+    (IsUpToDate : Sides S → World → (saved copy : Component) → Type 0)
+    (IsUpToDateRest : Sides Rest → Entity → World → (saved copy : Component) → Type 0) where
   pub pair_current : CopiesAreCurrent Copies IsUpToDate → AllCopiesAreCurrent CopiesRest IsUpToDateRest
-      → AllCopiesAreCurrent PairCopies PairIsUpToDate
-  pair_current first rest sender receiver component sent got world saved copy copies = elim copies [
-    | inl (is, it) ↦ inl (is, first sender.0 receiver.0 sent got world saved copy it)
-    | inr (is, it) ↦ inr (is, rest sender.1 receiver.1 component sent got world saved copy it)
+      → AllCopiesAreCurrent
+          (λ sides component saved copy. ByFirst (is_entity (id sides.sender.0) component)
+            (Copies (firsts sides) saved copy) (CopiesRest (rests sides) component saved copy))
+          (λ sides component world saved copy. ByFirst (is_entity (id sides.sender.0) component)
+            (IsUpToDate (firsts sides) world saved copy) (IsUpToDateRest (rests sides) component world saved copy))
+  pair_current first rest sides component world saved copy copies = elim copies [
+    | inl (is, it) ↦ inl (is, first (firsts sides) world saved copy it)
+    | inr (is, it) ↦ inr (is, rest (rests sides) component world saved copy it)
   ]
 
-  pub pair_marked : MarkedLags Marks Lags IsUpToDate → AllMarkedLag MarksRest LagsRest IsUpToDateRest
+mod _ {S Rest : Type 0} (id : S → Entity) (Marks : S → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
+    (MarksRest : Rest → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0) where
+  abbrev PairMarks : S × Rest → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0
+  PairMarks pair component sent was now before after = ByFirst (is_entity (id pair.0) component)
+      (Marks pair.0 sent was now before after) (MarksRest pair.1 component sent was now before after)
+
+  pub pair_marked : (Lags : Sides S → (was : Entities) → World → (saved lagging : Component) → Type 0)
+      (LagsRest : Sides Rest → Entity → (was : Entities) → World → (saved lagging : Component) → Type 0)
+      (IsUpToDate : Sides S → World → (saved copy : Component) → Type 0)
+      (IsUpToDateRest : Sides Rest → Entity → World → (saved copy : Component) → Type 0)
+      → MarkedLags Marks Lags IsUpToDate → AllMarkedLag MarksRest LagsRest IsUpToDateRest
       → AllMarkedLag PairMarks
-          (λ sender receiver component sent got was world saved lagging.
-            ((is_entity (id sender.0) component ≡ true) × Lags sender.0 receiver.0 sent got was world saved lagging)
-            ⊎ ((is_entity (id sender.0) component ≡ false) × LagsRest sender.1 receiver.1 component sent got was world saved lagging))
-          PairIsUpToDate
-  pair_marked first rest sender receiver component sent got was before after old new copy holder current marks = elim current [
-    | inl (is, up_to_date) ↦ elim marks [
-        | inl (_, it) ↦ inl (is, first sender.0 receiver.0 sent got was before after old new copy holder up_to_date it)
-        | inr (never, _) ↦ absurd (grind only (never, is))
-      ]
-    | inr (is, up_to_date) ↦ elim marks [
-        | inl (never, _) ↦ absurd (grind only (never, is))
-        | inr (_, it) ↦ inr (is, rest sender.1 receiver.1 component sent got was before after old new copy holder up_to_date it)
-      ]
-  ]
+          (λ sides component was world saved lagging. ByFirst (is_entity (id sides.sender.0) component)
+            (Lags (firsts sides) was world saved lagging) (LagsRest (rests sides) component was world saved lagging))
+          (λ sides component world saved copy. ByFirst (is_entity (id sides.sender.0) component)
+            (IsUpToDate (firsts sides) world saved copy) (IsUpToDateRest (rests sides) component world saved copy))
+  pair_marked Lags LagsRest IsUpToDate IsUpToDateRest first rest sides component was after new copy past =
+      by_first is_first (Lags (firsts sides) was after new copy) (LagsRest (rests sides) component was after new copy)
+        (λ is. first (firsts sides) was after new copy (record {
+          before = past.before; old = past.old; holder = past.holder;
+          current = of_first is_first is past.current;
+          marks = of_first is_first is past.marks;
+        }))
+        (λ is. rest (rests sides) component was after new copy (record {
+          before = past.before; old = past.old; holder = past.holder;
+          current = of_rest is_first is past.current;
+          marks = of_rest is_first is past.marks;
+        }))
+    where
+      is_first : Bool
+      is_first = is_entity (id sides.sender.0) component
 
   pub pair_cleared : ClearedMarks Marks → AllClearedMark MarksRest → AllClearedMark PairMarks
   pair_cleared first rest sender component sent was now before after marks = elim marks [
@@ -306,33 +300,55 @@ mod _ {S Rest : Type 0} (id : S → Entity) (Matches : (sender receiver : S) →
     | inr (is, it) ↦ inr (is, rest sender.1 component sent was now before after it)
   ]
 
+mod _ {S Rest : Type 0} (id : S → Entity) (Matches : (sender receiver : S) → Type 0)
+    (MatchesRest : (sender receiver : Rest) → (world restored : World) → Type 0)
+    (Copies : Sides S → (saved copy : Component) → Type 0) (CopiesRest : Sides Rest → Entity → (saved copy : Component) → Type 0)
+    (SharesBaseline : Sides S → (holder : Entity) → (baseline baseline' : World) → Type 0)
+    (SharesRest : Sides Rest → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0) where
+  abbrev PairCopies : Sides (S × Rest) → Entity → (saved copy : Component) → Type 0
+  PairCopies sides component saved copy = ByFirst (is_entity (id sides.sender.0) component)
+      (Copies (firsts sides) saved copy) (CopiesRest (rests sides) component saved copy)
+
+  -- The copy that a pair loaded is one that its first serializer did, if that is for the component, or else that the rest did.
+  mod _ (sides : Sides (S × Rest)) (world baseline : World) (there : Entity) (saved : Component)
+      (has : HasCopy (PairCopies sides saved.id) world baseline there saved) where
+    copy_of_first : is_entity (id sides.sender.0) saved.id ≡ true → id sides.receiver.0 ≡ there
+        → HasCopy (Copies (firsts sides)) world baseline (id sides.receiver.0) saved
+    copy_of_first is here = record {
+      copy = has.copy;
+      holder = has.holder;
+      namesake = subst (λ id. IsNamesake baseline id saved has.copy) (sym here) has.namesake;
+      copies = of_first (is_entity (id sides.sender.0) saved.id) is has.copies;
+    }
+
+    copy_of_rest : is_entity (id sides.sender.0) saved.id ≡ false → HasCopy (CopiesRest (rests sides) saved.id) world baseline there saved
+    copy_of_rest is = record {
+      copy = has.copy;
+      holder = has.holder;
+      namesake = has.namesake;
+      copies = of_rest (is_entity (id sides.sender.0) saved.id) is has.copies;
+    }
+
   pub pair_shares : CopiesShareBaseline id Copies SharesBaseline → AllCopiesShare MatchesRest CopiesRest SharesRest
       → AllCopiesShare
-          (λ sender receiver world restored.
-            Matches sender.0 receiver.0 × (name_at world (id sender.0) ≡ name_at restored (id receiver.0))
-            × MatchesRest sender.1 receiver.1 world restored)
+          (λ sender receiver world restored. Matches sender.0 receiver.0
+            × (name_at world (id sender.0) ≡ name_at restored (id receiver.0)) × MatchesRest sender.1 receiver.1 world restored)
           PairCopies
-          (λ sender receiver component sent got holder baseline baseline'.
-            ((is_entity (id sender.0) component ≡ true) × SharesBaseline sender.0 receiver.0 sent got holder baseline baseline')
-            ⊎ ((is_entity (id sender.0) component ≡ false) × SharesRest sender.1 receiver.1 component sent got holder baseline baseline'))
-  pair_shares first rest sender receiver sent got world baseline baseline' there there' saved copy copy' valid valid_own valid_other holder holder'
-      (_, names, matches) (_, names', matches') found named found_own same found_other same' own other =
-      elim own [
-        | inl (is, own) ↦ elim other [
-            | inl (_, other) ↦
-                let here = same_entity (id sender.0) saved.id is in
-                let own_id = same_entity (id sender.0) there
-                      (chosen_alike world baseline (id sender.0) (id sender.0) there saved copy valid valid_own found found_own same named names ∙ is) in
-                let other_id = same_entity (id receiver.0) there'
-                      (chosen_alike world baseline' (id sender.0) (id receiver.0) there' saved copy' valid valid_other found found_other same' named names' ∙ is) in
-                inl (is, first sender.0 receiver.0 sent got world baseline baseline' saved copy copy' valid valid_own valid_other holder holder'
-                  (ap (component_at world) here ∙ found) (ap (component_at baseline) own_id ∙ found_own) (ap (component_at baseline') other_id ∙ found_other)
-                  own other)
-            | inr (never, _) ↦ absurd (grind only (never, is))
-          ]
-        | inr (is, own) ↦ elim other [
-            | inl (never, _) ↦ absurd (grind only (never, is))
-            | inr (_, other) ↦ inr (is, rest sender.1 receiver.1 sent got world baseline baseline' there there' saved copy copy' valid valid_own
-                valid_other holder holder' matches matches' found named found_own same found_other same' own other)
-          ]
-      ]
+          (λ sides component holder baseline baseline'. ByFirst (is_entity (id sides.sender.0) component)
+            (SharesBaseline (firsts sides) holder baseline baseline') (SharesRest (rests sides) component holder baseline baseline'))
+  pair_shares first rest sides world baseline baseline' there there' saved valid found (_, names, matches) own (_, names', matches') other =
+      by_first is_first (SharesBaseline (firsts sides) world.holder baseline baseline')
+        (SharesRest (rests sides) saved.id world.holder baseline baseline')
+        (λ is.
+          let here = same_entity (id sides.sender.0) saved.id is in
+          let own_id = same_entity (id sides.sender.0) there
+                (chosen_alike world baseline (id sides.sender.0) (id sides.sender.0) there saved own.copy valid found own.namesake names ∙ is) in
+          let other_id = same_entity (id sides.receiver.0) there'
+                (chosen_alike world baseline' (id sides.sender.0) (id sides.receiver.0) there' saved other.copy valid found other.namesake names' ∙ is) in
+          first (firsts sides) world baseline baseline' saved valid (ap (component_at world) here ∙ found)
+            (copy_of_first (own_side sides) world baseline there saved own is own_id) (copy_of_first sides world baseline' there' saved other is other_id))
+        (λ is. rest (rests sides) world baseline baseline' there there' saved valid found
+          matches (copy_of_rest (own_side sides) world baseline there saved own is) matches' (copy_of_rest sides world baseline' there' saved other is))
+    where
+      is_first : Bool
+      is_first = is_entity (id sides.sender.0) saved.id

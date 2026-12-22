@@ -13,10 +13,11 @@ from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hi
 from Rattle.registry.specs use Component, World, added_events, alive, component_at, removed_events, with_events
 from Rattle.registry.specs.Lemmas.Worlds use found_at
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
-from Rattle.snapshot.specs use HasEntitiesOf, HasSlots, InSync, IsCopyOf, IsDeltaApplyOf, IsRestoreOf, TagLags, selects
+from Rattle.snapshot.specs use HasEntitiesOf, HasSlots, InSync, IsCopyOf, IsDeltaApplyOf, IsRestoreOf, TagLags, selects, sides_of
 from Rattle.snapshot.specs.Lemmas.Editing use
-    IsEditedBoth, MarksBoth, adding_marks, both_kept, creates_edited, destroys_edited, edited_begins, fired_edited, key_edited, live_edited, removing_marks,
-    singleton_edited, tag_edited, tagging_lags, untagging_lags, writing_marks
+    IsEditedBoth, MarksBoth, both_kept, creates_edited, destroys_edited, edited_begins, fired_edited, key_edited, live_edited, singleton_edited,
+    tag_edited
+from Rattle.snapshot.specs.Lemmas.Keeping use adding_marks, removing_marks, tagging_lags, untagging_lags, writing_marks
 from Rattle.snapshot.specs.Lemmas.Chains use cleared_first, synced_by_delta, synced_by_full
 from Rattle.storage.types use entity-Entity as Entity
 from RattleOwnership.References use MutValue
@@ -70,9 +71,9 @@ tests-sending-sent-returns-clause-copy generics known received is =
           same (known.restore-restored.ensures.installs restored known.in-Ok.is) in
     let matches = generics.T-Serializers.matches_by_name sender receiver world world known.args.schema restored (λ _. refl)
           (names_kept (λ id ends. Installs receiver id ends None) ends known.args.schema body restored restores) known.requires.matches in
-    subst (IsCopyOf (λ id. generics.T-Serializers.Copies sender receiver id ends ends) selected world) (grind only is)
+    subst (IsCopyOf (λ id. generics.T-Serializers.Copies (sides_of sender receiver ends) id) selected world) (grind only is)
       (round_trip generics.T-Serializers.entries generics.T-Serializers.Saves Installs generics.T-Serializers.Matches generics.T-Serializers.Copies
-        generics.T-Serializers.loads_copies sender receiver ends ends world known.args.schema restored selected body.state_token body
+        generics.T-Serializers.loads_copies (sides_of sender receiver ends) world known.args.schema restored selected body.state_token body
         known.requires.captured (subst (λ (it : Body). AreNames it.names) same are_names) has restores known.show_valid.ensures.value
         known.show_valid-2.ensures.value known.show_valid.ensures.paired matches)
 
@@ -85,7 +86,7 @@ tests-sending-kept_in_sync-loop-delta-init generics known =
     let other = known.in-Some-sent.field-0 in
     let kept = known.in-Some-sent-2.field-0 in
     synced_by_full generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline generics.T-Serializers.Marks
-      generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate known.args.sender.now known.args.receiver.now ends ends
+      generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate (sides_of known.args.sender.now known.args.receiver.now ends)
       (selects known.args.selection.now.include known.args.selection.now.exclude) own other
       generics.T-Serializers.copies_are_current generics.T-Serializers.copies_share known.args.source.old kept known.of-last.result
       known.show_valid.ensures.value known.show_valid-2.ensures.value known.show_valid-3.ensures.value
@@ -122,15 +123,15 @@ tests-sending-kept_in_sync-loop-delta-preserved generics known =
     let applies = subst (λ (it : Body). IsDeltaApplyOf (generics.T-Serializers.Applies receiver) ends other last.state_token kept it applied) same
           (known.apply_delta-applied.ensures.applies applied known.in-Ok-apply_delta.is) in
     let synced = synced_by_delta generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline Marks
-          generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate sender receiver ends ends selected own other
+          generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate (sides_of sender receiver ends) selected own other
           generics.T-Serializers.entries generics.T-Serializers.Saves generics.T-Serializers.Applies generics.T-Serializers.bring_up_to_date
           generics.T-Serializers.marked_lag generics.T-Serializers.matches_by_name before after kept applied last (known.loop-delta.delta + 1)
           last.state_token body known.loop-delta.invariant marked (known.capture_delta-body.ensures.value body known.in-Ok-capture_delta.is)
           (subst (λ (it : Body). AreNames it.names) same are_names) applies known.show_valid-5.ensures.value known.show_valid-6.ensures.value
           known.show_valid-5.ensures.paired known.show_valid-4.ensures.paired in
     subst (λ sent. InSync (generics.T-Serializers.Matches sender receiver)
-        (λ id holder. generics.T-Serializers.SharesBaseline sender receiver id ends ends holder own other)
-        (λ id. generics.T-Serializers.IsUpToDate sender receiver id ends ends) selected sent after applied) (sym known.advance.ensures.value) synced
+        (λ id holder. generics.T-Serializers.SharesBaseline (sides_of sender receiver ends) id holder own other)
+        (λ id. generics.T-Serializers.IsUpToDate (sides_of sender receiver ends) id) selected sent after applied) (sym known.advance.ensures.value) synced
 
 pub tests-sending-is_named_alike-returns {𝓁} : needs.tests-sending-is_named_alike-returns-goal {𝓁}
 tests-sending-is_named_alike-returns known alike =

@@ -1,0 +1,74 @@
+-- A new entity isn't one that an earlier state of the registry had.
+
+mod Advancing where
+
+from RattleGenerated.Prelude use Bool, cond, false, inl, inr, refl, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.registry.specs use alive
+from Rattle.registry.specs.Lemmas.Worlds use is_live_of
+from Rattle.snapshot.specs.Bodies use Entity
+from Rattle.storage.specs.Handles use Creates, Entities, Store, is_alive, next_version, without_live
+from Rattle.storage.specs.Lemmas.Lists use updated_other, updated_same
+from Rattle.storage.specs.Lists use updated
+from Rattle.storage.types use NO_INDEX
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Since the earlier state no index's version has gone back, and it has gone up wherever a live entity died. A version wraps round
+-- only once an index has had 2^32 - 1 entities.
+abbrev pub HasAdvanced : (start now : Entities) → Type 0
+HasAdvanced start now = (index : ℕ) → ((start index).version ≤ (now index).version)
+    × ((start index).is_live ≡ true → ((now index).is_live ≡ true) ⊎ ((start index).version < (now index).version))
+
+pub advanced_itself : (entities : Entities) → HasAdvanced entities entities
+advanced_itself entities index = (omega, λ live. inl live)
+
+-- So a new entity isn't one that the earlier state had.
+pub created_is_new : (start : Entities) (old new : Store) (entity : Entity) → HasAdvanced start old.entities → Creates old entity new
+    → (is_alive start entity ≡ false) × HasAdvanced start new.entities
+created_is_new start old new entity advanced creates = (go (is_alive start entity) refl, after)
+  where
+    ahead : ((start entity.index).version ≤ entity.version) × ((start entity.index).is_live ≡ true → (start entity.index).version < entity.version)
+    ahead =
+        let (behind, lives) = advanced entity.index in
+        (subst (λ (it : Rattle.storage.specs.Handles.Index). (start entity.index).version ≤ it.version) creates.was_free behind,
+          λ live. elim (lives live) [
+            | inl still ↦ absurd (grind only (still, creates.was_free))
+            | inr less ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). (start entity.index).version < it.version) creates.was_free less
+          ])
+    go : (alive : Bool) → is_alive start entity ≡ alive → is_alive start entity ≡ false
+    go false is = is
+    go true is =
+        let live = is_live_of start entity is in
+        let version : (start entity.index).version ≡ entity.version = grind only is in
+        absurd (omega only (ahead.1 live, version))
+    after : HasAdvanced start new.entities
+    after index = subst (λ (them : Entities). ((start index).version ≤ (them index).version)
+          × ((start index).is_live ≡ true → ((them index).is_live ≡ true) ⊎ ((start index).version < (them index).version))) (sym creates.is_live)
+        (elim (same_or_not index entity.index) [
+          | inl same ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+                × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+              (sym (ap (updated old.entities entity.index _) same ∙ updated_same old.entities entity.index _))
+              (subst (λ k. (start k).version ≤ entity.version) (sym same) ahead.0, λ _. inl refl)
+          | inr apart ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+                × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+              (sym (updated_other old.entities entity.index _ index apart)) (advanced index)
+        ])
+
+pub destroyed_advances : (start : Entities) (old : Store) (entity : Entity) → HasAdvanced start old.entities → is_alive old.entities entity ≡ true
+    → entity.version ≢ NO_INDEX → HasAdvanced start (without_live old entity).entities
+destroyed_advances start old entity advanced alive last index = elim (same_or_not index entity.index) [
+    | inl same ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+          × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+        (sym (ap (updated old.entities entity.index _) same ∙ updated_same old.entities entity.index _))
+        (omega only (behind same, next), λ _. inr (omega only (behind same, next)))
+    | inr apart ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+          × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+        (sym (updated_other old.entities entity.index _ index apart)) (advanced index)
+  ]
+  where
+    next : next_version entity.version ≡ entity.version + 1
+    next = ap (λ is. cond is 1 (entity.version + 1)) (Rattle.storage.specs.Lemmas.Lists.eqb_apart entity.version NO_INDEX last)
+    behind : index ≡ entity.index → (start index).version ≤ entity.version
+    behind same =
+        let version : (old.entities entity.index).version ≡ entity.version = grind only alive in
+        subst (λ v. (start index).version ≤ v) (ap (λ k. (old.entities k).version) same ∙ version) (advanced index).0

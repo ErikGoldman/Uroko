@@ -31,7 +31,7 @@ fn sent<T: Serializers>(source: &Registry, sender: &T, selection: &Selection, fu
     requires matches { T-Serializers.Matches sender.now receiver.now source.now schema }
     ensures copy {
         (received : _) → result ≡ Some received
-        → specs.IsCopyOf (λ id. T-Serializers.Copies sender.now receiver.now id this-call.ends this-call.ends)
+        → specs.IsCopyOf (λ id. T-Serializers.Copies (specs.sides_of sender.now receiver.now this-call.ends) id)
             (specs.selects selection.now.include selection.now.exclude) source.now received
     }
     ensures matches { (received : _) → result ≡ Some received → T-Serializers.Matches sender.now receiver.now source.now received }
@@ -78,7 +78,7 @@ pub(crate) fn kept_in_sync<T: Serializers, E: Edits<T>>(
         (received : _) → result ≡ Some received
         → (received.entities.entities ≡ source.new.entities.entities)
           × specs.HasParts specs.TagIsUpToDate
-              (λ id. T-Serializers.IsUpToDate sender.now receiver.now id this-call.ends this-call.ends source.new)
+              (λ id. T-Serializers.IsUpToDate (specs.sides_of sender.now receiver.now this-call.ends) id source.new)
               (specs.selects selection.now.include selection.now.exclude) source.new received
     }
     panics_only_if { ⊤ }

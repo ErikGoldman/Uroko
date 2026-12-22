@@ -13,7 +13,7 @@ from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself
 from Rattle.snapshot.specs.Bodies use Ends, Entity, Entry, HasEntitiesOf, HasSent, IsDeltaApplyOf, IsDeltaOf, Removal, Sent, Storage, advanced
 from Rattle.snapshot.specs.Copies use
     AllClearedMark, AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, AllShare, BringAllUpToDate, HasMarked, HasPart, HasParts, InSync, IsCopyOf, MarksChanges,
-    MatchesByName, TagCopies, TagIsUpToDate, TagLags
+    MatchesByName, Sides, TagCopies, TagIsUpToDate, TagLags, own_side
 from Rattle.snapshot.specs.Lemmas.Lagging use lags_once_marked
 from Rattle.snapshot.specs.Lemmas.Syncing use brought_up_to_date, names_stay, still_sent
 from Rattle.storage.specs.Handles use Entities, Store
@@ -90,24 +90,24 @@ mod _ (world cleared : World) (clears : ClearsChanges world cleared) where
 -- ---- Both sides
 
 mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World) → Type 0)
-    (Copies : (sender receiver : S) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0)
-    (SharesBaseline : (sender receiver : S) → Entity → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
+    (Copies : Sides S → Entity → (saved copy : Component) → Type 0)
+    (SharesBaseline : Sides S → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0)
     (Marks : S → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
-    (Lags : (sender receiver : S) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
-    (IsUpToDate : (sender receiver : S) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0)
-    (sender receiver : S) (sent got : Ends) (selected : Entity → Bool) (baseline baseline' : World) where
+    (Lags : Sides S → Entity → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    (IsUpToDate : Sides S → Entity → World → (saved copy : Component) → Type 0)
+    (sides : Sides S) (selected : Entity → Bool) (baseline baseline' : World) where
   abbrev pub Synced : (last : Sent) → (world restored : World) → Type 0
-  Synced = InSync (Matches sender receiver) (λ id holder. SharesBaseline sender receiver id sent got holder baseline baseline')
-      (λ id. IsUpToDate sender receiver id sent got) selected
+  Synced = InSync (Matches sides.sender sides.receiver) (λ id holder. SharesBaseline sides id holder baseline baseline')
+      (λ id. IsUpToDate sides id) selected
 
-  -- A receiver that restores a full snapshot has what the sender has, if both sides restore their baselines from that snapshot too.
+  -- A sides.receiver that restores a full snapshot has what the sides.sender has, if both sides restore their baselines from that snapshot too.
   pub synced_by_full : AllCopiesAreCurrent Copies IsUpToDate → AllCopiesShare Matches Copies SharesBaseline
       → (world restored : World) (last : Sent) → IsRegistry world → IsRegistry baseline → IsRegistry baseline'
       → baseline.holder ≡ world.holder → baseline'.holder ≡ world.holder
-      → Matches sender sender world baseline → Matches sender receiver world baseline' → Matches sender receiver world restored
-      → IsCopyOf (λ id. Copies sender sender id sent sent) selected world baseline
-      → IsCopyOf (λ id. Copies sender receiver id sent got) selected world baseline'
-      → IsCopyOf (λ id. Copies sender receiver id sent got) selected world restored
+      → Matches sides.sender sides.sender world baseline → Matches sides.sender sides.receiver world baseline' → Matches sides.sender sides.receiver world restored
+      → IsCopyOf (λ id. Copies (own_side sides) id) selected world baseline
+      → IsCopyOf (λ id. Copies sides id) selected world baseline'
+      → IsCopyOf (λ id. Copies sides id) selected world restored
       → HasSent last restored → Synced last world restored
   synced_by_full current share world restored last valid valid_own valid_other holder holder' matches_own matches_other matches own other copy took = record {
     entities = ap (λ (it : Store). it.entities) copy.entities;
@@ -120,9 +120,11 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
         | inl (tagged, _, _) ↦ absurd (untagged tagged)
         | inr (_, copied) ↦ elim theirs.holds [
             | inl (tagged, _, _) ↦ absurd (untagged tagged)
-            | inr (_, copied') ↦ share sender receiver sent got world baseline baseline' mine.id theirs.id component mine.part theirs.part
-                valid valid_own valid_other holder holder' matches_own matches_other found mine.named mine.found mine.same_name theirs.found theirs.same_name
-                copied copied'
+            | inr (_, copied') ↦ share sides world baseline baseline' mine.id theirs.id component valid found
+                matches_own (record { copy = mine.part; holder = holder; copies = copied;
+                  namesake = record { valid = valid_own; found = mine.found; same_name = mine.same_name; named = mine.named } })
+                matches_other (record { copy = theirs.part; holder = holder'; copies = copied';
+                  namesake = record { valid = valid_other; found = theirs.found; same_name = theirs.same_name; named = theirs.named } })
           ]
       ];
     parts = λ component found external selects.
@@ -132,7 +134,7 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
         holds = elim has.holds [
           | inl (tagged, valueless, same) ↦ inl (tagged, valueless, λ index.
               ap (λ members. Rattle.storage.specs.Columns.value_in members members index) same.members ∙ itself (members_of component index))
-          | inr (untagged, copied) ↦ inr (untagged, current sender receiver component.id sent got world component has.part copied)
+          | inr (untagged, copied) ↦ inr (untagged, current sides component.id world component has.part copied)
         ];
       };
   }
@@ -145,10 +147,10 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
       (Applies : S → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
       (brings : BringAllUpToDate entries Saves Applies Matches SharesBaseline Lags IsUpToDate) (marked_lag : AllMarkedLag Marks Lags IsUpToDate)
       (matches_by_name : MatchesByName Matches) (before after lagging applied : World) (last : Sent) (state token : ℕ) (body : Body) where
-    -- What was in sync lags behind once the sender has changed, if that marked every change.
-    lags_since : Synced last before lagging → MarksChanges (λ id. Marks sender id sent) selected before after
+    -- What was in sync lags behind once the sides.sender has changed, if that marked every change.
+    lags_since : Synced last before lagging → MarksChanges (λ id. Marks sides.sender id sides.sent) selected before after
         → HasParts (TagLags lagging.entities.entities after.entities.entities)
-            (λ id. Lags sender receiver id sent got lagging.entities.entities after) selected after lagging
+            (λ id. Lags sides id lagging.entities.entities after) selected after lagging
     lags_since synced marked component found external selects =
         let has = marked.each component found external selects in
         let is_id : has.old.id ≡ component.id = sym has.same.id in
@@ -173,37 +175,39 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
             | inr (untagged, current) ↦ elim has.marks [
                 | inl (tagged, _) ↦ absurd (untagged (was_tag tagged))
                 | inr (still, marks) ↦ inr (still,
-                    subst (λ was. Lags sender receiver component.id sent got was after component part.part) (sym synced.entities)
-                      (marked_lag sender receiver component.id sent got before.entities.entities before after has.old component part.part marked.holder
-                        (subst (λ id. IsUpToDate sender receiver id sent got before has.old part.part) is_id current) marks))
+                    subst (λ was. Lags sides component.id was after component part.part) (sym synced.entities)
+                      (marked_lag sides component.id before.entities.entities after component part.part (record {
+                        before = before; old = has.old; holder = marked.holder; marks = marks;
+                        current = subst (λ id. IsUpToDate sides id before has.old part.part) is_id current;
+                      })))
               ]
           ];
         }
 
     -- So the next delta puts them in sync again. By induction, any number of them does.
-    pub synced_by_delta : Synced last before lagging → MarksChanges (λ id. Marks sender id sent) selected before after
-        → IsDeltaOf (Some baseline) sent after (Saves sender sent after) (entries sender) selected last state body → AreNames body.names
-        → IsDeltaApplyOf (Applies receiver) got baseline' token lagging body applied
+    pub synced_by_delta : Synced last before lagging → MarksChanges (λ id. Marks sides.sender id sides.sent) selected before after
+        → IsDeltaOf (Some baseline) sides.sent after (Saves sides.sender sides.sent after) (entries sides.sender) selected last state body → AreNames body.names
+        → IsDeltaApplyOf (Applies sides.receiver) sides.got baseline' token lagging body applied
         → IsRegistry after → IsRegistry applied → ArePairedAll after → ArePairedAll lagging → Synced (advanced last body) after applied
     synced_by_delta synced marked delta are_names applies valid valid' pairs pairs' =
-        let matches = matches_by_name sender receiver before after lagging applied marked.names
-              (names_stay sent got after baseline baseline' lagging applied (Saves sender sent after) (entries sender) selected last state token body
+        let matches = matches_by_name sides.sender sides.receiver before after lagging applied marked.names
+              (names_stay sides.sent sides.got after baseline baseline' lagging applied (Saves sides.sender sides.sent after) (entries sides.sender) selected last state token body
                 delta applies synced.took) synced.matches in
-        let shares : AllShare (λ id holder. SharesBaseline sender receiver id sent got holder baseline baseline') selected after =
+        let shares : AllShare (λ id holder. SharesBaseline sides id holder baseline baseline') selected after =
           λ component found external selects untagged.
             let has = marked.each component found external selects in
             let is_id : has.old.id ≡ component.id = sym has.same.id in
             let found_old = ap (component_at before) is_id ∙ has.found in
-            subst (λ holder. SharesBaseline sender receiver component.id sent got holder baseline baseline') (sym marked.holder)
-              (subst (λ id. SharesBaseline sender receiver id sent got before.holder baseline baseline') is_id
+            subst (λ holder. SharesBaseline sides component.id holder baseline baseline') (sym marked.holder)
+              (subst (λ id. SharesBaseline sides id before.holder baseline baseline') is_id
                 (synced.shares has.old found_old (sym (ap is_internal has.same.role) ∙ external) (ap selected is_id ∙ selects)
                   (λ tagged. untagged (grind only (found_old, tagged, found, has.same.kind, has.same.role))))) in
-        let (entities, parts) = brought_up_to_date entries Saves Applies Matches SharesBaseline Lags IsUpToDate brings sender receiver sent got after
+        let (entities, parts) = brought_up_to_date entries Saves Applies Matches SharesBaseline Lags IsUpToDate brings sides after
               baseline baseline' lagging applied selected last state token body delta are_names applies synced.took valid valid' pairs pairs' matches shares
               (lags_since synced marked) in
         record {
           entities = entities;
-          took = still_sent got baseline' lagging applied last token body applies synced.took;
+          took = still_sent sides.got baseline' lagging applied last token body applies synced.took;
           matches = matches;
           shares = shares;
           parts = parts;

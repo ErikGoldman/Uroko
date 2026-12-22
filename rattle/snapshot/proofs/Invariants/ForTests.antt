@@ -6,7 +6,7 @@ from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
 from Rattle.snapshot.crate.given use
     tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-edit-given, tests-sending-kept_in_sync-given
-from Rattle.snapshot.specs use InSync, IsKeyOf, IsSingletonOf, selects
+from Rattle.snapshot.specs use InSync, IsKeyOf, IsSingletonOf, selects, sides_of
 from Rattle.snapshot.specs.Lemmas.Editing use IsEditedBoth
 
 -- The receiver is in sync before each delta.
@@ -18,8 +18,8 @@ tests-sending-kept_in_sync generics = record {
       let receiver = now.receiver.now in
       let ends = now.this-call.ends in
       InSync (generics.T-Serializers.Matches sender receiver)
-        (λ id holder. generics.T-Serializers.SharesBaseline sender receiver id ends ends holder now.baseline now.receivers_baseline)
-        (λ id. generics.T-Serializers.IsUpToDate sender receiver id ends ends)
+        (λ id holder. generics.T-Serializers.SharesBaseline (sides_of sender receiver ends) id holder now.baseline now.receivers_baseline)
+        (λ id. generics.T-Serializers.IsUpToDate (sides_of sender receiver ends) id)
         (selects now.selection.now.include now.selection.now.exclude) now.last now.source.old now.kept;
 }
 

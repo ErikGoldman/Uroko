@@ -213,8 +213,8 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   this function is the job's body is proved of each typed job's turn, but not that the turn is the job's.
 - **What jobs added to `Jobs` compute:** `Jobs` holds each job behind a `dyn`, which can't say what the job's body
   promises, so `run_jobs` promises which components a stage may change and not the values that its jobs leave there.
-  The proof about values is of jobs whose types are known (`run_both` and `map_both` in
-  `jobs/src/tests/together.rt`). They run by the same turns and the same `run_all` as `run_jobs` does. A body that
+  The proof about values is of two jobs whose types are known, which `run_both` and `map_both` run together outside of
+  a `Jobs`. They run by the same turns and the same `run_all` as `run_jobs` does. A body that
   shares state with others, such as an atomic counter, may leave what its contract allows, which can differ from run
   to run. Bodies split by `each_split` are outside this proof.
 - **Termination:** functions marked `#[partial]` may panic or fail to end. Event handlers that keep causing events
