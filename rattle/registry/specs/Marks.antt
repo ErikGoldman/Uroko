@@ -1,0 +1,58 @@
+-- That whatever a request writes is marked as dirty, whichever body it is given to.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, length, true, ⊤, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
+from Rattle.registry.specs.Components use Component, typed
+from Rattle.registry.specs.Groups use Regrouped
+from Rattle.registry.specs.Lending use Lent
+from Rattle.registry.specs.Worlds use KeyValue, World
+from Rattle.storage.specs.Sets use Set, dirty_in, is_dirty
+from RattleOwnership.Ends use Ends
+from native.List use get_elem?
+
+-- At each index the contents and the dirty flag are what they were, or it is dirty now. No contents are gone, and no removals are new.
+pub record OnlyMarks {A : Type 0} (old new : Set) (before after : (index : ℕ) → Option A) : Type 0 where
+  pub removals : new.removals ≡ old.removals
+  pub each : (index : ℕ) → ((after index ≡ before index) × (is_dirty new index ≡ is_dirty old index)) ⊎ (is_dirty new index ≡ true)
+  pub absent : (index : ℕ) → after index ≡ None → before index ≡ None
+
+abbrev pub ComponentMarks : {T : Type 0} → KeyValue T → Ends → (old new : Component) → Type 0
+ComponentMarks key ends old new = OnlyMarks old.entities new.entities (typed key.reading ends old).value (typed key.reading ends new).value
+
+-- Every value of the key's component that changed between the two registries is dirty.
+abbrev pub MarksWrites : {T : Type 0} → KeyValue T → Ends → (old new : World) → Type 0
+MarksWrites key ends old new = (was : Component) → old.components key.id.index ≡ Some was
+    → (now : Component) × (new.components key.id.index ≡ Some now) × ComponentMarks key ends was now
+
+-- Lending a component leaves its removals.
+abbrev pub KeepsRemovals : (old new : World) → Type 0
+KeepsRemovals old new = (index : ℕ) (was now : Component) → old.components index ≡ Some was → new.components index ≡ Some now
+    → now.entities.removals ≡ was.entities.removals
+
+-- ---- A loan
+
+-- What writing through a loan has done so far: each value and its changes are what they were, or it is dirty.
+pub record LentMarks {T : Type 0} (first now : Lent T) : Type 0 where
+  pub members : now.members ≡ first.members
+  pub values_end : now.values.new ≡ first.values.new
+  pub changes_end : now.changes.new ≡ first.changes.new
+  pub each : (place : ℕ)
+      → ((get_elem? now.values.old place ≡ get_elem? first.values.old place) × (get_elem? now.changes.old place ≡ get_elem? first.changes.old place))
+        ⊎ (place < length now.changes.old → dirty_in now.changes.old place ≡ true)
+  pub absent : (place : ℕ) → get_elem? now.values.old place ≡ None → get_elem? first.values.old place ≡ None
+
+abbrev pub WroteMarked : {T : Type 0} → (first now : Option (Lent T)) → Type 0
+WroteMarked None _ = ⊤
+WroteMarked (Some _) None = ⊥
+WroteMarked (Some first) (Some now) = LentMarks first now
+
+-- ---- A request
+
+-- How far a query has been written since it was `first`, and that `Marks` is so of the registry once its loans end there.
+pub record MarksWhatItWrites {Asks Query Item : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0)
+    (Filled Leaves : Asks → Query → Ends → World → Type 0) (ready : Query → Bool) (Settled : Query → Type 0)
+    (Wrote : (first now : Query) → Type 0) (Marks : Asks → Ends → (old new : World) → Type 0) : Type 0 where
+  pub starts : (query : Query) → Wrote query query
+  pub gives : (first old new : Query) (index : ℕ) (item : Item) → Gives old index item new → Wrote first old → Wrote first new
+  pub ends_marked : (ask : Asks) (first last : Query) (ends : Ends) (old packed new : World)
+      → Regrouped old packed → KeepsRemovals packed new → Filled ask first ends packed → ready first ≡ true
+      → Wrote first last → Settled last → Leaves ask first ends new → Marks ask ends old new

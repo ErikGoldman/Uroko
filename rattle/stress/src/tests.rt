@@ -1,0 +1,17 @@
+use crate::{Tally, run};
+
+#[test]
+fn random_runs_hold_what_the_model_does() {
+    let mut total = Tally::default();
+    for seed in 0..60 {
+        total.add(&run(seed, 60));
+    }
+    // Else the runs would be testing less than they say.
+    assert!(total.full > 300 && total.deltas > 1000 && total.failed > 100 && total.lost > 100);
+    assert!(total.job_runs > 1000 && total.in_sync > 1500);
+}
+
+#[test]
+fn a_seed_always_makes_the_same_run() {
+    assert!(run(7, 40) == run(7, 40));
+}

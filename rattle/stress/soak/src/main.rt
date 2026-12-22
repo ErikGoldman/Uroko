@@ -1,0 +1,22 @@
+//! Longer runs than `bazel test` makes, each seed on its own:
+//!
+//!     soak FIRST_SEED SEEDS FRAMES
+//!
+//! A run that finds a difference panics, after the line that names its seed.
+
+#![targets("x86_64-linux")]
+
+#[unconfined]
+fn main() {
+    let numbers: Vec<u64> = std::env::args().skip(1).map(|it| it.parse().unwrap()).collect();
+    let [first, seeds, frames] = numbers[..] else {
+        eprintln!("usage: soak FIRST_SEED SEEDS FRAMES");
+        std::process::exit(2);
+    };
+    let mut total = stress::Tally::default();
+    for seed in first..first + seeds {
+        println!("seed {seed}");
+        total.add(&stress::run(seed, frames));
+    }
+    println!("{total:?}");
+}

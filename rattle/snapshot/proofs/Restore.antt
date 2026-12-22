@@ -329,6 +329,7 @@ restore-restore-loop-place-init generics known =
       installed = subst (λ it. Pairwise Installed [] it) (sym known.new-restored.ensures.value) (nothing_yet Installed);
       others = λ _ _. refl;
       entities = refl;
+      holder = refl;
     })
 
 pub restore-restore-loop-place-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
@@ -384,7 +385,7 @@ restore-restore-returns-clause-installs generics known restored is_ok =
         known.args.body final = record {
       cleared = cleared;
       entities = sym inv.entities;
-      holder = emptied.1;
+      holder = inv.holder ∙ emptied.1;
       emptied = emptied.2;
       ids = known.loop-place.restored;
       installed = subst (λ them. Pairwise (IsInstalledIn (λ id storage. IsInstalled storage (Installs id known.this-call.ends storage))

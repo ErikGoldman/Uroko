@@ -1,0 +1,137 @@
+-- What a tracker writes of its frames, and what a receiver makes of them.
+
+pub from Rattle.codec.specs use mapped
+pub from Rattle.core.specs.Traits.Calls use EachCall, Reaches
+from Rattle.persist.specs use AreNames, Body
+from Rattle.registry.specs use ArePairedAll, IsRegistry
+from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasEntitiesOf, IsCaptureOf, IsDeltaApplyOf, IsDeltaOf, IsRestoreOf, Removal, Sent, Storage, World, advanced, name_at, selects
+from Rattle.snapshot.types use Delta, Full, Restore, tracker-DirtySnapshotTracker as DirtySnapshotTracker, tracker-FrameKind as FrameKind, tracker-Tracked as Tracked, tracker-TrackerError as TrackerError
+from Rattle.storage.specs.Handles use Entities
+from RattleGenerated.Prelude use Err, Lift, List, None, Ok, Option, Result, Some, [], ⊤, ℕ, ◌++◌, ◌≡◌, ◌⊎◌, ◌∷◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+
+-- What a tracker's `write` is called with, and as it is called, which lends it the body.
+abbrev pub Frame : Type 0
+Frame = Result (FrameKind × Body) TrackerError
+
+abbrev pub lent : Frame → Result (FrameKind × RefValue Body) TrackerError
+lent (Ok (kind, body)) = Ok (kind, record { now = body })
+lent (Err error) = Err error
+
+-- Steps for these items in turn, from the one state to the other.
+abbrev pub Chain {𝓁} : {State Item : Type 0} → (Step : Item → (old new : State) → Type 𝓁) → State → List Item → State → Type 𝓁
+Chain _ old [] new = Lift {0, 𝓁} (new ≡ old)
+Chain {State = State} Step old (item ∷ rest) new = (next : State) × Step item old next × Chain Step next rest new
+
+-- The calls of a tracker's `write` for these frames.
+abbrev pub Written {𝓁} : {W : Type 0} → (post : W → Result (FrameKind × RefValue Body) TrackerError → ⊤ → W → Type 𝓁) → W → List Frame → W → Type 𝓁
+Written post = Chain (λ frame old new. post old (lent frame) tt new)
+
+-- What a receiver that restores this full snapshot has been sent.
+abbrev pub sent_by : Body → Sent
+sent_by full = record { state_token = full.state_token; free_head = full.free_head; entities = full.entities }
+
+-- A schema into which this full snapshot was restored.
+pub record IsRestored (Installs : Entity → Ends → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (schema : World) (body : Body)
+    (restored : World) : Type 0 where
+  pub entities : HasEntitiesOf body restored
+  pub installs : IsRestoreOf Installs ends schema body restored
+  pub valid : IsRegistry restored
+  pub paired : ArePairedAll restored
+
+-- What one frame writes, and what the tracker then has for the next. Only after it wrote what it captured, and then has a
+-- baseline too, is there something for the next to be a delta of.
+mod _ {𝓁} (IsSchema : World → Type 𝓁) (IsFull : Body → Type 0) (IsDelta : Tracked → Body → Type 0)
+    (IsBaseline : (schema : World) → Body → World → Type 0) (was now : Option Tracked) (written : List Frame) where
+  abbrev pub WritesFull : Type 𝓁
+  WritesFull = (body : Body) × (schema : World) × (next : Tracked) × (written ≡ [ Ok (Full, body) ]) × IsFull body × IsSchema schema
+      × IsBaseline schema body next.baseline × (next.sent ≡ sent_by body) × (now ≡ Some next)
+
+  abbrev pub WritesDelta : Type 0
+  WritesDelta = (body : Body) × (last : Tracked) × (written ≡ [ Ok (Delta, body) ]) × (was ≡ Some last) × IsDelta last body
+      × (now ≡ Some (record last { sent = advanced last.sent body }))
+
+  -- The last that it wrote is an error.
+  abbrev pub WritesError : Type 0
+  WritesError = (before : List Frame) × (error : TrackerError) × (written ≡ before ++ [ Err error ]) × (now ≡ None)
+
+  abbrev pub WritesFrame : Type 𝓁
+  WritesFrame = WritesFull ⊎ (WritesDelta ⊎ WritesError)
+
+-- What a tracker does with a frame of this world, from when it had `was`. The frame's state token is the tracker's count.
+pub record TracksFrame {𝓁} {T S W : Type 0} (writes : W → Result (FrameKind × RefValue Body) TrackerError → ⊤ → W → Type 𝓁) (makes : S → ⊤ → World → S → Type 𝓁) (entries : T → List Entry)
+    (Saves : T → Ends → World → (component member : Entity) → Type 0)
+    (Installs : T → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (world : World)
+    (was : Option Tracked) (old new : DirtySnapshotTracker T S W) : Type 𝓁 where
+  pub serializers : new.serializers ≡ old.serializers
+  pub selection : new.selection ≡ old.selection
+  pub written : List Frame
+  pub calls : Written writes old.write written new.write
+  pub schemas : Reaches makes old.schema new.schema
+  pub frame : WritesFrame (λ schema. (before after : S) × Reaches makes old.schema before × makes before tt schema after)
+      (IsCaptureOf None ends world (Saves old.serializers ends world) (entries old.serializers)
+        (selects old.selection.include old.selection.exclude) new.frames)
+      (λ last. IsDeltaOf (Some last.baseline) ends world (Saves old.serializers ends world) (entries old.serializers)
+        (selects old.selection.include old.selection.exclude) last.sent new.frames)
+      (IsRestored (λ id ends. Installs old.serializers id ends None) ends) was new.tracked written
+
+-- ---- Schemas
+
+-- A registry that a snapshot of the source can be restored into, by serializers that `Matches` says so of, with the same holder of
+-- singletons.
+abbrev pub IsSchemaFor : (Matches : (world restored : World) → Type 0) → (source schema : World) → Type 0
+IsSchemaFor Matches source schema = Matches source schema × (schema.holder ≡ source.holder)
+
+-- No component was registered or unregistered in between.
+pub record SameSchema (start now : World) : Type 0 where
+  pub names : (id : Entity) → name_at now id ≡ name_at start id
+  pub holder : now.holder ≡ start.holder
+
+-- That what makes the schemas, which has been called any number of times since `start`, makes only these.
+abbrev pub MakesOnly {𝓁} : {S : Type 0} → (makes : S → ⊤ → World → S → Type 𝓁) → (start : S) → (IsSchema : World → Type 0) → Type 𝓁
+MakesOnly makes start IsSchema = EachCall makes start (λ _. IsSchema)
+
+-- ---- A receiver
+
+-- What a receiver has: the last full snapshot restored as its baseline, and again as its copy, to which it applied the deltas since.
+pub record Follower : Type 0 where
+  pub baseline : World
+  pub copy : World
+  pub state_token : ℕ
+
+-- What a delta makes of a receiver's copy.
+pub record AppliesFrame (Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (body : Body)
+    (old new : Follower) : Type 0 where
+  pub applies : IsDeltaApplyOf Applies ends old.baseline old.state_token old.copy body new.copy
+  pub valid : IsRegistry new.copy
+  pub paired : ArePairedAll new.copy
+  pub baseline : new.baseline ≡ old.baseline
+
+-- What a receiver makes of a frame. It gives up what it has where it can't restore or apply one, and errors change nothing. Each full
+-- snapshot takes two registries that are `IsSchema`.
+mod _ (Installs : Entity → Ends → Storage → List Removal → (old new : Component) → Type 0)
+    (Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (IsSchema : World → Type 0) where
+  abbrev pub Restores : Body → Follower → Type 0
+  Restores body new = AreNames body.names × (new.state_token ≡ body.state_token)
+      × ((schema : World) × IsSchema schema × IsRestored Installs ends schema body new.baseline)
+      × ((schema : World) × IsSchema schema × IsRestored Installs ends schema body new.copy)
+
+  abbrev pub Receives : Frame → (old new : Option Follower) → Type 0
+  Receives (Err _) old new = new ≡ old
+  Receives (Ok (Full, body)) old new = (now : Follower) → new ≡ Some now → Restores body now
+  Receives (Ok (Delta, body)) old new = (now : Follower) → new ≡ Some now
+      → (was : Follower) × (old ≡ Some was) × AreNames body.names × (now.state_token ≡ body.state_token) × AppliesFrame Applies ends body was now
+
+  -- And of all of these in turn, starting with nothing.
+  abbrev pub ReceivesAll : List Frame → Option Follower → Type 0
+  ReceivesAll frames new = Chain Receives None frames new
+
+-- ---- Frames that arrived
+
+abbrev pub IsReadable : Frame → Type 0
+IsReadable (Ok (_, body)) = AreNames body.names
+IsReadable (Err _) = ⊤
+
+abbrev pub AreReadable : List Frame → Type 0
+AreReadable frames = (place : ℕ) (frame : Frame) → get_elem? frames place ≡ Some frame → IsReadable frame

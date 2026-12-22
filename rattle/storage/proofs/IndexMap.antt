@@ -53,9 +53,9 @@ index_map-impl-IndexMap-set-returns known =
     let same : positions_in grown ≡ known.args.self.old = elim known.if-slot-len.branch [
         | inl way ↦
             ap positions_in (way.self-positions-is ∙ way.resize_with_copies.ensures.value)
-            ∙ ap (λ front. positions_in (front ++ replicate (known.slot.result + 1 - length list) NO_INDEX))
-                (take_of_length-le list (omega only (way.if-slot-len.is, known.len.ensures.value)))
-            ∙ fun_ext (positions_after_padding list (known.slot.result + 1 - length list))
+            ∙ ap (λ front. positions_in (front ++ replicate (way.max-len.result - length list) NO_INDEX))
+                (take_of_length-le list (omega only (way.if-slot-len.is, known.len.ensures.value, way.max-len.ensures.value)))
+            ∙ fun_ext (positions_after_padding list (way.max-len.result - length list))
             ∙ sym known.fields_of-self.is
         | inr way ↦ ap positions_in way.self-positions-is ∙ sym known.fields_of-self.is
       ] in

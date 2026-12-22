@@ -1,0 +1,105 @@
+use registry::DirtyFrames;
+use snapshot::{DirtySnapshotTracker, FrameKind, Selection, SerializerError, TrackerError};
+
+use crate::chores::Chores;
+use crate::link::{Link, Packet};
+use crate::random::Random;
+use crate::receiver::{Receiver, serializers};
+use crate::world::World;
+
+const MOST_EDITS: usize = 40;
+
+/// How often a run came to each thing that it is there to test.
+#[derive(Clone, Default, Debug, PartialEq, Drop)]
+pub struct Tally {
+    pub full: u64,
+    pub deltas: u64,
+    pub failed: u64,
+    pub lost: u64,
+    pub job_runs: u64,
+    /// Frames after which the receiver had what the sender has.
+    pub in_sync: u64,
+}
+
+impl Tally {
+    pub fn add(&mut self, other: &Tally) {
+        self.full += other.full;
+        self.deltas += other.deltas;
+        self.failed += other.failed;
+        self.lost += other.lost;
+        self.job_runs += other.job_runs;
+        self.in_sync += other.in_sync;
+    }
+}
+
+/// Panics if anything ever differs from the model.
+pub fn run(seed: u64, frames: u64) -> Tally {
+    let mut random = Random::new(seed);
+    let mut world = World::new();
+    if random.one_in(2) {
+        let owned = [world.keys.height.id(), world.keys.score.id()];
+        world.registry.declare_owned_group(&owned).unwrap();
+    }
+    let mut chores = Chores::new(&mut world, random.below(5));
+    let mut receiver = Receiver::new(&world.keys);
+    let link = Link::new();
+    let mut dirty_frames = DirtyFrames::new();
+    let (keys, sending) = (world.keys.clone(), link.clone());
+    let full_every = random.below(12) as u64;
+    let tracker = DirtySnapshotTracker::new(serializers(&keys), Selection::every(), move || keys.schema(), full_every, move |frame| {
+        sending.send(frame)
+    });
+    let _ = dirty_frames.subscribe(Box::new(tracker));
+
+    let mut tally = Tally::default();
+    // Whether each frame since the last full snapshot arrived, and that did too.
+    let mut has_all = false;
+    let mut last_failed = false;
+    for _ in 0..frames {
+        for _ in 0..random.below(MOST_EDITS) {
+            world.edit(&mut random);
+        }
+        if random.one_in(2) {
+            chores.run(&mut world, &mut random);
+            tally.job_runs += 1;
+        }
+        // A component with no serializer, which a snapshot can't save.
+        let unsaved = if random.one_in(12) { Some(world.registry.register::<u8>("Unsaved").unwrap().id()) } else { None };
+        dirty_frames.broadcast(&mut world.registry);
+        world.model.check(&world.registry, &world.keys, "sender");
+        match link.take() {
+            Packet::Failed(error) => {
+                assert!(Some(error) == unsaved.map(|id| TrackerError::Serializer(SerializerError::NoSerializer(id))));
+                tally.failed += 1;
+                has_all = false;
+                last_failed = true;
+            }
+            Packet::Sent(kind, bits) => {
+                assert!(unsaved.is_none());
+                assert!(!last_failed || kind == FrameKind::Full, "a delta after a failed frame lacks its changes");
+                last_failed = false;
+                match kind {
+                    FrameKind::Full => tally.full += 1,
+                    FrameKind::Delta => tally.deltas += 1,
+                }
+                if random.one_in(10) {
+                    tally.lost += 1;
+                    has_all = false;
+                } else {
+                    has_all = has_all || kind == FrameKind::Full;
+                    receiver.receive(kind, bits);
+                    assert!(receiver.current().is_some() == has_all, "the receiver knows whether it lacks a frame");
+                }
+            }
+        }
+        if has_all {
+            let Some(current) = receiver.current() else { panic!("the receiver has a copy") };
+            world.model.rounded().check(current, &world.keys, "receiver");
+            tally.in_sync += 1;
+        }
+        if let Some(unsaved) = unsaved {
+            assert!(world.registry.destroy_component(unsaved));
+        }
+    }
+    tally
+}

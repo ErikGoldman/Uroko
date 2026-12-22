@@ -92,4 +92,5 @@ installing_next Installs names sent cleared before place ids id storage text old
       others = λ other excludes.
           moved other (excluded_new ids id other excludes) ∙ inv.others other (excluded_before ids id other excludes);
       entities = inv.entities;
+      holder = inv.holder;
     }

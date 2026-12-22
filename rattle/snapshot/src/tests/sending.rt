@@ -6,11 +6,11 @@ use persist::{Body, read_body, write_body};
 use registry::Registry;
 use storage::Entity;
 
-use crate::{Selection, Sent, Serializers, Singleton, Typed, apply_delta, capture, capture_delta, restore};
+use crate::{Selection, Serializers, Singleton, Typed, capture, restore};
 
 /// The body as a receiver reads it from the bits that a sender writes.
 #[partial]
-fn received(body: &Body) -> Option<Body>
+pub(crate) fn received(body: &Body) -> Option<Body>
     ensures { (read : _) → result ≡ Some read → (read ≡ body.now) × specs.AreNames read.names }
     panics_only_if { ⊤ }
 {
@@ -43,70 +43,6 @@ fn sent<T: Serializers>(source: &Registry, sender: &T, selection: &Selection, fu
     source.show_valid();
     restored.show_valid();
     Some(restored)
-}
-
-/// What a sender does to its registry between two snapshots.
-pub(crate) trait Edits<T: Serializers> {
-    /// Marks whatever it changes of the components that the snapshots save, and registers and unregisters none.
-    fn edit(&mut self, registry: &mut Registry, sender: &T, selection: &Selection)
-        requires cleared { (was : specs.World) × specs.ClearsChanges was registry.old }
-        ensures {
-            specs.MarksChanges (λ id. T-Serializers.Marks sender.now id this-call.ends)
-              (specs.selects selection.now.include selection.now.exclude) registry.old registry.new
-        };
-}
-
-/// A receiver that is sent a full snapshot of `source` and then a delta after each of so many edits, all as bits: it has what
-/// `source` has in the end. The sender clears the changes right after each snapshot, and at no other time. The schemas are
-/// registries with the snapshots' components and nothing else.
-#[partial]
-pub(crate) fn kept_in_sync<T: Serializers, E: Edits<T>>(
-    source: &mut Registry,
-    sender: &T,
-    selection: &Selection,
-    edits: &mut E,
-    deltas: u32,
-    senders_baseline: Registry,
-    receivers_baseline: Registry,
-    schema: Registry,
-    receiver: &T,
-) -> Option<Registry>
-    requires own { T-Serializers.Matches sender.now sender.now source.old senders_baseline }
-    requires baseline { T-Serializers.Matches sender.now receiver.now source.old receivers_baseline }
-    requires matches { T-Serializers.Matches sender.now receiver.now source.old schema }
-    ensures {
-        (received : _) → result ≡ Some received
-        → (received.entities.entities ≡ source.new.entities.entities)
-          × specs.HasParts specs.TagIsUpToDate
-              (λ id. T-Serializers.IsUpToDate (specs.sides_of sender.now receiver.now this-call.ends) id source.new)
-              (specs.selects selection.now.include selection.now.exclude) source.new received
-    }
-    panics_only_if { ⊤ }
-{
-    let Ok(full) = capture(source, sender, selection, 0) else { return None };
-    let Some(baseline) = sent(source, sender, selection, &full, senders_baseline, sender) else { return None };
-    let Some(receivers_baseline) = sent(source, sender, selection, &full, receivers_baseline, receiver) else { return None };
-    let Some(mut kept) = sent(source, sender, selection, &full, schema, receiver) else { return None };
-    if baseline.holder() != source.holder() || receivers_baseline.holder() != source.holder() {
-        return None;
-    }
-    let mut last = Sent::of(&full);
-    source.show_valid();
-    baseline.show_valid();
-    receivers_baseline.show_valid();
-    for delta in 0..deltas {
-        source.clear_every_change();
-        edits.edit(source, sender, selection);
-        let Ok(body) = capture_delta(source, sender, selection, &baseline, &last, delta as u64 + 1) else { return None };
-        let Some(read) = received(&body) else { return None };
-        kept.show_valid();
-        let Ok(applied) = apply_delta(kept, &receivers_baseline, read, receiver, last.state_token) else { return None };
-        source.show_valid();
-        applied.show_valid();
-        last.advance(body);
-        kept = applied;
-    }
-    Some(kept)
 }
 
 pub(crate) type Sides = (Typed<u32, Steps>, (Singleton<u32, Steps>, ()));

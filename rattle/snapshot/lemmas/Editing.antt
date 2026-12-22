@@ -2,11 +2,11 @@
 
 mod Editing where
 
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.registry.specs use
-    ArePairedAll, AreTrackedAll, Changes, ClearsChanges, Component, Destroys, Fires, IsKeyOf, IsRegistry, IsSame, IsSingletonOf, IsTag, KeyValue,
-    Reading, World, alive, component_at, destroys, if_is, is_entity, is_internal, kind_at, kind_if_some, name_at, name_if_some, row_gone, unmarked,
+    ArePairedAll, AreTrackedAll, Changes, ChangesOnly, ClearsChanges, Component, ComponentMarks, Destroys, Fires, IsIn, IsKeyOf, IsRegistry, IsSame, Kind, IsSingletonOf, IsTag, KeyValue,
+    MarksWrites, Reading, SameRows, World, alive, component_at, destroys, if_is, is_entity, is_internal, kind_at, kind_if_some, name_at, name_if_some, row_gone, unmarked,
     with_events, without_everything, without_row
 from Rattle.registry.specs.Components use changed_items, kind_of, without_item
 from Rattle.registry.specs.Lemmas.Framing use same_itself, same_then
@@ -16,8 +16,9 @@ from Rattle.snapshot.specs.Bodies use Ends, Entity
 from Rattle.snapshot.specs.Copies use MarksChanges, MarksValues, TagLags
 from Rattle.snapshot.specs.Lemmas.Chains use cleared_from
 from Rattle.snapshot.specs.Lemmas.Copying use member_alive
+from Rattle.snapshot.specs.Lemmas.Lagging use marked_lags
 from Rattle.storage.specs.Columns use AreTracked
-from Rattle.storage.specs.Handles use Creates, Entities, entity_at, is_alive
+from Rattle.storage.specs.Handles use Creates, Entities, Store, entity_at, is_alive
 from Rattle.storage.specs.Lemmas.Lists use at_place_of, updated_other, updated_same
 from Rattle.storage.specs.Lists use place_of, updated
 from Rattle.storage.specs.Lemmas.Places use is_in_at
@@ -178,6 +179,63 @@ mod _ (Marks : Entity → (was : Entities) → World → (before after : Compone
           carries new found false is =
               untouched start world.old world.new new same_entities
                 (sym (others_kept changes new.id (λ same. grind only (is, same, is_itself id))) ∙ found)
+
+    -- An edit of only these components, which may have moved the rows of any.
+    pub these_edited : (allowed : List ℕ) → ChangesOnly allowed world.old world.new
+        → ((mid new : Component) → component_at world.old new.id ≡ Some mid → component_at world.new new.id ≡ Some new → IsIn new.id.index allowed
+          → ¬ IsTag world.new new.id
+            × ((old : Component) → Marks new.id start.entities.entities world.old old mid → Marks new.id start.entities.entities world.old old new))
+        → IsEdited Marks selected start world.old → IsEdited Marks selected start world.new
+    these_edited allowed only marks edited = record {
+      valid = edited.valid;
+      marks = carried start world.old world.new only.holder names (λ new found _ _. carries new found) edited.marks;
+      advanced = subst (HasAdvanced start.entities.entities) (sym same_store) edited.advanced;
+    }
+      where
+        same_store : world.new.entities.entities ≡ world.old.entities.entities
+        same_store = ap (λ (it : Store). it.entities) only.entities
+        names : (id : Entity) → name_at world.new id ≡ name_at world.old id
+        names id = go (world.old.components id.index) refl
+          where
+            go : (at : Option Component) → world.old.components id.index ≡ at → name_at world.new id ≡ name_at world.old id
+            go None none = ap (λ it. name_if_some (if_is id it)) (only.absent id.index none ∙ sym none)
+            go (Some mid) at =
+                let (new, at_new, same, _) = only.present id.index mid at in
+                ap (λ it. name_if_some (if_is id it)) at_new
+                ∙ ap (λ is. name_if_some (cond is (Some new) None)) (ap (λ it. is_entity it id) same.id)
+                ∙ by_test new mid same (is_entity mid.id id)
+                ∙ ap (λ it. name_if_some (if_is id it)) (sym at)
+              where
+                by_test : (new mid : Component) → IsSame mid new → (is : Bool) → name_if_some (cond is (Some new) None) ≡ name_if_some (cond is (Some mid) None)
+                by_test new mid same true = ap Some same.name
+                by_test _ _ _ false = refl
+        carries : (new : Component) → component_at world.new new.id ≡ Some new → Carries start world.old world.new new
+        carries new found = go (world.old.components new.id.index) refl
+          where
+            there : world.new.components new.id.index ≡ Some new
+            there = (found_at world.new new.id new found).0
+            go : (at : Option Component) → world.old.components new.id.index ≡ at → Carries start world.old world.new new
+            go None none = absurd (grind only (only.absent new.id.index none, there))
+            go (Some mid) at =
+                let (it, at_it, same_it, rows) = only.present new.id.index mid at in
+                let is_new : it ≡ new = grind only (at_it, there) in
+                let same : IsSame mid new = subst (IsSame mid) is_new same_it in
+                let found_mid : component_at world.old new.id ≡ Some mid =
+                  ap (if_is new.id) at ∙ ap (λ is. cond is (Some mid) None) (subst (λ id. is_entity mid.id id ≡ true) (sym same.id) (is_itself mid.id)) in
+                record {
+                  mid = mid;
+                  found = found_mid;
+                  same = same;
+                  tag = λ old _ tagged lags. elim rows [
+                    | inl moved ↦ tags_kept.elsewhere new.id start.entities.entities world.old world.new old new same_store
+                        (tags_kept.moved new.id start.entities.entities world.old old mid new (subst (SameRows mid) is_new moved) lags)
+                    | inr is_in ↦ absurd ((marks mid new found_mid found is_in).0 tagged)
+                  ];
+                  valued = λ old _ _ marked. kept.elsewhere new.id start.entities.entities world.old world.new old new same_store (elim rows [
+                    | inl moved ↦ kept.moved new.id start.entities.entities world.old old mid new (subst (SameRows mid) is_new moved) marked
+                    | inr is_in ↦ (marks mid new found_mid found is_in).1 old marked
+                  ]);
+                }
 
     -- ---- Creating and destroying
 
@@ -374,6 +432,56 @@ mod _ {T U : Type 0} (key : KeyValue T) (time : KeyValue U) (ends : Ends) where
         apart : (is : Bool) → is_entity key.id time.id ≡ is → is_entity key.id time.id ≡ false
         apart false is = is
         apart true is = absurd (grind only (is_key, is_singleton, ap (kind_at world.old) (same_entity key.id time.id is)))
+
+  -- What a request that writes both marked, whatever body it was given to and on whichever threads.
+  pub request_edited : (selected : Entity → Bool) (start : World) (world : MutValue World) → IsKeyOf world.old key → IsSingletonOf world.old time
+      → ChangesOnly [ key.id.index, time.id.index ] world.old world.new → MarksWrites key ends world.old world.new → MarksWrites time ends world.old world.new
+      → IsEditedBoth selected start world.old → IsEditedBoth selected start world.new
+  request_edited selected start world is_key is_singleton only key_marks time_marks =
+      these_edited MarksBoth both_kept selected start world [ key.id.index, time.id.index ] only
+        (λ mid new found_mid found is_in. (untagged mid new found_mid found is_in, marked mid new found_mid found))
+    where
+      -- The one component at a key's index is the key's.
+      own_id : (id : Entity) (kind : Kind) → kind_at world.old id ≡ Some kind → (mid : Component) → world.old.components id.index ≡ Some mid → mid.id ≡ id
+      own_id id kind is_kind mid at = go (is_entity mid.id id) refl
+        where
+          go : (is : Bool) → is_entity mid.id id ≡ is → mid.id ≡ id
+          go true is = same_entity mid.id id is
+          go false is = absurd (grind only (is_kind, ap kind_if_some (ap (if_is id) at), is))
+      untagged : (mid new : Component) → component_at world.old new.id ≡ Some mid → component_at world.new new.id ≡ Some new
+          → IsIn new.id.index [ key.id.index, time.id.index ] → ¬ IsTag world.new new.id
+      untagged mid new found_mid found is_in tagged =
+          let (at, is_id) = found_at world.old new.id mid found_mid in
+          let (it, at_it, same, _) = only.present new.id.index mid at in
+          let is_new : it ≡ new = grind only (at_it, (found_at world.new new.id new found).0) in
+          let kind : kind_of new.values ≡ kind_of mid.values = subst (λ (it : Component). kind_of it.values ≡ kind_of mid.values) is_new same.kind in
+          elim is_in [
+            | inl index ↦
+                let own = own_id key.id _ is_key mid (ap world.old.components (sym index) ∙ at) in
+                grind only (tagged, ap kind_if_some found, kind, is_key, ap kind_if_some (ap (component_at world.old) (sym own ∙ is_id) ∙ found_mid))
+            | inr (inl index) ↦
+                let own = own_id time.id _ is_singleton mid (ap world.old.components (sym index) ∙ at) in
+                grind only (tagged, ap kind_if_some found, kind, is_singleton, ap kind_if_some (ap (component_at world.old) (sym own ∙ is_id) ∙ found_mid))
+            | inr (inr never) ↦ absurd never
+          ]
+      lags : {V : Type 0} (own : KeyValue V) → MarksWrites own ends world.old world.new → (old mid new : Component) → component_at world.old new.id ≡ Some mid
+          → component_at world.new new.id ≡ Some new → is_entity own.id new.id ≡ true
+          → MarksValues own.reading ends start.entities.entities world.old old mid → MarksValues own.reading ends start.entities.entities world.old old new
+      lags own marks old mid new found_mid found is =
+          let same_id = same_entity own.id new.id is in
+          let (it, at_it, only_marks) = marks mid (ap (λ (id : Entity). world.old.components id.index) same_id ∙ (found_at world.old new.id mid found_mid).0) in
+          let is_new : it ≡ new = grind only (at_it, ap (λ (id : Entity). world.new.components id.index) same_id, (found_at world.new new.id new found).0) in
+          marked_lags (λ it. it) start.entities.entities world.old.entities.entities mid.entities new.entities _ _ _
+            (subst (ComponentMarks own ends mid) is_new only_marks)
+      marked : (mid new : Component) → component_at world.old new.id ≡ Some mid → component_at world.new new.id ≡ Some new → (old : Component)
+          → MarksBoth new.id start.entities.entities world.old old mid → MarksBoth new.id start.entities.entities world.old old new
+      marked mid new found_mid found old it = elim it [
+        | inl (is, values) ↦ inl (is, lags key key_marks old mid new found_mid found is values)
+        | inr (not_key, rest) ↦ inr (not_key, elim rest [
+            | inl (is, values) ↦ inl (is, lags time time_marks old mid new found_mid found is values)
+            | inr nothing ↦ inr nothing
+          ])
+      ]
 
   -- The same for an operation that does nothing to a dead entity, and records what it does to a live one.
   pub live_edited : (selected : Entity → Bool) (start : World) (world : MutValue World) (id entity : Entity) (fired : List ComponentEvent)

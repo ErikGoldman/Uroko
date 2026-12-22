@@ -61,6 +61,14 @@ pub trait Ask {
     fn finish<'a>(query: Self::Query<'a>)
         ensures { Settled query };
 
+    ghost ready: { Self-Query → Bool };
+
+    /// How far the query has been written since it was `first`, and that every change of what the request writes between
+    /// two registries is marked as dirty. A `lookup` promises nothing, since its body is given the whole view.
+    ghost Wrote: { (first now : Self-Query) → Type 0 };
+    ghost Marks: { Self → specs.Ends → (old new : specs.World) → Type 0 };
+    ghost marks: { specs.MarksWhatItWrites Gives Filled Leaves ready Settled Wrote Marks };
+
     /// The query, holding no component yet.
     fn query<'a>(&self) -> Self::Query<'a>
         ensures { (world : specs.World) → Filled self.now result this-call.ends world }
@@ -69,6 +77,7 @@ pub trait Ask {
     /// Takes the component if the request writes it, and otherwise gives it back.
     fn offer<'a>(&self, query: &mut Self::Query<'a>, lent: Lent<'a>) -> Option<Lent<'a>>
         ensures kept { result ≡ None → specs.StaysLent lent.component.old lent.component.new }
+        ensures removals { result ≡ None → lent.component.new.entities.removals ≡ lent.component.old.entities.removals }
         ensures given_back { (rest : _) → result ≡ Some rest → rest ≡ lent }
         ensures takes { result ≡ None → specs.IsIn lent.component.old.id.index (written self.now) }
         ensures fills {
@@ -89,8 +98,6 @@ pub trait Ask {
         ensures leaves {
             (world : specs.World) → Leaves self.now query.old this-call.ends world → Leaves self.now query.new this-call.ends world
         };
-
-    ghost ready: { Self-Query → Bool };
 
     /// Whether the query holds each component that the request names.
     fn is_ready<'a>(query: &Self::Query<'a>) -> bool

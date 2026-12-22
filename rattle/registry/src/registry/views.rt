@@ -236,6 +236,10 @@ impl Registry {
                 × A-Ask.Filled ask.now view.query this-call.ends packed
         }
         ensures leaves { (view : _) → result ≡ Some view → A-Ask.Leaves ask.now view.query this-call.ends self.new }
+        ensures marks {
+            (view : _) (last : A-Query) → result ≡ Some view → A-Ask.Wrote view.query last → A-Ask.Settled last
+              → A-Ask.Marks ask.now this-call.ends self.old self.new
+        }
         ensures keeps {
             (view : _) → result ≡ Some view
             → (view.entities.now.entities ≡ self.old.entities.entities)
@@ -269,7 +273,8 @@ struct Asking<'k, 'a, A: Ask> {
 
 impl<'k, 'a, A: Ask> Borrower<'a> for Asking<'k, 'a, A> {
     ghost leaves = {
-        λ asking old new. (specs.IsIn old.id.index (A-Ask.written asking.ask.now) → ⊥) → new ≡ old
+        λ asking old new. ((specs.IsIn old.id.index (A-Ask.written asking.ask.now) → ⊥) → new ≡ old)
+          × (new.entities.removals ≡ old.entities.removals)
     };
     ghost holds = {
         λ first asking ends old new.

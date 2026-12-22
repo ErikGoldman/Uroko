@@ -1,0 +1,189 @@
+//! A registry and the model of it, which every edit here changes alike.
+
+use registry::{Entry, Key, Registry, SingletonKey, with, write, write_singleton};
+use storage::Entity;
+
+use crate::model::{Model, Thing};
+use crate::random::Random;
+
+#[derive(Drop)]
+pub struct Keys {
+    pub height: Key<u32>,
+    pub score: Key<u64>,
+    pub clock: SingletonKey<u32>,
+    pub frozen: Entity,
+    pub marked: Entity,
+}
+
+impl Clone for Keys {
+    fn clone(&self) -> Keys {
+        Keys {
+            height: self.height.clone(),
+            score: self.score.clone(),
+            clock: self.clock.clone(),
+            frozen: self.frozen,
+            marked: self.marked,
+        }
+    }
+}
+
+impl Keys {
+    /// Registers the components in a new registry.
+    pub fn register() -> (Registry, Keys) {
+        let mut registry = Registry::new();
+        let height = registry.register::<u32>("Height").unwrap();
+        let score = registry.register::<u64>("Score").unwrap();
+        let Ok(clock) = registry.register_singleton::<u32>("Clock", 0) else { panic!("Clock is free") };
+        let frozen = registry.register_tag("Frozen").unwrap();
+        let marked = registry.register_tag("Marked").unwrap();
+        (registry, Keys { height, score, clock, frozen, marked })
+    }
+
+    /// An empty registry with the same components, in the same order, which owns the same keys.
+    pub fn schema(&self) -> Registry {
+        let mut schema = Registry::new();
+        let _ = schema.register_like("Height", &self.height).unwrap();
+        let _ = schema.register_like("Score", &self.score).unwrap();
+        assert!(schema.register_singleton_like("Clock", &self.clock, 0).is_ok());
+        assert!(schema.register_tag("Frozen").unwrap() == self.frozen);
+        assert!(schema.register_tag("Marked").unwrap() == self.marked);
+        schema
+    }
+}
+
+#[derive(Drop)]
+pub struct World {
+    pub registry: Registry,
+    pub keys: Keys,
+    pub model: Model,
+}
+
+impl World {
+    pub fn new() -> World {
+        let (registry, keys) = Keys::register();
+        World { registry, keys, model: Model::default() }
+    }
+
+    pub fn edit(&mut self, random: &mut Random) {
+        let kind = random.below(16);
+        if kind < 4 || self.model.things.is_empty() {
+            return self.create(random);
+        }
+        // Dead ones too, which nothing may change.
+        let place = random.below(self.model.things.len());
+        match kind {
+            4 => self.destroy(place),
+            5 | 6 => self.add_height(place, random.next() as u32),
+            7 => self.remove_height(place),
+            8 | 9 => self.add_score(place, random.next()),
+            10 => self.remove_score(place),
+            11 => self.write_both(place, random.next()),
+            12 => self.toggle_frozen(place),
+            13 => self.remove_mark(place),
+            14 => self.raise_frozen(random.below(100) as u32),
+            _ => self.set_clock(random.next() as u32),
+        }
+    }
+
+    fn create(&mut self, random: &mut Random) {
+        let entity = self.registry.create();
+        self.model.things.push(Thing::new(entity));
+        let place = self.model.things.len() - 1;
+        if random.one_in(2) {
+            self.add_height(place, random.next() as u32);
+        }
+        if random.one_in(2) {
+            self.add_score(place, random.next());
+        }
+    }
+
+    fn destroy(&mut self, place: usize) {
+        let thing = &mut self.model.things[place];
+        assert!(self.registry.destroy(thing.entity) == thing.is_alive);
+        thing.die();
+    }
+
+    fn add_height(&mut self, place: usize, value: u32) {
+        let thing = &mut self.model.things[place];
+        match self.registry.add(&self.keys.height, thing.entity, value) {
+            Ok(previous) => {
+                assert!(thing.is_alive && previous == thing.height);
+                thing.height = Some(value);
+            }
+            Err(refused) => assert!(!thing.is_alive && refused == value),
+        }
+    }
+
+    fn remove_height(&mut self, place: usize) {
+        let thing = &mut self.model.things[place];
+        assert!(self.registry.remove(&self.keys.height, thing.entity) == thing.height.take());
+    }
+
+    fn add_score(&mut self, place: usize, value: u64) {
+        let thing = &mut self.model.things[place];
+        match self.registry.add(&self.keys.score, thing.entity, value) {
+            Ok(previous) => {
+                assert!(thing.is_alive && previous == thing.score);
+                thing.score = Some(value);
+            }
+            Err(refused) => assert!(!thing.is_alive && refused == value),
+        }
+    }
+
+    fn remove_score(&mut self, place: usize) {
+        let thing = &mut self.model.things[place];
+        assert!(self.registry.remove(&self.keys.score, thing.entity) == thing.score.take());
+    }
+
+    fn write_both(&mut self, place: usize, value: u64) {
+        let thing = &mut self.model.things[place];
+        if let Some(height) = self.registry.write(&self.keys.height, thing.entity) {
+            *height = value as u32;
+        }
+        if let Some(score) = self.registry.write(&self.keys.score, thing.entity) {
+            *score = value;
+        }
+        thing.height = thing.height.map(|_| value as u32);
+        thing.score = thing.score.map(|_| value);
+    }
+
+    fn toggle_frozen(&mut self, place: usize) {
+        let thing = &mut self.model.things[place];
+        if thing.is_frozen {
+            assert!(self.registry.remove_by_id(self.keys.frozen, thing.entity));
+        } else {
+            assert!(self.registry.add_tag(self.keys.frozen, thing.entity) == thing.is_alive);
+        }
+        thing.is_frozen = thing.is_alive && !thing.is_frozen;
+    }
+
+    fn remove_mark(&mut self, place: usize) {
+        let thing = &mut self.model.things[place];
+        assert!(self.registry.remove_by_id(self.keys.marked, thing.entity) == thing.is_marked);
+        thing.is_marked = false;
+    }
+
+    /// Through a view.
+    fn raise_frozen(&mut self, by: u32) {
+        let ask = (write(&self.keys.height), (with(self.keys.frozen), ()));
+        let Some(mut view) = self.registry.view(&ask) else { panic!("the registry has the components") };
+        view.each(|_, Entry((height, ((), ())))| *height = height.wrapping_add(by));
+        drop(view);
+        for thing in self.model.things.iter_mut() {
+            if thing.is_frozen {
+                thing.height = thing.height.map(|height| height.wrapping_add(by));
+            }
+        }
+    }
+
+    fn set_clock(&mut self, value: u32) {
+        if value % 2 == 0 {
+            *self.registry.write_singleton(&self.keys.clock) = value;
+        } else {
+            let ask = (write_singleton(&self.keys.clock), ());
+            let Some(mut view) = self.registry.view(&ask) else { panic!("the registry has the singleton") };
+            view.each(|_, Entry((clock, ()))| *clock = value);
+        }
+        self.model.clock = value;
+    }
+}

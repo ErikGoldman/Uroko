@@ -1,16 +1,24 @@
-//! A sender whose edits are any list of a registry's own operations, sent in sync through any number of deltas.
+//! A sender whose edits are any list of a registry's own operations, and of writes through views and jobs, sent in sync
+//! through any number of deltas.
 
 ghost { from Rattle.snapshot.specs.Lemmas.Editing use IsEditedBoth };
 
+use core::marker::Unconditional;
+
 use codec::Codec;
-use registry::{Key, Registry, SingletonKey};
+use codec_example::Steps;
+use jobs::run_both;
+use parallel::{Pool, Workers};
+use registry::{Ask, Entry, Key, Registry, SingletonKey, Writes, WritesSingleton, write, write_singleton};
 use storage::{Entity, NO_INDEX};
 
-use crate::tests::sending::{Edits, Sides, are_named_alike, kept_in_sync, registered};
+use crate::tests::sending::{Sides, are_named_alike, registered};
+use crate::tracker::tests::{Edits, kept_in_sync};
 use crate::{Selection, Singleton, Typed};
 
+/// `V` is the body of a view that writes both components, and `F` and `G` those of two jobs that each write one.
 #[derive(Drop)]
-enum Command<A, B> {
+enum Command<A, B, V, F, G> {
     Create,
     Destroy(Entity),
     Add(Entity, A),
@@ -19,18 +27,28 @@ enum Command<A, B> {
     Tag(Entity, Entity),
     Untag(Entity, Entity),
     SetSingleton(B),
+    View(V),
+    Jobs(F, G),
 }
 
 /// Runs the command, unless it names no tag of the registry, or would destroy a component's entity or the last that an index
 /// can have before its versions wrap round: a receiver can't tell an entity of the next round from one that it has.
 #[partial]
-fn run<A: Drop, B: Drop>(
+fn run<A, B, V, F, G, P>(
     registry: &mut Registry,
     key: &Key<A>,
     time: &SingletonKey<B>,
     selection: &Selection,
-    command: Command<A, B>,
+    command: Command<A, B, V, F, G>,
+    pool: Option<&P>,
 )
+where
+    A: Send + Sync + Drop + 'static,
+    B: Send + Sync + Drop + 'static,
+    V: for<'r> FnMut(Entity, Entry<'r, (Writes<A>, WritesSingleton<B>)>) + Unconditional + Drop,
+    F: for<'r> FnMut(Entity, Entry<'r, Writes<A>>) + Unconditional + Drop + Send + 'static,
+    G: for<'r> FnMut(Entity, Entry<'r, WritesSingleton<B>>) + Unconditional + Drop + Send + 'static,
+    P: Pool,
     requires key { specs.IsKeyOf registry.old key.now }
     requires time { specs.IsSingletonOf registry.old time.now }
     ensures key { specs.IsKeyOf registry.new key.now }
@@ -76,16 +94,39 @@ fn run<A: Drop, B: Drop>(
         Command::SetSingleton(value) => {
             *registry.write_singleton(time) = value;
         }
+        Command::View(body) => {
+            let Some(mut view) = registry.view(&(write(key), write_singleton(time))) else {
+                panic!("the registry has both components")
+            };
+            view.each(body);
+            let (_, query) = view.into_parts();
+            <(Writes<A>, WritesSingleton<B>)>::finish(query);
+        }
+        Command::Jobs(mut first, mut second) => {
+            let ran = run_both(registry, &(write(key), write_singleton(time)), &mut first, &mut second, pool);
+            assert!(ran, "the registry has both components");
+        }
     }
 }
 
 /// The commands to run before each delta, the last list first.
 #[derive(Drop)]
-struct Script<A, B> {
-    steps: Vec<Vec<Command<A, B>>>,
+struct Script<A, B, V, F, G, P> {
+    steps: Vec<Vec<Command<A, B, V, F, G>>>,
+    pool: Option<P>,
 }
 
-impl<A: Drop, B: Drop, C: Codec<Value = A>, D: Codec<Value = B>> Edits<(Typed<A, C>, (Singleton<B, D>, ()))> for Script<A, B> {
+impl<A, B, C, D, V, F, G, P> Edits<(Typed<A, C>, (Singleton<B, D>, ()))> for Script<A, B, V, F, G, P>
+where
+    A: Send + Sync + Drop + 'static,
+    B: Send + Sync + Drop + 'static,
+    C: Codec<Value = A>,
+    D: Codec<Value = B>,
+    V: for<'r> FnMut(Entity, Entry<'r, (Writes<A>, WritesSingleton<B>)>) + Unconditional + Drop,
+    F: for<'r> FnMut(Entity, Entry<'r, Writes<A>>) + Unconditional + Drop + Send + 'static,
+    G: for<'r> FnMut(Entity, Entry<'r, WritesSingleton<B>>) + Unconditional + Drop + Send + 'static,
+    P: Pool,
+{
     #[partial]
     fn edit(&mut self, registry: &mut Registry, sender: &(Typed<A, C>, (Singleton<B, D>, ())), selection: &Selection) {
         let key = &sender.0.key;
@@ -96,20 +137,55 @@ impl<A: Drop, B: Drop, C: Codec<Value = A>, D: Codec<Value = B>> Edits<(Typed<A,
         }
         let Some(mut commands) = self.steps.pop() else { return };
         while let Some(command) = commands.pop() {
-            run(registry, key, time, selection, command);
+            run(registry, key, time, selection, command, self.pool.as_ref());
         }
     }
 }
 
-/// A registry whose keys are those of `sides`, as the baseline of its side has to be.
+/// Bodies for the test's view and jobs, each kind of which has to be of one type.
+fn raises_both(by: u32) -> impl for<'r> FnMut(Entity, Entry<'r, (Writes<u32>, WritesSingleton<u32>)>) + Unconditional + Drop {
+    move |_: Entity, entry: Entry<(Writes<u32>, WritesSingleton<u32>)>| {
+        let Entry((height, time)) = entry;
+        *height = height.wrapping_add(by);
+        *time = time.wrapping_add(1);
+    }
+}
+
+fn doubles_height() -> impl for<'r> FnMut(Entity, Entry<'r, Writes<u32>>) + Unconditional + Drop + Send + 'static {
+    |_: Entity, entry: Entry<Writes<u32>>| {
+        let Entry(height) = entry;
+        *height = height.wrapping_mul(2);
+    }
+}
+
+fn adds_to_time(by: u32) -> impl for<'r> FnMut(Entity, Entry<'r, WritesSingleton<u32>>) + Unconditional + Drop + Send + 'static {
+    move |_: Entity, entry: Entry<WritesSingleton<u32>>| {
+        let Entry(time) = entry;
+        *time = time.wrapping_add(by);
+    }
+}
+
+/// Serializers for the same keys.
+fn alike(sides: &Sides) -> Sides
+    ensures { (result.0.key ≡ sides.now.0.key) × (result.1.0.key ≡ sides.now.1.0.key) }
+{
+    (Typed { key: sides.0.key.clone(), codec: Steps::new(10) }, (Singleton { key: sides.1.0.key.clone(), codec: Steps::new(1) }, ()))
+}
+
+/// A registry with the components of `model`, which has those that `sides` are for, and nothing else.
 #[partial]
-fn registered_like(sides: &Sides) -> Registry
+fn schema_like(model: &Registry, sides: &Sides) -> Registry
+    ensures height { specs.name_at result sides.now.0.key.id ≡ specs.name_at model.now sides.now.0.key.id }
+    ensures time { specs.name_at result sides.now.1.0.key.id ≡ specs.name_at model.now sides.now.1.0.key.id }
+    ensures holder { result.holder ≡ model.now.holder }
     panics_only_if { ⊤ }
 {
     let mut registry = Registry::new();
     let _ = registry.register_like("Height", &sides.0.key).unwrap();
     let _ = registry.register_singleton_like("Time", &sides.1.0.key, 0).unwrap();
     let _ = registry.register_tag("Frozen").unwrap();
+    assert!(are_named_alike(model, sides, &registry, sides));
+    assert!(registry.holder() == model.holder());
     registry
 }
 
@@ -123,33 +199,61 @@ fn a_receiver_stays_in_sync_through_any_edits() {
     let _ = source.add(height, first, 35);
     let _ = source.add(height, second, 48);
     source.add_tag(frozen, second);
-    let (schema, receiver, _) = registered();
-    let senders_baseline = registered_like(&sender);
-    let receivers_baseline = registered_like(&receiver);
+    let (model, receiver, _) = registered();
+    assert!(are_named_alike(&source, &sender, &model, &receiver));
+    assert!(model.holder() == source.holder());
+    let senders_model = schema_like(&source, &sender);
+    let same_keys = alike(&sender);
+    let schema = ||
+        ensures {
+            (specs.name_at result same_keys.now.0.key.id ≡ specs.name_at senders_model.now same_keys.now.0.key.id)
+              × (specs.name_at result same_keys.now.1.0.key.id ≡ specs.name_at senders_model.now same_keys.now.1.0.key.id)
+              × (result.holder ≡ senders_model.now.holder)
+        }
+        panics_only_if { ⊤ }
+    { schema_like(&senders_model, &same_keys) };
+    let mut receivers_schema = ||
+        ensures {
+            (specs.name_at result receiver.now.0.key.id ≡ specs.name_at model.now receiver.now.0.key.id)
+              × (specs.name_at result receiver.now.1.0.key.id ≡ specs.name_at model.now receiver.now.1.0.key.id)
+              × (result.holder ≡ model.now.holder)
+        }
+        panics_only_if { ⊤ }
+    { schema_like(&model, &receiver) };
     // The last list goes first, and each runs from its last command.
     let mut script = Script {
+        pool: Some(Workers::new(2)),
         steps: vec![
+            // The one height that is left is 1, which becomes 21 and then 42. The time is 9, then 10, then 15.
+            vec![Command::Jobs(doubles_height(), adds_to_time(5)), Command::View(raises_both(20))],
             vec![Command::SetSingleton(9), Command::Add(second, 1)],
             vec![],
             vec![Command::Untag(frozen, second), Command::Add(first, 12), Command::Create, Command::Destroy(first)],
             vec![Command::Tag(frozen, first), Command::Remove(second), Command::Write(first, 61), Command::SetSingleton(778)],
+            vec![],
         ],
     };
-    assert!(are_named_alike(&source, &sender, &senders_baseline, &sender));
-    assert!(are_named_alike(&source, &sender, &receivers_baseline, &receiver));
-    assert!(are_named_alike(&source, &sender, &schema, &receiver));
 
-    let every = Selection::every();
-    let received =
-        kept_in_sync(&mut source, &sender, &every, &mut script, 4, senders_baseline, receivers_baseline, schema, &receiver)
-            .unwrap();
+    // The fourth frame is a full snapshot again.
+    let received = kept_in_sync(
+        &mut source,
+        sender,
+        Selection::every(),
+        schema,
+        4,
+        &mut script,
+        6,
+        &receiver,
+        &mut receivers_schema,
+    )
+    .unwrap();
 
     let Some(&reused) = received.entity_slots().get(first.index() as usize) else { panic!("the snapshot has the slot") };
     assert!(reused != first && received.is_alive(reused) && !received.is_alive(first));
     let copied = &receiver.0.key;
     assert!(received.owns(copied) && received.owns_singleton(&receiver.1.0.key) && received.is_component(frozen));
     assert!(received.get(copied, first).is_none() && received.get(copied, reused).is_none());
-    assert!(received.get(copied, second) == Some(&0));
+    assert!(received.get(copied, second) == Some(&40));
     assert!(!received.contains(frozen, second) && !received.contains(frozen, reused));
-    assert!(received.singleton(&receiver.1.0.key) == &9);
+    assert!(received.singleton(&receiver.1.0.key) == &15);
 }

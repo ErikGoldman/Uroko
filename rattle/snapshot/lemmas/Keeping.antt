@@ -3,12 +3,15 @@
 mod Keeping where
 
 from RattleGenerated.Prelude use Bool, None, Option, Some, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌⊎◌
-from Rattle.registry.specs use Component, Reading, World, destroyed, is_entity, typed, unmarked, without_row
+from Rattle.registry.specs use Component, OnlyMarks, Reading, SameRows, World, destroyed, is_entity, typed, unmarked, without_row
 from Rattle.registry.specs.Components use IsPaired, with_tagged
-from Rattle.registry.specs.Lemmas.Merging use contents_absent, contents_of, members_of, row_gone_contents, row_gone_members, tagged_members
+from Rattle.registry.specs.Lemmas.Merging use contents_absent, contents_of, member_there, members_of, row_gone_contents, row_gone_members, tagged_members
+from Rattle.registry.specs.Groups use row_at, row_of
+from Rattle.registry.specs.Lemmas.Marks use moved_marks
+from Rattle.registry.specs.Lemmas.Queries use typed_in_row, value_in_row
 from Rattle.snapshot.specs.Bodies use Ends, Entity
 from Rattle.snapshot.specs.Copies use ByFirst, IsBehind, MarksValues, TagLags
-from Rattle.snapshot.specs.Lemmas.Lagging use adding_lags, cleared_lags, creating_lags, destroying_lags, removing_lags
+from Rattle.snapshot.specs.Lemmas.Lagging use adding_lags, cleared_lags, creating_lags, destroying_lags, marked_lags, removing_lags
 from Rattle.storage.specs.Columns use AreTracked, Values, Writes, with_dirty_at, with_entity_at, with_value, without_value
 from Rattle.storage.specs.Handles use Creates, Entities, Store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use place_of, updated
@@ -17,12 +20,14 @@ from std.Path use ap, subst, sym, ◌∙◌
 
 -- ---- One component
 
--- `Marks` stays so of a component through what the registry does to every one: clearing it, and creating and destroying entities.
+-- `Marks` stays so of a component through what the registry does to every one: clearing it, moving its rows, and creating and
+-- destroying entities.
 pub record AreKept (Marks : Entity → (was : Entities) → World → (before after : Component) → Type 0) : Type 0 where
   pub elsewhere : (id : Entity) (was : Entities) (now now' : World) (old new : Component) → now'.entities.entities ≡ now.entities.entities
       → Marks id was now old new → Marks id was now' old new
   pub begins : (id : Entity) (now : World) (component : Component)
       → Marks id now.entities.entities now (unmarked component) (unmarked component)
+  pub moved : (id : Entity) (was : Entities) (now : World) (old mid new : Component) → SameRows mid new → Marks id was now old mid → Marks id was now old new
   pub creates : (id : Entity) (was : Entities) (now now' : World) (entity : Entity) (old new : Component)
       → Creates now.entities entity now'.entities → is_alive was entity ≡ false → place_of new.entities.members entity.index ≡ None
       → Marks id was now old new → Marks id was now' old new
@@ -36,7 +41,8 @@ mod _ {A : Type 0} (contents : Component → ℕ → Option A)
     (absent : (component : Component) (index : ℕ) → place_of component.entities.members index ≡ None → contents component index ≡ None)
     (gone : (component : Component) (entity : Entity) (destroyed : Bool) → IsPaired component.entities component.values
       → contents (without_row component entity destroyed) ≡ updated (contents component) entity.index None)
-    (clears : (component : Component) → contents (unmarked component) ≡ contents component) where
+    (clears : (component : Component) → contents (unmarked component) ≡ contents component)
+    (moves : (mid new : Component) → SameRows mid new → OnlyMarks mid.entities new.entities (contents mid) (contents new)) where
   abbrev Trails : Entity → (was : Entities) → World → (before after : Component) → Type 0
   Trails _ was now before after = IsBehind (λ it. it) was now.entities.entities after.entities (contents after) (contents before)
 
@@ -50,6 +56,8 @@ mod _ {A : Type 0} (contents : Component → ℕ → Option A)
     begins = λ _ now component.
       cleared_lags (λ it. it) now.entities.entities component.entities (contents (unmarked component)) (contents (unmarked component))
         (λ index. itself (contents (unmarked component) index));
+    moved = λ _ was now old mid new same.
+      marked_lags (λ it. it) was now.entities.entities mid.entities new.entities (contents mid) (contents new) (contents old) (moves mid new same);
     creates = λ _ was now now' entity old new creates unknown none trails.
       creating_lags (λ it. it) was now.entities now'.entities entity new.entities (contents new) (contents old) creates unknown
         (absent new entity.index none) trails;
@@ -75,6 +83,7 @@ mod _ {A : Type 0} (contents : Component → ℕ → Option A)
 mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
   pub values_kept : AreKept (λ _. MarksValues reading ends)
   values_kept = trails_kept (contents_of reading ends) (contents_absent reading ends) (row_gone_contents reading ends) (λ _. refl)
+      (moved_marks (contents_of reading ends) (λ row _. value_in_row reading ends row) (typed_in_row reading ends))
 
   mod _ (was : Entities) (now : World) (old mid new : Component) (tracked : AreTracked mid.entities) (marks : MarksValues reading ends was now old mid) where
     pub adding_marks : (entity : Entity) (value : T) → typed reading ends new ≡ with_value (typed reading ends mid) entity value
@@ -112,9 +121,17 @@ mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
 abbrev pub TagMarks : Entity → (was : Entities) → World → (before after : Component) → Type 0
 TagMarks _ was now before after = TagLags was now.entities.entities after before
 
+member_in_row : (component : Component) (index : ℕ) → members_of component index ≡ elim (row_of component index) [ None ↦ None | Some _ ↦ Some index ]
+member_in_row component index = go (place_of component.entities.members index) refl
+  where
+    go : (at : Option ℕ) → place_of component.entities.members index ≡ at
+        → members_of component index ≡ elim (row_at component at) [ None ↦ None | Some _ ↦ Some index ]
+    go None absent = ap (Rattle.storage.specs.Columns.value_at component.entities.members) absent
+    go (Some place) placed = member_there component index place placed
+
 pub tags_kept : AreKept TagMarks
 tags_kept = trails_kept members_of (λ component index none. ap (Rattle.storage.specs.Columns.value_at component.entities.members) none)
-    row_gone_members (λ _. refl)
+    row_gone_members (λ _. refl) (moved_marks members_of (λ row index. elim row [ None ↦ None | Some _ ↦ Some index ]) member_in_row)
 
 mod _ (was : Entities) (now : World) (old mid : Component) (tracked : AreTracked mid.entities) (entity : Entity)
     (lags : TagLags was now.entities.entities mid old) where
@@ -141,6 +158,7 @@ pub nothing_kept : AreKept (λ _ _ _ _ _. ⊤)
 nothing_kept = record {
   elsewhere = λ _ _ _ _ _ _ _ _. tt;
   begins = λ _ _ _. tt;
+  moved = λ _ _ _ _ _ _ _ _. tt;
   creates = λ _ _ _ _ _ _ _ _ _ _ _. tt;
   destroys = λ _ _ _ _ _ _ _ _ _ _ _ _. tt;
 }
@@ -158,6 +176,10 @@ mod _ (First Rest : Entity → (was : Entities) → World → (before after : Co
       | inr (is, it) ↦ inr (is, rest.elsewhere component was now now' old new same it)
     ];
     begins = λ component now it. go component now it (is_entity id component) refl;
+    moved = λ component was now old mid new same marks. elim marks [
+      | inl (is, it) ↦ inl (is, first.moved component was now old mid new same it)
+      | inr (is, it) ↦ inr (is, rest.moved component was now old mid new same it)
+    ];
     creates = λ component was now now' entity old new creates unknown none marks. elim marks [
       | inl (is, it) ↦ inl (is, first.creates component was now now' entity old new creates unknown none it)
       | inr (is, it) ↦ inr (is, rest.creates component was now now' entity old new creates unknown none it)

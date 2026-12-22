@@ -1,0 +1,325 @@
+-- That each term of a request marks what it writes, and that calling a body any number of times does.
+
+mod Marks where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ⊤, ℕ, ◌&&◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some, same_or_not
+from Rattle.registry.specs.Components use Component, typed, typed_items
+from Rattle.registry.specs.Groups use Regrouped, Row, SameRows, row_at, row_of
+from Rattle.registry.specs.Lemmas.Queries use typed_in_row, value_in_row
+from Rattle.registry.specs.Lending use Lent, dirty_at
+from Rattle.registry.specs.Marks use ComponentMarks, KeepsRemovals, LentMarks, MarksWhatItWrites, MarksWrites, OnlyMarks, WroteMarked
+from Rattle.registry.specs.Queries use GivesAt, GivesIfAny, GivesValue, HoldsPart, HoldsSingle, IsSettled, LeavesValues, LendsValues, part_lent
+from Rattle.registry.specs.Walks use Calls, Uses
+from Rattle.registry.specs.Worlds use ChangedAt, KeyValue, LeftBy, LentEach, World
+from Rattle.registry.types use ask-Maybe as Maybe
+from Rattle.storage.specs.Columns use value_at, value_in
+from Rattle.storage.specs.Lemmas.Lists use changed_at_is
+from Rattle.storage.specs.Lemmas.Places use at_place_of
+from Rattle.storage.specs.Lists use changed_at, is_some, place_of
+from Rattle.storage.specs.Sets use Set, dirty_in, is_dirty, is_dirty_at
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Changes as Flags, sparse_set-Removal as Removal
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One component
+
+pub marks_then : {A : Type 0} (old mid new : Set) (before between after : ℕ → Option A)
+    → OnlyMarks old mid before between → OnlyMarks mid new between after → OnlyMarks old new before after
+marks_then old mid new before between after first second = record {
+  removals = second.removals ∙ first.removals;
+  each = λ index. elim (second.each index) [
+    | inr dirty ↦ inr dirty
+    | inl (same, flag) ↦ elim (first.each index) [
+        | inl (same', flag') ↦ inl (same ∙ same', flag ∙ flag')
+        | inr dirty ↦ inr (flag ∙ dirty)
+      ]
+  ];
+  absent = λ index none. first.absent index (second.absent index none);
+}
+
+-- Moving a component's rows marks nothing and changes nothing.
+pub moved_marks : {A : Type 0} (contents : Component → ℕ → Option A) (in_row : Option Row → ℕ → Option A)
+    → ((component : Component) (index : ℕ) → contents component index ≡ in_row (row_of component index) index)
+    → (old new : Component) → SameRows old new → OnlyMarks old.entities new.entities (contents old) (contents new)
+moved_marks contents in_row reads old new same = record {
+  removals = same.removals;
+  each = λ index. inl (contents_same index,
+    dirty_row new index ∙ (λ i. dirty_by (same.removals i index) (same.rows index i)) ∙ sym (dirty_row old index));
+  absent = λ index none. sym (contents_same index) ∙ none;
+}
+  where
+    contents_same : (index : ℕ) → contents new index ≡ contents old index
+    contents_same index = reads new index ∙ ap (λ row. in_row row index) (same.rows index) ∙ sym (reads old index)
+    dirty_by : Option Removal → Option Row → Bool
+    dirty_by removal None = is_some removal
+    dirty_by _ (Some row) = elim row.changes [ None ↦ false | Some it ↦ it.dirty ]
+    dirty_row : (component : Component) (index : ℕ) → is_dirty component.entities index ≡ dirty_by (component.entities.removals index) (row_of component index)
+    dirty_row component index = go (place_of component.entities.members index)
+      where
+        go : (at : Option ℕ) → (elim at [ None ↦ is_some (component.entities.removals index) | Some place ↦ is_dirty_at component.entities place ])
+            ≡ dirty_by (component.entities.removals index) (row_at component at)
+        go None = refl
+        go (Some _) = refl
+
+-- ---- One loan
+
+unchanged_at : {A : Type 0} (list : List A) (place : ℕ) (f : A → A) → get_elem? list place ≡ None → changed_at list place f ≡ list
+unchanged_at [] _ _ _ = refl
+unchanged_at (_ ∷ _) zero _ never = absurd (grind only never)
+unchanged_at (first ∷ rest) (suc place) f none = ap (λ them. first ∷ them) (unchanged_at rest place f none)
+
+length_changed : {A : Type 0} (list : List A) (place : ℕ) (f : A → A) → length (changed_at list place f) ≡ length list
+length_changed [] _ _ = refl
+length_changed (_ ∷ _) zero _ = refl
+length_changed (_ ∷ rest) (suc place) f = ap suc (length_changed rest place f)
+
+mod _ {T : Type 0} where
+  lent_marks_itself : (lent : Lent T) → LentMarks lent lent
+  lent_marks_itself lent = record {
+    members = refl; values_end = refl; changes_end = refl; each = λ _. inl (refl, refl); absent = λ _ none. none;
+  }
+
+  pub wrote_nothing : (query : Option (Lent T)) → WroteMarked query query
+  wrote_nothing None = tt
+  wrote_nothing (Some lent) = lent_marks_itself lent
+
+  marked_at : (changes : List Flags) (place : ℕ) → place < length (dirty_at changes (Some place)) → dirty_in (dirty_at changes (Some place)) place ≡ true
+  marked_at changes place inside = go (get_elem? changes place) refl
+    where
+      Marked : Flags → Flags
+      Marked it = record { dirty = true; added = it.added }
+      go : (at : Option Flags) → get_elem? changes place ≡ at → dirty_in (dirty_at changes (Some place)) place ≡ true
+      go (Some it) at =
+          ap (λ them. dirty_in them place) (changed_at_is changes place Marked it at)
+          ∙ ap (λ (found : Option Flags). elim found [ None ↦ false | Some it ↦ it.dirty ]) (at_set_same changes place (Marked it) (at_bound changes place at))
+      go None none =
+          let same : dirty_at changes (Some place) ≡ changes = unchanged_at changes place Marked none in
+          let (it, at) = has_some changes place (subst (λ them. place < length them) same inside) in
+          absurd (grind only (it, at, none))
+
+  other_changes : (changes : List Flags) (place other : ℕ) → other ≢ place
+      → get_elem? (dirty_at changes (Some place)) other ≡ get_elem? changes other
+  other_changes changes place other apart = go (get_elem? changes place) refl
+    where
+      Marked : Flags → Flags
+      Marked it = record { dirty = true; added = it.added }
+      go : (at : Option Flags) → get_elem? changes place ≡ at → get_elem? (dirty_at changes (Some place)) other ≡ get_elem? changes other
+      go (Some it) at = ap (λ them. get_elem? them other) (changed_at_is changes place Marked it at) ∙ at_set_other changes place other (Marked it) apart
+      go None none = ap (λ them. get_elem? them other) (unchanged_at changes place Marked none)
+
+  -- What a request is given at a position is marked there, and no other position is touched.
+  pub gives_marked : (first old new : Option (Lent T)) (position : ℕ) (item : MutValue T) → GivesAt old position item new
+      → WroteMarked first old → WroteMarked first new
+  gives_marked None _ _ _ _ _ _ = tt
+  gives_marked (Some _) None _ _ _ never _ = absurd never
+  gives_marked (Some _) (Some _) None _ _ never _ = absurd never
+  gives_marked (Some first) (Some old) (Some new) position item (there, is) wrote = subst (LentMarks first) (sym is) (record {
+    members = wrote.members;
+    values_end = wrote.values_end;
+    changes_end = wrote.changes_end;
+    each = λ place. elim (same_or_not place position) [
+      | inl same ↦ inr (subst (λ at. at < length (dirty_at old.changes.old (Some position)) → dirty_in (dirty_at old.changes.old (Some position)) at ≡ true) (sym same)
+          (marked_at old.changes.old position))
+      | inr apart ↦
+          let same_value = at_set_other old.values.old position place item.new apart in
+          let same_flags = other_changes old.changes.old position place apart in
+          elim (wrote.each place) [
+            | inl (value, flags) ↦ inl (same_value ∙ value, same_flags ∙ flags)
+            | inr dirty ↦ inr (λ inside.
+                let inside' : place < length old.changes.old = subst (λ count. place < count) (length_changed old.changes.old position _) inside in
+                ap (λ (found : Option Flags). elim found [ None ↦ false | Some it ↦ it.dirty ]) same_flags ∙ dirty inside')
+          ]
+    ];
+    absent = λ place none. elim (same_or_not place position) [
+      | inl same ↦
+          let here = at_set_same old.values.old position item.new (at_bound old.values.old position there) in
+          absurd (grind only (none, subst (λ at. get_elem? (set old.values.old position item.new) at ≡ Some item.new) (sym same) here))
+      | inr apart ↦ wrote.absent place (sym (at_set_other old.values.old position place item.new apart) ∙ none)
+    ];
+  })
+
+  -- Once the loan has ended, its component has marked what was written.
+  loan_marks : (key : KeyValue T) (ends : Ends) (packed new : Component) (first last : Lent T) → LentMarks first last
+      → length last.changes.old ≡ length last.members → last.values.new ≡ last.values.old → last.changes.new ≡ last.changes.old
+      → first.members ≡ packed.entities.members → first.values.old ≡ typed_items key.reading ends packed.values
+      → first.changes.old ≡ packed.entities.changes → typed_items key.reading ends new.values ≡ first.values.new
+      → new.entities.members ≡ first.members → new.entities.changes ≡ first.changes.new → new.entities.removals ≡ packed.entities.removals
+      → ComponentMarks key ends packed new
+  loan_marks key ends packed new first last marks count values_left changes_left members values changes values_are members_are changes_are removals = record {
+    removals = removals;
+    each = λ index. by_place index (place_of first.members index) refl;
+    absent = λ index none. absent index none (place_of first.members index) refl;
+  }
+    where
+      new_values : typed_items key.reading ends new.values ≡ last.values.old
+      new_values = values_are ∙ sym marks.values_end ∙ values_left
+      new_changes : new.entities.changes ≡ last.changes.old
+      new_changes = changes_are ∙ sym marks.changes_end ∙ changes_left
+      Dirty : (removal : Option Removal) → List Flags → Option ℕ → Bool
+      Dirty removal _ None = is_some removal
+      Dirty _ changes (Some place) = dirty_in changes place
+      dirty_is : (set : Set) (index : ℕ) → is_dirty set index ≡ Dirty (set.removals index) set.changes (place_of set.members index)
+      dirty_is set index = go (place_of set.members index)
+        where
+          go : (at : Option ℕ) → (elim at [ None ↦ is_some (set.removals index) | Some place ↦ is_dirty_at set place ]) ≡ Dirty (set.removals index) set.changes at
+          go None = refl
+          go (Some _) = refl
+      after : (index : ℕ) (at : Option ℕ) → place_of first.members index ≡ at
+          → ((typed key.reading ends new).value index ≡ value_at last.values.old at)
+            × (is_dirty new.entities index ≡ Dirty (packed.entities.removals index) last.changes.old at)
+      after index at placed =
+          ( (λ i. value_in (members_are i) (new_values i) index) ∙ ap (value_at last.values.old) placed,
+            dirty_is new.entities index
+              ∙ (λ i. Dirty (removals i index) (new_changes i) (place_of (members_are i) index))
+              ∙ ap (Dirty (packed.entities.removals index) last.changes.old) placed )
+      before : (index : ℕ) (at : Option ℕ) → place_of first.members index ≡ at
+          → ((typed key.reading ends packed).value index ≡ value_at first.values.old at)
+            × (is_dirty packed.entities index ≡ Dirty (packed.entities.removals index) first.changes.old at)
+      before index at placed =
+          ( (λ i. value_in (sym members i) (sym values i) index) ∙ ap (value_at first.values.old) placed,
+            dirty_is packed.entities index
+              ∙ (λ i. Dirty (packed.entities.removals index) (sym changes i) (place_of (sym members i) index))
+              ∙ ap (Dirty (packed.entities.removals index) first.changes.old) placed )
+      by_place : (index : ℕ) (at : Option ℕ) → place_of first.members index ≡ at
+          → (((typed key.reading ends new).value index ≡ (typed key.reading ends packed).value index)
+              × (is_dirty new.entities index ≡ is_dirty packed.entities index)) ⊎ (is_dirty new.entities index ≡ true)
+      by_place index None placed =
+          let (value, dirty) = after index None placed in
+          let (value', dirty') = before index None placed in
+          inl (value ∙ sym value', dirty ∙ sym dirty')
+      by_place index (Some place) placed =
+          let (value, dirty) = after index (Some place) placed in
+          let (value', dirty') = before index (Some place) placed in
+          elim (marks.each place) [
+            | inl (same, flags) ↦ inl (value ∙ same ∙ sym value',
+                dirty ∙ ap (λ (found : Option Flags). elim found [ None ↦ false | Some it ↦ it.dirty ]) flags ∙ sym dirty')
+            | inr marked ↦
+                let inside = at_bound first.members place (at_place_of first.members index place placed) in
+                inr (dirty ∙ marked (subst (λ size. place < size) (sym (count ∙ ap length marks.members)) inside))
+          ]
+      absent : (index : ℕ) → (typed key.reading ends new).value index ≡ None → (at : Option ℕ) → place_of first.members index ≡ at
+          → (typed key.reading ends packed).value index ≡ None
+      absent index none None placed = (before index None placed).0
+      absent index none (Some place) placed =
+          (before index (Some place) placed).0 ∙ marks.absent place (sym (after index (Some place) placed).0 ∙ none)
+
+  -- ---- What a term that writes a component leaves
+
+  pub term_marks : (key : KeyValue T) (first last : Option (Lent T)) (ends : Ends) (old packed new : World)
+      → Regrouped old packed → KeepsRemovals packed new
+      → ((lent : Lent T) → first ≡ Some lent
+          → (component : Component) × (packed.components key.id.index ≡ Some component) × (lent.members ≡ component.entities.members))
+      → LendsValues key.reading ends key.id.index first packed → is_some (part_lent first) ≡ true
+      → WroteMarked first last → IsSettled last → LeavesValues key.reading ends key.id.index first new → MarksWrites key ends old new
+  term_marks key None _ _ _ _ _ _ _ _ _ ready _ _ _ = absurd (grind only ready)
+  term_marks key (Some _) None _ _ _ _ _ _ _ _ _ never _ _ = absurd never
+  term_marks key (Some first) (Some last) ends old packed new regrouped removals holds (lender, at_lender, (values, changes)) _ marks
+      (values_left, changes_left, count) (after, at_after, (values_are, members_are, changes_are)) = λ was at_was.
+          let (moved, at_moved, rows) = regrouped.rows key.id.index was at_was in
+          let (holder, at_holder, members) = holds first refl in
+          let is_lender : lender ≡ moved = grind only (at_lender, at_moved) in
+          let is_holder : holder ≡ moved = grind only (at_holder, at_moved) in
+          ( after, at_after,
+            marks_then was.entities moved.entities after.entities _ _ _
+              (moved_marks (λ component. (typed key.reading ends component).value) (λ row _. value_in_row key.reading ends row)
+                (typed_in_row key.reading ends) was moved rows)
+              (loan_marks key ends moved after first last marks count values_left changes_left
+                (members ∙ ap (λ (it : Component). it.entities.members) is_holder)
+                (values ∙ ap (λ (it : Component). typed_items key.reading ends it.values) is_lender)
+                (changes ∙ ap (λ (it : Component). it.entities.changes) is_lender)
+                values_are members_are changes_are (removals key.id.index moved after at_moved at_after)) )
+
+-- ---- Requests
+
+pub nothing_marked : {Asks Query Item : Type 0} {Gives : Query → (index : ℕ) → Item → Query → Type 0} {Filled Leaves : Asks → Query → Ends → World → Type 0}
+    {ready : Query → Bool} {Settled : Query → Type 0} → MarksWhatItWrites Gives Filled Leaves ready Settled (λ _ _. ⊤) (λ _ _ _ _. ⊤)
+nothing_marked = record {
+  starts = λ _. tt;
+  gives = λ _ _ _ _ _ _ _. tt;
+  ends_marked = λ _ _ _ _ _ _ _ _ _ _ _ _ _ _. tt;
+}
+
+pub value_marks : {Asks T : Type 0} (key_of : Asks → KeyValue T) → MarksWhatItWrites GivesValue
+    (λ term query ends world. HoldsPart (key_of term).id.index (part_lent query) world × LendsValues (key_of term).reading ends (key_of term).id.index query world)
+    (λ term query ends world. LeavesValues (key_of term).reading ends (key_of term).id.index query world)
+    (λ query. is_some (part_lent query)) IsSettled WroteMarked (λ term. MarksWrites (key_of term))
+value_marks key_of = record {
+  starts = wrote_nothing;
+  gives = λ first old new _ item (position, _, given). gives_marked first old new position item given;
+  ends_marked = λ term first last ends old packed new regrouped removals (part, values).
+    term_marks (key_of term) first last ends old packed new regrouped removals (λ lent is. (subst (λ query. HoldsPart (key_of term).id.index (part_lent query) packed) is part).1) values;
+}
+
+pub single_marks : {Asks T : Type 0} (key_of : Asks → KeyValue T) → MarksWhatItWrites (λ old _ item new. GivesAt old 0 item new)
+    (λ term query ends world. HoldsSingle (key_of term).id.index (part_lent query) world × LendsValues (key_of term).reading ends (key_of term).id.index query world)
+    (λ term query ends world. LeavesValues (key_of term).reading ends (key_of term).id.index query world)
+    (λ query. is_some (part_lent query)) IsSettled WroteMarked (λ term. MarksWrites (key_of term))
+single_marks key_of = record {
+  starts = wrote_nothing;
+  gives = λ first old new _ item. gives_marked first old new 0 item;
+  ends_marked = λ term first last ends old packed new regrouped removals (part, values).
+    term_marks (key_of term) first last ends old packed new regrouped removals
+      (λ lent is. let (component, at, (members, _)) = subst (λ query. HoldsSingle (key_of term).id.index (part_lent query) packed) is part in (component, at, members)) values;
+}
+
+pub maybe_marks : {Asks Query Item : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0) (Filled Leaves : Asks → Query → Ends → World → Type 0)
+    (ready : Query → Bool) (Settled : Query → Type 0) (Wrote : (first now : Query) → Type 0) (Marks : Asks → Ends → (old new : World) → Type 0)
+    → MarksWhatItWrites Gives Filled Leaves ready Settled Wrote Marks
+    → MarksWhatItWrites {Asks = Maybe Asks} (GivesIfAny Gives) (λ term. Filled term.field-0) (λ term. Leaves term.field-0) ready Settled Wrote (λ term. Marks term.field-0)
+maybe_marks Gives Filled Leaves ready Settled Wrote Marks one = record {
+  starts = one.starts;
+  gives = given;
+  ends_marked = λ term. one.ends_marked term.field-0;
+}
+  where
+    given : (first old new : _) (index : ℕ) (item : Option _) → GivesIfAny Gives old index item new → Wrote first old → Wrote first new
+    given first old new index None same wrote = subst (Wrote first) (sym same) wrote
+    given first old new index (Some item) gives wrote = one.gives first old new index item gives wrote
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ it = absurd (grind only it)
+
+pub pair_marks : {Asks Query Item Asks' Query' Item' : Type 0}
+    (Gives : Query → (index : ℕ) → Item → Query → Type 0) (Filled Leaves : Asks → Query → Ends → World → Type 0) (ready : Query → Bool)
+    (Settled : Query → Type 0) (Wrote : (first now : Query) → Type 0) (Marks : Asks → Ends → (old new : World) → Type 0)
+    (Gives' : Query' → (index : ℕ) → Item' → Query' → Type 0) (Filled' Leaves' : Asks' → Query' → Ends → World → Type 0) (ready' : Query' → Bool)
+    (Settled' : Query' → Type 0) (Wrote' : (first now : Query') → Type 0) (Marks' : Asks' → Ends → (old new : World) → Type 0)
+    → MarksWhatItWrites Gives Filled Leaves ready Settled Wrote Marks
+    → MarksWhatItWrites Gives' Filled' Leaves' ready' Settled' Wrote' Marks'
+    → MarksWhatItWrites {Asks = Asks × Asks'} {Query = Query × Query'} {Item = Item × Item'}
+        (λ old index item new. Gives old.0 index item.0 new.0 × Gives' old.1 index item.1 new.1)
+        (λ ask query ends world. Filled ask.0 query.0 ends world × Filled' ask.1 query.1 ends world)
+        (λ ask query ends world. Leaves ask.0 query.0 ends world × Leaves' ask.1 query.1 ends world)
+        (λ query. ready query.0 && ready' query.1) (λ query. Settled query.0 × Settled' query.1)
+        (λ first now. Wrote first.0 now.0 × Wrote' first.1 now.1) (λ ask ends old new. Marks ask.0 ends old new × Marks' ask.1 ends old new)
+pair_marks Gives Filled Leaves ready Settled Wrote Marks Gives' Filled' Leaves' ready' Settled' Wrote' Marks' one two = record {
+  starts = λ query. (one.starts query.0, two.starts query.1);
+  gives = λ first old new index item (gives, gives') (wrote, wrote').
+    (one.gives first.0 old.0 new.0 index item.0 gives wrote, two.gives first.1 old.1 new.1 index item.1 gives' wrote');
+  ends_marked = λ ask first last ends old packed new regrouped removals (filled, filled') are_ready (wrote, wrote') (settled, settled') (leaves, leaves').
+    let (is_ready, is_ready') = both (ready first.0) (ready' first.1) are_ready in
+    (one.ends_marked ask.0 first.0 last.0 ends old packed new regrouped removals filled is_ready wrote settled leaves,
+      two.ends_marked ask.1 first.1 last.1 ends old packed new regrouped removals filled' is_ready' wrote' settled' leaves');
+}
+
+-- Whatever a body does with what it is given, calling it for these entities writes only what is marked.
+pub calls_marked {𝓁} : {Query Body Item Entry : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0) (entry : Item → Entry)
+    (post : Body → Entity × Entry → ⊤ → Body → Type 𝓁) (Wrote : (first now : Query) → Type 0)
+    → ((first old new : Query) (index : ℕ) (item : Item) → Gives old index item new → Wrote first old → Wrote first new)
+    → (first : Query) (called : List Entity) (old new : Query × Body) → Calls (Uses Gives entry post) old called new → Wrote first old.0 → Wrote first new.0
+calls_marked Gives entry post Wrote gives first [] old new same wrote = subst (λ (it : _). Wrote first it.0) (sym same.lower) wrote
+calls_marked Gives entry post Wrote gives first (entity ∷ rest) old new (item, next, (given, _), calls) wrote =
+    calls_marked Gives entry post Wrote gives first rest next new calls (gives first old.0 next.0 entity.index item given wrote)
+
+-- What lending leaves of the removals.
+pub lent_removals : (Leaves : (old new : Component) → Type 0) → ((old new : Component) → Leaves old new → new.entities.removals ≡ old.entities.removals)
+    → (old new : World) → LentEach Leaves old new → KeepsRemovals old new
+lent_removals Leaves keeps old new lent index was now at_was at_now =
+    let (it, at_it, (_, leaves)) = subst (λ at. ChangedAt (LeftBy Leaves) at (new.components index)) at_was (lent.each index) in
+    let same : it ≡ now = grind only (at_it, at_now) in
+    ap (λ (it : Component). it.entities.removals) (sym same) ∙ keeps was it leaves

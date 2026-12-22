@@ -574,7 +574,7 @@ fn main() {
     for (n, stride) in [(16384usize, 2usize), (16384, 10), (16384, 100), (65536, 10)] {
         if wants(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}")) { iterate_sparse_two_component_view(n, stride); }
     }
-    for n in [16usize, 1024, 16384, 65536, 1048576] {
+    for n in [16usize, 1024, 8192, 16384, 32768, 65536, 1048576] {
         if wants(&format!("BM_RunJobsStage/{n}/single")) { run_jobs_stage(n, "single", &CallingThread); }
         if wants(&format!("BM_RunJobsStage/{n}/pool")) { run_jobs_stage(n, "pool", &Workers::new(7)); }
     }

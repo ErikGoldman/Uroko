@@ -36,7 +36,9 @@ impl IndexMap {
     {
         let slot = index as usize;
         if slot >= self.positions.len() {
-            self.positions.resize_with_copies(slot + 1, NO_INDEX);
+            // Growing by one slot for each index that comes in order is slow, even within the vector's capacity.
+            let len = self.positions.len().saturating_mul(2).max(slot + 1);
+            self.positions.resize_with_copies(len, NO_INDEX);
         }
         self.positions[slot] = position as u32;
     }

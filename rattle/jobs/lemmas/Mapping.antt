@@ -149,13 +149,13 @@ mod _ {𝓁} {T Body Entry : Type 0} (entry : MutValue T → Entry) (post : Body
     where
       go : (asked : KeyValue T) → IsKeyOf old asked → RanOn asked ends old packed new body → MapsEach Post asked ends old new
       go asked _ (None, _, never, _, _) = absurd (grind only never)
-      go asked is_key (Some lent, ((_, (part, found, members)), values), _, (called, left, calls, settled, are_called), (after, at_after, (left_values, left_members, _))) =
+      go asked is_key (Some lent, ((_, (part, found, members)), (lender, at_lender, (values, _))), _, (called, left, calls, settled, are_called), (after, at_after, (left_values, left_members, _))) =
           let still_key = kept.0 asked.id _ is_key in
           let (last, left_is, mapped) = maps called lent body.old body.new left does are_called.once calls in
           let finished = subst IsSettled left_is settled in
           let kept_back : lent.values.new ≡ last.values.old = sym mapped.ends ∙ finished.0 in
           let started : (index : ℕ) → value_in lent.members lent.values.old index ≡ value_at_index asked ends old index =
-            λ index. holds_own asked ends old packed lent.members lent.values.old index _ is_key regrouped (part, found, members) values in
+            λ index. holds_own asked ends old packed lent.members lent.values.old index _ is_key regrouped (part, found, members) (lender, at_lender, values) in
           let ended : (index : ℕ) → value_in lent.members last.values.old index ≡ value_at_index asked ends new index =
             λ index. holds_own asked ends new new lent.members last.values.old index _ still_key (regrouped_itself new)
               (after, at_after, sym left_members) (after, at_after, sym (left_values ∙ kept_back)) in

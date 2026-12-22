@@ -147,9 +147,10 @@ only_regrouped allowed old packed regrouped = record {
 }
 
 -- Lending each component to one who changes only these.
-pub only_lent : (allowed : List ℕ) (old new : World) → IsRegistry old
-    → LentEach (λ old new. (IsIn old.id.index allowed → ⊥) → new ≡ old) old new → ChangesOnly allowed old new
-only_lent allowed old new valid lent = record {
+pub only_lent : (allowed : List ℕ) (Leaves : (old new : Component) → Type 0)
+    → ((old new : Component) → Leaves old new → (IsIn old.id.index allowed → ⊥) → new ≡ old)
+    → (old new : World) → IsRegistry old → LentEach Leaves old new → ChangesOnly allowed old new
+only_lent allowed Leaves elsewhere old new valid lent = record {
   entities = lent.entities;
   holder = lent.holder;
   jobs = lent.jobs;
@@ -160,13 +161,13 @@ only_lent allowed old new valid lent = record {
       elim (in_or_not index allowed) [
         | inl is_in ↦ inr is_in
         | inr not_in ↦
-            let unchanged = leaves (λ is_in. not_in (subst (λ index. IsIn index allowed) (valid.registered index component found).0 is_in)) in
+            let unchanged = elsewhere component now leaves (λ is_in. not_in (subst (λ index. IsIn index allowed) (valid.registered index component found).0 is_in)) in
             inl (subst (SameRows component) (sym unchanged) (same_rows_itself component))
       ]);
 }
   where
     Changed : Option Component → Option Component → Type 0
-    Changed = ChangedAt (LeftBy (λ (old : Component) (new : Component). (IsIn old.id.index allowed → ⊥) → new ≡ old))
+    Changed = ChangedAt (LeftBy Leaves)
 
 -- ---- Entity indices
 

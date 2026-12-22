@@ -1,0 +1,129 @@
+-- A receiver that follows a tracker's frames has what the sender has.
+
+mod Following where
+
+from Rattle.persist.specs use AreNames, Body
+from RattleGenerated.Prelude use Err, List, None, Option, Some, [], Bool, inl, inr, refl, ℕ, ◌++◌, ◌≡◌, ◌∷◌
+from Rattle.registry.specs use ArePairedAll, IsRegistry, World, name_at
+from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasSent, IsCaptureOf, IsDeltaOf, Removal, Storage, advanced
+from Rattle.snapshot.specs.Copies use
+    AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, BringAllUpToDate, IsCopyOf, LoadsCopies, MarksChanges, MatchesByName, Sides
+from Rattle.snapshot.specs.Lemmas.Chains use Synced, synced_by_delta, synced_by_full
+from Rattle.snapshot.specs.Lemmas.RoundTrip use names_kept, round_trip
+from Rattle.snapshot.specs.Tracking use Chain, Follower, Receives, Frame, IsRestored, IsSchemaFor, SameSchema, WritesFrame
+from Rattle.snapshot.types use tracker-Tracked as Tracked
+from Rattle.storage.specs.Handles use Entities
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Chains
+
+mod _ {𝓁} {State Item : Type 0} (Step : Item → (old new : State) → Type 𝓁) where
+  pub joined : (old : State) (first : List Item) (mid : State) (rest : List Item) (new : State) → Chain Step old first mid → Chain Step mid rest new
+      → Chain Step old (first ++ rest) new
+  joined old [] mid rest new same steps = subst (λ it. Chain Step it rest new) same.lower steps
+  joined old (item ∷ first) mid rest new (next, step, steps) steps' = (next, step, joined next first mid rest new steps steps')
+
+  pub parted : (old : State) (first rest : List Item) (new : State) → Chain Step old (first ++ rest) new
+      → (mid : State) × Chain Step old first mid × Chain Step mid rest new
+  parted old [] rest new steps = (old, record { lower = refl }, steps)
+  parted old (item ∷ first) rest new (next, step, steps) =
+      let (mid, before, after) = parted next first rest new steps in
+      (mid, (next, step, before), after)
+
+-- ---- Frames
+
+mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    (Copies : Sides S → Entity → (saved copy : Component) → Type 0)
+    (SharesBaseline : Sides S → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0)
+    (Marks : S → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
+    (Lags : Sides S → Entity → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    (IsUpToDate : Sides S → Entity → World → (saved copy : Component) → Type 0)
+    (entries : S → List Entry) (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    (Installs : S → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+    (Applies : S → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
+    (current : AllCopiesAreCurrent Copies IsUpToDate) (share : AllCopiesShare Matches Copies SharesBaseline)
+    (brings : BringAllUpToDate entries Saves Applies Matches SharesBaseline Lags IsUpToDate) (marked_lag : AllMarkedLag Marks Lags IsUpToDate)
+    (matches_by_name : MatchesByName Matches) (loads : LoadsCopies entries Saves Installs Matches Copies)
+    (sender : S) (sent : Ends) (selected : Entity → Bool) (start : World) where
+  abbrev pub SchemaFor : (receiver : S) → World → Type 0
+  SchemaFor receiver = IsSchemaFor (Matches sender receiver) start
+
+  abbrev pub sides_with : (receiver : S) → Ends → Sides S
+  sides_with receiver got = record { sender = sender; receiver = receiver; sent = sent; got = got }
+
+  abbrev pub step_of : (receiver : S) → Ends → Frame → (old new : Option Follower) → Type 0
+  step_of receiver got = Receives (λ id ends. Installs receiver id ends None) (Applies receiver) got (SchemaFor receiver)
+
+  abbrev pub InSyncWith : (receiver : S) → Ends → Tracked → Follower → World → Type 0
+  InSyncWith receiver got last now world =
+      Synced Matches Copies SharesBaseline Marks Lags IsUpToDate (sides_with receiver got) selected last.baseline now.baseline last.sent world now.copy
+      × ArePairedAll now.copy
+
+  -- If the tracker's last frame was sent, whoever received every frame so far, and has a copy, is in sync with this world.
+  abbrev pub KeepsInSync : (tracked : Option Tracked) → List Frame → World → Type 0
+  KeepsInSync tracked frames world = (last : Tracked) → tracked ≡ Some last → (receiver : S) (got : Ends) (now : Follower)
+      → Chain (step_of receiver got) None frames (Some now) → InSyncWith receiver got last now world
+
+  received_of : (receiver : S) (got : Ends) (frames : List Frame) {written wrote : List Frame} → written ≡ wrote → (now : Follower)
+      → Chain (step_of receiver got) None (frames ++ written) (Some now) → Chain (step_of receiver got) None (frames ++ wrote) (Some now)
+  received_of receiver got frames wrote now = subst (λ it. Chain (step_of receiver got) None (frames ++ it) (Some now)) wrote
+
+  mod _ (world : World) (valid : IsRegistry world) (paired : ArePairedAll world) (same : SameSchema start world) where
+    -- A copy that was restored from a full snapshot of this world.
+    mod _ (token : ℕ) (body : Body) (captured : IsCaptureOf None sent world (Saves sender sent world) (entries sender) selected token body)
+        (are_names : AreNames body.names) (receiver : S) (got : Ends) (schema restored : World) (for : SchemaFor receiver schema)
+        (is : IsRestored (λ id ends. Installs receiver id ends None) got schema body restored) where
+      pub matches_restored : Matches sender receiver world restored
+      matches_restored = matches_by_name sender receiver start world schema restored same.names
+          (names_kept (λ id ends. Installs receiver id ends None) got schema body restored is.installs) for.0
+
+      pub holds_restored : restored.holder ≡ world.holder
+      holds_restored = is.installs.holder ∙ for.1 ∙ sym same.holder
+
+      pub copies_restored : IsCopyOf (λ id. Copies (sides_with receiver got) id) selected world restored
+      copies_restored = round_trip entries Saves Installs Matches Copies loads (sides_with receiver got) world schema restored selected token body captured are_names
+          is.entities is.installs valid is.valid paired matches_restored
+
+    -- What a frame leaves.
+    pub frame_kept {𝓁} : {IsSchema : World → Type 𝓁} (before : World) (was now : Option Tracked) (frames written : List Frame) (token : ℕ)
+        → ((schema : World) → IsSchema schema → SchemaFor sender schema)
+        → MarksChanges (λ id. Marks sender id sent) selected before world → KeepsInSync was frames before
+        → WritesFrame IsSchema (IsCaptureOf None sent world (Saves sender sent world) (entries sender) selected token)
+            (λ last. IsDeltaOf (Some last.baseline) sent world (Saves sender sent world) (entries sender) selected last.sent token)
+            (IsRestored (λ id ends. Installs sender id ends None) sent) was now written
+        → KeepsInSync now (frames ++ written) world
+    frame_kept before was now frames written token is_schema marked synced (inl (body, schema, next, wrote, captured, made, own, is_sent, has))
+        last is_last receiver got follower receives =
+        let (_, _, (_, step, same_state)) = parted (step_of receiver got) None frames _ (Some follower) (received_of receiver got frames wrote follower receives) in
+        let (are_names, _, (schema', for', other), (schema'', for'', copy)) = step follower (sym same_state.lower) in
+        let for = is_schema schema made in
+        let is_next : next ≡ last = grind only (has, is_last) in
+        subst (λ last. InSyncWith receiver got last follower world) is_next
+          (synced_by_full Matches Copies SharesBaseline Marks Lags IsUpToDate (sides_with receiver got) selected next.baseline follower.baseline current share
+            world follower.copy next.sent valid own.valid other.valid
+            (holds_restored token body captured are_names sender sent schema next.baseline for own)
+            (holds_restored token body captured are_names receiver got schema' follower.baseline for' other)
+            (matches_restored token body captured are_names sender sent schema next.baseline for own)
+            (matches_restored token body captured are_names receiver got schema' follower.baseline for' other)
+            (matches_restored token body captured are_names receiver got schema'' follower.copy for'' copy)
+            (copies_restored token body captured are_names sender sent schema next.baseline for own)
+            (copies_restored token body captured are_names receiver got schema' follower.baseline for' other)
+            (copies_restored token body captured are_names receiver got schema'' follower.copy for'' copy)
+            (subst (λ sent. HasSent sent follower.copy) (sym is_sent) copy.entities),
+           copy.paired)
+    frame_kept before was now frames written token is_schema marked synced (inr (inl (body, last', wrote, was_last, delta, has)))
+        last is_last receiver got follower receives =
+        let (mid, earlier, (_, step, same_state)) =
+          parted (step_of receiver got) None frames _ (Some follower) (received_of receiver got frames wrote follower receives) in
+        let (old, is_old, are_names, _, applied) = step follower (sym same_state.lower) in
+        let (in_sync, pairs) = synced last' was_last receiver got old (subst (Chain (step_of receiver got) None frames) is_old earlier) in
+        let is_next : record last' { sent = advanced last'.sent body } ≡ last = grind only (has, is_last) in
+        subst (λ last. InSyncWith receiver got last follower world) is_next
+          (subst (λ baseline. Synced Matches Copies SharesBaseline Marks Lags IsUpToDate (sides_with receiver got) selected last'.baseline baseline
+                (advanced last'.sent body) world follower.copy) (sym applied.baseline)
+            (synced_by_delta Matches Copies SharesBaseline Marks Lags IsUpToDate (sides_with receiver got) selected last'.baseline old.baseline
+              entries Saves Applies brings marked_lag matches_by_name before world old.copy follower.copy last'.sent token old.state_token body
+              in_sync marked delta are_names applied.applies valid applied.valid paired pairs),
+           applied.paired)
+    frame_kept before was now frames written token is_schema marked synced (inr (inr (_, _, _, none))) last is_last receiver got follower receives =
+        absurd (grind only (none, is_last))

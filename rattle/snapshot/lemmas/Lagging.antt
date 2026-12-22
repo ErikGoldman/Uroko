@@ -8,6 +8,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
 from Rattle.codec.specs use mapped
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, at_bound, has_some, same_or_not
+from Rattle.registry.specs use OnlyMarks
 from Rattle.snapshot.specs use Entity, Removal, quantized_if
 from Rattle.snapshot.specs.Copies use IsBehind, IsDead, IsTaken, SameContents, rounded
 from Rattle.storage.specs.Columns use AreTracked, Values, with_entity_at, value_at, value_in, with_value, without_value
@@ -72,6 +73,23 @@ lags_once_marked round was now set contents before copy same marks = record {
   gone = λ index absent. elim (marks.gone index absent) [
     | inl none ↦ inl (same index ∙ ap (mapped round) none)
     | inr went ↦ inr went
+  ];
+}
+
+-- And it does still once what has changed since then is marked too, wherever its rows went.
+pub marked_lags : {A : Type 0} (round : A → A) (was now : Entities) (set set' : Set) (contents contents' behind : ℕ → Option A)
+    → OnlyMarks set set' contents contents' → IsBehind round was now set contents behind → IsBehind round was now set' contents' behind
+marked_lags round was now set set' contents contents' behind marks lags = record {
+  kept = λ index value has clean. elim (marks.each index) [
+    | inl (same, flag) ↦
+        let (there, lives, stays) = lags.kept index value (sym same ∙ has) (sym flag ∙ clean) in
+        (there, lives, λ taken. stays (subst IsTaken (ap (λ removals. removals index) marks.removals) taken))
+    | inr dirty ↦ absurd (grind only (dirty, clean))
+  ];
+  gone = λ index absent. elim (lags.gone index (marks.absent index absent)) [
+    | inl none ↦ inl none
+    | inr (inl dead) ↦ inr (inl dead)
+    | inr (inr taken) ↦ inr (inr (subst IsTaken (sym (ap (λ removals. removals index) marks.removals)) taken))
   ];
 }
 

@@ -17,7 +17,7 @@ ghost { from native.List use get_elem? };
 /// components, or one of them writes what the other uses.
 ///
 /// Each body was called with what the registry had, whatever the other job did meanwhile, and the registry has what
-/// both left. There is one contract for no pool and for every pool, so two bodies whose own contracts leave one
+/// both left, marked as dirty where it was written. There is one contract for no pool and for every pool, so two bodies whose own contracts leave one
 /// outcome leave it whichever pool runs them.
 #[partial]
 #[must_use]
@@ -44,6 +44,11 @@ where
               × specs.RanFor (specs.Uses B-Ask.Gives (λ item. record { field-0 = item }) G-FnMut.post) B-Ask.Settled query second
                   (specs.IsCalledFor B-Ask.keeps B-Ask.finds B-Ask.walks_members B-Ask.is_called_once registry.old.entities.entities query None)
               × B-Ask.Leaves asks.now.1 query this-call.ends registry.new)
+    }
+    ensures frames { specs.ChangesOnly (A-Ask.written asks.now.0 ++ B-Ask.written asks.now.1) registry.old registry.new }
+    ensures marks {
+        result ≡ true
+        → A-Ask.Marks asks.now.0 this-call.ends registry.old registry.new × B-Ask.Marks asks.now.1 this-call.ends registry.old registry.new
     }
     ensures keys { specs.Kept registry.old registry.new }
     ensures entities { registry.new.entities ≡ registry.old.entities }
@@ -86,6 +91,12 @@ where
     ensures second {
         result ≡ true
         → specs.MapsEach (λ entity was. G-Fn.post second.1 (entity, was)) second.0.now this-call.ends registry.old registry.new
+    }
+    ensures frames { specs.ChangesOnly [ first.0.now.id.index, second.0.now.id.index ] registry.old registry.new }
+    ensures marks {
+        result ≡ true
+        → specs.MarksWrites first.0.now this-call.ends registry.old registry.new
+          × specs.MarksWrites second.0.now this-call.ends registry.old registry.new
     }
     panics_only_if { ⊤ }
 {

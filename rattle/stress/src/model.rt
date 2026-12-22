@@ -1,0 +1,70 @@
+//! What a registry should hold, kept in the plainest way.
+
+use registry::Registry;
+use storage::Entity;
+
+use crate::world::Keys;
+
+/// Heights are sent in whole steps of this many.
+pub const HEIGHT_STEP: u32 = 10;
+
+/// An entity that was made, which may be dead since.
+#[derive(Clone, Drop)]
+pub struct Thing {
+    pub entity: Entity,
+    pub is_alive: bool,
+    pub height: Option<u32>,
+    pub score: Option<u64>,
+    pub is_frozen: bool,
+    pub is_marked: bool,
+}
+
+impl Thing {
+    pub fn new(entity: Entity) -> Thing {
+        Thing { entity, is_alive: true, height: None, score: None, is_frozen: false, is_marked: false }
+    }
+
+    pub fn die(&mut self) {
+        *self = Thing { is_alive: false, ..Thing::new(self.entity) };
+    }
+}
+
+#[derive(Clone, Default, Drop)]
+pub struct Model {
+    pub things: Vec<Thing>,
+    pub clock: u32,
+}
+
+impl Model {
+    /// What a receiver has of it.
+    pub fn rounded(&self) -> Model {
+        let mut rounded = self.clone();
+        for thing in rounded.things.iter_mut() {
+            thing.height = thing.height.map(|height| height / HEIGHT_STEP * HEIGHT_STEP);
+        }
+        rounded
+    }
+
+    /// Panics at the first difference.
+    pub fn check(&self, registry: &Registry, keys: &Keys, whose: &str) {
+        for thing in self.things.iter() {
+            let entity = thing.entity;
+            assert!(registry.is_alive(entity) == thing.is_alive, "{whose}: {entity:?} is alive");
+            assert!(registry.get(&keys.height, entity).copied() == thing.height, "{whose}: height of {entity:?}");
+            assert!(registry.get(&keys.score, entity).copied() == thing.score, "{whose}: score of {entity:?}");
+            assert!(registry.contains(keys.frozen, entity) == thing.is_frozen, "{whose}: {entity:?} is frozen");
+            assert!(registry.contains(keys.marked, entity) == thing.is_marked, "{whose}: {entity:?} is marked");
+        }
+        // Then no entity that the model doesn't know has any.
+        let count = |id: Entity| registry.entities_with(id).members().len();
+        assert!(count(keys.height.id()) == self.count(|thing| thing.height.is_some()), "{whose}: heights");
+        assert!(count(keys.score.id()) == self.count(|thing| thing.score.is_some()), "{whose}: scores");
+        assert!(count(keys.frozen) == self.count(|thing| thing.is_frozen), "{whose}: frozen entities");
+        assert!(count(keys.marked) == self.count(|thing| thing.is_marked), "{whose}: marked entities");
+        assert!(*registry.singleton(&keys.clock) == self.clock, "{whose}: clock");
+    }
+
+    fn count(&self, holds: impl Fn(&Thing) -> bool + Drop) -> usize {
+        self.things.iter().filter(|thing| holds(thing)).count()
+    }
+}

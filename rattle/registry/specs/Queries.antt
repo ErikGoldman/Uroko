@@ -120,7 +120,7 @@ HoldsTag _ _ None _ = ⊤
 HoldsTag index keeps_members (Some tagged) world =
     (tagged.has ≡ keeps_members) × ThereIs world index (λ component. tagged.members.now ≡ component.entities)
 
--- The values that a query holds are the component's, as code of their type sees them.
+-- The values that a query holds are the component's, as code of their type sees them, and so are the changes of what it lends.
 abbrev pub HoldsValues : {T : Type 0} → Reading T → Ends → (index : ℕ) → List T → World → Type 0
 HoldsValues reading ends index values world = ThereIs world index (λ component. values ≡ typed_items reading ends component.values)
 
@@ -130,7 +130,8 @@ ShowsValues reading ends index (Some shown) world = HoldsValues reading ends ind
 
 abbrev pub LendsValues : {T : Type 0} → Reading T → Ends → (index : ℕ) → Option (Lent T) → World → Type 0
 LendsValues _ _ _ None _ = ⊤
-LendsValues reading ends index (Some lent) world = HoldsValues reading ends index lent.values.old world
+LendsValues reading ends index (Some lent) world = ThereIs world index λ component.
+    (lent.values.old ≡ typed_items reading ends component.values) × (lent.changes.old ≡ component.entities.changes)
 
 -- The component has what the loan left: its values, as code of their type sees them, and its changes.
 abbrev pub LeavesValues : {T : Type 0} → Reading T → Ends → (index : ℕ) → Option (Lent T) → World → Type 0

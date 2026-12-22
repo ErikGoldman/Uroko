@@ -12,6 +12,7 @@ from Rattle.jobs.specs.Turns use IsCalledFor, RanFor
 from Rattle.registry.specs use Entity, Uses
 from Rattle.storage.specs.Handles use Entities
 from Rattle.jobs.specs.Lemmas.Mapping use maps_each
+from Rattle.registry.specs.Lemmas.Marks use calls_marked
 from Rattle.jobs.crate.closures use together-map_both-closure-1-FnMut-members, together-map_both-closure-2-FnMut-members
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
@@ -153,3 +154,32 @@ together-map_both-returns-clause-second generics known done =
       (record { old = record { second = known.args.second.1 }; new = known.borrow-run_both-2.new })
       (ap (λ it. it.field-0) known.write-2.ensures.value) known.requires.1 known.run_both.ensures.keys known.run_both.ensures.entities regrouped two
       λ after entity item did. let (gives, same) = did.lower in ((λ i. record { second = same i }), gives)
+
+-- Each job's calls marked what they wrote, whichever ran first.
+ran_marked {𝓁} : {Query Body Item Entry : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0) (entry : Item → Entry)
+    (post : Body → Entity × Entry → ⊤ → Body → Type 𝓁) (Settled : Query → Type 0) (Wrote : (first now : Query) → Type 0)
+    → ((query : Query) → Wrote query query)
+    → ((first old new : Query) (index : ℕ) (item : Item) → Gives old index item new → Wrote first old → Wrote first new)
+    → (query : Query) (body : MutValue Body) (Called : List Entity → Type 0) → RanFor (Uses Gives entry post) Settled query body Called
+    → (last : Query) × Wrote query last × Settled last
+ran_marked Gives entry post Settled Wrote starts gives query body Called (called, last, calls, settled, _) =
+    (last, calls_marked Gives entry post Wrote gives query called (query, body.old) (last, body.new) calls (starts query), settled)
+
+pub together-run_both-returns-clause-marks {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.together-run_both-returns-clause-marks-goal {𝓁}
+together-run_both-returns-clause-marks generics known done =
+    let view = known.in-Some.field-0 in
+    let queries = known.into_parts-entities.ensures.value.1 in
+    let did = known.run_turns.ensures.value in
+    let turns = known.vec!from_array.ensures.value in
+    let one = generics.A-Ask.marks in
+    let two = generics.B-Ask.marks in
+    let (last, wrote, settled) = ran_marked generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post generics.A-Ask.Settled
+          generics.A-Ask.Wrote one.starts one.gives _ known.args.first _ (did 0 _ (ap (λ it. get_elem? it 0) turns)) in
+    let (last', wrote', settled') = ran_marked generics.B-Ask.Gives (λ item. record { field-0 = item }) generics.G-FnMut.post generics.B-Ask.Settled
+          generics.B-Ask.Wrote two.starts two.gives _ known.args.second _ (did 1 _ (ap (λ it. get_elem? it 1) turns)) in
+    known.view-view.ensures.marks view (last, last') known.in-Some.is
+      (subst (λ first. generics.A-Ask.Wrote first last) (ap (λ it. it.0) queries) wrote,
+        subst (λ first. generics.B-Ask.Wrote first last') (ap (λ it. it.1) queries) wrote')
+      (settled, settled')

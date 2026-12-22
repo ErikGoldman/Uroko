@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The runs of //stress for as many seeds as its arguments say.
+rattle_binary(
+    name = "soak",
+    proved = False,
+    deps = [
+        "//stress",
+        "@rattle//library/std",
+    ],
+)

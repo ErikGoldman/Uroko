@@ -191,7 +191,7 @@ pair_asked required excluded singletons Filled ready keeps finds walks once requ
 -- ---- Whose values a query has
 
 -- The value in a row, as code of its type sees it.
-abbrev value_in_row : {T : Type 0} → Reading T → Ends → Option Row → Option T
+abbrev pub value_in_row : {T : Type 0} → Reading T → Ends → Option Row → Option T
 value_in_row _ _ None = None
 value_in_row reading ends (Some row) = elim row.value [ None ↦ None | Some hidden ↦ Some (reading.read ends hidden) ]
 
@@ -206,7 +206,7 @@ read_at reading ends (Some values) place = go values.items place
     go (_ ∷ _) zero = refl
     go (_ ∷ rest) (suc place) = go rest place
 
-typed_in_row : {T : Type 0} (reading : Reading T) (ends : Ends) (component : Component) (index : ℕ)
+pub typed_in_row : {T : Type 0} (reading : Reading T) (ends : Ends) (component : Component) (index : ℕ)
     → value_in component.entities.members (typed_items reading ends component.values) index ≡ value_in_row reading ends (row_of component index)
 typed_in_row reading ends component index = by_place (place_of component.entities.members index)
   where

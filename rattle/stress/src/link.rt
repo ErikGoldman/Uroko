@@ -1,0 +1,45 @@
+//! What carries a tracker's frames to a receiver, as bits.
+
+use std::sync::{Arc, Mutex};
+
+use bit_buffer::BitBuffer;
+use persist::{Body, write_body};
+use snapshot::{FrameKind, TrackerError};
+
+#[derive(Drop)]
+pub enum Packet {
+    Sent(FrameKind, BitBuffer),
+    /// The tracker couldn't make the frame.
+    Failed(TrackerError),
+}
+
+/// Both ends hold it: `DirtyFrames` owns the tracker, whose `write` fills it.
+#[derive(Clone, Drop)]
+pub struct Link {
+    waiting: Arc<Mutex<Vec<Packet>>>,
+}
+
+impl Link {
+    pub fn new() -> Link {
+        Link { waiting: Arc::new(Mutex::new(Vec::new())) }
+    }
+
+    pub fn send(&self, frame: Result<(FrameKind, &Body), TrackerError>) {
+        let packet = match frame {
+            Ok((kind, body)) => {
+                let mut bits = BitBuffer::new();
+                write_body(body, &mut bits).unwrap();
+                Packet::Sent(kind, bits)
+            }
+            Err(error) => Packet::Failed(error),
+        };
+        self.waiting.lock().unwrap().push(packet);
+    }
+
+    /// The one packet that a frame makes, unless its full snapshot didn't restore, which no run here may see.
+    pub fn take(&self) -> Packet {
+        let mut waiting = self.waiting.lock().unwrap();
+        assert!(waiting.len() == 1, "a frame made {} packets", waiting.len());
+        waiting.pop().unwrap()
+    }
+}

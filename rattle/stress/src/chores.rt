@@ -1,0 +1,133 @@
+//! Jobs whose result shows any that ran out of order, at once with one that it conflicts with, or not once for each
+//! entity.
+
+use std::sync::{Arc, Mutex};
+
+use jobs::{Handler, Handlers, Job, Jobs, Reach, RunOptions};
+use parallel::Workers;
+use registry::{ComponentEvent, Entry, lookup, optional, read, singleton, with, without, write, write_singleton};
+use storage::Entity;
+
+use crate::model::Model;
+use crate::random::Random;
+use crate::world::World;
+
+/// No component is watched, so it is never given an event.
+#[derive(Drop)]
+struct Unused;
+
+impl Handler for Unused {
+    fn handle(&mut self, _: &mut registry::Registry, _: ComponentEvent) {}
+}
+
+#[derive(Drop)]
+pub struct Chores {
+    jobs: Jobs,
+    handlers: Handlers<Unused>,
+    pool: Workers,
+    /// Whose height `collect` adds to, if any's.
+    collector: Arc<Mutex<Option<Entity>>>,
+}
+
+impl Chores {
+    /// Adds the jobs to the world's registry. With no threads, the calling one runs every task.
+    pub fn new(world: &mut World, threads: usize) -> Chores {
+        let mut jobs = Jobs::sharing_from(0);
+        let (registry, keys) = (&mut world.registry, &world.keys);
+        let collector: Arc<Mutex<Option<Entity>>> = Arc::new(Mutex::new(None));
+
+        let ask = (write(&keys.height), (without(keys.frozen), ()));
+        let _ = jobs.each(registry, Job::named("grow"), ask, |_, Entry((height, ((), ())))| *height = grown(*height));
+
+        let ask = (write(&keys.score), (optional(read(&keys.height)), (singleton(&keys.clock), ())));
+        let split = Job::named("score").max_threads(4).min_entities_per_thread(1);
+        let _ = jobs.each_split(registry, split, ask, |_, Entry((score, (height, (clock, ()))))| {
+            *score = scored(*score, height.copied(), *clock);
+        });
+
+        let _ = jobs.each(registry, Job::named("tick"), (write_singleton(&keys.clock), ()), |_, Entry((clock, ()))| {
+            *clock = clock.wrapping_add(1);
+        });
+
+        let target = collector.clone();
+        let ask = (read(&keys.score), (lookup(write(&keys.height)), ()));
+        let _ = jobs.each(registry, Job::named("collect"), ask, move |_, Entry((score, (mut heights, ())))| {
+            let Some(collector) = *target.lock().unwrap() else { return };
+            if let Some(height) = heights.write(collector) {
+                *height = height.wrapping_add(*score as u32);
+            }
+        });
+
+        let (height, marked) = (keys.height.clone(), keys.marked);
+        let ask = (read(&keys.score), (without(marked), ()));
+        let declared = [marked, height.id()];
+        let _ = jobs.each_structural(registry, Job::named("mark"), Reach::Current, &declared, ask, move |edits, _, Entry((score, _))| {
+            match *score % 5 {
+                0 => { let _ = edits.add_tag(marked); }
+                1 => { let _ = edits.add(&height, *score as u32); }
+                2 => { let _ = edits.remove(&height); }
+                _ => {}
+            }
+        });
+
+        let ask = (write(&keys.height), (with(marked), ()));
+        let _ = jobs.each(registry, Job::named("shrink"), ask, |_, Entry((height, ((), ())))| *height /= 2);
+
+        Chores { jobs, handlers: Handlers::new(), pool: Workers::new(threads), collector }
+    }
+
+    pub fn run(&mut self, world: &mut World, random: &mut Random) {
+        let place = if world.model.things.is_empty() { None } else { Some(random.below(world.model.things.len())) };
+        *self.collector.lock().unwrap() = place.map(|place| world.model.things[place].entity);
+        let options = RunOptions { single_threaded: random.one_in(4), ..RunOptions::default() };
+        let _ = self.jobs.run_jobs_with(&mut world.registry, &mut self.handlers, &self.pool, &options);
+        apply(&mut world.model, place);
+    }
+}
+
+fn grown(height: u32) -> u32 {
+    height.wrapping_mul(3).wrapping_add(1)
+}
+
+fn scored(score: u64, height: Option<u32>, clock: u32) -> u64 {
+    score.wrapping_mul(5).wrapping_add(height.unwrap_or(7) as u64).wrapping_add(clock as u64)
+}
+
+/// What the jobs do, one after another in the order that they were added.
+fn apply(model: &mut Model, collector: Option<usize>) {
+    for thing in model.things.iter_mut() {
+        if !thing.is_frozen {
+            thing.height = thing.height.map(grown);
+        }
+    }
+    let clock = model.clock;
+    for thing in model.things.iter_mut() {
+        thing.score = thing.score.map(|score| scored(score, thing.height, clock));
+    }
+    model.clock = clock.wrapping_add(1);
+    if let Some(collector) = collector {
+        let mut sum = 0u32;
+        for thing in model.things.iter() {
+            sum = sum.wrapping_add(thing.score.unwrap_or(0) as u32);
+        }
+        let thing = &mut model.things[collector];
+        thing.height = thing.height.map(|height| height.wrapping_add(sum));
+    }
+    for thing in model.things.iter_mut() {
+        let Some(score) = thing.score else { continue };
+        if thing.is_marked {
+            continue;
+        }
+        match score % 5 {
+            0 => thing.is_marked = true,
+            1 => thing.height = Some(score as u32),
+            2 => thing.height = None,
+            _ => {}
+        }
+    }
+    for thing in model.things.iter_mut() {
+        if thing.is_marked {
+            thing.height = thing.height.map(|height| height / 2);
+        }
+    }
+}

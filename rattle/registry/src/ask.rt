@@ -4,6 +4,7 @@ ghost {
     from Rattle.registry.specs.Lemmas.Queries use
         all_leaves_on, leaves_if_any, nothing_asked, pair_asked, part_asked, single_leaves_on, value_leaves_on, single_has_value, singleton_asked, tag_asked
 };
+ghost { from Rattle.registry.specs.Lemmas.Marks use maybe_marks, nothing_marked, pair_marks, single_marks, value_marks };
 
 use storage::{Entity, SparseSet};
 
@@ -28,6 +29,9 @@ impl Ask for () {
     ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
     ghost Settled = { λ _. ⊤ };
     ghost ready = { λ _. true };
+    ghost Wrote = { λ _ _. ⊤ };
+    ghost Marks = { λ _ _ _ _. ⊤ };
+    ghost marks = { nothing_marked };
     ghost keeps = { λ _ _. true };
     ghost finds = { λ _ _. true };
     ghost walks_members = { λ _. false };
@@ -92,6 +96,12 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     };
     ghost Settled = { λ query. A-Ask.Settled query.0 × B-Ask.Settled query.1 };
     ghost ready = { λ query. A-Ask.ready query.0 && B-Ask.ready query.1 };
+    ghost Wrote = { λ first now. A-Ask.Wrote first.0 now.0 × B-Ask.Wrote first.1 now.1 };
+    ghost Marks = { λ ask ends old new. A-Ask.Marks ask.0 ends old new × B-Ask.Marks ask.1 ends old new };
+    ghost marks = {
+        pair_marks A-Ask.Gives A-Ask.Filled A-Ask.Leaves A-Ask.ready A-Ask.Settled A-Ask.Wrote A-Ask.Marks
+          B-Ask.Gives B-Ask.Filled B-Ask.Leaves B-Ask.ready B-Ask.Settled B-Ask.Wrote B-Ask.Marks A-Ask.marks B-Ask.marks
+    };
     ghost keeps = { λ query member. A-Ask.keeps query.0 member && B-Ask.keeps query.1 member };
     ghost finds = { λ query entity. A-Ask.finds query.0 entity && B-Ask.finds query.1 entity };
     ghost walks_members = { λ query. A-Ask.walks_members query.0 || B-Ask.walks_members query.1 };
@@ -207,6 +217,9 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
     ghost Settled = { λ _. ⊤ };
     ghost ready = { λ query. specs.is_some (specs.part_shown query) };
+    ghost Wrote = { λ _ _. ⊤ };
+    ghost Marks = { λ _ _ _ _. ⊤ };
+    ghost marks = { nothing_marked };
     ghost keeps = { λ query. specs.part_has (specs.part_shown query) };
     ghost finds = { λ query. specs.part_finds (specs.part_shown query) };
     ghost walks_members = { λ query. specs.is_some (specs.part_shown query) };
@@ -280,6 +293,9 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
     ghost leaves_on = { λ term old new index item ends. value_leaves_on term.field-0.reading ends term.field-0.id.index old new index item };
     ghost Settled = { specs.IsSettled };
     ghost ready = { λ query. specs.is_some (specs.part_lent query) };
+    ghost Wrote = { specs.WroteMarked };
+    ghost Marks = { λ term. specs.MarksWrites term.field-0 };
+    ghost marks = { value_marks (λ term. term.field-0) };
     ghost keeps = { λ query. specs.part_has (specs.part_lent query) };
     ghost finds = { λ query. specs.part_finds (specs.part_lent query) };
     ghost walks_members = { λ query. specs.is_some (specs.part_lent query) };
@@ -383,6 +399,9 @@ impl Ask for Tag {
     ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
     ghost Settled = { λ _. ⊤ };
     ghost ready = { specs.is_some };
+    ghost Wrote = { λ _ _. ⊤ };
+    ghost Marks = { λ _ _ _ _. ⊤ };
+    ghost marks = { nothing_marked };
     ghost keeps = { specs.tag_has };
     ghost finds = { λ query entity. specs.tag_has query entity.index };
     ghost walks_members = { specs.tag_walks };
@@ -467,6 +486,9 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
     ghost Settled = { λ _. ⊤ };
     ghost ready = { specs.is_some };
+    ghost Wrote = { λ _ _. ⊤ };
+    ghost Marks = { λ _ _ _ _. ⊤ };
+    ghost marks = { nothing_marked };
     ghost keeps = { λ query _. specs.is_some query };
     ghost finds = { λ query _. specs.is_some query };
     ghost walks_members = { λ _. false };
@@ -548,6 +570,9 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
     ghost leaves_on = { λ term old new index item ends. single_leaves_on term.field-0.reading ends term.field-0.id.index old new index item };
     ghost Settled = { specs.IsSettled };
     ghost ready = { λ query. specs.is_some (specs.part_lent query) };
+    ghost Wrote = { specs.WroteMarked };
+    ghost Marks = { λ term. specs.MarksWrites term.field-0 };
+    ghost marks = { single_marks (λ term. term.field-0) };
     ghost keeps = { λ query _. specs.part_any (specs.part_lent query) };
     ghost finds = { λ query _. specs.part_any (specs.part_lent query) };
     ghost walks_members = { λ _. false };
@@ -636,6 +661,9 @@ impl<A: Ask> Ask for Maybe<A> {
     ghost leaves_on = { λ term. leaves_if_any A-Ask.Gives (A-Ask.Leaves term.field-0) (A-Ask.leaves_on term.field-0) };
     ghost Settled = { A-Ask.Settled };
     ghost ready = { A-Ask.ready };
+    ghost Wrote = { A-Ask.Wrote };
+    ghost Marks = { λ term. A-Ask.Marks term.field-0 };
+    ghost marks = { maybe_marks A-Ask.Gives A-Ask.Filled A-Ask.Leaves A-Ask.ready A-Ask.Settled A-Ask.Wrote A-Ask.Marks A-Ask.marks };
     ghost keeps = { λ _ _. true };
     ghost finds = { λ _ _. true };
     ghost walks_members = { λ _. false };
@@ -718,6 +746,9 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
     ghost Settled = { λ _. ⊤ };
     ghost ready = { specs.is_some };
+    ghost Wrote = { λ _ _. ⊤ };
+    ghost Marks = { λ _ _ _ _. ⊤ };
+    ghost marks = { nothing_marked };
     ghost keeps = { λ query _. specs.is_some query };
     ghost finds = { λ query _. specs.is_some query };
     ghost walks_members = { λ _. false };
@@ -784,6 +815,9 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     ghost leaves_on = { λ term old new index item ends. all_leaves_on term.field-0.field-0.reading ends term.field-0.field-0.id.index old new index item };
     ghost Settled = { specs.IsSettled };
     ghost ready = { specs.is_some };
+    ghost Wrote = { λ _ _. ⊤ };
+    ghost Marks = { λ _ _ _ _. ⊤ };
+    ghost marks = { nothing_marked };
     ghost keeps = { λ query _. specs.is_some query };
     ghost finds = { λ query _. specs.is_some query };
     ghost walks_members = { λ _. false };

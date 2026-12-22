@@ -54,6 +54,7 @@ impl<'a> Lent<'a> {
     /// Its values for writing, if it is the key's component.
     pub fn view<T>(self, key: &Key<T>) -> Option<Write<'a, T>>
         ensures stays { specs.StaysLent self.component.old self.component.new }
+        ensures removals { self.component.new.entities.removals ≡ self.component.old.entities.removals }
         ensures lends {
             (view : _) → result ≡ Some view
               → (view.alive ≡ self.alive) × (self.component.old.id ≡ key.now.id)
@@ -73,10 +74,12 @@ impl<'a> Lent<'a> {
     /// Its value for writing, if it is the key's singleton.
     pub fn view_single<T>(self, key: &SingletonKey<T>) -> Option<Write<'a, T>>
         ensures stays { specs.StaysLent self.component.old self.component.new }
+        ensures removals { self.component.new.entities.removals ≡ self.component.old.entities.removals }
         ensures lends {
             (view : _) → result ≡ Some view
               → (view.members ≡ self.component.old.entities.members) × (specs.is_singleton self.component.old.role ≡ true)
                 × (view.values.old ≡ specs.typed_items key.now.reading this-call.ends self.component.old.values)
+                × (view.changes.old ≡ self.component.old.entities.changes)
                 × specs.WrittenBack key.now.reading this-call.ends view self.component.old self.component.new
         }
     {

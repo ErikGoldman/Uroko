@@ -309,6 +309,7 @@ pub record IsInstalling (Installs : Entity → Storage → (old new : Component)
   pub installed : Pairwise (IsInstalledIn Installs names cleared now) (take place sent) ids
   pub others : (id : Entity) → Excludes ids id → component_at now id ≡ component_at cleared id
   pub entities : now.entities ≡ cleared.entities
+  pub holder : now.holder ≡ cleared.holder
 
 -- A registry restored from a full snapshot's body: the world with the body's entities and its ordinary components
 -- emptied, then each storage installed into the component of its name, and no other component changed.
@@ -316,7 +317,7 @@ pub record IsRestoreOf (installs : Entity → Ends → Storage → List Removal 
     (world : World) (body : Body) (restored : World) : Type 0 where
   pub cleared : World
   pub entities : cleared.entities ≡ restored.entities
-  pub holder : cleared.holder ≡ world.holder
+  pub holder : restored.holder ≡ world.holder
   pub emptied : AllCleared world.components cleared.components
   pub ids : List Entity
   pub installed : Pairwise (IsInstalledIn (λ id storage. IsInstalled storage (installs id ends storage)) body.names cleared restored)

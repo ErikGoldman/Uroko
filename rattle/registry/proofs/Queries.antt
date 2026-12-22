@@ -202,6 +202,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let Second = generics.B-Ask.Filled known.args.self.now.1 in
       record {
         kept = λ _. offered.kept known.in_err-rest.is;
+        removals = λ _. offered.removals known.in_err-rest.is;
         given_back = λ rest is. absurd (grind only is);
         takes = λ _. in_first index (generics.A-Ask.written known.args.self.now.0) (generics.B-Ask.written known.args.self.now.1) (offered.takes known.in_err-rest.is);
         fills = λ world is_of (first, second).
@@ -221,6 +222,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let query_is = known.end-query in
       record {
         kept = λ none. subst (λ (lent : _). StaysLent lent.component.old lent.component.new) same (offered.kept none);
+        removals = λ none. subst (λ (lent : _). lent.component.new.entities.removals ≡ lent.component.old.entities.removals) same (offered.removals none);
         given_back = λ rest is. offered.given_back rest is ∙ same;
         takes = λ none. in_second index (generics.A-Ask.written known.args.self.now.0) (generics.B-Ask.written known.args.self.now.1)
           (subst (λ (lent : _). IsIn lent.component.old.id.index (generics.B-Ask.written known.args.self.now.1)) same (offered.takes none));

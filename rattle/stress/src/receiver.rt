@@ -1,0 +1,79 @@
+//! What a game on the other side does with the frames.
+
+use bit_buffer::BitBuffer;
+use codec::Raw64;
+use codec_example::Steps;
+use persist::{Body, read_body};
+use registry::Registry;
+use snapshot::{FrameKind, RestoreError, Singleton, Typed, apply_delta, restore};
+
+use crate::model::HEIGHT_STEP;
+use crate::world::Keys;
+
+pub type Saved = (Typed<u32, Steps>, (Typed<u64, Raw64>, (Singleton<u32, Steps>, ())));
+
+pub fn serializers(keys: &Keys) -> Saved {
+    (
+        Typed { key: keys.height.clone(), codec: Steps::new(HEIGHT_STEP) },
+        (Typed { key: keys.score.clone(), codec: Raw64 }, (Singleton { key: keys.clock.clone(), codec: Steps::new(1) }, ())),
+    )
+}
+
+#[derive(Drop)]
+struct Held {
+    baseline: Registry,
+    current: Registry,
+    token: u64,
+}
+
+#[derive(Drop)]
+pub struct Receiver {
+    keys: Keys,
+    serializers: Saved,
+    /// None until a full snapshot, and from a delta that isn't the next one until another.
+    copy: Option<Held>,
+}
+
+impl Receiver {
+    pub fn new(keys: &Keys) -> Receiver {
+        Receiver { keys: keys.clone(), serializers: serializers(keys), copy: None }
+    }
+
+    pub fn current(&self) -> Option<&Registry> {
+        match &self.copy {
+            Some(copy) => Some(&copy.current),
+            None => None,
+        }
+    }
+
+    pub fn receive(&mut self, kind: FrameKind, mut bits: BitBuffer) {
+        let body = read_body(&mut bits).unwrap();
+        let token = body.state_token;
+        let copy = self.copy.take();
+        self.copy = match kind {
+            FrameKind::Full => {
+                let mut again = bits;
+                again.reset_read();
+                let baseline = self.restored(read_body(&mut again).unwrap());
+                Some(Held { baseline, current: self.restored(body), token })
+            }
+            FrameKind::Delta => match copy {
+                Some(copy) => self.advanced(copy, body, token),
+                None => None,
+            },
+        };
+    }
+
+    fn restored(&self, body: Body) -> Registry {
+        restore(self.keys.schema(), body, &self.serializers).unwrap()
+    }
+
+    fn advanced(&self, held: Held, body: Body, next: u64) -> Option<Held> {
+        let Held { baseline, current, token } = held;
+        match apply_delta(current, &baseline, body, &self.serializers, token) {
+            Ok(current) => Some(Held { baseline, current, token: next }),
+            Err(RestoreError::NotNext) => None,
+            Err(error) => panic!("a delta was refused: {error:?}"),
+        }
+    }
+}

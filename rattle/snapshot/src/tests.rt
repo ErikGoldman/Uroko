@@ -9,7 +9,7 @@ use crate::{
 };
 
 mod editing;
-mod sending;
+pub(crate) mod sending;
 
 #[test]
 #[partial]
@@ -484,6 +484,42 @@ fn a_tracker_writes_a_full_snapshot_every_so_many_frames_and_deltas_between() {
                 Ok((FrameKind::Full, 4, 2)),
             ]
     );
+}
+
+/// The changes are cleared after each frame, so those that a failed delta would have sent are marked no more.
+#[test]
+#[partial]
+fn a_tracker_sends_a_full_snapshot_after_a_failed_delta() {
+    let mut source = Registry::new();
+    let heights = sample_world(&mut source);
+    let like = heights.key.clone();
+    let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = written.clone();
+    let schema = move || {
+        let mut schema = Registry::new();
+        let _ = schema.register_like("Height", &like);
+        let _ = schema.register_tag("Frozen");
+        schema
+    };
+    let write = move |frame: Result<(FrameKind, &persist::Body), TrackerError>| match frame {
+        Ok((kind, _)) => seen.lock().push(Ok(kind)),
+        Err(error) => seen.lock().push(Err(error)),
+    };
+    let mut frames = DirtyFrames::new();
+    let _ = frames.subscribe(Box::new(DirtySnapshotTracker::new((heights, ()), Selection::every(), schema, 100, write)));
+
+    frames.broadcast(&mut source);
+    let unserialized = source.register::<u32>("Width").unwrap();
+    let id = unserialized.id();
+    frames.broadcast(&mut source);
+    assert!(source.is_component(id));
+    let _ = source.destroy_component(id);
+    frames.broadcast(&mut source);
+    frames.broadcast(&mut source);
+
+    let written = written.lock();
+    let failed = TrackerError::Serializer(SerializerError::NoSerializer(id));
+    assert!(*written == vec![Ok(FrameKind::Full), Err(failed), Ok(FrameKind::Full), Ok(FrameKind::Delta)]);
 }
 
 #[test]

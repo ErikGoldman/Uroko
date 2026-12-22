@@ -1,0 +1,28 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# Seeded random runs of the whole library, checked against a plain model. Unproved, so that it needs no proofs/: it
+# tests what the proofs of the crates below leave out.
+rattle_library(
+    name = "stress",
+    proved = False,
+    visibility = ["//stress/soak:__pkg__"],
+    deps = [
+        "//bit_buffer",
+        "//codec",
+        "//codec/example:codec_example",
+        "//jobs",
+        "//parallel",
+        "//persist",
+        "//registry",
+        "//snapshot",
+        "//storage",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "stress_test",
+    size = "medium",
+    crate = ":stress",
+    proved = False,
+)
