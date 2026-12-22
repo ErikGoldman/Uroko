@@ -1066,4 +1066,3 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
         self.0.apply(registry, baseline, storage, removals)
     }
 }
-

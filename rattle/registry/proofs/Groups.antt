@@ -299,4 +299,3 @@ registry-groups-impl-Registry-swap_rows-invariant_of-self known =
           known.component_mut.ensures.writes_back))
         (regrouped_registry before _ regrouped known.invariant_of-self.valid);
     }
-

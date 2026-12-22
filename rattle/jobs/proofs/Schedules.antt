@@ -21,7 +21,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 -- ---- `entities_at` and `entities_by_stage`
 
 pub runner-entities_at-loop-which-preserved {𝓁} : needs.runner-entities_at-loop-which-preserved-goal {𝓁}
-runner-entities_at-loop-which-preserved known = 
+runner-entities_at-loop-which-preserved known =
     let entities = known.args.entities.now in
     let positions = known.args.positions.now in
     let which = known.loop-which.which in
@@ -33,19 +33,19 @@ runner-entities_at-loop-which-preserved known =
         (sym (counts_up which known.len.result (address_space known.target) known.loop-which-test.is known.len.range))
 
 pub runner-entities_at-returns {𝓁} : needs.runner-entities_at-returns-goal {𝓁}
-runner-entities_at-returns known = 
+runner-entities_at-returns known =
     known.loop-which.invariant
     ∙ ap (map (get_elem? known.args.entities.now)) (take_all known.args.positions.now known.loop-which.which
         (omega only (known.loop-which-test.is, known.loop-which.is-between, known.len.ensures.value)))
 
 pub runner-entities_by_stage-entities_at-requires {𝓁} : needs.runner-entities_by_stage-entities_at-requires-goal {𝓁}
-runner-entities_by_stage-entities_at-requires known place position at = 
+runner-entities_by_stage-entities_at-requires known place position at =
     scheduled_below (length known.args.entities.now) known.args.stages.now known.requires
       known.loop-stage.stage known.element-stages.value place position known.element-stages.is
       (subst (λ positions. get_elem? positions place ≡ Some position) known.deref.ensures.value at)
 
 pub runner-entities_by_stage-loop-stage-preserved {𝓁} : needs.runner-entities_by_stage-loop-stage-preserved-goal {𝓁}
-runner-entities_by_stage-loop-stage-preserved known = 
+runner-entities_by_stage-loop-stage-preserved known =
     let at = map (get_elem? known.args.entities.now) in
     let stages = known.args.stages.now in
     let stage = known.loop-stage.stage in
@@ -56,7 +56,7 @@ runner-entities_by_stage-loop-stage-preserved known =
         (sym (counts_up stage known.len.result (address_space known.target) known.loop-stage-test.is known.len.range))
 
 pub runner-entities_by_stage-returns {𝓁} : needs.runner-entities_by_stage-returns-goal {𝓁}
-runner-entities_by_stage-returns known = 
+runner-entities_by_stage-returns known =
     known.loop-stage.invariant
     ∙ ap (map (map (get_elem? known.args.entities.now))) (take_all known.args.stages.now known.loop-stage.stage
         (omega only (known.loop-stage-test.is, known.loop-stage.is-between, known.len.ensures.value)))

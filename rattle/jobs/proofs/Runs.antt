@@ -358,5 +358,3 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
       let below = scheduled_below (length known.fields_of-self.accesses) stages known.invariant_of-self.scheduling.1
             known.loop-stage.stage known.element-value.value next job at_stage at_job in
       omega only (below, ap length known.deref.ensures.value)
-
-

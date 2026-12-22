@@ -341,4 +341,3 @@ pub rounded_shares : {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → 
     → quantized_if quantized codec (mapped (rounded quantized restored codec) value) ≡ quantized_if quantized codec value
 rounded_shares quantized Fits restored codec once None _ = refl
 rounded_shares quantized Fits restored codec once (Some value) fits = ap Some (once (quantized codec value) (fits value refl))
-

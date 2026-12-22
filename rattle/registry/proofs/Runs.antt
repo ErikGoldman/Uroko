@@ -73,7 +73,7 @@ rewritten alive members values changes values_now changes_now = record {
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
   pub view-impl-Run-a-T-walked-returns-then-position-len : needs.view-impl-Run-a-T-walked-returns-then-position-len-goal {𝓁}
   view-impl-Run-a-T-walked-returns-then-position-len generics known index at =
-      absurd (let past = past_end known.args.self.now.members known.args.position 
+      absurd (let past = past_end known.args.self.now.members known.args.position
         (subst (λ members. length members ≤ known.args.position) (sym (ap (λ (it : Lent generics.T.Value). it.members) known.fields_of-self.is))
           (grind only (known.len.ensures.value, known.if-position-len.is))) in grind only (past, at))
 

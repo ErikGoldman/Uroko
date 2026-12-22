@@ -520,4 +520,3 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
               let same_storage : storage'' ≡ storage' = grind only (at'', at_storage') in
               unchanged_too (Some baseline) sides.sent world SavesIt serializers component storage storage' kept
                 (subst (λ c. Kept c storage') (sym same_component) (subst (Kept other) same_storage kept'')) is changed'
-

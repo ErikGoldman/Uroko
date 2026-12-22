@@ -351,4 +351,3 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
         (all_taken listed known.loop-which.which (subst (λ count. count ≤ known.loop-which.which) known.len.ensures.value known.loop-which-test.is))
         (subst (λ query'. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (known.args.query.old, known.args.body.old) (chosen test (take known.loop-which.which listed)) (query', known.args.body.new)) (sym known.end-query)
           (subst (λ body. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (known.args.query.old, known.args.body.old) (chosen test (take known.loop-which.which listed)) (known.loop-which.query, body)) (sym known.end-body) calls))
-

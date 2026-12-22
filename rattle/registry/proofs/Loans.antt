@@ -76,7 +76,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
               (λ it. LendsFirst (record { old = known.args.components.old; new = known.borrow-split_first_mut.new }) it.0 it.1)
               (IsKept (record { old = known.args.components.old; new = known.borrow-split_first_mut.new }))) way.in-Some.is known.split_first_mut.ensures.value in
         let olds = subst (AreOf old known.args.entities.now.entities) (lends.1.0) were_of in
-        let news = subst (AreOf new known.args.entities.now.entities) 
+        let news = subst (AreOf new known.args.entities.now.entities)
             (known.end-components ∙ lends.1.1 ∙ ap (λ rest. way.in-Some.field-0.0.new ∷ rest) way.end-rest) are_of in
         way.offer_all.ensures.held first old new (λ place. olds (suc place)) (λ place. news (suc place))
           (way.offer.ensures.held first old new (olds 0 way.in-Some.field-0.0.old refl) (news 0 way.in-Some.field-0.0.new refl) holds)
