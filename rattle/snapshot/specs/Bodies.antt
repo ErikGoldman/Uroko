@@ -8,6 +8,7 @@ from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
 from Rattle.persist.specs use Body
+pub from Rattle.snapshot.types use sent-Sent as Sent
 from Rattle.storage.specs.Handles use entity_at, first_or, store_in
 pub from Rattle.storage.specs.Handles use Entities
 from Rattle.storage.specs.Lists use NoneTwice
@@ -126,11 +127,26 @@ mod _ {A B : Type 0} where
     pub each : (place : ℕ) (item : A) → get_elem? from place ≡ Some item
         → (other : B) × (get_elem? to place ≡ Some other) × Related place item other
 
--- The world's entities are those the body's slots stand for.
-pub record HasEntitiesOf (body : Body) (world : World) : Type 0 where
+-- The world's entities are those that these slots stand for.
+pub record HasSlots (entities : List ℕ) (free_head : ℕ) (world : World) : Type 0 where
   pub slots : List Entity
-  pub bits : Pairwise IsSlot slots body.entities
-  pub store : world.entities ≡ store_in slots body.free_head
+  pub bits : Pairwise IsSlot slots entities
+  pub store : world.entities ≡ store_in slots free_head
+
+abbrev pub HasEntitiesOf : Body → World → Type 0
+HasEntitiesOf body = HasSlots body.entities body.free_head
+
+-- The world's entities are those last sent.
+abbrev pub HasSent : Sent → World → Type 0
+HasSent sent = HasSlots sent.entities sent.free_head
+
+-- What was last sent, once this delta is too.
+abbrev pub advanced : Sent → Body → Sent
+advanced sent delta = record {
+  state_token = delta.state_token;
+  free_head = cond delta.has_entities delta.free_head sent.free_head;
+  entities = cond delta.has_entities delta.entities sent.entities;
+}
 
 -- The rows that `keeps` wants by their dirty flag.
 abbrev pub kept_rows : (Bool → Bool) → List Row → List Row
@@ -166,17 +182,13 @@ abbrev pub numbered : ℕ → List Storage → List Storage
 numbered _ [] = []
 numbered name (storage ∷ rest) = record storage { name = name } ∷ numbered (name + 1) rest
 
--- The previous body has these entities.
-abbrev pub HasSent : Body → List ℕ → Type 0
-HasSent previous bits = (previous.has_entities ≡ true) × (previous.entities ≡ bits)
-
--- A delta sends the entities, and the free list's head, unless the previous body has the same ones: what it has of
--- them is whether it has them, the slots' bits and the head.
-abbrev pub SendsEntities : (previous : Body) (bits : List ℕ) (free_head : ℕ) (has : Bool) (sent : List ℕ) (sent_head : ℕ)
+-- A delta sends the entities, and the free list's head, unless the same ones were last sent: what it has of them is
+-- whether it has them, the slots' bits and the head.
+abbrev pub SendsEntities : (last : Sent) (bits : List ℕ) (free_head : ℕ) (has : Bool) (sent : List ℕ) (sent_head : ℕ)
     → Type 0
-SendsEntities previous bits free_head has sent sent_head =
-    ((has ≡ true) × (sent ≡ bits) × (sent_head ≡ free_head) × (HasSent previous bits → ⊥))
-    ⊎ ((has ≡ false) × (sent ≡ []) × (sent_head ≡ previous.free_head) × HasSent previous bits)
+SendsEntities last bits free_head has sent sent_head =
+    ((has ≡ true) × (sent ≡ bits) × (sent_head ≡ free_head) × (last.entities ≡ bits → ⊥))
+    ⊎ ((has ≡ false) × (sent ≡ []) × (sent_head ≡ last.free_head) × (last.entities ≡ bits))
 
 abbrev pub first_serializer : List Entry → Entity → Option Entry
 first_serializer [] _ = None
@@ -236,17 +248,17 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
     pub storages_are : storages ≡ numbered 0 (changed_storages every)
     pub names_are : Pairwise IsNamed (changed_components components every) names
 
-  -- A delta snapshot of the world against the previous body, at this state: the entities if they changed, and each
+  -- A delta snapshot of the world since what was last sent, at this state: the entities if they changed, and each
   -- component that has dirty rows or removals, with just those.
-  pub record IsDeltaOf (serializers : List Entry) (selected : Entity → Bool) (previous : Body) (state_token : ℕ) (body : Body)
+  pub record IsDeltaOf (serializers : List Entry) (selected : Entity → Bool) (last : Sent) (state_token : ℕ) (body : Body)
       : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
-    pub baseline_token : body.baseline_token ≡ previous.state_token
+    pub baseline_token : body.baseline_token ≡ last.state_token
     pub slots : List Entity
     pub bits : List ℕ
     pub slot_bits : Pairwise IsSlot slots bits
     pub store : store_in slots (first_or NO_INDEX world.entities.free) ≡ world.entities
-    pub entities : SendsEntities previous bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
+    pub entities : SendsEntities last bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
     pub changes : IsDeltaSoFar serializers (components_below selected world (length bits)) body.names body.storages
 
   abbrev pub IsStored : (serializers : List Entry) → ℕ → Component → Storage → Type 0

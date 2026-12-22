@@ -5,7 +5,7 @@ use registry::{DirtyFrames, Registry};
 
 use crate::{
     DirtySnapshotTracker, FrameKind, RestoreError, Selection, SerializerError, Singleton, TrackerError, Typed, apply_delta,
-    capture, capture_delta, restore,
+    Sent, capture, capture_delta, restore,
 };
 
 mod sending;
@@ -304,6 +304,7 @@ fn restored_alike(full: &persist::Body, heights: &Typed<u32, Steps>) -> Registry
 fn a_delta_holds_only_what_changed() {
     let mut source = Registry::new();
     let (heights, baseline, full) = captured_world(&mut source);
+    assert!(full.has_entities);
     assert!(source.is_component(heights.key.id()));
     assert!(!source.entities_with(heights.key.id()).members().is_empty());
     let first = source.member_entity(heights.key.id(), 0);
@@ -311,7 +312,7 @@ fn a_delta_holds_only_what_changed() {
     *source.write(&heights.key, first).unwrap() = 50;
     let serializers = (heights, ());
 
-    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
+    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &Sent::of(&full), 2).unwrap();
 
     assert!(delta.state_token == 2);
     assert!(delta.baseline_token == 1);
@@ -338,10 +339,11 @@ fn a_delta_holds_only_what_changed() {
 fn a_delta_sends_the_entities_once_they_change() {
     let mut source = Registry::new();
     let (heights, baseline, full) = captured_world(&mut source);
+    assert!(full.has_entities);
     let _ = source.create();
     let serializers = (heights, ());
 
-    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
+    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &Sent::of(&full), 2).unwrap();
 
     assert!(delta.has_entities);
     assert!(delta.entities.len() == source.entity_slots().len());
@@ -352,19 +354,39 @@ fn a_delta_sends_the_entities_once_they_change() {
 
 #[test]
 #[partial]
+fn a_chain_of_deltas_sends_the_entities_only_when_they_change() {
+    let mut source = Registry::new();
+    let (heights, baseline, full) = captured_world(&mut source);
+    assert!(full.has_entities);
+    let serializers = (heights, ());
+    let mut sent = Sent::of(&full);
+    for changes in [false, false, true, false, false] {
+        if changes {
+            let _ = source.create();
+        }
+        let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &sent, sent.state_token.wrapping_add(1)).unwrap();
+        assert!(delta.has_entities == changes);
+        assert!(delta.baseline_token == sent.state_token);
+        sent.advance(delta);
+    }
+}
+
+#[test]
+#[partial]
 fn a_value_is_saved_against_the_baseline() {
     let mut source = Registry::new();
     let (heights, baseline, full) = captured_world(&mut source);
+    assert!(full.has_entities);
     assert!(source.is_component(heights.key.id()));
     assert!(!source.entities_with(heights.key.id()).members().is_empty());
     let first = source.member_entity(heights.key.id(), 0);
     let serializers = (heights, ());
     assert!(source.owns(&serializers.0.key));
     let _ = source.write(&serializers.0.key, first);
-    let same = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
+    let same = capture_delta(&source, &serializers, &Selection::every(), &baseline, &Sent::of(&full), 2).unwrap();
     assert!(source.owns(&serializers.0.key));
     *source.write(&serializers.0.key, first).unwrap() = 90;
-    let moved = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 3).unwrap();
+    let moved = capture_delta(&source, &serializers, &Selection::every(), &baseline, &Sent::of(&full), 3).unwrap();
 
     let same_bits = same.storages.get(0).unwrap().rows.get(0).unwrap().payload.as_ref().unwrap().bit_size();
     let moved_bits = moved.storages.get(0).unwrap().rows.get(0).unwrap().payload.as_ref().unwrap().bit_size();
@@ -377,6 +399,7 @@ fn a_value_is_saved_against_the_baseline() {
 fn a_delta_brings_a_restored_registry_up_to_date() {
     let mut source = Registry::new();
     let (heights, baseline, full) = captured_world(&mut source);
+    assert!(full.has_entities);
     let receiver = restored_alike(&full, &heights);
     assert!(source.is_component(heights.key.id()));
     assert!(!source.entities_with(heights.key.id()).members().is_empty());
@@ -391,7 +414,7 @@ fn a_delta_brings_a_restored_registry_up_to_date() {
     let born = source.create();
     let serializers = (heights, ());
     let mut bits = BitBuffer::new();
-    write_body(&capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap(), &mut bits).unwrap();
+    write_body(&capture_delta(&source, &serializers, &Selection::every(), &baseline, &Sent::of(&full), 2).unwrap(), &mut bits).unwrap();
 
     let updated = apply_delta(receiver, &baseline, read_body(&mut bits).unwrap(), &serializers, 1).unwrap();
 
@@ -408,9 +431,10 @@ fn a_delta_brings_a_restored_registry_up_to_date() {
 fn a_delta_of_another_state_is_refused() {
     let mut source = Registry::new();
     let (heights, baseline, full) = captured_world(&mut source);
+    assert!(full.has_entities);
     let receiver = restored_alike(&full, &heights);
     let serializers = (heights, ());
-    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &full, 2).unwrap();
+    let delta = capture_delta(&source, &serializers, &Selection::every(), &baseline, &Sent::of(&full), 2).unwrap();
 
     assert!(apply_delta(receiver, &baseline, delta, &serializers, 7).err() == Some(RestoreError::NotNext));
 }

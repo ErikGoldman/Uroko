@@ -1,4 +1,4 @@
--- The proofs that a delta snapshot is exactly what changed since the previous body.
+-- The proofs that a delta snapshot is exactly what changed since what was last sent.
 
 from Rattle.registry.specs use is_internal
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
@@ -167,7 +167,7 @@ pub capture_delta-returns {𝓁} : ⦃the-string-String-read : string-String-rea
 capture_delta-returns generics known body is_ok =
     let world = known.args.registry.now in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
-    let previous = known.args.previous.now in
+    let last = known.args.last.now in
     let slots = known.entity_slots-slots.result.now in
     let so_far = known.loop-index.invariant in
     let sent = known.sent_entities-has_entities.result in
@@ -177,7 +177,7 @@ capture_delta-returns generics known body is_ok =
     let counted : known.loop-index.index ≡ length bits = every_slot ∙ sym all_slots.count in
     let literal : Body = record {
       state_token = known.args.state_token;
-      baseline_token = previous.state_token;
+      baseline_token = last.state_token;
       has_entities = sent.0;
       free_head = sent.1;
       entities = sent.2;
@@ -185,20 +185,20 @@ capture_delta-returns generics known body is_ok =
       storages = known.loop-index.storages;
     } in
     let built : IsDeltaOf (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
-        (generics.T-Serializers.entries known.args.serializers.now) selected previous known.args.state_token literal = record {
+        (generics.T-Serializers.entries known.args.serializers.now) selected last known.args.state_token literal = record {
       state_token_is = refl;
       baseline_token = refl;
       slots = slots;
       bits = bits;
       slot_bits = all_slots;
       store = known.entity_slots-slots.ensures.image;
-      entities = subst (λ head. SendsEntities previous bits head sent.0 sent.2 sent.1) known.first_free.ensures.value sends;
+      entities = subst (λ head. SendsEntities last bits head sent.0 sent.2 sent.1) known.first_free.ensures.value sends;
       changes = subst (λ k. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
           (generics.T-Serializers.entries known.args.serializers.now) (components_below selected world k) known.loop-index.names known.loop-index.storages)
         counted so_far.1;
     } in
     subst (λ it. IsDeltaOf (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
-        (generics.T-Serializers.entries known.args.serializers.now) selected previous known.args.state_token it) (grind only is_ok) built
+        (generics.T-Serializers.entries known.args.serializers.now) selected last known.args.state_token it) (grind only is_ok) built
 
 -- The component at the index, if any, has its delta kept if it changed.
 pub capture_delta-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄

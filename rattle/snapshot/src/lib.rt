@@ -8,10 +8,12 @@ mod tests;
 
 mod apply;
 mod restore;
+mod sent;
 mod tracker;
 
 pub use apply::apply_delta;
 pub use restore::{RestoreError, restore};
+pub use sent::Sent;
 pub use tracker::{DirtySnapshotTracker, FrameKind, TrackerError};
 
 use bit_buffer::BitBuffer;
@@ -461,7 +463,7 @@ pub fn capture<T: Serializers>(
     })
 }
 
-/// What changed since the previous body, a full snapshot's or a delta's, as a delta snapshot's body. Values are saved
+/// What changed since the last snapshot sent, a full one or a delta, as a delta snapshot's body. Values are saved
 /// against the baseline's, which is the full snapshot that the deltas since are of, restored.
 ///
 /// What changed is what is dirty and every removal since the dirty state was last cleared, so a sender clears it right
@@ -471,13 +473,13 @@ pub fn capture_delta<T: Serializers>(
     serializers: &T,
     selection: &Selection,
     baseline: &Registry,
-    previous: &Body,
+    last: &Sent,
     state_token: u64,
 ) -> Result<Body, SerializerError>
     ensures {
         (body : _) → result ≡ Ok body
         → specs.IsDeltaOf (Some baseline.now) this-call.ends registry.now (T-Serializers.Saves serializers.now this-call.ends registry.now)
-            (T-Serializers.entries serializers.now) (specs.selects selection.now.include selection.now.exclude) previous.now
+            (T-Serializers.entries serializers.now) (specs.selects selection.now.include selection.now.exclude) last.now
             state_token body
     }
 {
@@ -495,8 +497,8 @@ pub fn capture_delta<T: Serializers>(
             }
         }
     }
-    let (has_entities, free_head, entities) = sent_entities(previous, slots, registry.first_free());
-    Ok(Body { state_token, baseline_token: previous.state_token, has_entities, free_head, entities, names, storages })
+    let (has_entities, free_head, entities) = sent_entities(last, slots, registry.first_free());
+    Ok(Body { state_token, baseline_token: last.state_token, has_entities, free_head, entities, names, storages })
 }
 
 /// Which components a snapshot saves, as C++'s `SnapshotComponentOptions`: those included, or every one if none is,
@@ -541,16 +543,16 @@ fn is_saved(registry: &Registry, selection: &Selection, id: Entity) -> bool
     !registry.is_internal(id) && selection.selects(id)
 }
 
-/// Whether a delta has the entities, the free list's head it has, and the slots' bits it has: none if the previous
-/// body has the same ones.
-fn sent_entities(previous: &Body, slots: &[Entity], free_head: u32) -> (bool, u32, Vec<u64>)
+/// Whether a delta has the entities, the free list's head it has, and the slots' bits it has: none if the same ones
+/// were last sent.
+fn sent_entities(last: &Sent, slots: &[Entity], free_head: u32) -> (bool, u32, Vec<u64>)
     ensures {
         (bits : List ℕ) × specs.Pairwise specs.IsSlot slots.now bits
-          × specs.SendsEntities previous.now bits free_head result.0 result.2 result.1
+          × specs.SendsEntities last.now bits free_head result.0 result.2 result.1
     }
 {
-    if previous.has_entities && are_bits_of(slots, &previous.entities) {
-        return (false, previous.free_head, Vec::new());
+    if are_bits_of(slots, &last.entities) {
+        return (false, last.free_head, Vec::new());
     }
     (true, free_head, slot_bits(slots))
 }

@@ -6,7 +6,7 @@ use core::marker::Unconditional;
 use persist::Body;
 use registry::{DirtyFrameListener, Registry};
 
-use crate::{RestoreError, Selection, SerializerError, Serializers, capture, capture_delta, restore};
+use crate::{RestoreError, Selection, Sent, SerializerError, Serializers, capture, capture_delta, restore};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub enum FrameKind {
@@ -21,13 +21,12 @@ pub enum TrackerError {
     Restore(RestoreError),
 }
 
-/// The last full snapshot, restored as the baseline that deltas are saved against, and the body that the next delta
-/// follows.
+/// The last full snapshot, restored as the baseline that deltas are saved against, and what has been sent since.
 #[partial]
 #[derive(Drop)]
 struct Tracked {
     baseline: Registry,
-    previous: Body,
+    sent: Sent,
 }
 
 /// Writes each frame as a full snapshot or a delta of the one before. `schema` makes a registry with the components
@@ -71,8 +70,9 @@ where
             Err(error) => return (self.write)(Err(TrackerError::Serializer(error))),
         };
         (self.write)(Ok((FrameKind::Full, &body)));
-        match restore((self.schema)(), body.clone(), &self.serializers) {
-            Ok(baseline) => self.tracked = Some(Tracked { baseline, previous: body }),
+        let sent = Sent::of(&body);
+        match restore((self.schema)(), body, &self.serializers) {
+            Ok(baseline) => self.tracked = Some(Tracked { baseline, sent }),
             Err(error) => (self.write)(Err(TrackerError::Restore(error))),
         }
     }
@@ -87,12 +87,12 @@ where
             &self.serializers,
             &self.selection,
             &tracked.baseline,
-            &tracked.previous,
+            &tracked.sent,
             self.frames,
         ) {
             Ok(body) => {
                 (self.write)(Ok((FrameKind::Delta, &body)));
-                tracked.previous = body;
+                tracked.sent.advance(body);
             }
             Err(error) => (self.write)(Err(TrackerError::Serializer(error))),
         }

@@ -14,7 +14,7 @@ use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, read, with, wi
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
 use codec::Raw64;
-use snapshot::{Selection, Serializers, Typed, capture, capture_delta, restore};
+use snapshot::{Selection, Sent, Serializers, Typed, capture, capture_delta, restore};
 use storage::Entity;
 
 const MIN_TIME_NS: u64 = 200_000_000;
@@ -596,7 +596,7 @@ fn filled(n: usize, components: usize) -> (Registry, Vec<Key<u64>>, Vec<Entity>)
 
 /// The full snapshot restored into a registry registered alike, which owns the same keys: a delta's baseline.
 #[unconfined]
-fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serializers: &T) -> (persist::Body, Registry) {
+fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serializers: &T) -> (Sent, Registry) {
     let full = capture(registry, serializers, &Selection::every(), 1).unwrap();
     let mut schema = Registry::new();
     for (which, key) in keys.iter().enumerate() {
@@ -605,7 +605,7 @@ fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serialize
     let mut bits = bit_buffer::BitBuffer::new();
     persist::write_body(&full, &mut bits).unwrap();
     let restored = restore(schema, persist::read_body(&mut bits).unwrap(), serializers).unwrap();
-    (full, restored)
+    (Sent::of(&full), restored)
 }
 
 #[unconfined]
@@ -621,7 +621,7 @@ fn snapshot(n: usize) {
 fn delta_snapshot_dirty_values(n: usize) {
     let (mut registry, keys, entities) = filled(n, 8);
     let serializers = eight(&keys);
-    let (full, baseline) = baseline_of(&registry, &keys, &serializers);
+    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
     let mut place = 0;
     while place < entities.len() {
         for key in &keys[..2] {
@@ -632,7 +632,7 @@ fn delta_snapshot_dirty_values(n: usize) {
         place += 16;
     }
     measure(&format!("BM_DeltaSnapshotDirtyValues/{n}"), (n / 16 * 2) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &full, 2).unwrap());
+        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
     });
 }
 
@@ -640,7 +640,7 @@ fn delta_snapshot_dirty_values(n: usize) {
 fn delta_snapshot_structural_changes(n: usize) {
     let (mut registry, keys, entities) = filled(n, 2);
     let serializers = two(&keys);
-    let (full, baseline) = baseline_of(&registry, &keys, &serializers);
+    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
     let mut place = 0;
     while place < entities.len() {
         let _ = registry.remove(&keys[1], entities[place]);
@@ -652,6 +652,6 @@ fn delta_snapshot_structural_changes(n: usize) {
         place += 32;
     }
     measure(&format!("BM_DeltaSnapshotStructuralChanges/{n}"), (n / 16) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &full, 2).unwrap());
+        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
     });
 }

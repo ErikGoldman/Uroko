@@ -14,8 +14,8 @@ from Rattle.registry.specs use
 from Rattle.registry.specs.Lemmas.Merging use pruned_named, pruned_nothing, pruned_tag, removals_tag, rows_tag
 from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_itself, is_live_of, same_entity
 from Rattle.snapshot.specs.Bodies use
-    Ends, Entity, Entry, Excludes, HasEntitiesOf, IsApplied, IsDeltaApplyOf, IsDeltaOf, IsInstalledIn, IsKeptStorageOf, IsNamed, IsRow, Pairwise,
-    Removal, changed_components, changed_storages, components_below, dirty_only, is_changed, kept_rows, listed, numbered, serializer_if
+    Ends, Entity, Entry, Excludes, HasSent, IsApplied, IsDeltaApplyOf, IsDeltaOf, IsInstalledIn, IsKeptStorageOf, IsNamed, IsRow, IsSlot, Pairwise,
+    Removal, Sent, advanced, changed_components, changed_storages, components_below, dirty_only, is_changed, kept_rows, listed, numbered, serializer_if
 from Rattle.snapshot.specs.Copies use BringAllUpToDate, HasPart, HasParts, TagIsUpToDate, TagLags
 from Rattle.snapshot.specs.Lemmas.Applying use kept_is, kept_there, tag_follows
 from Rattle.snapshot.specs.Lemmas.Copying use same_removals
@@ -130,10 +130,10 @@ below_is selected world (suc count) place component valid at =
 
 mod _ {Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0} (sent got : Ends)
     (world baseline baseline' receiver applied : World) (Saves : (component member : Entity) → Type 0) (serializers : List Entry)
-    (selected : Entity → Bool) (previous : Body) (state token : ℕ) (body : Body)
-    (delta : IsDeltaOf (Some baseline) sent world Saves serializers selected previous state body)
+    (selected : Entity → Bool) (last : Sent) (state token : ℕ) (body : Body)
+    (delta : IsDeltaOf (Some baseline) sent world Saves serializers selected last state body)
     (applies : IsDeltaApplyOf Applies got baseline' token receiver body applied)
-    (took : previous.has_entities ≡ true → HasEntitiesOf previous receiver) where
+    (took : HasSent last receiver) where
   abbrev pub was_entities : Entities
   was_entities = receiver.entities.entities
 
@@ -153,8 +153,8 @@ mod _ {Applies : Entity → Ends → World → Entities → Storage → List Rem
       ]
     | inr (none, same) ↦ elim delta.entities [
         | inl (some, _, _, _) ↦ absurd (grind only (none, some))
-        | inr (_, _, _, (had, bits)) ↦
-            let has = took had in
+        | inr (_, _, _, bits) ↦
+            let has = took in
             ap (λ (it : World). it.entities.entities) same
             ∙ ap (λ (it : Rattle.storage.specs.Handles.Store). it.entities) has.store
             ∙ ap entities_in (same_slots has.slots delta.slots delta.bits (subst (Pairwise Rattle.snapshot.specs.Bodies.IsSlot has.slots) bits has.bits)
@@ -295,6 +295,27 @@ mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (componen
           let no_removals = empty_to removed' other.removals were' nothing' in
           grind only (changed, is_rows, no_removals)
 
+-- ---- What was last sent
+
+-- A receiver that has what was last sent still does once it has applied a delta: so along a chain, each delta finds the
+-- entities that it left out.
+pub still_sent : {Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0} (got : Ends)
+    (baseline receiver applied : World) (last : Sent) (token : ℕ) (body : Body)
+    → IsDeltaApplyOf Applies got baseline token receiver body applied → HasSent last receiver → HasSent (advanced last body) applied
+still_sent got baseline receiver applied last token body applies took = elim applies.takes [
+    | inl (some, has, _, _, _) ↦ record {
+        slots = has.slots;
+        bits = subst (λ sends. Pairwise IsSlot has.slots (cond sends body.entities last.entities)) (sym some) has.bits;
+        store = sym applies.entities ∙ has.store ∙ ap (λ sends. store_in has.slots (cond sends body.free_head last.free_head)) (sym some);
+      }
+    | inr (none, same) ↦ record {
+        slots = took.slots;
+        bits = subst (λ sends. Pairwise IsSlot took.slots (cond sends body.entities last.entities)) (sym none) took.bits;
+        store = sym applies.entities ∙ ap (λ (it : World). it.entities) same ∙ took.store
+          ∙ ap (λ sends. store_in took.slots (cond sends body.free_head last.free_head)) (sym none);
+      }
+  ]
+
 -- ---- The whole registry
 
 mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World → (component member : Entity) → Type 0)
@@ -307,17 +328,17 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
   -- A delta, applied to a registry that lags behind the one that it is of, brings it up to date: it ends with the same
   -- entities, and with a copy of each component that the snapshots save.
   pub brought_up_to_date : (sender receiver : S) (sent got : Ends) (world baseline baseline' lagging applied : World)
-      (selected : Entity → Bool) (previous : Body) (state token : ℕ) (body : Body)
-      → (delta : IsDeltaOf (Some baseline) sent world (Saves sender sent world) (entries sender) selected previous state body)
+      (selected : Entity → Bool) (last : Sent) (state token : ℕ) (body : Body)
+      → (delta : IsDeltaOf (Some baseline) sent world (Saves sender sent world) (entries sender) selected last state body)
       → AreNames body.names → (applies : IsDeltaApplyOf (Applies receiver) got baseline' token lagging body applied)
-      → (previous.has_entities ≡ true → HasEntitiesOf previous lagging)
+      → HasSent last lagging
       → IsRegistry world → IsRegistry applied → ArePairedAll world → ArePairedAll lagging
       → Matches sender receiver world applied → SharesBaseline sender receiver sent got world baseline baseline'
       → HasParts (TagLags lagging.entities.entities world.entities.entities)
           (λ id. Lags sender receiver id sent got lagging.entities.entities world) selected world lagging
       → (applied.entities.entities ≡ world.entities.entities)
         × HasParts TagIsUpToDate (λ id. IsUpToDate sender receiver id sent got world) selected world applied
-  brought_up_to_date sender receiver sent got world baseline baseline' lagging applied selected previous state token body delta are_names applies
+  brought_up_to_date sender receiver sent got world baseline baseline' lagging applied selected last state token body delta are_names applies
       took valid valid' pairs pairs' matches shares parts =
       (ap (λ (it : Rattle.storage.specs.Handles.Store). it.entities) (sym applies.entities) ∙ taken, λ component found external selects.
         let has = parts component found external selects in
@@ -341,7 +362,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
       SavesIt : (component member : Entity) → Type 0
       SavesIt = Saves sender sent world
       taken : applies.pruned.entities.entities ≡ now
-      taken = entities_taken sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+      taken = entities_taken sent got world baseline baseline' lagging applied SavesIt serializers selected last state token body delta applies took
       Has : Component → Type 0
       Has = HasPart (TagLags was now) (λ id. Lags sender receiver id sent got was world) world lagging
       Ends' : Component → Type 0
@@ -349,7 +370,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
       Kept : Component → Storage → Type 0
       Kept = IsKeptStorageOf (Some baseline) sent world SavesIt dirty_only serializers
       name_kept : (id : Entity) (component : Component) → component_at lagging id ≡ Some component → name_at applied id ≡ Some component.name
-      name_kept = name_stays sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+      name_kept = name_stays sent got world baseline baseline' lagging applied SavesIt serializers selected last state token body delta applies took
       below : List Component
       below = components_below selected world (length delta.bits)
 
@@ -432,7 +453,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
           let found_new = subst (λ e. component_at applied e ≡ Some inst.new) same_id inst.is in
           let old_is : inst.old ≡ pruned was now has.part =
             some_same (sym (subst (λ e. component_at applies.pruned e ≡ Some inst.old) same_id inst.was)
-              ∙ pruned_there sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+              ∙ pruned_there sent got world baseline baseline' lagging applied SavesIt serializers selected last state token body delta applies took
                   has.id has.part has.found) in
           let (removed, latest, once, were) = kept.removals in
           let (removals, loaded, contents) = inst.installed in
@@ -456,7 +477,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
           let (no_rows, no_removals) = unchanged_is storage is in
           let (removed, latest, once, were) = kept.removals in
           let found_new = applies.others has.id untouched
-                ∙ pruned_there sent got world baseline baseline' lagging applied SavesIt serializers selected previous state token body delta applies took
+                ∙ pruned_there sent got world baseline baseline' lagging applied SavesIt serializers selected last state token body delta applies took
                     has.id has.part has.found in
           finish component found has storage kept removed latest once (pruned was now has.part) found_new storage
             (inl (sym kept.rows ∙ no_rows, no_items removed (sym were.count ∙ ap length no_removals), refl))

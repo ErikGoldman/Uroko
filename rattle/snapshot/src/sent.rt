@@ -1,0 +1,35 @@
+//! What the receiver of a chain of snapshots has of the entities, so that a delta sends them only once they change.
+
+use persist::Body;
+
+/// The state that the next delta is of, and the entities' slots and free list as last sent, in whichever snapshot that
+/// was. C++ looks only at the snapshot just before, so in a chain of its deltas every other one sends them again.
+#[derive(Clone, Debug, Drop)]
+pub struct Sent {
+    pub state_token: u64,
+    pub free_head: u32,
+    pub entities: Vec<u64>,
+}
+
+impl Sent {
+    /// What a receiver that restores this full snapshot has.
+    pub fn of(full: &Body) -> Sent
+        requires { full.now.has_entities ≡ true }
+        ensures token { result.state_token ≡ full.now.state_token }
+        ensures head { result.free_head ≡ full.now.free_head }
+        ensures entities { result.entities ≡ full.now.entities }
+    {
+        Sent { state_token: full.state_token, free_head: full.free_head, entities: full.entities.clone() }
+    }
+
+    /// What it has once it has applied this delta too.
+    pub fn advance(&mut self, delta: Body)
+        ensures { self.new ≡ specs.advanced self.old delta }
+    {
+        self.state_token = delta.state_token;
+        if delta.has_entities {
+            self.free_head = delta.free_head;
+            self.entities = delta.entities;
+        }
+    }
+}

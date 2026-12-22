@@ -13,7 +13,7 @@ use codec::Raw64;
 use codec_example::Steps as Exact;
 use persist::{Body, read_body, write_body};
 use registry::{Key, Registry, SingletonKey};
-use snapshot::{Selection, Singleton, Typed, apply_delta, capture, capture_delta, restore};
+use snapshot::{Selection, Sent, Singleton, Typed, apply_delta, capture, capture_delta, restore};
 use storage::Entity;
 
 /// The same generator as the C++ driver's, so a seed gives both the same steps.
@@ -57,17 +57,19 @@ fn main() {
     );
     let clock = &serializers.1.0.key;
     let mut components = vec![height.id(), frozen, score.id(), clock.id(), temp];
-    let mut full: Option<(Body, Registry)> = None;
+    let mut full: Option<(Body, Registry, Sent)> = None;
     let mut deltas: Vec<Body> = Vec::new();
     for step in 0..count {
         if mode.full_at(count) == Some(step) {
             let body = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
-            full = Some((through_bytes(&body), restored_alike(&body, &serializers)));
+            full = Some((through_bytes(&body), restored_alike(&body, &serializers), Sent::of(&body)));
             clear_dirty(&mut registry, &components);
         }
         if mode.first_delta_at(count) == Some(step) {
-            if let Some((body, baseline)) = &full {
-                deltas.push(through_bytes(&capture_delta(&registry, &serializers, &Selection::every(), baseline, body, 2).unwrap()));
+            if let Some((_, baseline, sent)) = &mut full {
+                let delta = capture_delta(&registry, &serializers, &Selection::every(), baseline, sent, 2).unwrap();
+                deltas.push(through_bytes(&delta));
+                sent.advance(delta);
             }
             clear_dirty(&mut registry, &components);
         }
@@ -122,15 +124,11 @@ fn main() {
             }
         }
     }
-    let Some((body, baseline)) = full else {
+    let Some((body, baseline, sent)) = full else {
         print_world(&registry, &height, frozen, &score, clock, temp, &made);
         return;
     };
-    let previous = match deltas.last() {
-        Some(delta) => delta,
-        None => &body,
-    };
-    let last = capture_delta(&registry, &serializers, &Selection::every(), &baseline, previous, deltas.len() as u64 + 2).unwrap();
+    let last = capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, deltas.len() as u64 + 2).unwrap();
     deltas.push(through_bytes(&last));
     let mut receiver = restored_alike(&body, &serializers);
     for (place, delta) in deltas.into_iter().enumerate() {

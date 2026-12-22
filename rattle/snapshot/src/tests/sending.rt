@@ -5,7 +5,7 @@ use codec_example::Steps;
 use persist::{Body, read_body, write_body};
 use registry::Registry;
 
-use crate::{Selection, Serializers, Singleton, Typed, apply_delta, capture, capture_delta, restore};
+use crate::{Selection, Sent, Serializers, Singleton, Typed, apply_delta, capture, capture_delta, restore};
 
 /// A registry with the components of `schema`, sent the state of `source` as bits. What it has is a copy.
 #[partial]
@@ -29,13 +29,13 @@ fn sent<T: Serializers>(source: &Registry, sender: &T, selection: &Selection, sc
 }
 
 /// `lagging`, which has what `source` had when its changes were last cleared, given a delta of them as bits: it is up to
-/// date. `previous` is the body that `lagging` got then, and each side's baseline is what it has of the full snapshot.
+/// date. `last` is what `lagging` had been sent then, and each side's baseline is what it has of the full snapshot.
 #[partial]
 pub(crate) fn caught_up<T: Serializers>(
     source: &Registry,
     sender: &T,
     selection: &Selection,
-    previous: &Body,
+    last: &Sent,
     baseline: &Registry,
     lagging: Registry,
     receiver: &T,
@@ -46,7 +46,7 @@ pub(crate) fn caught_up<T: Serializers>(
         T-Serializers.SharesBaseline sender.now receiver.now this-call.ends this-call.ends source.now baseline.now
           receivers_baseline.now
     }
-    requires took { previous.now.has_entities ≡ true → specs.HasEntitiesOf previous.now lagging }
+    requires took { specs.HasSent last.now lagging }
     requires lags {
         specs.HasParts (specs.TagLags lagging.entities.entities source.now.entities.entities)
           (λ id. T-Serializers.Lags sender.now receiver.now id this-call.ends this-call.ends lagging.entities.entities source.now)
@@ -61,13 +61,13 @@ pub(crate) fn caught_up<T: Serializers>(
     }
     panics_only_if { ⊤ }
 {
-    let Ok(body) = capture_delta(source, sender, selection, baseline, previous, 2) else { return None };
+    let Ok(body) = capture_delta(source, sender, selection, baseline, last, 2) else { return None };
     let mut bits = BitBuffer::new();
     let Ok(()) = write_body(&body, &mut bits) else { return None };
     let Ok(read) = read_body(&mut bits) else { return None };
     source.show_valid();
     lagging.show_valid();
-    let Ok(applied) = apply_delta(lagging, receivers_baseline, read, receiver, previous.state_token) else { return None };
+    let Ok(applied) = apply_delta(lagging, receivers_baseline, read, receiver, last.state_token) else { return None };
     applied.show_valid();
     Some(applied)
 }
