@@ -9,9 +9,14 @@ use Rattle.jobs.crate.needs as needs
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_next
 from Rattle.jobs.crate.proofs.Hooks use append_assoc, append_nothing, take_all
 from Rattle.jobs.types use structural-Edit as Edit
-from Rattle.jobs.specs use ChangesOnly, TouchesOnly, Edits, Entity, IsIn, asked_of, indices_of, may_write
+from Rattle.jobs.specs use RunsFor, AreOf, AreOn, ChangesOnly, TouchesOnly, Edits, Entity, IsIn, asked_of, indices_of, may_write
+from Rattle.core.specs.Traits.Clone use all_equal, same
+from Rattle.core.specs.Traits.Iterator use YieldsFirst
+from Rattle.alloc.specs.Vec use Drains
+from Rattle.registry.types use Current
+from RattleOwnership.References use MutValue
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
-from Rattle.registry.specs use World
+from Rattle.registry.specs use World, no_filter, with_terms
 from Rattle.registry.specs.Lemmas.Framing use only_for_live, only_itself, only_then, only_these, touches_if_only, touches_nothing, touches_then, touches_these
 from Rattle.registry.specs.Lemmas.Lists use in_first, in_second, indices_pushed
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
@@ -19,7 +24,7 @@ from Rattle.storage.contracts use entity-Entity-impl-PartialEq-members, entity-E
 from RattleLanguage.Target use address_space
 from Rattle.jobs.crate.proofs.Stage use is_in_if_member
 from Rattle.storage.specs.Lemmas.Lists use place_of_in
-from native.List use get_elem?, take
+from native.List use drop, get_elem?, take
 from native.Nat use mod-eq_of_lt
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -51,37 +56,6 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
             | inr other ↦ unchanged other.end-registry
           ]
         | inr (inr way) ↦ way.make.ensures.changes
-      ]
-
-  pub structural-impl-Edits-apply-loop-edit-init : needs.structural-impl-Edits-apply-loop-edit-init-goal {𝓁}
-  structural-impl-Edits-apply-loop-edit-init known =
-      (only_itself known.args.access.now.writes known.args.registry.old, λ entity _. touches_nothing (λ _ member. member ≡ entity.index) known.args.registry.old)
-
-  pub structural-impl-Edits-apply-loop-edit-preserved : needs.structural-impl-Edits-apply-loop-edit-preserved-goal {𝓁}
-  structural-impl-Edits-apply-loop-edit-preserved known =
-      let allowed = known.args.access.now.writes in
-      let before = known.args.registry.old in
-      let edit = known.in-Some.field-0 in
-      let (changes, touches) = known.loop-edit.invariant in
-      elim known.after-if-has_write.branch [
-        | inl way ↦
-            let allows : IsIn edit.component.index allowed =
-              subst (λ index. IsIn index allowed) known.index.ensures.value
-                (is_in_if_member known.index.result allowed (sym known.has_write.ensures.value ∙ way.if-has_write.is)) in
-            (subst (ChangesOnly allowed before) (sym way.registry-is)
-              (only_then allowed before known.loop-edit.registry way.borrow-make.new changes
-                (only_these [ edit.component.index ] allowed known.loop-edit.registry way.borrow-make.new
-                  (λ index one. elim one [ inl is ↦ subst (λ index. IsIn index allowed) (sym is) allows | inr never ↦ absurd never ])
-                  way.make.ensures.changes)),
-              λ entity is_only.
-                let on_it : edit.target ≡ entity = way.is_on.ensures.value way.if-is_on.is entity is_only in
-                subst (TouchesOnly (λ _ member. member ≡ entity.index) before) (sym way.registry-is)
-                  (touches_then (λ _ member. member ≡ entity.index) before known.loop-edit.registry way.borrow-make.new (touches entity is_only)
-                    (touches_these (λ _ member. member ≡ edit.target.index) (λ _ member. member ≡ entity.index) known.loop-edit.registry way.borrow-make.new
-                      (λ _ member is. is ∙ ap (λ (it : Entity). it.index) on_it) way.make.ensures.touches)))
-        | inr way ↦
-            (subst (ChangesOnly allowed before) (sym way.registry-is) changes,
-              λ entity is_only. subst (TouchesOnly (λ _ member. member ≡ entity.index) before) (sym way.registry-is) (touches entity is_only))
       ]
 
 pub structural-impl-ChangesValue-for-Removes-T-make-returns {𝓁} : ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
@@ -164,3 +138,214 @@ access-impl-Access-has_writes-returns known _ component is_in =
       (omega only (at_bound known.args.components.now place at, known.loop-which-test.is, known.len.ensures.value)) at
 
 -- ---- A run
+
+-- ---- Edits that wait
+
+each_joined : {A : Type 0} (Fits : A → Type 0) (front back : List A) → ((place : ℕ) (item : A) → get_elem? front place ≡ Some item → Fits item)
+    → ((place : ℕ) (item : A) → get_elem? back place ≡ Some item → Fits item)
+    → (place : ℕ) (item : A) → get_elem? (front ++ back) place ≡ Some item → Fits item
+each_joined Fits [] back _ after place item at = after place item at
+each_joined Fits (_ ∷ _) back before after zero item at = before 0 item at
+each_joined Fits (_ ∷ front) back before after (suc place) item at = each_joined Fits front back (λ place. before (suc place)) after place item at
+
+le_self : (n : ℕ) → n ≤ n
+le_self n = omega
+
+index_among : (list : List Entity) (place : ℕ) (item : Entity) → get_elem? list place ≡ Some item → (index : ℕ) → index ≡ item.index
+    → IsIn index (indices_of list)
+index_among [] _ _ never _ _ = absurd (grind only never)
+index_among (first ∷ _) zero item at index same = (let is : first ≡ item = grind only at in inl (same ∙ sym (ap (λ (it : Entity). it.index) is)))
+index_among (_ ∷ rest) (suc place) item at index same = inr (index_among rest place item at index same)
+
+entity_among : (list : List Entity) (member : ℕ) → IsIn member (indices_of list)
+    → (place : ℕ) × (entity : Entity) × (get_elem? list place ≡ Some entity) × (entity.index ≡ member)
+entity_among [] _ never = absurd never
+entity_among (first ∷ _) member (inl is) = (0, first, refl, sym is)
+entity_among (_ ∷ rest) member (inr later) = let (place, entity, at, is) = entity_among rest member later in (suc place, entity, at, is)
+
+pub structural-are_allowed-loop-which-preserved {𝓁} : needs.structural-are_allowed-loop-which-preserved-goal {𝓁}
+structural-are_allowed-loop-which-preserved known place edit below at =
+    let which = known.loop-which.which in
+    let then : (which + 1) % address_space known.target ≡ which + 1 = mod-eq_of_lt (omega only (known.loop-which-test.is, known.len.range)) in
+    elim (same_or_not place which) [
+      | inl same ↦
+          let is_it : known.element-edits.value ≡ edit = grind only (at, ap (get_elem? known.args.edits.now) same, known.element-edits.is) in
+          let is_index : known.index.result ≡ edit.component.index = known.index.ensures.value ∙ ap (λ (it : Edit). it.component.index) is_it in
+          (subst (λ index. IsIn index known.args.access.now.writes) is_index
+              (is_in_if_member known.index.result known.args.access.now.writes (sym known.has_write.ensures.value ∙ known.if-not-has_write.is)),
+            λ entity only. sym (ap (λ (it : Edit). it.target) is_it) ∙ known.is_on.ensures.value known.if-not-is_on.is entity only)
+      | inr apart ↦ known.loop-which.invariant place edit (omega only (below, then, apart)) at
+    ]
+
+pub structural-are_allowed-returns {𝓁} : needs.structural-are_allowed-returns-goal {𝓁}
+structural-are_allowed-returns known _ =
+    let all = λ (place : ℕ) (edit : Edit) (at : get_elem? known.args.edits.now place ≡ Some edit). known.loop-which.invariant place edit
+          (omega only (at_bound known.args.edits.now place at, known.loop-which-test.is, known.len.ensures.value)) at in
+    (λ place edit at. (all place edit at).0,
+      λ entity only place edit at. inl (ap (λ (it : Entity). it.index) ((all place edit at).1 entity only)))
+
+drop_all : {A : Type 0} (list : List A) → drop (length list) list ≡ []
+drop_all [] = refl
+drop_all (_ ∷ rest) = drop_all rest
+
+-- Draining a whole list gives it all, and leaves nothing.
+pub structural-make_all-loop-edit-init {𝓁} : needs.structural-make_all-loop-edit-init-goal {𝓁}
+structural-make_all-loop-edit-init known =
+    let waiting = known.args.waiting.old in
+    let registry = known.args.registry.old in
+    let all : known.drain.result.left ≡ waiting = grind (known.drain.ensures.cuts, take_all waiting (length waiting) (le_self (length waiting))) in
+    let nothing : known.drain.result.others ≡ [] = grind (known.drain.ensures.cuts, drop_all waiting) in
+    (λ allowed are. (subst (AreOf allowed) (sym all) are, only_itself allowed registry),
+      λ members are. (subst (AreOn members) (sym all) are, touches_nothing (λ _ member. IsIn member members) registry),
+      nothing, known.drain.ensures.returns)
+
+pub structural-make_all-loop-edit-preserved {𝓁} : needs.structural-make_all-loop-edit-preserved-goal {𝓁}
+structural-make_all-loop-edit-preserved known =
+    let (changes, touches, others, vector) = known.loop-edit.invariant in
+    let edit = known.in-Some.field-0 in
+    let before = known.args.registry.old in
+    let now = known.loop-edit.registry in
+    let next = known.borrow-make.new in
+    let rest = known.borrow-next.new.left in
+    let took : Drains YieldsFirst known.loop-edit.edit-iterator (Some edit) known.borrow-next.new =
+      subst (λ it. Drains YieldsFirst known.loop-edit.edit-iterator it known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    let (left_is, others_same, vector_same) = took.lower in
+    (λ allowed are.
+        let (still, so_far) = changes allowed are in
+        let each = subst (AreOf allowed) left_is still in
+        (λ place. each (suc place),
+          only_then allowed before now next so_far
+            (only_these [ edit.component.index ] allowed now next
+              (λ index one. elim one [ inl is ↦ subst (λ index. IsIn index allowed) (sym is) (each 0 edit refl) | inr never ↦ absurd never ])
+              known.make.ensures.changes)),
+      λ members are.
+        let (still, so_far) = touches members are in
+        let each = subst (AreOn members) left_is still in
+        (λ place. each (suc place),
+          touches_then (λ _ member. IsIn member members) before now next so_far
+            (touches_these (λ _ member. member ≡ edit.target.index) (λ _ member. IsIn member members) now next
+              (λ _ member is. subst (λ member. IsIn member members) (sym is) (each 0 edit refl)) known.make.ensures.touches)),
+      others_same ∙ others, ap (λ (it : MutValue (List Edit)). it.new) vector_same ∙ vector)
+
+pub structural-make_all-returns-clause-changes {𝓁} : needs.structural-make_all-returns-clause-changes-goal {𝓁}
+structural-make_all-returns-clause-changes known allowed are =
+    subst (ChangesOnly allowed known.args.registry.old) (sym known.end-registry) (known.loop-edit.invariant.0 allowed are).1
+
+pub structural-make_all-returns-clause-touches {𝓁} : needs.structural-make_all-returns-clause-touches-goal {𝓁}
+structural-make_all-returns-clause-touches known members are =
+    subst (TouchesOnly (λ _ member. IsIn member members) known.args.registry.old) (sym known.end-registry) (known.loop-edit.invariant.1 members are).1
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-allowed : needs.structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-allowed-goal {𝓁}
+  structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-allowed generics known =
+      let waiting = known.borrow-settle.new in
+      let (added, is, of, on) = known.settle.ensures.value in
+      let (so_far, on_so_far) = known.loop-which.invariant in
+      let writes = known.args.access.now.writes in
+      let members = indices_of known.args.targets.now in
+      let entity = known.element-targets.value in
+      let all_of : AreOf writes waiting = subst (AreOf writes) (sym is)
+            (each_joined (λ (edit : Edit). IsIn edit.component.index writes) known.loop-which.self-waiting added so_far of) in
+      let all_on : known.args.self.old.reach ≡ Current → AreOn members waiting = λ current.
+            let only : known.if-eq.only ≡ Some entity = elim known.if-eq.branch [
+                  | inl is_so ↦ is_so.only-is
+                  | inr other ↦ absurd (grind only (other.if-eq.is, known.eq.ensures.value, current))
+                ] in
+            let here = on entity only in
+            subst (AreOn members) (sym is)
+              (each_joined (λ (edit : Edit). IsIn edit.target.index members) known.loop-which.self-waiting added (on_so_far current)
+                (λ place edit at. elim (here place edit at) [
+                  | inl same ↦ index_among known.args.targets.now known.loop-which.which entity known.element-targets.is edit.target.index same
+                  | inr never ↦ absurd never
+                ])) in
+      subst (λ (it : _). AreOf writes it.waiting) (sym known.end-self) all_of
+
+  pub structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-on_targets : needs.structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-on_targets-goal {𝓁}
+  structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-on_targets generics known =
+      let waiting = known.borrow-settle.new in
+      let (added, is, of, on) = known.settle.ensures.value in
+      let (so_far, on_so_far) = known.loop-which.invariant in
+      let writes = known.args.access.now.writes in
+      let members = indices_of known.args.targets.now in
+      let entity = known.element-targets.value in
+      let all_of : AreOf writes waiting = subst (AreOf writes) (sym is)
+            (each_joined (λ (edit : Edit). IsIn edit.component.index writes) known.loop-which.self-waiting added so_far of) in
+      let all_on : known.args.self.old.reach ≡ Current → AreOn members waiting = λ current.
+            let only : known.if-eq.only ≡ Some entity = elim known.if-eq.branch [
+                  | inl is_so ↦ is_so.only-is
+                  | inr other ↦ absurd (grind only (other.if-eq.is, known.eq.ensures.value, current))
+                ] in
+            let here = on entity only in
+            subst (AreOn members) (sym is)
+              (each_joined (λ (edit : Edit). IsIn edit.target.index members) known.loop-which.self-waiting added (on_so_far current)
+                (λ place edit at. elim (here place edit at) [
+                  | inl same ↦ index_among known.args.targets.now known.loop-which.which entity known.element-targets.is edit.target.index same
+                  | inr never ↦ absurd never
+                ])) in
+      λ current. subst (λ (it : _). AreOn members it.waiting) (sym known.end-self) (all_on current)
+
+  pub structural-impl-Structural-A-F-2-run_until_edited-loop-which-preserved : needs.structural-impl-Structural-A-F-2-run_until_edited-loop-which-preserved-goal {𝓁}
+  structural-impl-Structural-A-F-2-run_until_edited-loop-which-preserved generics known = elim known.after-match-get.branch [
+      | inl way ↦
+          let waiting = way.borrow-settle.new in
+          let (added, is, of, on) = way.settle.ensures.value in
+          let (so_far, on_so_far) = known.loop-which.invariant in
+          let writes = known.args.access.now.writes in
+          let members = indices_of known.args.targets.now in
+          let entity = known.element-targets.value in
+          let all_of : AreOf writes waiting = subst (AreOf writes) (sym is)
+                (each_joined (λ (edit : Edit). IsIn edit.component.index writes) known.loop-which.self-waiting added so_far of) in
+          let all_on : known.args.self.old.reach ≡ Current → AreOn members waiting = λ current.
+                let only : way.if-eq.only ≡ Some entity = elim way.if-eq.branch [
+                      | inl is_so ↦ is_so.only-is
+                      | inr other ↦ absurd (grind only (other.if-eq.is, way.eq.ensures.value, current))
+                    ] in
+                let here = on entity only in
+                subst (AreOn members) (sym is)
+                  (each_joined (λ (edit : Edit). IsIn edit.target.index members) known.loop-which.self-waiting added (on_so_far current)
+                    (λ place edit at. elim (here place edit at) [
+                      | inl same ↦ index_among known.args.targets.now known.loop-which.which entity known.element-targets.is edit.target.index same
+                      | inr never ↦ absurd never
+                    ])) in
+          (subst (AreOf writes) (sym way.self-waiting-is) all_of, λ current. subst (AreOn members) (sym way.self-waiting-is) (all_on current))
+      | inr way ↦
+          let (so_far, on_so_far) = known.loop-which.invariant in
+          (subst (AreOf known.args.access.now.writes) (sym way.self-waiting-is) so_far,
+            λ current. subst (AreOn (indices_of known.args.targets.now)) (sym way.self-waiting-is) (on_so_far current))
+    ]
+
+  pub structural-impl-Structural-A-F-2-run_for-loop-next-init : needs.structural-impl-Structural-A-F-2-run_for-loop-next-init-goal {𝓁}
+  structural-impl-Structural-A-F-2-run_for-loop-next-init generics known =
+      let ask = known.args.self.old.ask in
+      let written = generics.A-Ask.written ask in
+      let filter = with_terms no_filter (generics.A-Ask.required ask) (generics.A-Ask.excluded ask) (generics.A-Ask.singletons ask) in
+      let before = known.args.registry.old in
+      let allowed = known.args.access.now.writes in
+      let May = λ (index member : ℕ). IsIn index written ⊎ RunsFor before filter known.args.listed member in
+      let runs_for : (member : ℕ) → IsIn member (indices_of known.match-listed.targets) → RunsFor before filter known.args.listed member =
+        λ member is_in.
+          let (place, entity, at, is) = entity_among known.match-listed.targets member is_in in
+          elim known.match-listed.branch [
+            | inl way ↦ subst (λ listed. RunsFor before filter listed member) (sym way.in-Some.is)
+                (entity, is, place, subst (λ list. get_elem? list place ≡ Some entity)
+                  (way.targets-is ∙ all_equal same way.in-Some.field-0.now way.to_vec-targets.result way.to_vec-targets.ensures.value) at)
+            | inr way ↦ subst (λ listed. RunsFor before filter listed member) (sym way.in-None.is)
+                (entity, is, ((way.view.ensures.keeps way.in-Some-view.field-0 way.in-Some-view.is).1 entity).0
+                  (way.entities-targets.ensures.value.found place entity (subst (λ list. get_elem? list place ≡ Some entity) way.targets-is at)))
+          ] in
+      let writes_all : (index : ℕ) → IsIn index written → IsIn index allowed = λ index is_in.
+            known.assert!has_writes.ensures.value known.assert!if-has_writes.is index
+              (subst (IsIn index) (sym (known.assert!deref.ensures.value ∙ known.declare.ensures.value ∙ ap (λ writes. writes ++ written) known.new-writes.ensures.value)) is_in) in
+      (runs_for, known.clear.ensures.empties, refl, refl, elim known.match-listed.branch [
+          | inl way ↦ subst (ChangesOnly allowed before) (sym way.registry-is) (only_itself allowed before)
+          | inr way ↦ subst (ChangesOnly allowed before) (sym way.registry-is)
+              (only_these written allowed before way.borrow-view.new writes_all way.view.ensures.frames)
+        ],
+        λ _. elim known.match-listed.branch [
+          | inl way ↦ subst (TouchesOnly May before) (sym way.registry-is) (touches_nothing May before)
+          | inr way ↦ subst (TouchesOnly May before) (sym way.registry-is)
+              (touches_these (λ index _. IsIn index written) May before way.borrow-view.new (λ _ _ is_in. inl is_in)
+                (touches_if_only written before way.borrow-view.new way.view.ensures.frames))
+        ])

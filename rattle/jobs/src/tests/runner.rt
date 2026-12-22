@@ -1,7 +1,7 @@
 //! Mirrors the C++ tests of structural jobs and lifecycle hooks, with handlers that run after each such stage.
 
-use parallel::Workers;
-use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobKind, JobRecord, Registry, read, singleton, without, write, write_singleton};
+use parallel::{CallingThread, Workers};
+use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobKind, JobRecord, Registry, lookup, read, singleton, with, without, write, write_singleton};
 use storage::Entity;
 
 use crate::receipt::are_of;
@@ -365,35 +365,71 @@ fn a_structural_job_adds_and_removes_declared_components_on_the_current_entity()
 
 /// No body outside this crate can do this, since it can't get hold of other `Edits`, but no contract says so.
 #[test]
+#[should_panic]
 #[partial]
-fn a_body_that_replaces_its_edits_still_changes_only_what_its_job_may() {
+fn a_body_that_replaces_its_edits_is_refused() {
     let mut registry = Registry::new();
-    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
     let declared = tag(&mut registry, "Declared");
     let undeclared = tag(&mut registry, "Undeclared");
     let entity = registry.create();
-    let bystander = registry.create();
-    assert!(registry.owns(&position) && registry.add(&position, entity, Position { x: 1 }).is_ok());
+    assert!(registry.is_tag(declared) && registry.add_tag(declared, entity));
 
     let mut handlers: Handlers<Mark> = Handlers::new();
     let mut jobs = Jobs::sharing_from(0);
-    let _ = jobs.each_structural(
-        &mut registry,
-        Job::named("replace"),
-        Reach::Current,
-        &[declared],
-        (read(&position), ()),
-        move |edits, current, _| {
-            *edits = Edits::new(Reach::Any, vec![declared, undeclared]);
-            assert!(edits.add_tag_to(current, undeclared));
-            assert!(edits.add_tag_to(bystander, declared));
-            assert!(edits.add_tag_to(current, declared));
-        },
-    );
-    let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
-    assert!(registry.is_tag(undeclared) && !registry.contains(undeclared, entity));
-    assert!(registry.is_tag(declared) && !registry.contains(declared, bystander));
-    assert!(registry.is_tag(declared) && registry.contains(declared, entity));
+    let ask = (with(declared), ());
+    let _ = jobs.each_structural(&mut registry, Job::named("replace"), Reach::Current, &[declared], ask, move |edits, current, _| {
+        *edits = Edits::new(Reach::Any, vec![undeclared]);
+        let _ = edits.add_tag_to(current, undeclared);
+    });
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &CallingThread);
+}
+
+/// How many entities a body that tags each one it is called for finds tagged already, by looking up all of them.
+#[partial]
+fn tagged_when_called(count: usize, looks_up: bool) -> Vec<usize>
+    panics_only_if { ⊤ }
+{
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let Ok(seen) = registry.register::<Velocity>("Seen") else { panic!() };
+    for _ in 0..count {
+        let entity = registry.create();
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x: 0 }).is_ok());
+    }
+    let found = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let counts = found.clone();
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let added = seen.clone();
+    if looks_up {
+        let ask = (read(&position), (lookup(read(&seen)), ()));
+        let _ = jobs.each_structural(&mut registry, Job::named("see"), Reach::Current, &[seen.id()], ask, move |edits, _, Entry((_, (all, ())))| {
+            counts.lock().push(all.len());
+            assert!(edits.add(&added, Velocity { dx: 1 }));
+        });
+    } else {
+        let _ = jobs.each_structural(&mut registry, Job::named("add"), Reach::Current, &[seen.id()], (read(&position), ()), move |edits, _, _| {
+            assert!(edits.add(&added, Velocity { dx: 1 }));
+        });
+    }
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &CallingThread);
+    assert!(registry.owns(&seen) && registry.read(&seen).len() == count);
+    let found = found.lock();
+    found.clone()
+}
+
+#[test]
+#[partial]
+fn a_body_that_looks_up_what_it_adds_sees_each_edit_at_its_next_call() {
+    let found = tagged_when_called(5, true);
+    assert!(found.as_slice() == &[0, 1, 2, 3, 4]);
+}
+
+/// There are more than wait at once.
+#[test]
+#[partial]
+fn edits_that_wait_are_all_made() {
+    let _ = tagged_when_called(1100, false);
 }
 
 #[test]

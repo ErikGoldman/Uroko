@@ -3,7 +3,7 @@
 use core::marker::Unconditional;
 use std::marker::Model;
 
-use registry::{Ask, Entry, Key, Reach, Registry};
+use registry::{Ask, Entry, Key, Reach, Registry, filter_of};
 
 use crate::Access;
 use crate::stage::{Restructure, matching_of};
@@ -103,8 +103,8 @@ fn is_on(only: Option<Entity>, target: Entity) -> bool
     }
 }
 
-/// The adds and removes that a structural job's body asks for. Each is made before the body is called for the next
-/// entity, so an entity that stops matching is skipped, as in C++. Each refuses a component that the job didn't
+/// The adds and removes that a structural job's body asks for. Each is made before the body
+/// could next see what it does, so an entity that stops matching is skipped, as in C++. Each refuses a component that the job didn't
 /// declare, or another entity than the current one if the job's reach is `Current`, and returns whether it was
 /// taken.
 pub struct Edits {
@@ -229,24 +229,52 @@ impl Edits {
         true
     }
 
-    /// Makes the edits that are waiting, in the order that they were asked for, keeping the list's room for the
-    /// next ones. Each has to be one that the job's access allows and, if there is an `only` entity, on that one. It
-    /// was when it was asked for, but a body is lent its `Edits`, and no contract of a body says that it leaves
-    /// them so.
+    /// Moves what was asked for to the end of `waiting`. Each has to be one that the job's access allows and, if there is
+    /// an `only` entity, on that one. It was when it was asked for, but a body is lent its `Edits`, and no contract of a
+    /// body says that it leaves them so.
     #[partial]
-    fn apply(&mut self, registry: &mut Registry, access: &Access, only: Option<Entity>)
-        ensures changes { specs.ChangesOnly access.now.writes registry.old registry.new }
-        ensures touches {
-            (entity : specs.Entity) → only ≡ Some entity
-              → specs.TouchesOnly (λ _ member. member ≡ entity.index) registry.old registry.new
+    fn settle(&mut self, waiting: &mut Vec<Edit>, access: &Access, only: Option<Entity>)
+        ensures {
+            (added : List types.structural-Edit) × (waiting.new ≡ waiting.old ++ added)
+              × specs.AreOf access.now.writes added
+              × ((entity : specs.Entity) → only ≡ Some entity → specs.AreOn [ entity.index ] added)
         }
         panics_only_if { ⊤ }
     {
-        for edit in self.pending.drain(..) {
-            if access.has_write(edit.component.index()) && is_on(only, edit.target) {
-                edit.make(registry);
-            }
+        assert!(are_allowed(&self.pending, access, only), "a body keeps the edits that it was lent");
+        waiting.append(&mut self.pending);
+    }
+}
+
+fn are_allowed(edits: &[Edit], access: &Access, only: Option<Entity>) -> bool
+    ensures {
+        result ≡ true → specs.AreOf access.now.writes edits.now
+          × ((entity : specs.Entity) → only ≡ Some entity → specs.AreOn [ entity.index ] edits.now)
+    }
+{
+    for which in 0..edits.len() {
+        if !access.has_write(edits[which].component.index()) || !is_on(only, edits[which].target) {
+            return false;
         }
+    }
+    true
+}
+
+/// Makes the edits, in their order, and keeps the list's room for the next ones.
+#[partial]
+fn make_all(waiting: &mut Vec<Edit>, registry: &mut Registry)
+    ensures changes {
+        (allowed : List ℕ) → specs.AreOf allowed waiting.old → specs.ChangesOnly allowed registry.old registry.new
+    }
+    ensures touches {
+        (members : List ℕ) → specs.AreOn members waiting.old
+          → specs.TouchesOnly (λ _ member. specs.IsIn member members) registry.old registry.new
+    }
+    ensures empties { waiting.new ≡ [] }
+    panics_only_if { ⊤ }
+{
+    for edit in waiting.drain(..) {
+        edit.make(registry);
     }
 }
 
@@ -275,14 +303,40 @@ pub(crate) struct Structural<A, F> {
     ask: A,
     body: F,
     reach: Reach,
+    /// Whether an edit can wait while the body is called for other entities.
+    edits_wait: bool,
     edits: Edits,
+    /// Those that were asked for and that nothing has made yet, which the body can't reach.
+    waiting: Vec<Edit>,
 }
 
-impl<A, F> Structural<A, F> {
+/// Whether a body with this request may see one of the components on another entity than the one that it is called for,
+/// as `lookup` lets it. A term that filters shows only the entity's own, so it does if it names one of them more often
+/// than its filter does. That counts `optional` too, which can't be told from `lookup` here.
+fn shows_others<A: Ask>(ask: &A, components: &[Entity]) -> bool {
+    let (mut reads, mut writes) = (Vec::new(), Vec::new());
+    ask.declare(&mut reads, &mut writes);
+    let filter = filter_of(ask);
+    for which in 0..components.len() {
+        let component = components[which].index();
+        let named = count_of(&reads, component).saturating_add(count_of(&writes, component));
+        let filtered = count_of(&filter.required, component).saturating_add(count_of(&filter.excluded, component));
+        if named > filtered {
+            return true;
+        }
+    }
+    false
+}
+
+/// More edits than this don't wait, so that they stay in the processor's cache.
+const MOST_WAITING: usize = 512;
+
+impl<A: Ask, F> Structural<A, F> {
     pub(crate) fn new(ask: A, body: F, reach: Reach, declared: &[Entity]) -> Structural<A, F>
         ensures { (result.ask ≡ ask) × (result.reach ≡ reach) }
     {
-        Structural { ask, body, reach, edits: Edits::new(reach, declared.to_vec()) }
+        let edits_wait = reach == Reach::Current && !shows_others(&ask, declared);
+        Structural { ask, body, reach, edits_wait, edits: Edits::new(reach, declared.to_vec()), waiting: Vec::new() }
     }
 }
 
@@ -298,7 +352,9 @@ where
     F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional,
 {
     /// Calls the body for each entity that the request keeps when the job starts, or for each listed one, if it
-    /// still matches when its turn comes. `access` is the job's own, which has to say what its request writes.
+    /// still matches when its turn comes. `access` is the job's own, which has to say what its request writes. An edit
+    /// is made before the body could next see what it does: with `Reach::Current` that is never, as long as no entity is
+    /// listed twice, unless the request shows the component on other entities.
     #[partial]
     fn run_for(&mut self, registry: &mut Registry, listed: Option<&[Entity]>, access: &Access)
         ensures changes { specs.ChangesOnly access.now.writes registry.old registry.new }
@@ -318,6 +374,7 @@ where
         let mut writes = Vec::new();
         self.ask.declare(&mut reads, &mut writes);
         assert!(access.has_writes(&writes), "a job's access says what its request writes");
+        self.waiting.clear();
         let targets = match listed {
             Some(listed) => listed.to_vec(),
             None => match registry.view(&self.ask) {
@@ -327,33 +384,48 @@ where
         };
         let mut next = 0;
         while next < targets.len() {
-            next = self.run_until_edited(registry, &targets, next);
-            let only = if self.reach == Reach::Current { Some(targets[next - 1]) } else { None };
-            self.edits.apply(registry, access, only);
+            next = self.run_until_edited(registry, &targets, next, access);
+            make_all(&mut self.waiting, registry);
         }
     }
 
-    /// Calls the body for the targets from `from` on, until it asks for an edit. Returns where to go on from, after
-    /// the last that it was called for.
+    /// Calls the body for the targets from `from` on, until an edit that it asks for can't wait. Returns where to go on
+    /// from, after the last that it was called for.
     #[partial]
-    fn run_until_edited(&mut self, registry: &mut Registry, targets: &[Entity], from: usize) -> usize
-        requires { from < length targets.now }
+    fn run_until_edited(&mut self, registry: &mut Registry, targets: &[Entity], from: usize, access: &Access) -> usize
+        requires begins { from < length targets.now }
+        requires none_waiting { self.old.waiting ≡ [] }
         ensures goes_on { (from < result) × (result ≤ length targets.now) }
         ensures changes { specs.ChangesOnly (A-Ask.written self.old.ask) registry.old registry.new }
         ensures same { (self.new.ask ≡ self.old.ask) × (self.new.reach ≡ self.old.reach) }
+        ensures allowed { specs.AreOf access.now.writes self.new.waiting }
+        ensures on_targets { self.old.reach ≡ specs.Current → specs.AreOn (specs.indices_of targets.now) self.new.waiting }
         panics_only_if { ⊤ }
     {
+        let most = if self.edits_wait { MOST_WAITING } else { 1 };
         let Some(mut view) = registry.view(&self.ask) else { return targets.len() };
         for which in from..targets.len() {
             let entity = targets[which];
             if let Some(item) = view.get(entity) {
                 self.edits.current = entity;
                 (self.body)(&mut self.edits, entity, Entry(item));
-                if !self.edits.pending.is_empty() {
+                let only = if self.reach == Reach::Current { Some(entity) } else { None };
+                self.edits.settle(&mut self.waiting, access, only);
+                if self.waiting.len() >= most {
                     return which + 1;
                 }
             }
         }
         targets.len()
     }
+}
+
+fn count_of(components: &[u32], component: u32) -> usize {
+    let mut count = 0;
+    for which in 0..components.len() {
+        if components[which] == component {
+            count += 1;
+        }
+    }
+    count
 }

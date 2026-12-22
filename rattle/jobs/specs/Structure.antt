@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌, ◌⊎◌
 from Rattle.jobs.types use structural-Edit as Edit
-from Rattle.registry.specs use Keeps, World, indices_of
+from Rattle.registry.specs use IsIn, Keeps, World, indices_of
 from Rattle.registry.types use registry-jobs-Filter as Filter, registry-jobs-Reach as Reach, Any, Current
 from Rattle.storage.types use entity-Entity as Entity
 from RattleOwnership.References use RefValue
@@ -44,3 +44,11 @@ Takes old component target new = new ≡ record old { pending = old.pending ++ [
 abbrev pub Asks : (old : Edits) (component target : Entity) (taken : Bool) (new : Edits) → Type 0
 Asks old component target true new = MayChange old component target × Takes old component target new
 Asks old component target false new = (MayChange old component target → ⊥) × (new ≡ old)
+
+-- Each edit is of one of these components, by index.
+abbrev pub AreOf : (components : List ℕ) → List Edit → Type 0
+AreOf components edits = (place : ℕ) (edit : Edit) → get_elem? edits place ≡ Some edit → IsIn edit.component.index components
+
+-- And on an entity with one of these indices.
+abbrev pub AreOn : (members : List ℕ) → List Edit → Type 0
+AreOn members edits = (place : ℕ) (edit : Edit) → get_elem? edits place ≡ Some edit → IsIn edit.target.index members

@@ -4,17 +4,18 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, true, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.jobs.crate.given use
     receipt-are_of-given,
-    access-lists-given, access-impl-Access-structural_of-given, access-impl-Access-has_writes-given, structural-impl-Edits-apply-given, structural-impl-Structural-A-F-2-run_for-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
+    access-lists-given, access-impl-Access-structural_of-given, access-impl-Access-has_writes-given, structural-are_allowed-given, structural-make_all-given, structural-count_of-given,
+    structural-impl-Structural-A-F-2-run_until_edited-given, structural-impl-Structural-A-F-2-run_for-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
     runner-impl-Jobs-run_jobs_with-given, runner-job_accesses-given, runner-impl-Jobs-positions_of-given, runner-impl-Jobs-schedule_of-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
-from Rattle.registry.specs use IsIn, no_filter, with_terms
+from Rattle.registry.specs use IsIn, indices_of, no_filter, with_terms
 from Rattle.registry.types use Current
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
-from Rattle.jobs.specs use ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
+from Rattle.jobs.specs use AreOf, AreOn, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use registry-Registry-read-Hidden
-from Rattle.jobs.types use runner-Stage as Stage
+from Rattle.jobs.types use runner-Stage as Stage, structural-Edit as Edit
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
 from native.List use get_elem?, take
 
@@ -115,24 +116,51 @@ receipt-are_of = record {
   loop-which = λ now. take now.which now.receipts.now ≡ take now.which now.jobs.now;
 }
 
-abbrev pub structural-impl-Edits-apply {𝓁} : structural-impl-Edits-apply-given {𝓁, _}
-structural-impl-Edits-apply = record {
-  loop-edit = λ now. ChangesOnly now.args.access.now.writes now.args.registry.old now.registry.old
-      × ((entity : Entity) → now.args.only ≡ Some entity → TouchesOnly (λ _ member. member ≡ entity.index) now.args.registry.old now.registry.old);
-}
-
 abbrev pub structural-impl-Structural-A-F-2-run_for {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _)
     → structural-impl-Structural-A-F-2-run_for-given {𝓁, _} generics
 structural-impl-Structural-A-F-2-run_for generics = record {
-  loop-next = λ now. (now.self.old.ask ≡ now.args.self.old.ask) × (now.self.old.reach ≡ now.args.self.old.reach)
+  loop-next = λ now. ((member : ℕ) → IsIn member (indices_of now.targets) → RunsFor now.args.registry.old
+            (with_terms no_filter (generics.A-Ask.required now.args.self.old.ask) (generics.A-Ask.excluded now.args.self.old.ask) (generics.A-Ask.singletons now.args.self.old.ask))
+            now.args.listed member)
+      × (now.self.old.waiting ≡ []) × (now.self.old.ask ≡ now.args.self.old.ask) × (now.self.old.reach ≡ now.args.self.old.reach)
       × ChangesOnly now.args.access.now.writes now.args.registry.old now.registry.old
       × (now.args.self.old.reach ≡ Current → TouchesOnly (λ index member. IsIn index (generics.A-Ask.written now.args.self.old.ask)
             ⊎ RunsFor now.args.registry.old
                 (with_terms no_filter (generics.A-Ask.required now.args.self.old.ask) (generics.A-Ask.excluded now.args.self.old.ask) (generics.A-Ask.singletons now.args.self.old.ask))
                 now.args.listed member)
           now.args.registry.old now.registry.old);
+}
+
+abbrev pub structural-impl-Structural-A-F-2-run_until_edited {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _)
+    → structural-impl-Structural-A-F-2-run_until_edited-given {𝓁, _} generics
+structural-impl-Structural-A-F-2-run_until_edited generics = record {
+  loop-which = λ now. AreOf now.args.access.now.writes now.self.old.waiting
+      × (now.args.self.old.reach ≡ Current → AreOn (indices_of now.args.targets.now) now.self.old.waiting);
+}
+
+abbrev pub structural-are_allowed {𝓁} : structural-are_allowed-given {𝓁, _}
+structural-are_allowed = record {
+  loop-which = λ now. (place : ℕ) (edit : Edit) → place < now.which → get_elem? now.args.edits.now place ≡ Some edit
+      → IsIn edit.component.index now.args.access.now.writes × ((entity : Entity) → now.args.only ≡ Some entity → edit.target ≡ entity);
+}
+
+abbrev pub structural-make_all {𝓁} : structural-make_all-given {𝓁, _}
+structural-make_all = record {
+  loop-edit = λ now.
+      ((allowed : List ℕ) → AreOf allowed now.args.waiting.old
+        → AreOf allowed now.edit-iterator.left × ChangesOnly allowed now.args.registry.old now.registry.old)
+      × ((members : List ℕ) → AreOn members now.args.waiting.old
+        → AreOn members now.edit-iterator.left × TouchesOnly (λ _ member. IsIn member members) now.args.registry.old now.registry.old)
+      × (now.edit-iterator.others ≡ []) × (now.edit-iterator.vector.new ≡ now.args.waiting.new);
+}
+
+abbrev pub structural-count_of {𝓁} : structural-count_of-given {𝓁, _}
+structural-count_of = record {
+  loop-which = λ now. now.count ≤ now.which;
 }
 
 abbrev pub access-impl-Access-has_writes {𝓁} : access-impl-Access-has_writes-given {𝓁, _}
