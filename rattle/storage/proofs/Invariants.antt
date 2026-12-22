@@ -1,15 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, Some, true, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌
+from RattleGenerated.Prelude use List, Some, false, true, length, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.storage.crate.given use
     column-Column-is_parametric-goal, entity-all_free_visited-given, entity-all_versioned-given, entity-walk_free-given,
-    sparse_set-impl-SparseSet-clear_all_dirty-given
+    sparse_set-impl-SparseSet-clear_all_dirty-given, sparse_set-next_dirty-given
 from Rattle.storage.crate.proofs.Walks use Walking, unmarked
 from Rattle.storage.types use entity-Entity as Entity
 from native.List use get_elem?
 from Rattle.storage.specs.Lists use IsIn
-from Rattle.storage.specs.Sets use indices_of
+from Rattle.storage.specs.Sets use indices_of, dirty_in
 from native.List use length-map
 
 pub column-Column-is_parametric {𝓁} : column-Column-is_parametric-goal {𝓁}
@@ -39,4 +39,15 @@ abbrev pub entity-walk_free {𝓁} : entity-walk_free-given {𝓁, _}
 entity-walk_free = record {
   loop-current = λ now. (path : List ℕ) × Walking now.slots.now now.first_free now.visited now.current path;
   loop-current-measure = λ now. unmarked now.visited;
+}
+
+-- Every member that was passed is clean.
+abbrev pub sparse_set-next_dirty {𝓁} : sparse_set-next_dirty-given {𝓁, _}
+sparse_set-next_dirty = record {
+  loop-changes = λ now. (now.args.from ≤ now.at) × (now.at ≤ length now.changes.now)
+      × ((position : ℕ) → now.args.from ≤ position → position < now.at → dirty_in now.args.changes.now position ≡ false);
+  loop-changes-measure = λ now. length now.changes - now.at;
+  loop-at = λ now. (now.args.from ≤ now.at) × (now.at ≤ length now.changes.now)
+      × ((position : ℕ) → now.args.from ≤ position → position < now.at → dirty_in now.args.changes.now position ≡ false);
+  loop-at-measure = λ now. length now.changes - now.at;
 }

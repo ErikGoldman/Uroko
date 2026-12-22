@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ℕ, ◌≤◌
-from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, same_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given, lists-given
+from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, are_bits_of-given, slot_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given, lists-given
 from Rattle.snapshot.specs use entry_of, lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
 from Rattle.snapshot.specs.Lemmas.Pairs use serializer_of
 from native.List use drop, get_elem?, take
@@ -10,6 +10,8 @@ from RattleGenerated.Prelude use Some, None, false, ⊤, ◌≡◌
 from Rattle.snapshot.specs use now_of, quantized_if, baseline_value, kept_rows, IsDeltaSoFar
 from Rattle.persist.types use rows-Row as Row
 from RattleGenerated.Prelude use List
+from RattleGenerated.Prelude use true, ◌-◌, ◌<◌
+from Rattle.snapshot.specs use is_dirty_at
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
@@ -71,39 +73,47 @@ decoded_rows generics = record {
 abbrev pub rows_saved_by {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → rows_saved_by-given {𝓁, _} generics
 rows_saved_by generics = record {
-  loop-position = λ now.
-      (every : List Row)
+  loop-position = λ now. (now.position ≤ length now.members.now)
+      × (now.position < length now.members.now → generics.K-RowFilter.keeps now.kept.now (is_dirty_at now.set.now now.position) ≡ true)
+      × (every : List Row)
       × Pairwise (IsRow (now_of now.baseline) now.this-call.ends now.registry.now
           (λ _. generics.S-Serializer.fits now.serializer.now now.this-call.ends now.registry.now) (generics.K-RowFilter.keeps now.kept.now)
           (Some (entry_of (generics.S-Serializer.id now.serializer.now) (generics.S-Serializer.payload now.serializer.now))) now.set.now)
         (take now.position now.members.now) every
       × (now.rows ≡ kept_rows (generics.K-RowFilter.keeps now.kept.now) every);
+  loop-position-measure = λ now. length now.members - now.position;
 }
 
 abbrev pub tag_rows {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → (generics : _) → tag_rows-given {𝓁, _} generics
 tag_rows generics = record {
-  loop-position = λ now.
-      (every : List Row)
+  loop-position = λ now. (now.position ≤ length now.members.now)
+      × (now.position < length now.members.now → generics.K-RowFilter.keeps now.kept.now (is_dirty_at now.set.now now.position) ≡ true)
+      × (every : List Row)
       × Pairwise (IsRow None now.this-call.ends now.registry.now (λ _ _. ⊤) (generics.K-RowFilter.keeps now.kept.now) None now.set.now) (take now.position now.members.now) every
       × (now.rows ≡ kept_rows (generics.K-RowFilter.keeps now.kept.now) every);
+  loop-position-measure = λ now. length now.members - now.position;
 }
 
--- The bits so far are the same.
-abbrev pub same_bits {𝓁} : same_bits-given {𝓁, _}
-same_bits = record {
-  loop-place = λ now. (length now.args.left.now ≡ length now.args.right.now)
-      × (take now.place now.args.left.now ≡ take now.place now.args.right.now);
+-- The slots so far have these bits.
+abbrev pub are_bits_of {𝓁} : are_bits_of-given {𝓁, _}
+are_bits_of = record {
+  loop-index = λ now. (length now.args.slots.now ≡ length now.args.bits.now)
+      × Pairwise IsSlot (take now.index now.args.slots.now) (take now.index now.args.bits.now);
 }
 
--- The slots so far are the body's entities so far, and the components below the index have their deltas.
+abbrev pub slot_bits {𝓁} : slot_bits-given {𝓁, _}
+slot_bits = record {
+  loop-index = λ now. Pairwise IsSlot (take now.index now.args.slots.now) now.bits;
+}
+
+-- The components below the index have their deltas.
 abbrev pub capture_delta {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → capture_delta-given {𝓁, _} generics
 capture_delta generics = record {
   loop-index = λ now.
       let world = now.registry.now in
       (length now.names ≤ now.index)
-      × Pairwise IsSlot (take now.index now.slots.now) now.entities
       × IsDeltaSoFar (Some now.baseline.now) now.this-call.ends world (generics.T-Serializers.Saves now.serializers.now now.this-call.ends world)
           (generics.T-Serializers.entries now.serializers.now) (components_below (selects now.selection.now.include now.selection.now.exclude) world now.index) now.names now.storages;
 }

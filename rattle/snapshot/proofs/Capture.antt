@@ -34,15 +34,16 @@ from Rattle.snapshot.specs use HasEntitiesOf
 from Rattle.snapshot.specs use Entry, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
 from Rattle.persist.specs use Body
 from Rattle.registry.specs use id_if_some
-from Prim.Native.Nat use suc
+from Prim.Native.Nat use suc, zero, ◌-◌
 from Rattle.snapshot.crate.needs use
+    rows_saved_by-loop-position-init-goal, tag_rows-loop-position-init-goal,
     rows_saved_by-loop-position-preserved-goal, rows_saved_by-returns-goal, tag_rows-loop-position-preserved-goal, tag_rows-returns-goal
 from Rattle.snapshot.specs use first_serializer
 from RattleGenerated.Prelude use Bool
 from Rattle.snapshot.crate.needs use capture_component-returns-goal, capture_component-loop-place-preserved-goal
 from Rattle.snapshot.specs use Ends, World, Component, Storage, IsKeptStorageOf, IsRow, IsSaved, IsStorageOf, IsTag, Pairwise, serializer_if, kept_rows, payload_at, IsSavedAt, Quantizes, every_row
 from RattleGenerated.Prelude use Option, ⊤
-from Rattle.storage.specs.Sets use is_dirty_at
+from Rattle.storage.specs.Sets use dirty_in, is_dirty_at
 from RattleGenerated.Prelude use List, ◌<◌
 from Rattle.snapshot.specs.Lemmas.Pairs use kept_pushed, kept_every
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
@@ -304,73 +305,108 @@ capture-returns generics known body is_ok =
     subst (λ it. IsCaptureOf None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers selected known.args.state_token it)
       (grind only is_ok) built
 
--- A member's row, kept or not: what `IsRow` says it is.
+-- ---- Rows that are passed over
+
+-- The rows of the members before a place, of which `rows` are the kept ones.
+abbrev RowsBelow : (keeps : Bool → Bool) (Related : ℕ → ℕ → Row → Type 0) (members : List ℕ) (rows : List Row) → (place : ℕ) → Type 0
+RowsBelow keeps Related members rows place = (every : List Row) × Pairwise Related (take place members) every × (rows ≡ kept_rows keeps every)
+
+-- Passing over members whose rows aren't kept leaves the kept ones.
+passed_over : (keeps : Bool → Bool) (Related : ℕ → ℕ → Row → Type 0) (members : List ℕ) (rows : List Row) (from count : ℕ)
+    → from + count ≤ length members
+    → ((place index : ℕ) → from ≤ place → place < from + count → get_elem? members place ≡ Some index
+        → (row : Row) × Related place index row × (keeps row.dirty ≡ false))
+    → RowsBelow keeps Related members rows from → RowsBelow keeps Related members rows (from + count)
+passed_over keeps Related members rows from zero _ _ below = subst (RowsBelow keeps Related members rows) (let is : from ≡ from + 0 = omega in is) below
+passed_over keeps Related members rows from (suc count) inside unwanted (every, pairs, kept) =
+    let (index, at) = has_some members from (omega only inside) in
+    let (row, related, out) = unwanted from index omega omega at in
+    let next : RowsBelow keeps Related members rows (from + 1) =
+      (every ++ [ row ], paired_pushed Related members from index every (every ++ [ row ]) row at refl pairs related,
+        kept ∙ sym (kept_pushed keeps every row ∙ ap (λ wanted. cond wanted (kept_rows keeps every ++ [ row ]) (kept_rows keeps every)) out)) in
+    subst (RowsBelow keeps Related members rows) (let is : from + 1 + count ≡ from + suc count = omega in is)
+      (passed_over keeps Related members rows (from + 1) count (omega only inside)
+        (λ place index after before. unwanted place index (omega only after) (omega only before)) next)
+
+pub rows_saved_by-loop-position-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → rows_saved_by-loop-position-init-goal {𝓁}
+rows_saved_by-loop-position-init generics known =
+    let world = known.args.registry.now in
+    let set = known.entities_with-set.result.now in
+    let members = known.members-members.result.now in
+    let keeps = generics.K-RowFilter.keeps known.args.kept.now in
+    let serializer = Some (entry_of (generics.S-Serializer.id known.args.serializer.now) (generics.S-Serializer.payload known.args.serializer.now)) in
+    let Related = IsRow (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) keeps serializer set in
+    let same_members : members ≡ set.members = known.members-members.ensures.value in
+    let to = known.next-position.result in
+    let flags_are = known.changes.ensures.value in
+    let within : to ≤ length members =
+      omega only (known.next-position.ensures.within, known.changes.ensures.paired, ap length same_members) in
+    let wanted : to < length members → keeps (is_dirty_at set to) ≡ true = λ inside.
+      subst (λ flags. keeps (dirty_in flags to) ≡ true) flags_are
+        (known.next-position.ensures.finds (omega only (inside, known.changes.ensures.paired, ap length same_members))) in
+    let from_to : 0 ≤ to = omega in
+    let below = passed_over keeps Related members known.new-rows.result 0 to (omega only (within, from_to))
+        (λ place index after before _.
+          let row : Row = record { index = index; dirty = is_dirty_at set place; payload = payload_at (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index } in
+          let out : keeps (is_dirty_at set place) ≡ false =
+            subst (λ flags. keeps (dirty_in flags place) ≡ false) flags_are (known.next-position.ensures.skips place after (omega only (before, from_to))) in
+          (row, (refl, λ wanted. absurd (grind only (out, wanted))), out))
+        ([], nothing_yet Related, known.new-rows.ensures.value) in
+    let (every_below, pairs_below, rows_below) = subst (RowsBelow keeps Related members known.new-rows.result) (let is : 0 + to ≡ to = omega in is) below in
+    (within, wanted, every_below, pairs_below, rows_below)
+
 pub rows_saved_by-loop-position-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → rows_saved_by-loop-position-preserved-goal {𝓁}
 rows_saved_by-loop-position-preserved generics known =
     let world = known.args.registry.now in
     let set = known.entities_with-set.result.now in
     let members = known.members-members.result.now in
-    let position = known.loop-position.position in
     let keeps = generics.K-RowFilter.keeps known.args.kept.now in
     let serializer = Some (entry_of (generics.S-Serializer.id known.args.serializer.now) (generics.S-Serializer.payload known.args.serializer.now)) in
     let Related = IsRow (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) keeps serializer set in
-    let wraps : (position + 1) % address_space known.target ≡ position + 1 =
-        grind only (known.loop-position-test.is, known.len.range) in
-    let inside : position < length members = grind only (known.loop-position-test.is, known.len.ensures.value) in
+    let same_members : members ≡ set.members = known.members-members.ensures.value in
+    let position = known.loop-position.position in
+    let (_, is_wanted, every, pairs, rows_are) = known.loop-position.invariant in
+    let inside : position < length members = omega only (known.loop-position-test.is, known.len.ensures.value) in
     let element = has_some members position inside in
     let index = element.0 in
-    let row : Row = record {
-      index = index;
-      dirty = is_dirty_at set position;
-      payload = payload_at (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index;
-    } in
-    let every = known.loop-position.invariant.0 in
+    let row : Row = record { index = index; dirty = is_dirty_at set position; payload = payload_at (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index } in
     let dirty_is : known.is_dirty_at-dirty.result ≡ row.dirty = known.is_dirty_at-dirty.ensures.value in
-    let member_is : (member : Entity) → entity_at world.entities.entities index ≡ Some member
-          → generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world member
-          → IsSavedAt (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index =
-      λ member at saved. subst (λ (it : Option Entity). elim it [
-          | None ↦ ⊤
-          | Some entity ↦ generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world entity
-        ]) (sym at) saved in
-    let fits : keeps row.dirty ≡ true → IsSavedAt (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index =
-      λ kept. elim known.if-keeps.branch [
-        | inl way ↦
-            let member = way.member_entity-entity.result in
-            let is_index : index ≡ member.index =
-                grind only (element.1, known.members-members.ensures.value,
-                  way.member_entity-entity.ensures.member set (sym known.entities_with-set.ensures.value)) in
-            member_is member
-              (ap (λ k. entity_at world.entities.entities k) is_index ∙ alive_at world member way.member_entity-entity.ensures.alive)
-              way.push_value.ensures.wrote
-        | inr way ↦ absurd (grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is, kept))
-      ] in
-    let pairs = paired_pushed Related members position index every (every ++ [ row ]) row element.1 refl
-        known.loop-position.invariant.1 (refl, fits) in
-    let rows : known.if-keeps.rows ≡ kept_rows keeps (every ++ [ row ]) =
-        elim known.if-keeps.branch [
-          | inl way ↦
-              let member = way.member_entity-entity.result in
-              let at_member : get_elem? set.members position ≡ Some member.index =
-                  way.member_entity-entity.ensures.member set (sym known.entities_with-set.ensures.value) in
-              let is_member : way.element-members.value ≡ index =
-                  grind only (way.element-members.is, known.members-members.ensures.value, element.1) in
-              let is_index : index ≡ member.index =
-                  grind only (element.1, known.members-members.ensures.value, at_member) in
-              let found : entity_at world.entities.entities index ≡ Some member =
-                  ap (λ k. entity_at world.entities.entities k) is_index ∙ alive_at world member way.member_entity-entity.ensures.alive in
-              let pushed : way.borrow-push_value.new ≡ known.loop-position.rows ++ [ row ] =
-                  way.push_value.ensures.adds ∙ grind only (is_member, dirty_is, found) in
-              let wanted : keeps row.dirty ≡ true = grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is) in
-              way.rows-is ∙ pushed ∙ ap (λ them. them ++ [ row ]) known.loop-position.invariant.2
-              ∙ sym (kept_pushed keeps every row ∙ grind only wanted)
-          | inr way ↦
-              let unwanted : keeps row.dirty ≡ false = grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is) in
-              way.rows-is ∙ known.loop-position.invariant.2 ∙ sym (kept_pushed keeps every row ∙ grind only unwanted)
-        ] in
-    subst (λ k. (every : List Row) × Pairwise Related (take k members) every × (known.if-keeps.rows ≡ kept_rows keeps every)) (sym wraps)
-      (every ++ [ row ], pairs, rows)
+    let member = known.member_entity-entity.result in
+    let at_member : get_elem? set.members position ≡ Some member.index =
+        known.member_entity-entity.ensures.member set (sym known.entities_with-set.ensures.value) in
+    let is_member : known.element-members.value ≡ index = grind only (known.element-members.is, element.1) in
+    let is_index : index ≡ member.index = grind only (element.1, same_members, at_member) in
+    let found : entity_at world.entities.entities index ≡ Some member =
+        ap (λ k. entity_at world.entities.entities k) is_index ∙ alive_at world member known.member_entity-entity.ensures.alive in
+    let fits : IsSavedAt (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index =
+        subst (λ (it : Option Entity). elim it [
+            | None ↦ ⊤
+            | Some entity ↦ generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world entity
+          ]) (sym found) known.push_value.ensures.wrote in
+    let pushed : known.borrow-push_value.new ≡ known.loop-position.rows ++ [ row ] =
+        known.push_value.ensures.adds ∙ grind only (is_member, dirty_is, found) in
+    let one_more : RowsBelow keeps Related members known.borrow-push_value.new (position + 1) =
+        (every ++ [ row ], paired_pushed Related members position index every (every ++ [ row ]) row element.1 refl pairs (refl, λ _. fits),
+          pushed ∙ ap (λ them. them ++ [ row ]) rows_are ∙ sym (kept_pushed keeps every row ∙ grind only (is_wanted inside))) in
+    let to = known.next-position-2.result in
+    let flags_are = known.changes-2.ensures.value in
+    let within : to ≤ length members =
+      omega only (known.next-position-2.ensures.within, known.changes-2.ensures.paired, ap length same_members) in
+    let wanted : to < length members → keeps (is_dirty_at set to) ≡ true = λ inside.
+      subst (λ flags. keeps (dirty_in flags to) ≡ true) flags_are
+        (known.next-position-2.ensures.finds (omega only (inside, known.changes-2.ensures.paired, ap length same_members))) in
+    let from_to : position + 1 ≤ to = omega only (known.next-position-2.ensures.within) in
+    let below = passed_over keeps Related members known.borrow-push_value.new (position + 1) (to - (position + 1)) (omega only (within, from_to))
+        (λ place index after before _.
+          let row : Row = record { index = index; dirty = is_dirty_at set place; payload = payload_at (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index } in
+          let out : keeps (is_dirty_at set place) ≡ false =
+            subst (λ flags. keeps (dirty_in flags place) ≡ false) flags_are (known.next-position-2.ensures.skips place after (omega only (before, from_to))) in
+          (row, (refl, λ wanted. absurd (grind only (out, wanted))), out))
+        one_more in
+    let (every_below, pairs_below, rows_below) = subst (RowsBelow keeps Related members known.borrow-push_value.new) (let is : position + 1 + (to - (position + 1)) ≡ to = omega only from_to in is) below in
+    (within, wanted, every_below, pairs_below, rows_below)
 
 pub rows_saved_by-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → rows_saved_by-returns-goal {𝓁}
@@ -378,18 +414,45 @@ rows_saved_by-returns generics known component found =
     let world = known.args.registry.now in
     let set = known.entities_with-set.result.now in
     let members = known.members-members.result.now in
-    let every = known.loop-position.invariant.0 in
+    let every = known.loop-position.invariant.2 in
     let Found = λ (it : _). IsRow (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) (generics.K-RowFilter.keeps known.args.kept.now) (Some (entry_of (generics.S-Serializer.id known.args.serializer.now) (generics.S-Serializer.payload known.args.serializer.now))) it in
     let same_set : set ≡ component.entities = grind only (known.entities_with-set.ensures.value, found) in
     let same_members : members ≡ component.entities.members = grind only (known.members-members.ensures.value, same_set) in
     let all : known.loop-position.position ≡ length members =
-        grind only (known.loop-position.is-between, known.loop-position-test.is, known.len.ensures.value) in
+        omega only (known.loop-position.invariant.0, known.loop-position-test.is, known.len.ensures.value) in
     let rows_found : Pairwise (Found set) members every =
-        paired_all (Found set) members every (subst (λ k. Pairwise (Found set) (take k members) every) all known.loop-position.invariant.1) in
+        paired_all (Found set) members every (subst (λ k. Pairwise (Found set) (take k members) every) all known.loop-position.invariant.3) in
     ( every
     , subst (λ them. Pairwise (Found component.entities) them every) same_members
         (subst (λ it. Pairwise (Found it) members every) same_set rows_found)
-    , known.loop-position.invariant.2 )
+    , known.loop-position.invariant.4 )
+
+pub tag_rows-loop-position-init {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → tag_rows-loop-position-init-goal {𝓁}
+tag_rows-loop-position-init generics known =
+    let world = known.args.registry.now in
+    let set = known.entities_with-set.result.now in
+    let members = known.members-members.result.now in
+    let keeps = generics.K-RowFilter.keeps known.args.kept.now in
+    let Related = IsRow None known.this-call.ends world (λ _ _. ⊤) keeps None set in
+    let same_members : members ≡ set.members = known.members-members.ensures.value in
+    let to = known.next-position.result in
+    let flags_are = known.changes.ensures.value in
+    let within : to ≤ length members =
+      omega only (known.next-position.ensures.within, known.changes.ensures.paired, ap length same_members) in
+    let wanted : to < length members → keeps (is_dirty_at set to) ≡ true = λ inside.
+      subst (λ flags. keeps (dirty_in flags to) ≡ true) flags_are
+        (known.next-position.ensures.finds (omega only (inside, known.changes.ensures.paired, ap length same_members))) in
+    let from_to : 0 ≤ to = omega in
+    let below = passed_over keeps Related members known.new-rows.result 0 to (omega only (within, from_to))
+        (λ place index after before _.
+          let row : Row = record { index = index; dirty = is_dirty_at set place; payload = None } in
+          let out : keeps (is_dirty_at set place) ≡ false =
+            subst (λ flags. keeps (dirty_in flags place) ≡ false) flags_are (known.next-position.ensures.skips place after (omega only (before, from_to))) in
+          (row, (refl, λ wanted. absurd (grind only (out, wanted))), out))
+        ([], nothing_yet Related, known.new-rows.ensures.value) in
+    let (every_below, pairs_below, rows_below) = subst (RowsBelow keeps Related members known.new-rows.result) (let is : 0 + to ≡ to = omega in is) below in
+    (within, wanted, every_below, pairs_below, rows_below)
 
 pub tag_rows-loop-position-preserved {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → tag_rows-loop-position-preserved-goal {𝓁}
@@ -397,32 +460,38 @@ tag_rows-loop-position-preserved generics known =
     let world = known.args.registry.now in
     let set = known.entities_with-set.result.now in
     let members = known.members-members.result.now in
-    let position = known.loop-position.position in
     let keeps = generics.K-RowFilter.keeps known.args.kept.now in
     let Related = IsRow None known.this-call.ends world (λ _ _. ⊤) keeps None set in
-    let wraps : (position + 1) % address_space known.target ≡ position + 1 =
-        grind only (known.loop-position-test.is, known.len.range) in
-    let inside : position < length members = grind only (known.loop-position-test.is, known.len.ensures.value) in
+    let same_members : members ≡ set.members = known.members-members.ensures.value in
+    let position = known.loop-position.position in
+    let (_, is_wanted, every, pairs, rows_are) = known.loop-position.invariant in
+    let inside : position < length members = omega only (known.loop-position-test.is, known.len.ensures.value) in
     let element = has_some members position inside in
-    let row : Row = record { index = element.0; dirty = is_dirty_at set position; payload = None } in
-    let every = known.loop-position.invariant.0 in
-    let pairs = paired_pushed Related members position element.0 every (every ++ [ row ]) row element.1 refl
-        known.loop-position.invariant.1 (refl, λ _. tt) in
+    let index = element.0 in
+    let row : Row = record { index = index; dirty = is_dirty_at set position; payload = None } in
     let dirty_is : known.is_dirty_at-dirty.result ≡ row.dirty = known.is_dirty_at-dirty.ensures.value in
-    let rows : known.if-keeps.rows ≡ kept_rows keeps (every ++ [ row ]) =
-        elim known.if-keeps.branch [
-          | inl way ↦
-              let pushed : way.borrow-push_tag.new ≡ known.loop-position.rows ++ [ row ] =
-                  way.push_tag.ensures.value ∙ grind only (way.element-members.is, known.members-members.ensures.value, element.1, dirty_is) in
-              let wanted : keeps row.dirty ≡ true = grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is) in
-              way.rows-is ∙ pushed ∙ ap (λ them. them ++ [ row ]) known.loop-position.invariant.2
-              ∙ sym (kept_pushed keeps every row ∙ grind only wanted)
-          | inr way ↦
-              let unwanted : keeps row.dirty ≡ false = grind only (way.if-keeps.is, known.keeps.ensures.value, dirty_is) in
-              way.rows-is ∙ known.loop-position.invariant.2 ∙ sym (kept_pushed keeps every row ∙ grind only unwanted)
-        ] in
-    subst (λ k. (every : List Row) × Pairwise Related (take k members) every × (known.if-keeps.rows ≡ kept_rows keeps every)) (sym wraps)
-      (every ++ [ row ], pairs, rows)
+    let pushed : known.borrow-push_tag.new ≡ known.loop-position.rows ++ [ row ] =
+        known.push_tag.ensures.value ∙ grind only (known.element-members.is, element.1, dirty_is) in
+    let one_more : RowsBelow keeps Related members known.borrow-push_tag.new (position + 1) =
+        (every ++ [ row ], paired_pushed Related members position index every (every ++ [ row ]) row element.1 refl pairs (refl, λ _. tt),
+          pushed ∙ ap (λ them. them ++ [ row ]) rows_are ∙ sym (kept_pushed keeps every row ∙ grind only (is_wanted inside))) in
+    let to = known.next-position-2.result in
+    let flags_are = known.changes-2.ensures.value in
+    let within : to ≤ length members =
+      omega only (known.next-position-2.ensures.within, known.changes-2.ensures.paired, ap length same_members) in
+    let wanted : to < length members → keeps (is_dirty_at set to) ≡ true = λ inside.
+      subst (λ flags. keeps (dirty_in flags to) ≡ true) flags_are
+        (known.next-position-2.ensures.finds (omega only (inside, known.changes-2.ensures.paired, ap length same_members))) in
+    let from_to : position + 1 ≤ to = omega only (known.next-position-2.ensures.within) in
+    let below = passed_over keeps Related members known.borrow-push_tag.new (position + 1) (to - (position + 1)) (omega only (within, from_to))
+        (λ place index after before _.
+          let row : Row = record { index = index; dirty = is_dirty_at set place; payload = None } in
+          let out : keeps (is_dirty_at set place) ≡ false =
+            subst (λ flags. keeps (dirty_in flags place) ≡ false) flags_are (known.next-position-2.ensures.skips place after (omega only (before, from_to))) in
+          (row, (refl, λ wanted. absurd (grind only (out, wanted))), out))
+        one_more in
+    let (every_below, pairs_below, rows_below) = subst (RowsBelow keeps Related members known.borrow-push_tag.new) (let is : position + 1 + (to - (position + 1)) ≡ to = omega only from_to in is) below in
+    (within, wanted, every_below, pairs_below, rows_below)
 
 pub tag_rows-returns {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → tag_rows-returns-goal {𝓁}
@@ -430,18 +499,18 @@ tag_rows-returns generics known component found =
     let world = known.args.registry.now in
     let set = known.entities_with-set.result.now in
     let members = known.members-members.result.now in
-    let every = known.loop-position.invariant.0 in
+    let every = known.loop-position.invariant.2 in
     let Found = λ (it : _). IsRow None known.this-call.ends world (λ _ _. ⊤) (generics.K-RowFilter.keeps known.args.kept.now) None it in
     let same_set : set ≡ component.entities = grind only (known.entities_with-set.ensures.value, found) in
     let same_members : members ≡ component.entities.members = grind only (known.members-members.ensures.value, same_set) in
     let all : known.loop-position.position ≡ length members =
-        grind only (known.loop-position.is-between, known.loop-position-test.is, known.len.ensures.value) in
+        omega only (known.loop-position.invariant.0, known.loop-position-test.is, known.len.ensures.value) in
     let rows_found : Pairwise (Found set) members every =
-        paired_all (Found set) members every (subst (λ k. Pairwise (Found set) (take k members) every) all known.loop-position.invariant.1) in
+        paired_all (Found set) members every (subst (λ k. Pairwise (Found set) (take k members) every) all known.loop-position.invariant.3) in
     ( every
     , subst (λ them. Pairwise (Found component.entities) them every) same_members
         (subst (λ it. Pairwise (Found it) members every) same_set rows_found)
-    , known.loop-position.invariant.2 )
+    , known.loop-position.invariant.4 )
 
 pub capture_component-returns {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → capture_component-returns-goal {𝓁}

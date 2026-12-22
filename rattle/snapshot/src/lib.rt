@@ -18,7 +18,7 @@ use bit_buffer::BitBuffer;
 use codec::Codec;
 use persist::{Body, Payload, Removal, Rows, Storage};
 use registry::{Key, Registry, SingletonKey};
-use storage::Entity;
+use storage::{Changes, Entity, next_dirty};
 
 use crate::restore::{decoded, rows_of};
 
@@ -482,11 +482,9 @@ pub fn capture_delta<T: Serializers>(
     }
 {
     let slots = registry.entity_slots();
-    let mut entities: Vec<u64> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut storages: Vec<Storage> = Vec::new();
     for index in 0..slots.len() {
-        entities.push(slots[index].to_bits());
         if let Some(id) = registry.component_at_index(index as u32) {
             if is_saved(registry, selection, id) {
                 let storage = capture_component(registry, Some(baseline), serializers, &DirtyRows, id, names.len() as u32)?;
@@ -497,7 +495,7 @@ pub fn capture_delta<T: Serializers>(
             }
         }
     }
-    let (has_entities, free_head, entities) = sent_entities(previous, entities, registry.first_free());
+    let (has_entities, free_head, entities) = sent_entities(previous, slots, registry.first_free());
     Ok(Body { state_token, baseline_token: previous.state_token, has_entities, free_head, entities, names, storages })
 }
 
@@ -545,13 +543,26 @@ fn is_saved(registry: &Registry, selection: &Selection, id: Entity) -> bool
 
 /// Whether a delta has the entities, the free list's head it has, and the slots' bits it has: none if the previous
 /// body has the same ones.
-fn sent_entities(previous: &Body, entities: Vec<u64>, free_head: u32) -> (bool, u32, Vec<u64>)
-    ensures { specs.SendsEntities previous.now entities free_head result.0 result.2 result.1 }
+fn sent_entities(previous: &Body, slots: &[Entity], free_head: u32) -> (bool, u32, Vec<u64>)
+    ensures {
+        (bits : List ℕ) × specs.Pairwise specs.IsSlot slots.now bits
+          × specs.SendsEntities previous.now bits free_head result.0 result.2 result.1
+    }
 {
-    if previous.has_entities && same_bits(&entities, &previous.entities) {
+    if previous.has_entities && are_bits_of(slots, &previous.entities) {
         return (false, previous.free_head, Vec::new());
     }
-    (true, free_head, entities)
+    (true, free_head, slot_bits(slots))
+}
+
+fn slot_bits(slots: &[Entity]) -> Vec<u64>
+    ensures { specs.Pairwise specs.IsSlot slots.now result }
+{
+    let mut bits: Vec<u64> = Vec::with_capacity(slots.len());
+    for index in 0..slots.len() {
+        bits.push(slots[index].to_bits());
+    }
+    bits
 }
 
 /// Whether a delta has anything of the storage's component.
@@ -561,14 +572,15 @@ fn is_changed(storage: &Storage) -> bool
     !storage.rows.is_empty() || !storage.removals.is_empty()
 }
 
-fn same_bits(left: &[u64], right: &[u64]) -> bool
-    ensures { result ≡ true ↔ left.now ≡ right.now }
+/// Whether these are the slots' bits.
+fn are_bits_of(slots: &[Entity], bits: &[u64]) -> bool
+    ensures { result ≡ true ↔ specs.Pairwise specs.IsSlot slots.now bits.now }
 {
-    if left.len() != right.len() {
+    if slots.len() != bits.len() {
         return false;
     }
-    for place in 0..left.len() {
-        if left[place] != right[place] {
+    for index in 0..slots.len() {
+        if slots[index].to_bits() != bits[index] {
             return false;
         }
     }
@@ -579,8 +591,14 @@ fn same_bits(left: &[u64], right: &[u64]) -> bool
 pub(crate) trait RowFilter {
     ghost keeps: { Self → Bool → Bool };
 
-    fn keeps(&self, dirty: bool) -> bool
-        ensures { result ≡ keeps self.now dirty };
+    /// The first position from `from` on whose row it keeps, or the end if there is none.
+    fn next(&self, changes: &[Changes], from: usize) -> usize
+        requires { from ≤ length changes.now }
+        ensures within { (from ≤ result) × (result ≤ length changes.now) }
+        ensures skips {
+            (position : ℕ) → from ≤ position → position < result → keeps self.now (specs.dirty_in changes.now position) ≡ false
+        }
+        ensures finds { result < length changes.now → keeps self.now (specs.dirty_in changes.now result) ≡ true };
 }
 
 /// A full snapshot's rows: every one.
@@ -590,9 +608,8 @@ pub(crate) struct EveryRow;
 impl RowFilter for EveryRow {
     ghost keeps = { λ _ _. true };
 
-    fn keeps(&self, dirty: bool) -> bool {
-        let _ = dirty;
-        true
+    fn next(&self, _: &[Changes], from: usize) -> usize {
+        from
     }
 }
 
@@ -603,8 +620,8 @@ pub(crate) struct DirtyRows;
 impl RowFilter for DirtyRows {
     ghost keeps = { λ _ dirty. dirty };
 
-    fn keeps(&self, dirty: bool) -> bool {
-        dirty
+    fn next(&self, changes: &[Changes], from: usize) -> usize {
+        next_dirty(changes, from)
     }
 }
 
@@ -650,11 +667,11 @@ fn tag_rows<K: RowFilter>(registry: &Registry, kept: &K, id: Entity) -> Rows
     let set = registry.entities_with(id);
     let members = set.members();
     let mut rows = Rows::new();
-    for position in 0..members.len() {
+    let mut position = kept.next(set.changes(), 0);
+    while position < members.len() {
         let dirty = set.is_dirty_at(position);
-        if kept.keeps(dirty) {
-            rows.push_tag(members[position], dirty);
-        }
+        rows.push_tag(members[position], dirty);
+        position = kept.next(set.changes(), position + 1);
     }
     rows
 }
@@ -678,12 +695,12 @@ fn rows_saved_by<S: Serializer, K: RowFilter>(registry: &Registry, baseline: Opt
     let set = registry.entities_with(id);
     let members = set.members();
     let mut rows = Rows::new();
-    for position in 0..members.len() {
+    let mut position = kept.next(set.changes(), 0);
+    while position < members.len() {
         let dirty = set.is_dirty_at(position);
-        if kept.keeps(dirty) {
-            let entity = registry.member_entity(id, position);
-            rows.push_value(members[position], dirty, &Saved { registry, baseline, serializer, entity });
-        }
+        let entity = registry.member_entity(id, position);
+        rows.push_value(members[position], dirty, &Saved { registry, baseline, serializer, entity });
+        position = kept.next(set.changes(), position + 1);
     }
     rows
 }

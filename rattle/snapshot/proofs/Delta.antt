@@ -5,7 +5,8 @@ from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Delta ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Option, Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
-from Rattle.snapshot.crate.needs use same_bits-loop-place-preserved-goal, same_bits-returns-goal,
+from Rattle.snapshot.crate.needs use
+    slot_bits-loop-index-preserved-goal, slot_bits-returns-goal, are_bits_of-loop-index-preserved-goal, are_bits_of-returns-goal,
     capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
 from Rattle.snapshot.specs.Lemmas.Pairs use paired_all
 from Rattle.snapshot.specs use selects, HasSent, IsDeltaOf, SendsEntities
@@ -23,36 +24,53 @@ from Prim.Native.Nat use suc
 from Rattle.snapshot.specs use Component, Ends, Entity, IsDeltaSoFar, IsDeltaStored, IsNamed, Pairwise, Storage, World,
     changed_components, changed_storages, is_changed, numbered
 from native.List use get_elem?
+from native.Nat use mod-eq_of_lt
 from RattleLanguage.Target use address_space
 from std.Path use ap, subst, sym, ◌∙◌
 
--- The next bits are the same, so the bits so far still are.
-pub same_bits-loop-place-preserved {𝓁} : same_bits-loop-place-preserved-goal {𝓁}
-same_bits-loop-place-preserved known =
-    let left = known.args.left.now in
-    let right = known.args.right.now in
-    let place = known.loop-place.place in
-    let inv = known.loop-place.invariant in
-    let wraps : (place + 1) % address_space known.target ≡ place + 1 = grind only (known.loop-place-test.is, known.len-3.range) in
-    let same : take (place + 1) left ≡ take (place + 1) right =
-        take_next left place known.element-left.value known.element-left.is
-        ∙ ap (λ prefix. prefix ++ [ known.element-left.value ]) inv.1
-        ∙ ap (λ x. take place right ++ [ x ]) known.if-left-right.is
-        ∙ sym (take_next right place known.element-right.value known.element-right.is) in
-    subst (λ k. (length left ≡ length right) × (take k left ≡ take k right)) (sym wraps) (inv.0, same)
+-- ---- Slots and their bits
 
--- Every bit is the same, and there are as many on each side.
-pub same_bits-returns {𝓁} : same_bits-returns-goal {𝓁}
-same_bits-returns known =
-    let left = known.args.left.now in
-    let right = known.args.right.now in
-    let inv = known.loop-place.invariant in
-    let every : known.loop-place.place ≡ length left =
-        grind only (known.loop-place.is-between, known.loop-place-test.is, known.len-3.ensures.value) in
-    let both : known.loop-place.place ≡ length right = every ∙ inv.0 in
-    let equal : left ≡ right =
-        sym (take_all left) ∙ ap (λ k. take k left) (sym every) ∙ inv.1 ∙ ap (λ k. take k right) both ∙ take_all right in
-    (λ _. equal, λ _. refl)
+wraps_not : (index count space : ℕ) → index < count → count < space → (index + 1) % space ≡ index + 1
+wraps_not index count space inside fits = mod-eq_of_lt (omega only (inside, fits))
+
+pub slot_bits-loop-index-preserved {𝓁} : slot_bits-loop-index-preserved-goal {𝓁}
+slot_bits-loop-index-preserved known =
+    let slots = known.args.slots.now in
+    let index = known.loop-index.index in
+    subst (λ count. Pairwise IsSlot (take count slots) known.borrow-push.new)
+      (sym (wraps_not index known.len-2.result (address_space known.target) known.loop-index-test.is known.len-2.range))
+      (subst (Pairwise IsSlot (take (index + 1) slots)) (sym known.push.ensures.value)
+        (paired_taken IsSlot slots index known.element-slots.value known.loop-index.bits known.to_bits.result known.element-slots.is known.loop-index.invariant
+          (known.to_bits.ensures.value, known.to_bits.ensures.index_fits)))
+
+pub slot_bits-returns {𝓁} : slot_bits-returns-goal {𝓁}
+slot_bits-returns known =
+    let slots = known.args.slots.now in
+    let every : known.loop-index.index ≡ length slots = omega only (known.loop-index.is-between, known.loop-index-test.is, known.len-2.ensures.value) in
+    paired_all IsSlot slots known.loop-index.bits (subst (λ count. Pairwise IsSlot (take count slots) known.loop-index.bits) every known.loop-index.invariant)
+
+pub are_bits_of-loop-index-preserved {𝓁} : are_bits_of-loop-index-preserved-goal {𝓁}
+are_bits_of-loop-index-preserved known =
+    let slots = known.args.slots.now in
+    let bits = known.args.bits.now in
+    let index = known.loop-index.index in
+    let (lengths, so_far) = known.loop-index.invariant in
+    (lengths, subst (λ count. Pairwise IsSlot (take count slots) (take count bits))
+      (sym (wraps_not index known.len-3.result (address_space known.target) known.loop-index-test.is known.len-3.range))
+      (subst (Pairwise IsSlot (take (index + 1) slots)) (sym (take_next bits index known.element-bits.value known.element-bits.is))
+        (paired_taken IsSlot slots index known.element-slots.value (take index bits) known.element-bits.value known.element-slots.is so_far
+          (sym known.if-to_bits-bits.is ∙ known.to_bits.ensures.value, known.to_bits.ensures.index_fits))))
+
+pub are_bits_of-returns {𝓁} : are_bits_of-returns-goal {𝓁}
+are_bits_of-returns known =
+    let slots = known.args.slots.now in
+    let bits = known.args.bits.now in
+    let (lengths, so_far) = known.loop-index.invariant in
+    let every : known.loop-index.index ≡ length slots = omega only (known.loop-index.is-between, known.loop-index-test.is, known.len-3.ensures.value) in
+    let all : Pairwise IsSlot (take (length slots) slots) bits =
+      subst (Pairwise IsSlot (take (length slots) slots)) (ap (λ count. take count bits) lengths ∙ take_all bits)
+        (subst (λ count. Pairwise IsSlot (take count slots) (take count bits)) every so_far) in
+    (λ _. paired_all IsSlot slots bits all, λ _. refl)
 
 -- Lists of storages a storage at a time.
 pub changed_pushed : (every : List Storage) (storage : Storage)
@@ -152,12 +170,10 @@ capture_delta-returns generics known body is_ok =
     let previous = known.args.previous.now in
     let slots = known.entity_slots-slots.result.now in
     let so_far = known.loop-index.invariant in
-    let bits = known.loop-index.entities in
     let sent = known.sent_entities-has_entities.result in
+    let (bits, all_slots, sends) = known.sent_entities-has_entities.ensures.value in
     let every_slot : known.loop-index.index ≡ length slots =
         grind only (known.loop-index.is-between, known.loop-index-test.is, known.len.ensures.value) in
-    let all_slots : Pairwise IsSlot slots bits =
-        paired_all IsSlot slots bits (subst (λ k. Pairwise IsSlot (take k slots) bits) every_slot so_far.1) in
     let counted : known.loop-index.index ≡ length bits = every_slot ∙ sym all_slots.count in
     let literal : Body = record {
       state_token = known.args.state_token;
@@ -176,16 +192,15 @@ capture_delta-returns generics known body is_ok =
       bits = bits;
       slot_bits = all_slots;
       store = known.entity_slots-slots.ensures.image;
-      entities = subst (λ head. SendsEntities previous bits head sent.0 sent.2 sent.1) known.first_free.ensures.value
-          known.sent_entities-has_entities.ensures.value;
+      entities = subst (λ head. SendsEntities previous bits head sent.0 sent.2 sent.1) known.first_free.ensures.value sends;
       changes = subst (λ k. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
           (generics.T-Serializers.entries known.args.serializers.now) (components_below selected world k) known.loop-index.names known.loop-index.storages)
-        counted so_far.2;
+        counted so_far.1;
     } in
     subst (λ it. IsDeltaOf (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
         (generics.T-Serializers.entries known.args.serializers.now) selected previous known.args.state_token it) (grind only is_ok) built
 
--- The slot's bits are pushed, and the component at the index, if any, has its delta kept if it changed.
+-- The component at the index, if any, has its delta kept if it changed.
 pub capture_delta-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-loop-index-preserved-goal {𝓁}
 capture_delta-loop-index-preserved generics known =
@@ -205,10 +220,6 @@ capture_delta-loop-index-preserved generics known =
     let one_more : index + 1 ≡ suc index = omega in
     let next_below : components_below selected world (index + 1) ≡ below ++ listed selected (world.components index) =
         ap (λ k. components_below selected world k) one_more in
-    let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
-        subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
-          (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
-            known.element-slots.is so_far.1 (known.to_bits.ensures.value, known.to_bits.ensures.index_fits)) in
     let rest : SoFar (components_below selected world (index + 1)) after.names after.storages =
         elim after.branch [
           | inl way ↦
@@ -237,17 +248,17 @@ capture_delta-loop-index-preserved generics known =
                               let named : IsNamed (length known.loop-index.names) component inner.from.result =
                                   grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
                               let pushed = so_far_changed baseline ends world Saves serializers below known.loop-index.names
-                                  known.loop-index.storages component storage inner.from.result so_far.2 stored changed
+                                  known.loop-index.storages component storage inner.from.result so_far.1 stored changed
                                   (kept.1 ∙ kept_one.len-then-is_saved.ensures.value) named in
                               subst (λ names. SoFar (below ++ [ component ]) names after.storages)
-                                (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is ∙ inner.push-then-is_changed.ensures.value))
+                                (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is ∙ inner.push.ensures.value))
                                 (subst (λ storages. SoFar (below ++ [ component ]) (known.loop-index.names ++ [ inner.from.result ]) storages)
-                                  (sym (way.storages-is ∙ kept_one.storages-is ∙ inner.storages-is ∙ inner.push-then-is_changed-2.ensures.value))
+                                  (sym (way.storages-is ∙ kept_one.storages-is ∙ inner.storages-is ∙ inner.push-then-is_changed.ensures.value))
                                   pushed)
                           | inr inner ↦
                               let unchanged : is_changed storage ≡ false = sym kept_one.is_changed.ensures.value ∙ inner.if-is_changed.is in
                               let kept_so_far = so_far_unchanged baseline ends world Saves serializers below known.loop-index.names
-                                  known.loop-index.storages component storage so_far.2 stored unchanged in
+                                  known.loop-index.storages component storage so_far.1 stored unchanged in
                               subst (λ names. SoFar (below ++ [ component ]) names after.storages)
                                 (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is))
                                 (subst (λ storages. SoFar (below ++ [ component ]) known.loop-index.names storages)
@@ -261,7 +272,7 @@ capture_delta-loop-index-preserved generics known =
                         ∙ append-nil below in
                     subst (λ them. SoFar them after.names after.storages) (sym same)
                       (subst (λ names. SoFar below names after.storages) (sym (way.names-is ∙ skipped.names-is))
-                        (subst (λ storages. SoFar below known.loop-index.names storages) (sym (way.storages-is ∙ skipped.storages-is)) so_far.2))
+                        (subst (λ storages. SoFar below known.loop-index.names storages) (sym (way.storages-is ∙ skipped.storages-is)) so_far.1))
               ]
           | inr way ↦
               let none : world.components index ≡ None =
@@ -270,13 +281,13 @@ capture_delta-loop-index-preserved generics known =
                   next_below ∙ ap (λ it. below ++ listed selected it) none ∙ append-nil below in
               subst (λ them. SoFar them after.names after.storages) (sym same)
                 (subst (λ names. SoFar below names after.storages) (sym way.names-is)
-                  (subst (λ storages. SoFar below known.loop-index.names storages) (sym way.storages-is) so_far.2))
+                  (subst (λ storages. SoFar below known.loop-index.names storages) (sym way.storages-is) so_far.1))
         ] in
     let counted : length after.names ≤ length (components_below selected world (index + 1)) =
         grind only (rest.names_are.count, rest.each.count, changed_lengths (components_below selected world (index + 1)) rest.every (sym rest.each.count),
           changed_at_most rest.every) in
     let few : length after.names ≤ index + 1 = omega only (counted, below_count selected world (index + 1)) in
-    subst (λ k. (length after.names ≤ k) × Pairwise IsSlot (take k slots) known.borrow-push.new
+    subst (λ k. (length after.names ≤ k)
           × SoFar (components_below selected world k) after.names after.storages)
-      (sym wraps) (few, entities, rest)
+      (sym wraps) (few, rest)
 

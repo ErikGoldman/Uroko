@@ -1,5 +1,7 @@
 use core::marker::Model;
 
+ghost { from native.List use get_elem? };
+
 use crate::index_map::IndexMap;
 use crate::{Entity, NO_INDEX};
 
@@ -14,6 +16,33 @@ pub struct Removal {
 pub struct Changes {
     pub dirty: bool,
     pub added: bool,
+}
+
+/// The first position from `from` on that is dirty, or the end if none is. Most of a large set's members are clean
+/// between snapshots, so it looks at eight at once.
+pub fn next_dirty(changes: &[Changes], from: usize) -> usize
+    requires { from ≤ length changes.now }
+    ensures within { (from ≤ result) × (result ≤ length changes.now) }
+    ensures skips { (position : ℕ) → from ≤ position → position < result → specs.dirty_in changes.now position ≡ false }
+    ensures finds { result < length changes.now → specs.dirty_in changes.now result ≡ true }
+{
+    let mut at = from;
+    while changes.len() - at >= 8 && !any_dirty(&changes[at..at + 8]) {
+        at += 8;
+    }
+    while at < changes.len() && !changes[at].dirty {
+        at += 1;
+    }
+    at
+}
+
+/// Whether any of eight is dirty. It has no branch for each, since most are clean.
+#[inline(always)]
+fn any_dirty(eight: &[Changes]) -> bool
+    requires { length eight.now ≡ 8 }
+    ensures { result ≡ false → (place : ℕ) (changes : types.sparse_set-Changes) → get_elem? eight.now place ≡ Some changes → changes.dirty ≡ false }
+{
+    eight[0].dirty | eight[1].dirty | eight[2].dirty | eight[3].dirty | eight[4].dirty | eight[5].dirty | eight[6].dirty | eight[7].dirty
 }
 
 const UNCHANGED: Changes = Changes { dirty: false, added: false };
@@ -356,6 +385,15 @@ impl SparseSet {
         ensures { result ≡ specs.is_dirty_at self.now position }
     {
         self.changes[position].dirty
+    }
+
+    /// Each member's changes, by position.
+    pub fn changes(&self) -> &[Changes]
+        ensures { result.now ≡ self.now.changes }
+        ensures paired { length result.now ≡ length self.now.members }
+    {
+        let _ = &self.positions;
+        &self.changes
     }
 
     pub fn is_added_at(&self, position: usize) -> bool

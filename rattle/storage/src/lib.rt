@@ -13,7 +13,7 @@ mod tests;
 
 pub use column::Column;
 pub use entity::{Entity, EntityStore};
-pub use sparse_set::{Changes, Changing, Removal, SparseSet};
+pub use sparse_set::{Changes, Changing, Removal, SparseSet, next_dirty};
 
 /// No entity has this index, so tables use it for "none".
 pub const NO_INDEX: u32 = u32::MAX;

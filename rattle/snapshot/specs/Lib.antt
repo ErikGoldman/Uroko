@@ -3,3 +3,4 @@ pub mod Bodies
 pub mod Copies
 pub from Bodies use *
 pub from Copies use *
+pub from Rattle.storage.specs.Sets use dirty_in, is_dirty_at

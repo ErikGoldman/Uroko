@@ -4,11 +4,11 @@ mod Changes ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌
+    List, None, Option, Some, [], drop, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from Rattle.alloc.specs.Vec use swap_remove
 
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same, at_take, has_some
 from Rattle.storage.specs.Lemmas.Lists use
     among_swapped, at_place_of, changed_at_is, gone, has_room, has_small_places, inverse_after_push, inverse_after_swap,
     inverse_after_swap_remove, inverse_distinct, inverse_is_place_of, place_of_at, is_in_at, is_in_if_placed, is_updated,
@@ -505,3 +505,34 @@ sparse_set-impl-SparseSet-forget_removal-returns-clause-had_one known =
     let inside = at_bound self.removals place at in
     let found = (valid.removals_placed index place).0 is in
     sym (ap is_some (ap (λ old. old.removals index) self.is ∙ latest))
+
+-- ---- `next_dirty`
+
+at_drop_more : {A : Type 0} (list : List A) (skipped place : ℕ) → get_elem? (drop skipped list) place ≡ get_elem? list (skipped + place)
+at_drop_more list zero place = (let is : place ≡ 0 + place = omega in ap (get_elem? list) is)
+at_drop_more [] (suc skipped) place = grind
+at_drop_more (first ∷ rest) (suc skipped) place =
+    let is : suc (skipped + place) ≡ suc skipped + place = omega in at_drop_more rest skipped place ∙ ap (get_elem? (first ∷ rest)) is
+
+-- The eight that `any_dirty` looked at are the next eight.
+pub sparse_set-next_dirty-loop-changes-preserved {𝓁} : needs.sparse_set-next_dirty-loop-changes-preserved-goal {𝓁}
+sparse_set-next_dirty-loop-changes-preserved known =
+    let changes = known.args.changes.now in
+    let at = known.loop-changes.at in
+    let (begins, within, skipped) = known.loop-changes.invariant in
+    let is_next : known.at.result ≡ at + 8 = known.at.is in
+    (omega only (begins, is_next), omega only (is_next, known.if-len-ge8.is, known.len.ensures.value, within), λ position after before.
+      let cases : (position < at) ⊎ (at ≤ position) = omega in
+      elim cases [
+        | inl passed ↦ skipped position after passed
+        | inr new ↦
+            let inside : position < length changes = omega only (before, is_next, known.if-len-ge8.is, known.len.ensures.value, within) in
+            let (it, there) = has_some changes position inside in
+            let in_eight : get_elem? known.index.result.now (position - at) ≡ Some it =
+              ap (λ eight. get_elem? eight (position - at)) known.index.ensures.value
+              ∙ at_drop_more (take (at + 8) changes) at (position - at)
+              ∙ (let is : at + (position - at) ≡ position = omega only new in ap (get_elem? (take (at + 8) changes)) is)
+              ∙ at_take changes (at + 8) position (omega only (before, is_next)) ∙ there in
+            let clean = known.any_dirty.ensures.value known.if-not-any_dirty.is (position - at) it in_eight in
+            grind only (there, clean)
+      ])
