@@ -22,8 +22,9 @@ from Rattle.persist.crate.proofs.Fields use bool_then, from_start, no_bits, numb
 from Rattle.persist.crate.proofs.Names use append_nothing, append_twice
 use Rattle.persist.crate.proofs.Lists as L
 from std.List use append-nil
+from Rattle.persist.specs.Lemmas.Rows use length-rows_in, row_at
 from Rattle.persist.crate.proofs.RowLists use
-    all_within, length-rows_in, row_at, rows_kept, rows_pushed, same_row, added_within, tag_with, too_long, valid_with,
+    all_within, rows_kept, rows_pushed, same_row, added_within, tag_with, too_long, valid_with, 
     valid_without, value_added
 from native.List use length-append
 from Rattle.storage.specs.Lemmas.Lists use at_pushed

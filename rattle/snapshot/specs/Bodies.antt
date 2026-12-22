@@ -16,7 +16,7 @@ from Rattle.storage.specs.Sets use Set, indices_of, is_dirty_at, latest_in
 from Rattle.storage.types use NO_INDEX
 from Rattle.registry.specs.Worlds use KeyValue
 from native.List use get_elem?
-pub from Rattle.bit_buffer.specs use append
+pub from Rattle.bit_buffer.specs use append, slice
 pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
 pub from Rattle.registry.specs use value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
     AllPruned, AllCleared, HasName, name_at, Changes, IsSame, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, internal_at, is_entity, value_of

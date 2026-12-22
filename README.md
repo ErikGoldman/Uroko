@@ -170,8 +170,8 @@ Some design choices:
 ## What is formally proved
 
 Every library crate but `c_pool` is proved when it builds. A crate builds only if its proofs check. Each is proved to
-have no undefined behaviour: no out-of-bounds access, use after free or data race. All but `persist` and
-`parallel` are `#![total]`, so each of their functions is also proved to end and never to panic, unless its
+have no undefined behaviour: no out-of-bounds access, use after free or data race. All but `parallel`
+are `#![total]`, so each of their functions is also proved to end and never to panic, unless its
 `panics_only_if` clause says when it may. Each crate also proves its own contracts:
 
 | Crate | Proved |

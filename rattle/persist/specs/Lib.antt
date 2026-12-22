@@ -1,5 +1,7 @@
 -- The bytes of a frame.
 
+pub mod Lemmas
+
 from Rattle.persist.types use body-Body, body-Removal as Removal, body-Storage, rows-Head as Head, rows-Span as Span
 from RattleGenerated.Prelude use Err, Ok, Result, ⊤, Bool, List, None, Option, Some, [], false, true, length, take, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from Rattle.bit_buffer.specs use ZeroFrom, bits_of, bytes_for

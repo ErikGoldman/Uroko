@@ -9,19 +9,10 @@ from Rattle.bit_buffer.specs use Buffer, append, slice
 from Rattle.bit_buffer.specs.Lemmas.Views use length-slice
 from Rattle.persist.specs use AreWithin, Decides, HasPayload, IsWithin, RowValid, Row, row_in, rows_in, value_in
 from Rattle.persist.types use rows-Head as Head, rows-Span as Span
+from Rattle.persist.specs.Lemmas.Rows use row_at
 from Rattle.storage.specs.Lemmas.Lists use at_pushed
 from native.List use get_elem?, length-append
 from std.Path use ap, subst, sym, ◌∙◌
-
-pub length-rows_in : (bits : List Bool) (heads : List Head) → length (rows_in bits heads) ≡ length heads
-length-rows_in bits [] = refl
-length-rows_in bits (head ∷ rest) = ap suc (length-rows_in bits rest)
-
-pub row_at : (bits : List Bool) (heads : List Head) (place : ℕ) (head : Head) → get_elem? heads place ≡ Some head
-    → get_elem? (rows_in bits heads) place ≡ Some (row_in bits head)
-row_at bits [] place head found = absurd (grind only found)
-row_at bits (first ∷ rest) zero head found = grind only found
-row_at bits (first ∷ rest) (suc place) head found = row_at bits rest place head found
 
 pub no_row_at : (bits : List Bool) (heads : List Head) (place : ℕ) → get_elem? heads place ≡ None
     → get_elem? (rows_in bits heads) place ≡ None

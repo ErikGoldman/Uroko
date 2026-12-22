@@ -33,18 +33,19 @@ pub trait Payload {
         ensures wrote { wrote self.now this-call.ends };
 }
 
-/// Where in the buffer a value's bits are.
+/// Where in its rows' bits a value is.
 #[derive(Clone, Copy, Drop)]
-struct Span {
-    start: usize,
-    end: usize,
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
 }
 
+/// A row, with where its value is in place of the value.
 #[derive(Clone, Copy, Drop)]
-struct Head {
-    index: u32,
-    dirty: bool,
-    value: Option<Span>,
+pub struct Head {
+    pub index: u32,
+    pub dirty: bool,
+    pub value: Option<Span>,
 }
 
 #[derive(Drop)]
@@ -112,6 +113,14 @@ impl Rows {
         let Some(span) = self.heads[place].value else { return false };
         out.write_range_of(&self.bits, span.start, span.end);
         true
+    }
+
+    /// What the rows are made of: each one's head, and the bits that the heads' spans are of.
+    pub fn parts(&self) -> (&[Head], &BitBuffer)
+        ensures rows { self.now ≡ specs.rows_in result.1.now.bits result.0.now }
+        ensures within { specs.AreWithin result.1.now.bits result.0.now }
+    {
+        (&self.heads, &self.bits)
     }
 
     fn is_valid_at(&self, place: usize, is_tag: bool) -> bool

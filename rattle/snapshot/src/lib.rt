@@ -18,7 +18,7 @@ pub use tracker::{DirtySnapshotTracker, FrameKind, TrackerError};
 
 use bit_buffer::BitBuffer;
 use codec::Codec;
-use persist::{Body, Payload, Removal, Rows, Storage};
+use persist::{Body, Payload, Removal, Rows, Span, Storage};
 use registry::{Key, Registry, SingletonKey};
 use storage::{Changes, Entity, next_dirty};
 
@@ -237,14 +237,14 @@ fn decoded_rows<T: Drop, C: Codec<Value = T>>(codec: &C, key: &Key<T>, baseline:
     }
 {
     let id = key.id();
-    let mut values: Vec<T> = Vec::new();
-    let mut bits = BitBuffer::new();
-    for place in 0..storage.rows.len() {
-        let (index, _) = storage.rows.member_at(place);
-        if !storage.rows.copy_value(place, &mut bits) {
-            return Err(RestoreError::Payload(id));
-        }
-        values.push(decoded(codec, quantized_at(codec, key, baseline, index), id, &mut bits)?);
+    let (heads, source) = storage.rows.parts();
+    // A codec reads through a `&mut BitBuffer`, whose cursor moves, so it is given a copy: one for all the rows.
+    let mut bits = source.clone();
+    let mut values: Vec<T> = Vec::with_capacity(heads.len());
+    for place in 0..heads.len() {
+        let head = heads[place];
+        let Some(span) = head.value else { return Err(RestoreError::Payload(id)) };
+        values.push(decoded(codec, quantized_at(codec, key, baseline, head.index), id, span, &mut bits)?);
     }
     Ok(values)
 }
@@ -358,7 +358,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
             return Err(RestoreError::Payload(id));
         }
         let previous = singleton_quantized_at(&self.codec, &self.key, baseline, index);
-        let value = decoded(&self.codec, previous, id, &mut bits)?;
+        let value = decoded(&self.codec, previous, id, Span { start: 0, end: bits.bit_size() }, &mut bits)?;
         let _replaced = registry.restore_singleton(&self.key, value, dirty);
         Ok(())
     }

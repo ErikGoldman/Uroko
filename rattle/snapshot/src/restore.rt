@@ -2,7 +2,7 @@
 
 use bit_buffer::BitBuffer;
 use codec::{Codec, DecodeError};
-use persist::{Body, Storage};
+use persist::{Body, Span, Storage};
 use registry::{Registry, Row, RowError};
 use storage::{Entity, Removal};
 
@@ -123,7 +123,7 @@ fn restore_storage<T: Serializers>(
 pub(crate) fn rows_of(storage: &Storage) -> Vec<Row>
     ensures { specs.Pairwise specs.IsRowOf storage.now.rows result }
 {
-    let mut rows: Vec<Row> = Vec::new();
+    let mut rows: Vec<Row> = Vec::with_capacity(storage.rows.len());
     for place in 0..storage.rows.len() {
         let (index, dirty) = storage.rows.member_at(place);
         rows.push(Row { index, dirty });
@@ -147,19 +147,22 @@ pub(crate) fn removals_of(id: Entity, storage: &Storage) -> Result<Vec<Removal>,
     Ok(removals)
 }
 
-/// The one value of a row's payload, read against the baseline's quantized value if there is one, which has to be
-/// all of it.
-pub(crate) fn decoded<C: Codec>(codec: &C, previous: Option<C::Quantized>, id: Entity, bits: &mut BitBuffer)
+/// The value whose bits the span is of, read against the baseline's quantized value if there is one. It has to be all
+/// of them.
+pub(crate) fn decoded<C: Codec>(codec: &C, previous: Option<C::Quantized>, id: Entity, span: Span, bits: &mut BitBuffer)
     -> Result<C::Value, RestoreError>
     requires { specs.IfSome (C-Codec.Fits codec.now) previous }
+    requires within { (span.start ≤ span.end) × (span.end ≤ length bits.old.bits) }
+    ensures keeps { bits.new.bits ≡ bits.old.bits }
     ensures reads_back {
         (quantized : C-Quantized) → C-Codec.Fits codec.now quantized
-        → bits.old ≡ record { bits = C-Codec.encoded codec.now previous quantized; cursor = 0 }
+        → specs.slice span.start span.end bits.old.bits ≡ C-Codec.encoded codec.now previous quantized
         → result ≡ Ok (C-Codec.restored codec.now quantized)
     }
 {
+    bits.seek(span.start);
     let Ok(quantized) = read_against(codec, previous, bits) else { return Err(RestoreError::Payload(id)) };
-    if bits.remaining_bits() != 0 {
+    if bits.read_offset_bits() != span.end {
         return Err(RestoreError::Payload(id));
     }
     Ok(codec.dequantize(&quantized))
@@ -168,6 +171,7 @@ pub(crate) fn decoded<C: Codec>(codec: &C, previous: Option<C::Quantized>, id: E
 /// Reads a quantized value against the baseline's quantized value, if there is one.
 fn read_against<C: Codec>(codec: &C, previous: Option<C::Quantized>, input: &mut BitBuffer) -> Result<C::Quantized, DecodeError>
     requires { specs.IfSome (C-Codec.Fits codec.now) previous }
+    ensures keeps { input.new.bits ≡ input.old.bits }
     ensures fits { (value : C-Quantized) → result ≡ Ok value → C-Codec.Fits codec.now value }
     ensures reads_back {
         (value : C-Quantized) → C-Codec.Fits codec.now value → specs.IsNext (C-Codec.encoded codec.now previous value) input.old

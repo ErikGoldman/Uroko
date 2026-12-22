@@ -199,6 +199,14 @@ impl BitBuffer {
         self.read_bit = 0;
     }
 
+    /// Moves the reader to this bit.
+    pub fn seek(&mut self, bit: usize)
+        requires { bit ≤ length self.old.bits }
+        ensures { self.new ≡ record { bits = self.old.bits; cursor = bit } }
+    {
+        self.read_bit = bit;
+    }
+
     pub fn write_bool(&mut self, value: bool)
         ensures { self.new ≡ specs.append self.old [ value ] }
     {

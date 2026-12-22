@@ -59,11 +59,12 @@ restore-removals_of = record {
   loop-place = λ now. Pairwise IsLoaded (take now.place now.storage.now.removals) now.removals;
 }
 
--- The values so far are those of the rows so far.
+-- The values so far are those of the rows so far, and the bits are still the rows'.
 abbrev pub decoded_rows {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
     ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → decoded_rows-given {𝓁, _} generics
 decoded_rows generics = record {
-  loop-place = λ now. Pairwise (IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored now.args.codec.now
+  loop-place = λ now. (now.bits.bits ≡ now.source.now.bits)
+      × Pairwise (IsValueOf generics.C-Codec.Fits generics.C-Codec.encoded generics.C-Codec.restored now.args.codec.now
         (λ index. quantized_if generics.C-Codec.quantized now.args.codec.now
           (baseline_value now.args.key.now now.this-call.ends (now_of now.args.baseline) index)))
         (take now.place now.args.storage.now.rows) now.values;
