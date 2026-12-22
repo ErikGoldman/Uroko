@@ -8,3 +8,4 @@ pub mod Runs
 pub mod Schedules
 pub mod Stage
 pub mod Structure
+pub mod Together

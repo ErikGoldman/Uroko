@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, true, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.jobs.crate.given use
     receipt-are_of-given,
-    access-lists-given, access-impl-Access-structural_of-given, access-impl-Access-has_writes-given, structural-are_allowed-given, structural-make_all-given, structural-count_of-given,
+    access-lists-given, access-impl-Access-structural_of-given, access-impl-Access-has_writes-given, together-run_turns-given, structural-are_allowed-given, structural-make_all-given, structural-count_of-given,
     structural-impl-Structural-A-F-2-run_until_edited-given, structural-impl-Structural-A-F-2-run_for-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
     runner-impl-Jobs-run_jobs_with-given, runner-job_accesses-given, runner-impl-Jobs-access_of-given, runner-entities_by_stage-given, runner-entities_at-given, runner-impl-Jobs-schedule_of-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
@@ -12,7 +12,7 @@ from Rattle.registry.specs use IsIn, indices_of, no_filter, with_terms
 from Rattle.registry.types use Current
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
-from Rattle.jobs.specs use AreAt, AreNamed, AreOf, AreOn, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
+from Rattle.jobs.specs use AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.jobs.types use runner-Stage as Stage, structural-Edit as Edit
@@ -187,3 +187,9 @@ access-impl-Access-structural_of generics = record {
   loop-which = λ now. now.writes ≡ may_write (generics.A-Ask.written now.args.ask.now) (take now.which now.args.declared.now);
 }
 
+-- A task for each turn that has been taken, which does what the turn does.
+abbrev pub together-run_turns {𝓁} : (generics : _) → together-run_turns-given {𝓁, _} generics
+together-run_turns generics = record {
+  loop-turn = λ now. (done : List generics.T.Value) × (now.turn-iterator-initial ≡ done ++ now.turn-iterator)
+      × Covers (λ turn task. task.turn ≡ turn) done now.tasks;
+}

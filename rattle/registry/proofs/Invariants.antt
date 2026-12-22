@@ -7,7 +7,7 @@ from Rattle.registry.crate.given use registry-impl-Registry-show_valid-given
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-has_each-given, registry-views-impl-Registry-has_none-given,
-    registry-views-impl-Registry-kept_by-given, registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
+    registry-views-impl-Registry-kept_by-given, registry-views-impl-Registry-walk_of-given, registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, view-Run-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
     registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
@@ -33,7 +33,7 @@ from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
 from Rattle.registry.crate.proofs.Visits use Visited
 from Rattle.registry.crate.proofs.Walks use Called, backwards
-from Rattle.registry.specs use Calls, Uses, IsKept, KeepsSame, chosen, walk_at
+from Rattle.registry.specs use Calls, Uses, IsKept, KeepsSame, WalksAll, chosen, walk_at
 from RattleGenerated.Prelude use ◌&&◌
 from Rattle.registry.specs use Matches
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -91,7 +91,12 @@ registry-views-impl-Registry-matching = record {
 
 abbrev pub registry-views-impl-Registry-kept_by {𝓁} : registry-views-impl-Registry-kept_by-given {𝓁, _}
 registry-views-impl-Registry-kept_by = record {
-  loop-index = λ now. Visited (Keeps now.args.self.now now.args.filter.now) Some now.index now.found;
+  loop-position = λ now. Visited (Keeps now.args.self.now now.args.filter.now) (walk_at now.walk) now.position now.found;
+}
+
+abbrev pub registry-views-impl-Registry-walk_of {𝓁} : registry-views-impl-Registry-walk_of-given {𝓁, _}
+registry-views-impl-Registry-walk_of = record {
+  loop-which = λ now. WalksAll (Keeps now.args.self.now now.args.filter.now) now.walk;
 }
 
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where

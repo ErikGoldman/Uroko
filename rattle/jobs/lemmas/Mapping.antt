@@ -6,7 +6,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, not, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
 from Rattle.registry.specs.Lending use dirty_at
-from Rattle.registry.specs use Calls, Entity, GivesValue, Lent, Uses, indices_of
+from Rattle.registry.specs use Calls, Entity, GivesValue, Kept, Lent, Uses, indices_of
 from Rattle.jobs.specs.Turns use IsCalledFor, MapsEach, RanFor
 from Rattle.registry.specs.Groups use Regrouped
 from Rattle.registry.specs.Queries use HoldsPart, IsSettled, LeavesValues, LendsValues, part_finds, part_has, part_lent
@@ -131,33 +131,41 @@ mod _ {𝓁} {T Body Entry : Type 0} (entry : MutValue T → Entry) (post : Body
       let (new, left_is, rest_mapped) = maps rest next then after left (subst Does (sym same) does) once calls in
       (new, left_is, called_first old next new entity rest item place not_again at was_there is did rest_mapped)
 
-  -- From where the registry lends the component to where it has it back.
-  pub maps_each : (key : KeyValue T) (ends : Ends) (old packed new : World) (query : Option (Lent T)) (body : MutValue Body)
-      → IsKeyOf old key → IsKeyOf new key → new.entities ≡ old.entities → Regrouped old packed
-      → HoldsPart key.id.index (part_lent query) packed → LendsValues key.reading ends key.id.index query packed
-      → is_some (part_lent query) ≡ true
-      → RanFor (Uses GivesValue entry post) IsSettled query body
+  -- What running a job that asks to write the component leaves, from where the registry lends it to where it has it back.
+  abbrev pub RanOn : KeyValue T → Ends → (old packed new : World) → MutValue Body → Type 𝓁
+  RanOn key ends old packed new body = (query : Option (Lent T))
+      × (HoldsPart key.id.index (part_lent query) packed × LendsValues key.reading ends key.id.index query packed)
+      × (is_some (part_lent query) ≡ true)
+      × RanFor (Uses GivesValue entry post) IsSettled query body
           (IsCalledFor (λ query. part_has (part_lent query)) (λ query. part_finds (part_lent query)) (λ query. is_some (part_lent query))
             (λ query. not (is_some (part_lent query))) old.entities.entities query None)
-      → LeavesValues key.reading ends key.id.index query new → Does body.old → MapsEach Post key ends old new
-  maps_each key ends old packed new None body _ _ _ _ _ _ never _ _ _ = absurd (grind only never)
-  maps_each key ends old packed new (Some lent) body is_key still_key entities regrouped (_, (part, found, members)) values _
-      (called, left, calls, settled, are_called) (after, at_after, (left_values, left_members, _)) does =
-      let (last, left_is, mapped) = maps called lent body.old body.new left does are_called.once calls in
-      let finished = subst IsSettled left_is settled in
-      let kept_back : lent.values.new ≡ last.values.old = sym mapped.ends ∙ finished.0 in
-      let started : (index : ℕ) → value_in lent.members lent.values.old index ≡ value_at_index key ends old index =
-        λ index. holds_own key ends old packed lent.members lent.values.old index _ is_key regrouped (part, found, members) values in
-      let ended : (index : ℕ) → value_in lent.members last.values.old index ≡ value_at_index key ends new index =
-        λ index. holds_own key ends new new lent.members last.values.old index _ still_key (regrouped_itself new)
-          (after, at_after, sym left_members) (after, at_after, sym (left_values ∙ kept_back)) in
-      let new_value : (entity : Entity) → value_of key ends new entity ≡ cond (alive old entity) (value_in lent.members last.values.old entity.index) None =
-        λ entity i. cond (is_alive (entities i).entities entity) (sym (ended entity.index) i) None in
-      ( λ entity was is.
-          let (live, here) = if_live (alive old entity) (value_at_index key ends old entity.index) was is in
-          let there = started entity.index ∙ here in
-          let (place, at) = are_called.all entity (live, placed (place_of lent.members entity.index) lent.values.old was there) in
-          let (now, now_is, did) = mapped.own place entity was at there in
-          (now, new_value entity ∙ ap (λ live. cond live (value_in lent.members last.values.old entity.index) None) live ∙ now_is, did),
-        λ entity none. new_value entity ∙ still_none (alive old entity) (value_at_index key ends old entity.index) (value_in lent.members last.values.old entity.index)
-          (λ gone. mapped.absent entity.index (started entity.index ∙ gone)) none )
+      × LeavesValues key.reading ends key.id.index query new
+
+  pub maps_each : (key asked : KeyValue T) (ends : Ends) (old packed new : World) (body : MutValue Body)
+      → asked ≡ key → IsKeyOf old key → Kept old new → new.entities ≡ old.entities → Regrouped old packed
+      → RanOn asked ends old packed new body → Does body.old → MapsEach Post key ends old new
+  maps_each key asked ends old packed new body asked_is is_key kept entities regrouped ran does =
+      subst (λ key. MapsEach Post key ends old new) asked_is (go asked (subst (IsKeyOf old) (sym asked_is) is_key) ran)
+    where
+      go : (asked : KeyValue T) → IsKeyOf old asked → RanOn asked ends old packed new body → MapsEach Post asked ends old new
+      go asked _ (None, _, never, _, _) = absurd (grind only never)
+      go asked is_key (Some lent, ((_, (part, found, members)), values), _, (called, left, calls, settled, are_called), (after, at_after, (left_values, left_members, _))) =
+          let still_key = kept.0 asked.id _ is_key in
+          let (last, left_is, mapped) = maps called lent body.old body.new left does are_called.once calls in
+          let finished = subst IsSettled left_is settled in
+          let kept_back : lent.values.new ≡ last.values.old = sym mapped.ends ∙ finished.0 in
+          let started : (index : ℕ) → value_in lent.members lent.values.old index ≡ value_at_index asked ends old index =
+            λ index. holds_own asked ends old packed lent.members lent.values.old index _ is_key regrouped (part, found, members) values in
+          let ended : (index : ℕ) → value_in lent.members last.values.old index ≡ value_at_index asked ends new index =
+            λ index. holds_own asked ends new new lent.members last.values.old index _ still_key (regrouped_itself new)
+              (after, at_after, sym left_members) (after, at_after, sym (left_values ∙ kept_back)) in
+          let new_value : (entity : Entity) → value_of asked ends new entity ≡ cond (alive old entity) (value_in lent.members last.values.old entity.index) None =
+            λ entity i. cond (is_alive (entities i).entities entity) (sym (ended entity.index) i) None in
+          ( λ entity was is.
+              let (live, here) = if_live (alive old entity) (value_at_index asked ends old entity.index) was is in
+              let there = started entity.index ∙ here in
+              let (place, at) = are_called.all entity (live, placed (place_of lent.members entity.index) lent.values.old was there) in
+              let (now, now_is, did) = mapped.own place entity was at there in
+              (now, new_value entity ∙ ap (λ live. cond live (value_in lent.members last.values.old entity.index) None) live ∙ now_is, did),
+            λ entity none. new_value entity ∙ still_none (alive old entity) (value_at_index asked ends old entity.index) (value_in lent.members last.values.old entity.index)
+              (λ gone. mapped.absent entity.index (started entity.index ∙ gone)) none )

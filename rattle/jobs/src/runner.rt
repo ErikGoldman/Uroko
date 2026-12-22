@@ -336,7 +336,7 @@ impl Jobs {
         self.orders.len()
     }
 
-    /// The entities that the job's request keeps now, in the order of their indices, as C++'s
+    /// The entities that the job's request keeps now, in the order that its request walks them, as C++'s
     /// `job_matching_entities`. None if it isn't one of these jobs, or if it is given the whole registry and so has
     /// no request.
     pub fn matching_entities(&self, registry: &Registry, job: Entity) -> Option<Vec<Entity>>

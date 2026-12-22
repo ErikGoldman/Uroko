@@ -209,8 +209,18 @@ pub enum Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    /// The walk of these members instead, unless this one is of fewer.
+    pub(crate) fn or_shorter(self, members: &'a [u32]) -> Walk<'a>
+        ensures { (result ≡ self) ⊎ (result ≡ types.Members members) }
+    {
+        match self {
+            Walk::Members(own) if own.len() <= members.len() => self,
+            _ => Walk::Members(members),
+        }
+    }
+
     /// How many positions it walks: one per member, or per entity slot. None if it is called once instead.
-    fn positions(&self, entities: &EntityStore) -> Option<usize>
+    pub(crate) fn positions(&self, entities: &EntityStore) -> Option<usize>
         ensures counts { (count : ℕ) → result ≡ Some count → specs.HasPositions entities.now.entities self.now count }
         ensures once { result ≡ None → self.now ≡ types.Once }
     {
@@ -222,7 +232,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The live entity at a position, if there is one.
-    fn at(&self, entities: &EntityStore, position: usize) -> Option<Walked>
+    pub(crate) fn at(&self, entities: &EntityStore, position: usize) -> Option<Walked>
         requires { (count : ℕ) × (position < count) × specs.HasPositions entities.now.entities self.now count }
         ensures { specs.FindsAt entities.now.entities (specs.walk_at self.now position) (specs.entity_of result) }
     {

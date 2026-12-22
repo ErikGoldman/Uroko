@@ -29,6 +29,12 @@ HasPositions entities (Members members) count = count ≡ length members.now
 HasPositions entities Once count = ⊥
 HasPositions entities Every count = (count ≤ NO_INDEX) × ((index : ℕ) → (entities index).is_live ≡ true → index < count)
 
+-- That a walk gets to each entity that `Keeps` says, at one position at most.
+abbrev pub WalksAll : (Keeps : Entity → Type 0) → Walk → Type 0
+WalksAll Keeps (Members members) = NoneTwice members.now × ((entity : Entity) → Keeps entity → IsIn entity.index members.now)
+WalksAll Keeps Once = (entity : Entity) → Keeps entity → ⊥
+WalksAll Keeps Every = ⊤
+
 -- What a walk finds at a position: the live entity whose index is there, or that there is none.
 abbrev pub FindsAt : Entities → Option ℕ → Option Entity → Type 0
 FindsAt entities at (Some entity) = (at ≡ Some entity.index) × (is_alive entities entity ≡ true)

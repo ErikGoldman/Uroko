@@ -1,7 +1,7 @@
 use storage::Entity;
 
 use super::{Registry, component_mut};
-use crate::query::{Ask, View};
+use crate::query::{Ask, View, Walk};
 use crate::{Borrower, Filter, Key, Lent, Read, Write};
 
 ghost { from native.List use get_elem? };
@@ -61,19 +61,46 @@ impl Registry {
             && self.has_none(filter.excluded.as_slice(), entity)
     }
 
-    /// The entities that a job with the filter runs for, in the order of their indices.
+    /// The entities that a job with the filter runs for, in no promised order.
     pub fn kept_by(&self, filter: &Filter) -> Vec<Entity>
         ensures { specs.IsEach (specs.Keeps self.now filter.now) result }
     {
         let mut found = Vec::new();
-        for index in 0..self.entities.slots().len() {
-            if let Some(entity) = self.entities.at(index as u32) {
-                if self.keeps(filter, entity) {
-                    found.push(entity);
+        let walk = self.walk_of(filter);
+        let Some(positions) = walk.positions(&self.entities) else { return found };
+        for position in 0..positions {
+            if let Some(walked) = walk.at(&self.entities, position) {
+                if self.keeps(filter, walked.entity()) {
+                    found.push(walked.entity());
                 }
             }
         }
         found
+    }
+
+    /// The walk that a request with the filter has: the shortest member list of a component that it requires.
+    fn walk_of(&self, filter: &Filter) -> Walk<'_>
+        ensures { specs.WalksAll (specs.Keeps self.now filter.now) result }
+    {
+        if !filter.walks_entities() {
+            return Walk::Once;
+        }
+        let mut walk = Walk::Every;
+        for which in 0..filter.required.len() {
+            walk = walk.or_shorter(self.members_at(filter.required[which]));
+        }
+        walk
+    }
+
+    /// The members of the component at the index, or none if there is no such component.
+    fn members_at(&self, index: u32) -> &[u32]
+        ensures distinct { specs.NoneTwice result.now }
+        ensures all { (entity : _) → specs.has_at self.now index entity ≡ true → specs.IsIn entity.index result.now }
+    {
+        match self.component_at_index(index) {
+            Some(id) => self.entities_with(id).members(),
+            None => &[],
+        }
     }
 
     fn has_each(&self, indices: &[u32], entity: Entity) -> bool
