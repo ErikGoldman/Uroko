@@ -5,12 +5,12 @@ verified.
 
 - **Proved, not just tested.** Building the library checks a machine proof that every crate but the C bridge is
   memory safe and meets its contracts for every input. For example: a component's column holds exactly the values
-  written for its live members, a job changes only the components it declared, and a restore installs exactly the
-  rows that the snapshot holds.
+  written for its live members, a job changes only the components it declared unless you give it the whole registry,
+  and a restored registry is a copy of the one that was captured.
 - **First-class deltas.** Every component tracks which values changed and which entities lost it. `capture_delta`
   writes only those changes since a baseline, and `apply_delta` brings a copy up to date, which suits replication
-  and netcode. A delta is proved to hold exactly the changes, and applying it is proved to merge them as adds and
-  removes would.
+  and netcode. A delta is proved to hold exactly the changes, and applying one to a copy that lags behind is proved
+  to bring it up to date.
 - **Snapshots for rewind and saving.** A snapshot of the whole world is one call, and so is restoring it into a
   registry with the same components. That gives rewind, replays, save games and state sent between processes
   without any serialization code of your own beyond a codec per component.
@@ -179,13 +179,13 @@ have no undefined behaviour: no out-of-bounds access, use after free or data rac
 | `bit_buffer` | Reads give back the bits that were written. |
 | `codec` | Reading gives back each value as its quantizer rounds it, for any codec whose author proves the codec laws, whatever baseline each side has. |
 | `persist` | Reading gives back exactly what was written. It succeeds only on well-formed input: a frame of the expected kind, distinct non-empty names, and a body whose parts would be written as they are read. Writing refuses exactly the bodies that wouldn't read back. |
-| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would. |
+| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. |
 | `storage` | Handles live and die as they should, and the index freed last is reused first. A column maps each entity index to its value. |
 | `erased` | A typed handle reads and writes its column at the type it was made with, without copies. |
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
-| `registry` | Every member of a component is alive, names are unique, and a key reads its component at one type. Each operation changes only what its contract says, including which events it records. Jobs and the holder of singletons can't be destroyed. |
+| `registry` | Every member of a component is alive, names are unique, and a key reads its component at one type. Each operation changes only what its contract says, including which events it records, and an edit of one entity leaves which others have a component, and their change flags, as they were. A view gets to exactly the entities that its request keeps, each once, and changes only the components that its request writes. Jobs and the holder of singletons can't be destroyed. |
 | `schedule` | Conflicting jobs run in order, in different stages. |
-| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. With no structural job and no waiting events, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. |
+| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. A structural job changes only the components that its request writes and those that it declared, and with `Reach::Current` edits the declared ones only on the entities that it runs for. If no job is given the whole registry and no event reaches a handler, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. |
 | `parallel` | Tasks that borrow can be given to any `Pool`, even one that loses or delays them, with no undefined behaviour. |
 | `debug_server` | A string that it writes reads back as the same bytes. A request is cut off when it would pass the size limit, and its body lies within what was read. Each entity, component, tag and singleton that it lists is alive and is what it is listed as. |
 
@@ -202,8 +202,8 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   - `c_pool`, which trusts the engine to run each task exactly once, and any program that a C++ engine hosts;
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
-- **That a restored world equals the captured one:** capturing, encoding and restoring are each proved, but no one
-  theorem joins them. The differential test compares whole worlds. Values come back as their codec rounds them.
+- **Values that a codec rounds:** a restored registry's values are the captured ones as their codec rounds them, so
+  they are the same only if the codec is exact.
 - **The call of a job's body:** a receipt proves that the function it was made with was called. That this function is
   the job's body is two lines in `stage.rt`, which are tested, not proved.
 - **What parallel jobs compute:** the proofs say which components a stage may change, not the values that its jobs
