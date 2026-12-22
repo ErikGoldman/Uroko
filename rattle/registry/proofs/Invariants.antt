@@ -15,10 +15,10 @@ from Rattle.registry.crate.given use
     registry-delta-remove_tags-given, registry-delta-insert_tags-given,
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
-    registry-listing-impl-Registry-clear_every_change-given, registry-listing-impl-Registry-changed_entities-given, registry-groups-impl-Registry-pack-given,
+    registry-listing-clear_each-size-type, registry-listing-impl-Registry-changed_entities-given, registry-groups-impl-Registry-pack-given,
     query-each_listed-given, query-each_of-given, query-impl-View-a-A-each_reverse-given, query-impl-View-a-A-entities-given,
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
-from Rattle.registry.specs use IsPaired
+from Rattle.registry.specs use AreTracked, IsPaired
 from Rattle.registry.specs use
     AllAlive, IsComponent, has_at, IsIn, IsTag, Kept, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
@@ -255,10 +255,8 @@ registry-listing-impl-Registry-tags = record {
   loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsTag now.args.self.now id;
 }
 
-abbrev pub registry-listing-impl-Registry-clear_every_change {𝓁} : registry-listing-impl-Registry-clear_every_change-given {𝓁, _}
-registry-listing-impl-Registry-clear_every_change = record {
-  loop-which = λ now. Kept now.args.self.old now.self.old;
-}
+abbrev pub registry-listing-clear_each-size {𝓁} : registry-listing-clear_each-size-type {𝓁}
+registry-listing-clear_each-size components = length components.old
 
 abbrev pub registry-groups-impl-Registry-pack {𝓁} : registry-groups-impl-Registry-pack-given {𝓁, _}
 registry-groups-impl-Registry-pack = record {
@@ -281,7 +279,7 @@ view-impl-Write-a-T-2-into_runs generics = record {
 abbrev pub registry-impl-Registry-show_valid {𝓁} : registry-impl-Registry-show_valid-given {𝓁, _}
 registry-impl-Registry-show_valid = record {
   loop-index = λ now. (place : ℕ) (component : Component) → place < now.index → get_elem? now.components.now place ≡ Some component
-      → IsPaired component.entities component.values;
+      → IsPaired component.entities component.values × AreTracked component.entities;
 }
 
 abbrev pub query-each_of {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄

@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.persist.contracts use rows-Rows-read-Hidden
+from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
+from Rattle.snapshot.crate.given use
+    tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-edit-given, tests-sending-kept_in_sync-given
+from Rattle.snapshot.specs use InSync, IsKeyOf, IsSingletonOf, selects
+from Rattle.snapshot.specs.Lemmas.Editing use IsEditedBoth
+
+-- The receiver is in sync before each delta.
+abbrev pub tests-sending-kept_in_sync {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → tests-sending-kept_in_sync-given {𝓁, _} generics
+tests-sending-kept_in_sync generics = record {
+  loop-delta = λ now.
+      let sender = now.sender.now in
+      let receiver = now.receiver.now in
+      let ends = now.this-call.ends in
+      InSync (generics.T-Serializers.Matches sender receiver)
+        (λ id holder. generics.T-Serializers.SharesBaseline sender receiver id ends ends holder now.baseline now.receivers_baseline)
+        (λ id. generics.T-Serializers.IsUpToDate sender receiver id ends ends)
+        (selects now.selection.now.include now.selection.now.exclude) now.last now.source.old now.kept;
+}
+
+-- Whatever has changed is marked before each command.
+abbrev pub tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-edit {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → (generics : _) → tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-edit-given {𝓁, _} generics
+tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-edit generics = record {
+  loop-commands = λ now.
+      let key = now.sender.now.0.key in
+      let time = now.sender.now.1.0.key in
+      IsKeyOf now.registry.old key × IsSingletonOf now.registry.old time
+      × IsEditedBoth key time now.this-call.ends (selects now.selection.now.include now.selection.now.exclude) now.args.registry.old now.registry.old;
+}

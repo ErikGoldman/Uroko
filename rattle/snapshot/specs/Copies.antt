@@ -5,9 +5,9 @@ from Rattle.registry.specs.Lemmas.Merging use members_of
 pub from Rattle.registry.specs.Lemmas.Merging use IsDead, contents_of
 from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
-from Rattle.registry.specs use ArePairedAll, IsPaired, NoneTwice, pruned, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsTag, World, is_internal, component_at, typed
+from Rattle.registry.specs use ArePairedAll, IsPaired, NoneTwice, pruned, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsSame, IsTag, World, is_internal, component_at, name_at, typed, unmarked
 from Rattle.snapshot.specs.Bodies use
-    Ends, Entry, IsRow, Pairwise, Removal, Storage, dirty_only, entry_of, every_row, first_serializer, kept_rows
+    Ends, Entry, HasSent, IsRow, Pairwise, Sent, Removal, Storage, dirty_only, entry_of, every_row, first_serializer, kept_rows
 from Rattle.storage.specs.Lists use place_of
 pub from Rattle.storage.specs.Sets use is_dirty
 from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
@@ -35,6 +35,11 @@ abbrev pub CopiesValues : {T : Type 0} → (round : T → T) → (from to : Read
 CopiesValues round from to sent got saved copy = (index : ℕ) (value : _) → (typed from sent saved).value index ≡ Some value
     → (typed to got copy).value index ≡ Some (round value)
 
+-- Each member has a value that code of this type sees.
+abbrev pub HasValues : {T : Type 0} → Reading T → Ends → Component → Type 0
+HasValues {T} reading ends component = (place index : ℕ) → get_elem? component.entities.members place ≡ Some index
+    → (value : T) × ((typed reading ends component).value index ≡ Some value)
+
 -- Loading what a serializer saved of a component gives a copy of it, if the two sides' serializers match.
 abbrev pub LoadsCopy : {S : Type 0} → (id : S → Entity) → (payload : S → Ends → Option World → World → Entity → List Bool)
     → (fits : S → Ends → World → Entity → Type 0)
@@ -43,7 +48,7 @@ abbrev pub LoadsCopy : {S : Type 0} → (id : S → Entity) → (payload : S →
     → (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0) → Type 0
 LoadsCopy {S} id payload fits Installs Matches Copies =
     (sender receiver : S) (sent got : Ends) (world : World) (saved old new : Component) (storage : Storage) (removals : List Removal)
-    → Matches sender receiver → IsRegistry world → component_at world (id sender) ≡ Some saved
+    → Matches sender receiver → IsRegistry world → ArePairedAll world → component_at world (id sender) ≡ Some saved
     → Pairwise (IsRow None sent world (λ _. fits sender sent world) every_row (Some (entry_of (id sender) (payload sender)))
           saved.entities) saved.entities.members storage.rows
     → latest_in removals ≡ saved.entities.removals
@@ -59,7 +64,7 @@ abbrev pub LoadsCopies : {S : Type 0} → (entries : S → List Entry) → (Save
 LoadsCopies {S} entries Saves Installs Matches Copies =
     (sender receiver : S) (sent got : Ends) (world restored : World) (id : Entity) (saved old new : Component) (storage : Storage)
     (removals : List Removal)
-    → Matches sender receiver world restored → IsRegistry world → IsRegistry restored
+    → Matches sender receiver world restored → IsRegistry world → IsRegistry restored → ArePairedAll world
     → component_at world saved.id ≡ Some saved → component_at restored id ≡ Some new → new.name ≡ saved.name → saved.name ≢ []
     → Pairwise (IsRow None sent world (Saves sender sent world) every_row (first_serializer (entries sender) saved.id) saved.entities)
         saved.entities.members storage.rows
@@ -67,15 +72,31 @@ LoadsCopies {S} entries Saves Installs Matches Copies =
     → Installs receiver id got None storage removals old new
     → Copies sender receiver saved.id sent got saved new
 
+-- A component of the sender that a snapshot saves, and what the receiver has of it: `Tag` says so of a tag and `Valued` of any other.
+pub record HasPart (Tag : (saved part : Component) → Type 0) (Valued : Entity → (saved part : Component) → Type 0) (world receiver : World)
+    (component : Component) : Type 0 where
+  pub id : Entity
+  pub part : Component
+  pub found : component_at receiver id ≡ Some part
+  pub same_name : part.name ≡ component.name
+  pub named : component.name ≢ []
+  pub holds : (IsTag world component.id × (part.values ≡ None) × Tag component part) ⊎ (¬ IsTag world component.id × Valued component.id component part)
+
+abbrev pub HasParts : (Tag : (saved part : Component) → Type 0) → (Valued : Entity → (saved part : Component) → Type 0)
+    → (selected : Entity → Bool) → (world receiver : World) → Type 0
+HasParts Tag Valued selected world receiver = (component : Component) → component_at world component.id ≡ Some component
+    → is_internal component.role ≡ false → selected component.id ≡ true → HasPart Tag Valued world receiver component
+
+-- A tag that is a copy.
+abbrev pub TagCopies : (saved copy : Component) → Type 0
+TagCopies saved copy = SameSet saved.entities copy.entities
+
 -- A registry that has, of another, the entities and a copy of each component that a snapshot saved. `Copies` says what a
 -- copy is of a component that has values.
 pub record IsCopyOf (Copies : Entity → (saved copy : Component) → Type 0) (selected : Entity → Bool) (world restored : World)
     : Type 0 where
   pub entities : restored.entities ≡ world.entities
-  pub each : (component : Component) → component_at world component.id ≡ Some component → is_internal component.role ≡ false
-      → selected component.id ≡ true
-      → (id : Entity) × (copy : Component) × (component_at restored id ≡ Some copy) × (copy.name ≡ component.name)
-        × ((IsTag world component.id × SameSet component.entities copy.entities) ⊎ Copies component.id component copy)
+  pub each : HasParts TagCopies Copies selected world restored
 
 -- ---- Deltas
 
@@ -110,13 +131,13 @@ abbrev pub BringsUpToDate : {S : Type 0} → (id : S → Entity) → (payload : 
     → (fits : S → Ends → World → Entity → Type 0)
     → (Applies : S → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
     → (Matches : (sender receiver : S) → Type 0)
-    → (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (world baseline baseline' : World) → Type 0)
+    → (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
     → (Lags : (sender receiver : S) → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
     → (IsUpToDate : (sender receiver : S) → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
 BringsUpToDate {S} id payload fits Applies Matches SharesBaseline Lags IsUpToDate =
     (sender receiver : S) (sent got : Ends) (world baseline baseline' : World) (was : Entities) (saved lagging new : Component)
     (storage : Storage) (removals : List Removal) (every : List Row)
-    → Matches sender receiver → SharesBaseline sender receiver sent got world baseline baseline'
+    → Matches sender receiver → SharesBaseline sender receiver sent got world.holder baseline baseline'
     → IsRegistry world → ArePairedAll world → component_at world (id sender) ≡ Some saved → IsPaired lagging.entities lagging.values
     → latest_in removals ≡ saved.entities.removals → NoneTwice (indices_of removals)
     → Lags sender receiver sent got was world saved lagging
@@ -129,13 +150,13 @@ BringsUpToDate {S} id payload fits Applies Matches SharesBaseline Lags IsUpToDat
 abbrev pub BringAllUpToDate : {S : Type 0} → (entries : S → List Entry) → (Saves : S → Ends → World → (component member : Entity) → Type 0)
     → (Applies : S → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
     → (Matches : (sender receiver : S) → (world restored : World) → Type 0)
-    → (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (world baseline baseline' : World) → Type 0)
+    → (SharesBaseline : (sender receiver : S) → Entity → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0)
     → (Lags : (sender receiver : S) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
     → (IsUpToDate : (sender receiver : S) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
 BringAllUpToDate {S} entries Saves Applies Matches SharesBaseline Lags IsUpToDate =
     (sender receiver : S) (sent got : Ends) (world baseline baseline' applied : World) (was : Entities) (id : Entity)
     (saved lagging new : Component) (storage : Storage) (removals : List Removal) (every : List Row)
-    → Matches sender receiver world applied → SharesBaseline sender receiver sent got world baseline baseline'
+    → Matches sender receiver world applied → SharesBaseline sender receiver saved.id sent got world.holder baseline baseline'
     → IsRegistry world → IsRegistry applied → ArePairedAll world
     → component_at world saved.id ≡ Some saved → component_at applied id ≡ Some new → new.name ≡ saved.name → saved.name ≢ []
     → IsPaired lagging.entities lagging.values
@@ -146,24 +167,121 @@ BringAllUpToDate {S} entries Saves Applies Matches SharesBaseline Lags IsUpToDat
     → Follows (Applies receiver id got baseline' world.entities.entities) was world.entities.entities every storage removals lagging new
     → IsUpToDate sender receiver saved.id sent got world saved new
 
--- A component of the sender that a snapshot saves, and what the receiver has of it: `Tag` says so of a tag and `Valued` of any other.
-pub record HasPart (Tag : (saved part : Component) → Type 0) (Valued : Entity → (saved part : Component) → Type 0) (world receiver : World)
-    (component : Component) : Type 0 where
-  pub id : Entity
-  pub part : Component
-  pub found : component_at receiver id ≡ Some part
-  pub same_name : part.name ≡ component.name
-  pub named : component.name ≢ []
-  pub holds : (IsTag world component.id × (part.values ≡ None) × Tag component part) ⊎ (¬ IsTag world component.id × Valued component.id component part)
-
-abbrev pub HasParts : (Tag : (saved part : Component) → Type 0) → (Valued : Entity → (saved part : Component) → Type 0)
-    → (selected : Entity → Bool) → (world receiver : World) → Type 0
-HasParts Tag Valued selected world receiver = (component : Component) → component_at world component.id ≡ Some component
-    → is_internal component.role ≡ false → selected component.id ≡ true → HasPart Tag Valued world receiver component
-
 -- A tag that lags behind, and one that is up to date.
 abbrev pub TagLags : (was now : Entities) → (saved lagging : Component) → Type 0
 TagLags was now saved lagging = IsBehind (λ index. index) was now saved.entities (members_of saved) (members_of lagging)
 
 abbrev pub TagIsUpToDate : (saved copy : Component) → Type 0
 TagIsUpToDate saved copy = SameContents (λ index. index) (members_of saved) (members_of copy)
+
+-- ---- Chains of deltas
+
+-- Of a component that a snapshot saves, what an earlier state of its registry had: its contents then lag behind its contents
+-- now, as they were, so whatever changed is dirty or has a removal. `Marks` says so of a component that has values.
+pub record HasMarked (Marks : Entity → (was : Entities) → World → (before after : Component) → Type 0) (before after : World) (component : Component)
+    : Type 0 where
+  pub old : Component
+  pub found : component_at before component.id ≡ Some old
+  pub same : IsSame old component
+  pub marks : (IsTag after component.id × TagLags before.entities.entities after.entities.entities component old)
+      ⊎ (¬ IsTag after component.id × Marks component.id before.entities.entities after old component)
+
+-- `Marks` of a component whose values code reads this way.
+abbrev pub MarksValues : {T : Type 0} → Reading T → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0
+MarksValues reading sent was now before after =
+    IsBehind (λ value. value) was now.entities.entities after.entities (contents_of reading sent after) (contents_of reading sent before)
+
+-- Every change since the earlier state is marked, and no component was registered or unregistered.
+pub record MarksChanges (Marks : Entity → (was : Entities) → World → (before after : Component) → Type 0) (selected : Entity → Bool)
+    (before after : World) : Type 0 where
+  pub holder : after.holder ≡ before.holder
+  pub names : (id : Entity) → name_at after id ≡ name_at before id
+  pub each : (component : Component) → component_at after component.id ≡ Some component → is_internal component.role ≡ false
+      → selected component.id ≡ true → HasMarked Marks before after component
+
+-- Each side's baseline serves for the components with values that a snapshot saves.
+abbrev pub AllShare : (Shares : Entity → (holder : Entity) → Type 0) → (selected : Entity → Bool) → World → Type 0
+AllShare Shares selected world = (component : Component) → component_at world component.id ≡ Some component
+    → is_internal component.role ≡ false → selected component.id ≡ true → ¬ IsTag world component.id → Shares component.id world.holder
+
+-- The receiver has the sender's entities, a copy of each component that the snapshots save, and what was last sent, and each
+-- side's baseline serves for the next delta.
+pub record InSync (Matches : (world receiver : World) → Type 0) (Shares : Entity → (holder : Entity) → Type 0)
+    (IsUpToDate : Entity → World → (saved copy : Component) → Type 0) (selected : Entity → Bool) (last : Sent) (world receiver : World)
+    : Type 0 where
+  pub entities : receiver.entities.entities ≡ world.entities.entities
+  pub took : HasSent last receiver
+  pub matches : Matches world receiver
+  pub shares : AllShare Shares selected world
+  pub parts : HasParts TagIsUpToDate (λ id. IsUpToDate id world) selected world receiver
+
+-- ---- What a serializer has to do for a chain
+
+-- A copy is up to date.
+abbrev pub CopiesAreCurrent : {S : Type 0} → (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0)
+    → (IsUpToDate : (sender receiver : S) → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
+CopiesAreCurrent {S} Copies IsUpToDate = (sender receiver : S) (sent got : Ends) (world : World) (saved copy : Component)
+    → Copies sender receiver sent got saved copy → IsUpToDate sender receiver sent got world saved copy
+
+-- What was up to date lags behind once the sender's component has changed and marked its changes.
+abbrev pub MarkedLags : {S : Type 0} → (Marks : S → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
+    → (Lags : (sender receiver : S) → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    → (IsUpToDate : (sender receiver : S) → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
+MarkedLags {S} Marks Lags IsUpToDate =
+    (sender receiver : S) (sent got : Ends) (was : Entities) (before after : World) (old new copy : Component)
+    → after.holder ≡ before.holder → IsUpToDate sender receiver sent got before old copy → Marks sender sent was after old new
+    → Lags sender receiver sent got was after new copy
+
+-- Clearing a component's changes changes nothing that has to be marked.
+abbrev pub ClearedMarks : {S : Type 0} → (Marks : S → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0) → Type 0
+ClearedMarks {S} Marks = (sender : S) (sent : Ends) (was : Entities) (now : World) (before after : Component)
+    → Marks sender sent was now (unmarked before) after → Marks sender sent was now before after
+
+-- The copies that both sides loaded of one snapshot serve as baselines for the deltas since.
+abbrev pub CopiesShareBaseline : {S : Type 0} → (id : S → Entity)
+    → (Copies : (sender receiver : S) → (sent got : Ends) → (saved copy : Component) → Type 0)
+    → (SharesBaseline : (sender receiver : S) → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0) → Type 0
+CopiesShareBaseline {S} id Copies SharesBaseline =
+    (sender receiver : S) (sent got : Ends) (world baseline baseline' : World) (saved copy copy' : Component)
+    → IsRegistry world → IsRegistry baseline → IsRegistry baseline' → baseline.holder ≡ world.holder → baseline'.holder ≡ world.holder
+    → component_at world (id sender) ≡ Some saved → component_at baseline (id sender) ≡ Some copy → component_at baseline' (id receiver) ≡ Some copy'
+    → Copies sender sender sent sent saved copy → Copies sender receiver sent got saved copy'
+    → SharesBaseline sender receiver sent got world.holder baseline baseline'
+
+-- The same of several serializers, as `LoadsCopies` is of `LoadsCopy`.
+abbrev pub AllCopiesAreCurrent : {S : Type 0}
+    → (Copies : (sender receiver : S) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0)
+    → (IsUpToDate : (sender receiver : S) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
+AllCopiesAreCurrent {S} Copies IsUpToDate = (sender receiver : S) (id : Entity) (sent got : Ends) (world : World) (saved copy : Component)
+    → Copies sender receiver id sent got saved copy → IsUpToDate sender receiver id sent got world saved copy
+
+abbrev pub AllMarkedLag : {S : Type 0} → (Marks : S → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
+    → (Lags : (sender receiver : S) → Entity → (sent got : Ends) → (was : Entities) → World → (saved lagging : Component) → Type 0)
+    → (IsUpToDate : (sender receiver : S) → Entity → (sent got : Ends) → World → (saved copy : Component) → Type 0) → Type 0
+AllMarkedLag {S} Marks Lags IsUpToDate =
+    (sender receiver : S) (id : Entity) (sent got : Ends) (was : Entities) (before after : World) (old new copy : Component)
+    → after.holder ≡ before.holder → IsUpToDate sender receiver id sent got before old copy → Marks sender id sent was after old new
+    → Lags sender receiver id sent got was after new copy
+
+abbrev pub AllClearedMark : {S : Type 0} → (Marks : S → Entity → (sent : Ends) → (was : Entities) → World → (before after : Component) → Type 0)
+    → Type 0
+AllClearedMark {S} Marks = (sender : S) (id : Entity) (sent : Ends) (was : Entities) (now : World) (before after : Component)
+    → Marks sender id sent was now (unmarked before) after → Marks sender id sent was now before after
+
+abbrev pub AllCopiesShare : {S : Type 0} → (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    → (Copies : (sender receiver : S) → Entity → (sent got : Ends) → (saved copy : Component) → Type 0)
+    → (SharesBaseline : (sender receiver : S) → Entity → (sent got : Ends) → (holder : Entity) → (baseline baseline' : World) → Type 0) → Type 0
+AllCopiesShare {S} Matches Copies SharesBaseline =
+    (sender receiver : S) (sent got : Ends) (world baseline baseline' : World) (id id' : Entity) (saved copy copy' : Component)
+    → IsRegistry world → IsRegistry baseline → IsRegistry baseline' → baseline.holder ≡ world.holder → baseline'.holder ≡ world.holder
+    → Matches sender sender world baseline → Matches sender receiver world baseline'
+    → component_at world saved.id ≡ Some saved → saved.name ≢ []
+    → component_at baseline id ≡ Some copy → copy.name ≡ saved.name → component_at baseline' id' ≡ Some copy' → copy'.name ≡ saved.name
+    → Copies sender sender saved.id sent sent saved copy → Copies sender receiver saved.id sent got saved copy'
+    → SharesBaseline sender receiver saved.id sent got world.holder baseline baseline'
+
+-- Matching depends on the two registries only by their components' names.
+abbrev pub MatchesByName : {S : Type 0} → (Matches : (sender receiver : S) → (world restored : World) → Type 0) → Type 0
+MatchesByName {S} Matches = (sender receiver : S) (world world' schema restored : World)
+    → ((id : Entity) → name_at world' id ≡ name_at world id) → ((id : Entity) → name_at restored id ≡ name_at schema id)
+    → Matches sender receiver world schema → Matches sender receiver world' restored

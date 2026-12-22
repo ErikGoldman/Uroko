@@ -1,99 +1,166 @@
-//! What the contracts of capturing, writing, reading and restoring come to together.
+//! What the contracts of capturing, writing, reading, restoring and applying come to together.
 
 use bit_buffer::BitBuffer;
 use codec_example::Steps;
 use persist::{Body, read_body, write_body};
 use registry::Registry;
+use storage::Entity;
 
 use crate::{Selection, Sent, Serializers, Singleton, Typed, apply_delta, capture, capture_delta, restore};
 
-/// A registry with the components of `schema`, sent the state of `source` as bits. What it has is a copy.
+/// The body as a receiver reads it from the bits that a sender writes.
 #[partial]
-fn sent<T: Serializers>(source: &Registry, sender: &T, selection: &Selection, schema: Registry, receiver: &T) -> Option<Registry>
-    requires { T-Serializers.Matches sender.now receiver.now source.now schema }
-    ensures {
+fn received(body: &Body) -> Option<Body>
+    ensures { (read : _) → result ≡ Some read → (read ≡ body.now) × specs.AreNames read.names }
+    panics_only_if { ⊤ }
+{
+    let mut bits = BitBuffer::new();
+    let Ok(()) = write_body(body, &mut bits) else { return None };
+    let Ok(read) = read_body(&mut bits) else { return None };
+    Some(read)
+}
+
+/// A registry with the components of `schema`, sent a full snapshot of `source` as bits. What it has is a copy.
+#[partial]
+fn sent<T: Serializers>(source: &Registry, sender: &T, selection: &Selection, full: &Body, schema: Registry, receiver: &T)
+    -> Option<Registry>
+    requires captured {
+        specs.IsCaptureOf None this-call.ends source.now (T-Serializers.Saves sender.now this-call.ends source.now)
+          (T-Serializers.entries sender.now) (specs.selects selection.now.include selection.now.exclude) full.now.state_token full.now
+    }
+    requires matches { T-Serializers.Matches sender.now receiver.now source.now schema }
+    ensures copy {
         (received : _) → result ≡ Some received
         → specs.IsCopyOf (λ id. T-Serializers.Copies sender.now receiver.now id this-call.ends this-call.ends)
             (specs.selects selection.now.include selection.now.exclude) source.now received
     }
+    ensures matches { (received : _) → result ≡ Some received → T-Serializers.Matches sender.now receiver.now source.now received }
+    ensures took { (received : _) → result ≡ Some received → specs.HasEntitiesOf full.now received }
     panics_only_if { ⊤ }
 {
-    let Ok(body) = capture(source, sender, selection, 1) else { return None };
-    let mut bits = BitBuffer::new();
-    let Ok(()) = write_body(&body, &mut bits) else { return None };
-    let Ok(read) = read_body(&mut bits) else { return None };
+    let Some(read) = received(full) else { return None };
     let Ok(restored) = restore(schema, read, receiver) else { return None };
     source.show_valid();
     restored.show_valid();
     Some(restored)
 }
 
-/// `lagging`, which has what `source` had when its changes were last cleared, given a delta of them as bits: it is up to
-/// date. `last` is what `lagging` had been sent then, and each side's baseline is what it has of the full snapshot.
+/// What a sender does to its registry between two snapshots.
+pub(crate) trait Edits<T: Serializers> {
+    /// Marks whatever it changes of the components that the snapshots save, and registers and unregisters none.
+    fn edit(&mut self, registry: &mut Registry, sender: &T, selection: &Selection)
+        requires cleared { (was : specs.World) × specs.ClearsChanges was registry.old }
+        ensures {
+            specs.MarksChanges (λ id. T-Serializers.Marks sender.now id this-call.ends)
+              (specs.selects selection.now.include selection.now.exclude) registry.old registry.new
+        };
+}
+
+/// A receiver that is sent a full snapshot of `source` and then a delta after each of so many edits, all as bits: it has what
+/// `source` has in the end. The sender clears the changes right after each snapshot, and at no other time. The schemas are
+/// registries with the snapshots' components and nothing else.
 #[partial]
-pub(crate) fn caught_up<T: Serializers>(
-    source: &Registry,
+pub(crate) fn kept_in_sync<T: Serializers, E: Edits<T>>(
+    source: &mut Registry,
     sender: &T,
     selection: &Selection,
-    last: &Sent,
-    baseline: &Registry,
-    lagging: Registry,
+    edits: &mut E,
+    deltas: u32,
+    senders_baseline: Registry,
+    receivers_baseline: Registry,
+    schema: Registry,
     receiver: &T,
-    receivers_baseline: &Registry,
 ) -> Option<Registry>
-    requires matches { T-Serializers.Matches sender.now receiver.now source.now lagging }
-    requires shares {
-        T-Serializers.SharesBaseline sender.now receiver.now this-call.ends this-call.ends source.now baseline.now
-          receivers_baseline.now
-    }
-    requires took { specs.HasSent last.now lagging }
-    requires lags {
-        specs.HasParts (specs.TagLags lagging.entities.entities source.now.entities.entities)
-          (λ id. T-Serializers.Lags sender.now receiver.now id this-call.ends this-call.ends lagging.entities.entities source.now)
-          (specs.selects selection.now.include selection.now.exclude) source.now lagging
-    }
+    requires own { T-Serializers.Matches sender.now sender.now source.old senders_baseline }
+    requires baseline { T-Serializers.Matches sender.now receiver.now source.old receivers_baseline }
+    requires matches { T-Serializers.Matches sender.now receiver.now source.old schema }
     ensures {
         (received : _) → result ≡ Some received
-        → (received.entities.entities ≡ source.now.entities.entities)
+        → (received.entities.entities ≡ source.new.entities.entities)
           × specs.HasParts specs.TagIsUpToDate
-              (λ id. T-Serializers.IsUpToDate sender.now receiver.now id this-call.ends this-call.ends source.now)
-              (specs.selects selection.now.include selection.now.exclude) source.now received
+              (λ id. T-Serializers.IsUpToDate sender.now receiver.now id this-call.ends this-call.ends source.new)
+              (specs.selects selection.now.include selection.now.exclude) source.new received
     }
     panics_only_if { ⊤ }
 {
-    let Ok(body) = capture_delta(source, sender, selection, baseline, last, 2) else { return None };
-    let mut bits = BitBuffer::new();
-    let Ok(()) = write_body(&body, &mut bits) else { return None };
-    let Ok(read) = read_body(&mut bits) else { return None };
+    let Ok(full) = capture(source, sender, selection, 0) else { return None };
+    let Some(baseline) = sent(source, sender, selection, &full, senders_baseline, sender) else { return None };
+    let Some(receivers_baseline) = sent(source, sender, selection, &full, receivers_baseline, receiver) else { return None };
+    let Some(mut kept) = sent(source, sender, selection, &full, schema, receiver) else { return None };
+    if baseline.holder() != source.holder() || receivers_baseline.holder() != source.holder() {
+        return None;
+    }
+    let mut last = Sent::of(&full);
     source.show_valid();
-    lagging.show_valid();
-    let Ok(applied) = apply_delta(lagging, receivers_baseline, read, receiver, last.state_token) else { return None };
-    applied.show_valid();
-    Some(applied)
+    baseline.show_valid();
+    receivers_baseline.show_valid();
+    for delta in 0..deltas {
+        source.clear_every_change();
+        edits.edit(source, sender, selection);
+        let Ok(body) = capture_delta(source, sender, selection, &baseline, &last, delta as u64 + 1) else { return None };
+        let Some(read) = received(&body) else { return None };
+        kept.show_valid();
+        let Ok(applied) = apply_delta(kept, &receivers_baseline, read, receiver, last.state_token) else { return None };
+        source.show_valid();
+        applied.show_valid();
+        last.advance(body);
+        kept = applied;
+    }
+    Some(kept)
+}
+
+pub(crate) type Sides = (Typed<u32, Steps>, (Singleton<u32, Steps>, ()));
+
+/// A registry with the test's components, and the serializers of them.
+#[partial]
+pub(crate) fn registered() -> (Registry, Sides, Entity)
+    ensures codecs { (result.1.0.codec.size ≡ 10) × (result.1.1.0.codec.size ≡ 1) }
+    ensures owns { specs.IsKeyOf result.0 result.1.0.key × specs.IsTag result.0 result.2 }
+    panics_only_if { ⊤ }
+{
+    let mut registry = Registry::new();
+    let height = registry.register::<u32>("Height").unwrap();
+    let time = registry.register_singleton::<u32>("Time", 777).unwrap();
+    let frozen = registry.register_tag("Frozen").unwrap();
+    let sides = (Typed { key: height, codec: Steps::new(10) }, (Singleton { key: time, codec: Steps::new(1) }, ()));
+    (registry, sides, frozen)
+}
+
+/// Whether the two registries' components have the same name.
+fn is_named_alike(source: &Registry, id: Entity, schema: &Registry, other: Entity) -> bool
+    ensures { result ≡ true → specs.name_at source.now id ≡ specs.name_at schema.now other }
+{
+    if !source.is_component(id) || !schema.is_component(other) {
+        return false;
+    }
+    source.name_of(id) == schema.name_of(other)
+}
+
+/// Whether each two serializers are for components of the same name, by which a receiver finds them.
+pub(crate) fn are_named_alike(source: &Registry, sender: &Sides, schema: &Registry, receiver: &Sides) -> bool
+    ensures {
+        result ≡ true
+        → (specs.name_at source.now sender.now.0.key.id ≡ specs.name_at schema.now receiver.now.0.key.id)
+          × (specs.name_at source.now sender.now.1.0.key.id ≡ specs.name_at schema.now receiver.now.1.0.key.id)
+    }
+{
+    is_named_alike(source, sender.0.key.id(), schema, receiver.0.key.id())
+        && is_named_alike(source, sender.1.0.key.id(), schema, receiver.1.0.key.id())
 }
 
 #[test]
 #[partial]
 fn a_sent_registry_is_a_copy() {
-    let mut source = Registry::new();
-    let height = source.register::<u32>("Height").unwrap();
-    let time = source.register_singleton::<u32>("Time", 777).unwrap();
+    let (mut source, sender, _) = registered();
     let entity = source.create();
-    let _ = source.add(&height, entity, 35);
-    let mut schema = Registry::new();
-    let schema_height = schema.register::<u32>("Height").unwrap();
-    let schema_time = schema.register_singleton::<u32>("Time", 0).unwrap();
+    let _ = source.add(&sender.0.key, entity, 35);
+    let (schema, receiver, _) = registered();
+    assert!(are_named_alike(&source, &sender, &schema, &receiver));
 
-    // The two sides' components go by their names, which is what a proof of `sent` needs.
-    assert!(source.owns(&height) && schema.owns(&schema_height));
-    assert!(source.name_of(height.id()) == schema.name_of(schema_height.id()));
-    assert!(source.owns_singleton(&time) && schema.owns_singleton(&schema_time));
-    assert!(source.name_of(time.id()) == schema.name_of(schema_time.id()));
+    let every = Selection::every();
+    let full = capture(&source, &sender, &every, 1).unwrap();
+    let received = sent(&source, &sender, &every, &full, schema, &receiver).unwrap();
 
-    let sender = (Typed { key: height, codec: Steps::new(10) }, (Singleton { key: time, codec: Steps::new(1) }, ()));
-    let receiver =
-        (Typed { key: schema_height, codec: Steps::new(10) }, (Singleton { key: schema_time, codec: Steps::new(1) }, ()));
-    let received = sent(&source, &sender, &Selection::every(), schema, &receiver).unwrap();
     assert!(received.owns(&receiver.0.key) && received.get(&receiver.0.key, entity) == Some(&30));
     assert!(received.owns_singleton(&receiver.1.0.key) && received.singleton(&receiver.1.0.key) == &777);
 }

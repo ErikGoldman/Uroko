@@ -1,6 +1,6 @@
 -- What a snapshot holds of its registry.
 
-from Rattle.registry.specs use is_internal, is_singleton
+pub from Rattle.registry.specs use is_internal, is_singleton
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌<◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
@@ -19,9 +19,9 @@ from native.List use get_elem?
 pub from Rattle.bit_buffer.specs use append, slice
 pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
 pub from Rattle.registry.specs use value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
-    AllPruned, AllCleared, HasName, name_at, Changes, IsSame, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, internal_at, is_entity, value_of
+    AllPruned, AllCleared, ClearsChanges, HasName, name_at, Changes, IsSame, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, internal_at, is_entity, value_of
 pub from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
-pub from Rattle.persist.specs use Storage
+pub from Rattle.persist.specs use AreNames, Storage
 pub from Rattle.registry.specs.Components use Component
 pub from RattleOwnership.Ends use Ends
 
@@ -281,7 +281,7 @@ abbrev pub IsInstalled : Storage → (List Removal → (old new : Component) →
 IsInstalled storage Installs old new =
     (removals : List Removal) × Pairwise IsLoaded storage.removals removals
     × (((storage.tag ≡ true) × (rows : List MemberRow) × Pairwise IsRowOf storage.rows rows
-          × Restored rows removals new.entities × (new.values ≡ old.values))
+          × Restored rows removals new.entities × (new.values ≡ None))
        ⊎ ((storage.tag ≡ false) × Installs removals old new))
 
 

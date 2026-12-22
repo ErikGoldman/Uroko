@@ -96,6 +96,7 @@ impl Registry {
     pub fn create(&mut self) -> Entity
         ensures creates { specs.Creates self.old.entities result self.new.entities }
         ensures components { self.new.components ≡ self.old.components }
+        ensures holder { self.new.holder ≡ self.old.holder }
         ensures user { specs.IsUser self.new result }
         ensures keys { specs.Kept self.old self.new }
         ensures jobs { self.new.jobs ≡ self.old.jobs }
@@ -109,10 +110,11 @@ impl Registry {
     pub fn show_valid(&self)
         ensures { specs.IsRegistry self.now }
         ensures paired { specs.ArePairedAll self.now }
+        ensures tracked { specs.AreTrackedAll self.now }
     {
         let components = self.components.values();
         for index in 0..components.len() {
-            components[index].show_paired();
+            components[index].show_valid();
         }
     }
 

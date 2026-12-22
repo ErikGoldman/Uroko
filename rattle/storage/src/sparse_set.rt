@@ -209,6 +209,13 @@ impl SparseSet {
         &self.members
     }
 
+    /// What is always so of a set, for the proofs of code that uses one. It does nothing.
+    pub fn show_valid(&self)
+        ensures { specs.AreTracked self.now }
+    {
+        let _ = &self.members;
+    }
+
     pub fn position(&self, index: u32) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members index }
         ensures fits { length self.now.members < 2 ^ usize_bits }

@@ -4,16 +4,17 @@ mod Copying where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, inl, inr, None, Option, Some, [], cond, eqb, false, length, refl, take, true, ⊤, ℕ, ◌&&◌, ◌+◌, ◌*◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+    Bool, List, inl, inr, None, Option, Some, [], cond, eqb, false, length, refl, take, true, ⊤, ℕ, ◌&&◌, ◌+◌, ◌*◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌
 from Rattle.persist.types use rows-Row as Row
+from Rattle.registry.specs.Lemmas.Merging use member_has_value
 from Rattle.registry.specs use
-    Component, IsRegistry, KeyValue, Reading, Restored, World, alive, component_at, is_entity, is_singleton, typed, typed_items, value_of, RestoresMember, IsSingletonOf, IsKeyOf
+    ArePairedAll, Component, IsRegistry, KeyValue, Reading, Restored, World, alive, component_at, is_entity, is_singleton, typed, typed_items, value_of, RestoresMember, IsSingletonOf, IsKeyOf
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, one_alive
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.snapshot.specs use
     Ends, Entity, Entry, IsLoaded, IsRow, IsRowOf, IsSaved, IsSavedAt, IsValueOf, Pairwise, Quantizes, Removal, baseline_singleton, baseline_value, bits_of, every_row,
     payload_at, payload_of
-from Rattle.snapshot.specs.Copies use CopiesValues, HasMembersOf, SameSet, rounded
+from Rattle.snapshot.specs.Copies use CopiesValues, HasMembersOf, HasValues, SameSet, rounded
 from Rattle.persist.types use body-Removal as Saved
 from Rattle.storage.specs.Columns use value_at
 from Rattle.storage.specs.Handles use entity_at
@@ -176,7 +177,18 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
 mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool)
     (restored_by : C → Q → T) (key to : KeyValue T) (codec codec' : C) (sent got : Ends) (world : World) (saved old new : Component)
     (rows : List Row) (removals : List Removal) (same_codec : codec ≡ codec')
-    (valid : IsRegistry world) (found : component_at world key.id ≡ Some saved) where
+    (valid : IsRegistry world) (pairs : ArePairedAll world) (found : component_at world key.id ≡ Some saved) where
+  -- Saving a member shows that its component has values.
+  members_have_values : (Saves : (component member : Entity) → Type 0) (payload : Ends → Option World → World → Entity → List Bool)
+      → ((entity : Entity) → Saves key.id entity → saved.values ≢ None)
+      → Pairwise (IsRow None sent world Saves every_row (Some (record { id = key.id; payload = payload })) saved.entities) saved.entities.members rows
+      → HasValues key.reading sent saved
+  members_have_values Saves payload valued saved_rows place index at =
+      let (_, _, is_row) = saved_rows.each place index at in
+      let there = member_alive world key.id saved place index valid found at in
+      let saves = subst (λ (it : Option Entity). elim it [ None ↦ ⊤ | Some them ↦ Saves key.id them ]) there (is_row.1 refl) in
+      member_has_value key.reading sent saved place index (pairs key.id.index saved (found_at world key.id saved found).0) (valued _ saves) at
+
   -- What a serializer of an ordinary component saves of an entity, and what is so of one that it saved.
   abbrev typed_payload : Ends → Option World → World → Entity → List Bool
   typed_payload ends baseline world entity =
@@ -193,10 +205,12 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
       → Pairwise (IsValueOf Fits encoded restored_by codec' (λ _. None)) rows (typed_items to.reading got new.values)
       → SameSet saved.entities new.entities
         × CopiesValues (rounded quantized restored_by codec) key.reading to.reading sent got saved new
+        × HasValues key.reading sent saved
   typed_loads saved_rows same_removed loaded loaded_rows restored values =
       let set_is = set_copied None sent world typed_saves (Some (record { id = key.id; payload = typed_payload })) saved.entities new.entities rows loaded removals saved_rows loaded_rows restored same_removed in
       (set_is, λ index value has. at_place index value has (place_of saved.entities.members index) refl
-          (λ place at. saved_rows.each place index at) (λ place row at. values.each place row at) set_is.members)
+          (λ place at. saved_rows.each place index at) (λ place row at. values.each place row at) set_is.members,
+        members_have_values typed_saves typed_payload (λ _ (is_key, _) none. grind only (is_key, found, none)) saved_rows)
     where
       at_place : (index : ℕ) (value : T) → (typed key.reading sent saved).value index ≡ Some value
           → (place : Option ℕ) → place_of saved.entities.members index ≡ place
@@ -255,8 +269,9 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
           saved.entities.members rows
       → (row : Row) (value replaced : T) → rows ≡ [ row ] → IsValueOf Fits encoded restored_by codec' (λ _. None) 0 row value
       → RestoresMember (typed_items to.reading got) old new row.index value row.dirty replaced
-      → HasMembersOf saved.entities new.entities
+      → (is_singleton saved.role ≡ true) × HasMembersOf saved.entities new.entities
         × CopiesValues (rounded quantized restored_by codec) key.reading to.reading sent got saved new
+        × HasValues key.reading sent saved
   singleton_loads saved_rows row value replaced only reads (place, placed, was, set_is, dirty_is, items_are) =
       let (member, members) = one_member saved.entities.members (sym saved_rows.count ∙ ap length only) in
       let at_first : get_elem? saved.entities.members 0 ≡ Some member = ap (λ them. get_elem? them 0) members in
@@ -268,16 +283,17 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
       let row_dirty : row.dirty ≡ is_dirty_at saved.entities 0 = λ i. (is_row.0 i).dirty in
       let there : place_of new.entities.members member ≡ Some place =
         (λ i. place_of (set_is i).members (sym row_index i)) ∙ placed in
-      (λ at index found.
+      let is_key : IsSingletonOf world key =
+        let entity = member_alive world key.id saved 0 member valid found at_first in
+        (subst (λ (it : Option Entity). elim it [ None ↦ ⊤ | Some them ↦ singleton_saves key.id them ]) entity (is_row.1 refl)).0 in
+      (grind only (is_key, found),
+      λ at index found.
         let (first, same) = only_place member members at index found in
         (place, ap (place_of new.entities.members) same ∙ there,
           dirty_is ∙ row_dirty ∙ ap (is_dirty_at saved.entities) (sym first)),
         λ index sent_value has.
           let same : index ≡ member = only_value member members index sent_value has in
           let has = subst (λ k. (typed key.reading sent saved).value k ≡ Some sent_value) same has in
-          let is_key : IsSingletonOf world key =
-            let entity = member_alive world key.id saved 0 member valid found at_first in
-            (subst (λ (it : Option Entity). elim it [ None ↦ ⊤ | Some them ↦ singleton_saves key.id them ]) entity (is_row.1 refl)).0 in
           let read_is : value ≡ rounded quantized restored_by codec sent_value =
             value_read quantized Fits encoded restored_by key to codec sent got world saved valid found singleton_saves key.id
               singleton_payload None every_row (λ _. None) 0 0 member sent_value value row at_first has refl
@@ -292,7 +308,8 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
           ap (value_at (typed_items to.reading got new.values)) (ap (place_of new.entities.members) same ∙ there)
           ∙ ap (λ them. get_elem? them place) items_are
           ∙ at_set_same (typed_items to.reading got old.values) place value (at_bound (typed_items to.reading got old.values) place was)
-          ∙ ap Some read_is)
+          ∙ ap Some read_is,
+      members_have_values singleton_saves singleton_payload (λ _ (is_key, _) none. grind only (is_key, found, none)) saved_rows)
     where
       only_place : (member : ℕ) → saved.entities.members ≡ [ member ] → (at index : ℕ) → get_elem? saved.entities.members at ≡ Some index
           → (at ≡ 0) × (index ≡ member)

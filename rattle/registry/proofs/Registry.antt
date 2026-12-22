@@ -530,8 +530,17 @@ registry-impl-Registry-show_valid-returns-clause-paired known index component fo
     let list = known.values-components.result.now in
     let (place, at) = place_of_value column list known.values-components.ensures.value index component
           (sym (ap (λ (it : World). it.components index) known.fields_of-self.is) ∙ found) in
-    known.loop-index.invariant place component
-      (omega only (at_bound list place at, known.loop-index-test.is, known.len.ensures.value)) at
+    (known.loop-index.invariant place component
+      (omega only (at_bound list place at, known.loop-index-test.is, known.len.ensures.value)) at).0
+
+pub registry-impl-Registry-show_valid-returns-clause-tracked {𝓁} : needs.registry-impl-Registry-show_valid-returns-clause-tracked-goal {𝓁}
+registry-impl-Registry-show_valid-returns-clause-tracked known index component found =
+    let column = known.fields_of-self.components in
+    let list = known.values-components.result.now in
+    let (place, at) = place_of_value column list known.values-components.ensures.value index component
+          (sym (ap (λ (it : World). it.components index) known.fields_of-self.is) ∙ found) in
+    (known.loop-index.invariant place component
+      (omega only (at_bound list place at, known.loop-index-test.is, known.len.ensures.value)) at).1
 
 -- ---- What `destroy` and `remove_by_id` leave
 

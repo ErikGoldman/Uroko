@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌∷◌
 from Rattle.persist.specs use AreNames, Body, Storage
 from Rattle.registry.specs use
-    AllCleared, ClearedAt, Component, IsCleared, IsRegistry, IsTag, World, alive, component_at, is_entity, is_internal, name_at, name_if_some
+    AllCleared, ArePairedAll, ClearedAt, Component, IsCleared, IsRegistry, IsTag, World, alive, component_at, is_entity, is_internal, name_at, name_if_some
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, same_entity
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.snapshot.specs.Bodies use
@@ -140,9 +140,9 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
       → IsCaptureOf None sent world (Saves sender sent world) (entries sender) selected token body
       → AreNames body.names → HasEntitiesOf body restored
       → IsRestoreOf (λ id ends. Installs receiver id ends None) got schema body restored
-      → IsRegistry world → IsRegistry restored → Matches sender receiver world restored
+      → IsRegistry world → IsRegistry restored → ArePairedAll world → Matches sender receiver world restored
       → IsCopyOf (λ id. Copies sender receiver id sent got) selected world restored
-  round_trip sender receiver sent got world schema restored selected token body captured are_names has restores valid valid' matches = record {
+  round_trip sender receiver sent got world schema restored selected token body captured are_names has restores valid valid' pairs matches = record {
     entities = has.store
         ∙ (λ i. store_in (same_slots has.slots captured.slots.0 body.entities has.bits captured.slots.2 i) body.free_head)
         ∙ captured.slots.1;
@@ -169,16 +169,24 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
       let (kept, latest, were) = stored.removals in
       let removed : latest_in removals ≡ component.entities.removals =
         ap latest_in (same_removals kept removals storage.removals were loaded) ∙ latest in
-      (id, inst.new, inst.is, same_name, elim contents [
-        | inl (tag, rows, rows_are, set_is, _) ↦
-            let tagged = subst (λ is. Pairwise (IsRow None sent world (Saves sender sent world) every_row
-                  (serializer_if is (entries sender) component.id) component.entities) component.entities.members storage.rows) tag stored.rows in
-            inl (stored.tag.0 tag, set_copied None sent world (Saves sender sent world) None component.entities inst.new.entities storage.rows
-              rows removals tagged rows_are set_is removed)
-        | inr (valued, installs) ↦
-            let saved_rows = subst (λ is. Pairwise (IsRow None sent world (Saves sender sent world) every_row
-                  (serializer_if is (entries sender) component.id) component.entities) component.entities.members storage.rows) valued stored.rows in
-            inr (loads sender receiver sent got world restored id component inst.old inst.new storage removals matches valid valid' found
-              inst.is same_name some saved_rows removed installs)
-      ]);
+      record {
+        id = id;
+        part = inst.new;
+        found = inst.is;
+        same_name = same_name;
+        named = some;
+        holds = elim contents [
+          | inl (tag, rows, rows_are, set_is, no_values) ↦
+              let tagged = subst (λ is. Pairwise (IsRow None sent world (Saves sender sent world) every_row
+                    (serializer_if is (entries sender) component.id) component.entities) component.entities.members storage.rows) tag stored.rows in
+              inl (stored.tag.0 tag, no_values, set_copied None sent world (Saves sender sent world) None component.entities inst.new.entities storage.rows
+                rows removals tagged rows_are set_is removed)
+          | inr (valued, installs) ↦
+              let saved_rows = subst (λ is. Pairwise (IsRow None sent world (Saves sender sent world) every_row
+                    (serializer_if is (entries sender) component.id) component.entities) component.entities.members storage.rows) valued stored.rows in
+              inr (λ tagged. absurd (grind only (stored.tag.1 tagged, valued)),
+                loads sender receiver sent got world restored id component inst.old inst.new storage removals matches valid valid' pairs found
+                  inst.is same_name some saved_rows removed installs)
+        ];
+      };
   }

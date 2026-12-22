@@ -1,0 +1,88 @@
+-- What `Typed` and `Singleton` do for a chain of deltas.
+
+mod Marking where
+
+from RattleGenerated.Prelude use List, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌≡◌
+from Rattle.codec.specs use mapped
+from Rattle.registry.specs use
+    Component, IsRegistry, KeyValue, Reading, World, alive, component_at, is_singleton, value_of, values_if_some
+from Rattle.registry.specs.Lemmas.Worlds use found_at
+from Rattle.snapshot.specs use Ends, Entity, baseline_singleton, baseline_value, quantized_if
+from Rattle.snapshot.specs.Copies use CopiesValues, HasMembersOf, HasValues, IsDead, MarksValues, SameContents, SameSet, contents_of, is_dirty, rounded
+from Rattle.snapshot.specs.Lemmas.Lagging use copied_is_current
+from Rattle.storage.specs.Handles use Entities
+from Rattle.storage.specs.Lemmas.Lists use at_place_of, eqb_itself, place_of_in
+from Rattle.storage.specs.Lists use place_of
+from Rattle.storage.specs.Columns use value_at
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {T : Type 0} (round : T → T) (from to : Reading T) (sent got : Ends) (saved copy : Component) where
+  pub typed_current : SameSet saved.entities copy.entities → CopiesValues round from to sent got saved copy → HasValues from sent saved
+      → SameContents round (contents_of from sent saved) (contents_of to got copy)
+  typed_current same copied valued =
+      copied_is_current round saved.entities.members copy.entities.members _ _ same.members copied
+        (λ index none. no_place index none (place_of saved.entities.members index) refl)
+    where
+      no_place : (index : ℕ) → contents_of from sent saved index ≡ None → (at : Option ℕ) → place_of saved.entities.members index ≡ at
+          → place_of saved.entities.members index ≡ None
+      no_place index none None is = is
+      no_place index none (Some place) placed =
+          let (value, has) = valued place index (at_place_of saved.entities.members index place placed) in
+          absurd (grind only (none, has))
+
+mod _ {C T Q : Type 0} (quantized : C → T → Q) (restored_by : C → Q → T) (key to : KeyValue T) (codec : C) (sent got : Ends)
+    (world baseline baseline' : World) (saved copy copy' : Component)
+    (found : component_at baseline key.id ≡ Some copy) (found' : component_at baseline' to.id ≡ Some copy') where
+  abbrev round : T → T
+  round = rounded quantized restored_by codec
+
+  -- Both sides' baselines have what the codec makes of the same value.
+  pub typed_shares : SameSet saved.entities copy.entities × CopiesValues round key.reading key.reading sent sent saved copy × HasValues key.reading sent saved
+      → SameSet saved.entities copy'.entities × CopiesValues round key.reading to.reading sent got saved copy' × HasValues key.reading sent saved
+      → (index : ℕ) → quantized_if quantized codec (baseline_value key sent (Some baseline) index)
+        ≡ quantized_if quantized codec (baseline_value to got (Some baseline') index)
+  typed_shares (same, copied, valued) (same', copied', _) index =
+      ap (quantized_if quantized codec)
+        (ap (λ at. (values_if_some key sent at).value index) found
+          ∙ typed_current round key.reading key.reading sent sent saved copy same copied valued index
+          ∙ sym (typed_current round key.reading to.reading sent got saved copy' same' copied' valued index)
+          ∙ sym (ap (λ at. (values_if_some to got at).value index) found'))
+
+  held_in : (own : KeyValue T) (ends : Ends) (kept : World) (part : Component) (value : T) → IsRegistry kept → kept.holder ≡ world.holder
+      → component_at kept own.id ≡ Some part → contents_of own.reading ends part world.holder.index ≡ Some value
+      → baseline_singleton own ends (Some kept) world.holder.index ≡ Some value
+  held_in own ends kept part value valid holder there has =
+      ap (λ here. cond here (value_of own ends kept kept.holder) None)
+        (ap (λ (it : Entity). eqb it.index world.holder.index) holder ∙ eqb_itself world.holder.index)
+      ∙ ap (λ live. cond live ((values_if_some own ends (component_at kept own.id)).value kept.holder.index) None) valid.holder_alive
+      ∙ ap (λ at. (values_if_some own ends at).value kept.holder.index) there
+      ∙ ap (λ (it : Entity). contents_of own.reading ends part it.index) holder ∙ has
+
+  pub singleton_shares : IsRegistry world → IsRegistry baseline → IsRegistry baseline' → baseline.holder ≡ world.holder → baseline'.holder ≡ world.holder
+      → component_at world key.id ≡ Some saved
+      → (is_singleton saved.role ≡ true) × HasMembersOf saved.entities copy.entities × CopiesValues round key.reading key.reading sent sent saved copy
+        × HasValues key.reading sent saved
+      → (is_singleton saved.role ≡ true) × HasMembersOf saved.entities copy'.entities × CopiesValues round key.reading to.reading sent got saved copy'
+        × HasValues key.reading sent saved
+      → quantized_if quantized codec (baseline_singleton key sent (Some baseline) world.holder.index)
+        ≡ quantized_if quantized codec (baseline_singleton to got (Some baseline') world.holder.index)
+  singleton_shares valid valid_own valid_other holder holder' found_saved (single, _, copied, valued) (_, _, copied', _) =
+      let held = valid.singletons_held key.id.index saved (found_at world key.id saved found_saved).0 single in
+      let (place, at) = place_of_in saved.entities.members world.holder.index held in
+      let (value, has) = valued place world.holder.index at in
+      ap (quantized_if quantized codec)
+        (held_in key sent baseline copy (round value) valid_own holder found (copied world.holder.index value has)
+          ∙ sym (held_in to got baseline' copy' (round value) valid_other holder' found' (copied' world.holder.index value has)))
+
+-- What marks a singleton's value marks that of the holder.
+pub singleton_marked : {T : Type 0} (round : T → T) (from to : Reading T) (sent got : Ends) (was : Entities) (before after : World)
+    (old new copy : Component) → after.holder ≡ before.holder
+    → ((value : T) → contents_of from sent old before.holder.index ≡ Some value → contents_of to got copy before.holder.index ≡ Some (round value))
+    → MarksValues from sent was after old new
+    → (value : T) → contents_of from sent new after.holder.index ≡ Some value → is_dirty new.entities after.holder.index ≡ false
+    → (contents_of to got copy after.holder.index ≡ Some (round value)) × (IsDead was after.entities.entities after.holder.index → ⊥)
+singleton_marked round from to sent got was before after old new copy holder current marks value has clean =
+    let (there, lives, _) = marks.kept after.holder.index value has clean in
+    let index : after.holder.index ≡ before.holder.index = ap (λ (it : Entity). it.index) holder in
+    (ap (contents_of to got copy) index ∙ current value (sym (ap (contents_of from sent old) index) ∙ there), lives)

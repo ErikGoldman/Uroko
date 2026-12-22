@@ -1,6 +1,7 @@
 use storage::{Entity, Removal};
 
 use super::Registry;
+use crate::component::Component;
 
 ghost { from native.List use get_elem? };
 
@@ -80,11 +81,9 @@ impl Registry {
     /// Clears what every component says has changed, as C++ does at the end of a dirty frame.
     pub fn clear_every_change(&mut self)
         ensures keys { specs.Kept self.old self.new }
+        ensures clears { specs.ClearsChanges self.old self.new }
     {
-        let ids = self.component_ids();
-        for which in 0..ids.len() {
-            self.clear_all_dirty(ids[which]);
-        }
+        clear_each(self.components.values_mut());
     }
 
     fn changed_entities(&self, id: Entity, change: Change) -> Vec<Entity>
@@ -171,5 +170,14 @@ impl Registry {
         ensures { result ≡ true → specs.IsComponent self.now id × (specs.singleton_at self.now id ≡ Some true) }
     {
         self.is_component(id) && self.is_singleton(id)
+    }
+}
+
+fn clear_each(components: &mut [Component])
+    ensures { specs.AreChanged (specs.LeftBy specs.LeavesUnmarked) components.old components.new }
+{
+    if let Some((component, rest)) = components.split_first_mut() {
+        component.clear_all_dirty();
+        clear_each(rest);
     }
 }

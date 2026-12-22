@@ -73,6 +73,12 @@ sparse_set-impl-SparseSet-position-returns-clause-tracked known =
     subst AreTracked (sym self.is)
       (record { lengths = known.invariant_of-self.paired; distinct = inverse_distinct self.members self.positions known.invariant_of-self.placed })
 
+pub sparse_set-impl-SparseSet-show_valid-returns {𝓁} : needs.sparse_set-impl-SparseSet-show_valid-returns-goal {𝓁}
+sparse_set-impl-SparseSet-show_valid-returns known =
+    let self = known.fields_of-self in
+    subst AreTracked (sym self.is)
+      (record { lengths = known.invariant_of-self.paired; distinct = inverse_distinct self.members self.positions known.invariant_of-self.placed })
+
 -- ---- `insert`
 
 pub sparse_set-impl-SparseSet-insert-assert!abort-else-not-contains-allowed {𝓁} : needs.sparse_set-impl-SparseSet-insert-assert!abort-else-not-contains-allowed-goal {𝓁}

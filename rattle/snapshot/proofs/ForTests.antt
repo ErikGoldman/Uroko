@@ -3,108 +3,228 @@
 from RattleGenerated.Prelude use ThisTarget
 mod ForTests ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use None, Ok, Some, [], ◌≡◌
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Result, Some, [], false, inl, inr, refl, true, ◌+◌, ◌≡◌
 from Rattle.bit_buffer.specs use Buffer, append
 from Rattle.codec.specs.Lemmas.Reading use same_ok
 from Rattle.core.specs.Lemmas.Traits.Hash use same_text
 from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.persist.specs use AreNames, Body, BodyFits, IsNext, Writes, body_bits
 from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
-from Rattle.registry.specs use World
-from Rattle.snapshot.specs use HasParts, IsCopyOf, IsDeltaApplyOf, TagIsUpToDate, selects
-from Rattle.snapshot.specs.Lemmas.Syncing use brought_up_to_date, names_stay
+from Rattle.registry.specs use Component, World, added_events, alive, component_at, removed_events, with_events
+from Rattle.registry.specs.Lemmas.Worlds use found_at
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.snapshot.specs use HasEntitiesOf, HasSlots, InSync, IsCopyOf, IsDeltaApplyOf, IsRestoreOf, TagLags, selects
+from Rattle.snapshot.specs.Lemmas.Editing use
+    IsEditedBoth, MarksBoth, adding_marks, both_kept, creates_edited, destroys_edited, edited_begins, fired_edited, key_edited, live_edited, removing_marks,
+    singleton_edited, tag_edited, tagging_lags, untagging_lags, writing_marks
+from Rattle.snapshot.specs.Lemmas.Chains use cleared_first, synced_by_delta, synced_by_full
+from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.References use MutValue
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.snapshot.specs.Lemmas.RoundTrip use names_kept, round_trip
 use Rattle.snapshot.crate.needs as needs
 from std.List use append-nil
 from std.Path use ap, subst, sym, ◌∙◌
 
-pub tests-sending-sent-returns {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tests-sending-sent-returns-goal {𝓁}
-tests-sending-sent-returns generics known received is =
-    let body = known.in-Ok.field-0 in
-    let ends = known.this-call.ends in
-    let sender = known.args.sender.now in
-    let receiver = known.args.receiver.now in
-    let world = known.args.source.now in
-    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
-    let restored = known.in-Ok-restore.field-0 in
+pub tests-sending-received-returns {𝓁} : needs.tests-sending-received-returns-goal {𝓁}
+tests-sending-received-returns known read is =
+    let body = known.args.body.now in
     let (written, (fits, are_names)) = subst (Writes (body_bits body) (BodyFits body × AreNames body.names) known.new-bits.result
-          known.borrow-write_body.new) known.in-Ok-write_body.is known.write_body.ensures.value in
+          known.borrow-write_body.new) known.in-Ok.is known.write_body.ensures.value in
     let bits_are : known.borrow-write_body.new ≡ record { bits = body_bits body; cursor = 0 } =
       written ∙ ap (λ start. append start (body_bits body)) known.new-bits.ensures.value in
     let next : IsNext (body_bits body) known.borrow-write_body.new =
       subst (IsNext (body_bits body)) (sym bits_are) ([], sym (append-nil (body_bits body))) in
     let (read_ok, _) = known.read_body-read.ensures.reads_back body fits are_names next in
-    let same : known.in-Ok-read_body.field-0 ≡ body = same_ok known.in-Ok-read_body.field-0 body known.in-Ok-read_body.is read_ok in
-    let has = subst (λ (it : Body). Rattle.snapshot.specs.HasEntitiesOf it restored) same
-          (known.restore-restored.ensures.entities restored known.in-Ok-restore.is) in
+    let same : read ≡ body = sym (grind only is) ∙ same_ok known.in-Ok-read_body.field-0 body known.in-Ok-read_body.is read_ok in
+    (same, subst (λ (it : Body). AreNames it.names) (sym same) are_names)
+
+pub tests-sending-sent-returns-clause-matches {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-sending-sent-returns-clause-matches-goal {𝓁}
+tests-sending-sent-returns-clause-matches generics known received is =
+    let sender = known.args.sender.now in
+    let receiver = known.args.receiver.now in
+    let world = known.args.source.now in
+    subst (generics.T-Serializers.Matches sender receiver world) (grind only is)
+      (generics.T-Serializers.matches_by_name sender receiver world world known.args.schema known.in-Ok.field-0 (λ _. refl)
+        (names_kept (λ id ends. generics.T-Serializers.Installs receiver id ends None) known.this-call.ends known.args.schema
+          known.in-Some.field-0 known.in-Ok.field-0 (known.restore-restored.ensures.installs known.in-Ok.field-0 known.in-Ok.is))
+        known.requires.matches)
+
+pub tests-sending-sent-returns-clause-copy {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-sending-sent-returns-clause-copy-goal {𝓁}
+tests-sending-sent-returns-clause-copy generics known received is =
+    let body = known.args.full.now in
+    let ends = known.this-call.ends in
+    let sender = known.args.sender.now in
+    let receiver = known.args.receiver.now in
+    let world = known.args.source.now in
+    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
+    let restored = known.in-Ok.field-0 in
     let Installs = generics.T-Serializers.Installs in
-    let restores = subst (λ (it : Body). Rattle.snapshot.specs.IsRestoreOf (λ id ends. Installs receiver id ends None) ends known.args.schema it restored)
-          same (known.restore-restored.ensures.installs restored known.in-Ok-restore.is) in
-    let matches = generics.T-Serializers.matches_by_name sender receiver world known.args.schema restored
-          (names_kept (λ id ends. Installs receiver id ends None) ends known.args.schema body restored restores) known.requires in
+    let (same, are_names) = known.received-read.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let has = subst (λ (it : Body). HasEntitiesOf it restored) same (known.restore-restored.ensures.entities restored known.in-Ok.is) in
+    let restores = subst (λ (it : Body). IsRestoreOf (λ id ends. Installs receiver id ends None) ends known.args.schema it restored)
+          same (known.restore-restored.ensures.installs restored known.in-Ok.is) in
+    let matches = generics.T-Serializers.matches_by_name sender receiver world world known.args.schema restored (λ _. refl)
+          (names_kept (λ id ends. Installs receiver id ends None) ends known.args.schema body restored restores) known.requires.matches in
     subst (IsCopyOf (λ id. generics.T-Serializers.Copies sender receiver id ends ends) selected world) (grind only is)
       (round_trip generics.T-Serializers.entries generics.T-Serializers.Saves Installs generics.T-Serializers.Matches generics.T-Serializers.Copies
-        generics.T-Serializers.loads_copies sender receiver ends ends world known.args.schema restored selected 1 body
-        (known.capture-body.ensures.value body known.in-Ok.is) are_names has restores known.show_valid.ensures.value
-        known.show_valid-2.ensures.value matches)
+        generics.T-Serializers.loads_copies sender receiver ends ends world known.args.schema restored selected body.state_token body
+        known.requires.captured (subst (λ (it : Body). AreNames it.names) same are_names) has restores known.show_valid.ensures.value
+        known.show_valid-2.ensures.value known.show_valid.ensures.paired matches)
 
--- The names that the test compared, and so the components that each side's serializers are for.
-pub tests-sending-a_sent_registry_is_a_copy-sent-requires {𝓁} : ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
-    ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tests-sending-a_sent_registry_is_a_copy-sent-requires-goal {𝓁}
-tests-sending-a_sent_registry_is_a_copy-sent-requires known =
-    let heights = same_text known.assert!name_of.result.now known.assert!name_of-2.result.now
-          (sym known.assert!eq.ensures.value ∙ known.assert!if-eq.is) in
-    let times = same_text known.assert!name_of-then-eq.result.now known.assert!name_of-then-eq-2.result.now
-          (sym known.assert!eq-then-eq.ensures.value ∙ known.assert!if-eq-then-eq.is) in
-    (grind only (known.new.ensures.value, known.new-3.ensures.value),
-      grind only (known.assert!name_of.ensures.value, known.assert!name_of-2.ensures.value, known.assert!id.ensures.value,
-        known.assert!id-2.ensures.value, heights),
-      (grind only (known.new-2.ensures.value, known.new-4.ensures.value),
-      grind only (known.assert!name_of-then-eq.ensures.value, known.assert!name_of-then-eq-2.ensures.value,
-        known.assert!id-then-eq.ensures.value, known.assert!id-then-eq-2.ensures.value, times),
-      tt))
+-- The first receiver is in sync, by the full snapshot.
+pub tests-sending-kept_in_sync-loop-delta-init {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.tests-sending-kept_in_sync-loop-delta-init-goal {𝓁}
+tests-sending-kept_in_sync-loop-delta-init generics known =
+    let ends = known.this-call.ends in
+    let own = known.in-Some.field-0 in
+    let other = known.in-Some-sent.field-0 in
+    let kept = known.in-Some-sent-2.field-0 in
+    synced_by_full generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline generics.T-Serializers.Marks
+      generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate known.args.sender.now known.args.receiver.now ends ends
+      (selects known.args.selection.now.include known.args.selection.now.exclude) own other
+      generics.T-Serializers.copies_are_current generics.T-Serializers.copies_share known.args.source.old kept known.of-last.result
+      known.show_valid.ensures.value known.show_valid-2.ensures.value known.show_valid-3.ensures.value
+      (grind only (known.holder.ensures.value, known.holder-2.ensures.value, known.eq.ensures.value, known.if-not-eq.is))
+      (grind only (known.holder-else-not-eq.ensures.value, known.holder-else-not-eq-2.ensures.value, known.eq-else-not-eq.ensures.value,
+        known.if-not-eq-else-not-eq.is))
+      (known.sent-baseline.ensures.matches own known.in-Some.is) (known.sent-receivers_baseline.ensures.matches other known.in-Some-sent.is)
+      (known.sent-kept.ensures.matches kept known.in-Some-sent-2.is) (known.sent-baseline.ensures.copy own known.in-Some.is)
+      (known.sent-receivers_baseline.ensures.copy other known.in-Some-sent.is) (known.sent-kept.ensures.copy kept known.in-Some-sent-2.is)
+      (subst (λ slots. HasSlots slots known.of-last.result.free_head kept) (sym known.of-last.ensures.entities)
+        (subst (λ head. HasSlots known.in-Ok.field-0.entities head kept) (sym known.of-last.ensures.head)
+          (known.sent-kept.ensures.took kept known.in-Some-sent-2.is)))
 
--- And that what lagged behind is up to date once it has the delta.
-pub tests-sending-caught_up-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tests-sending-caught_up-returns-goal {𝓁}
-tests-sending-caught_up-returns generics known received is =
-    let body = known.in-Ok.field-0 in
+-- And each delta keeps it so.
+pub tests-sending-kept_in_sync-loop-delta-preserved {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.tests-sending-kept_in_sync-loop-delta-preserved-goal {𝓁}
+tests-sending-kept_in_sync-loop-delta-preserved generics known =
     let ends = known.this-call.ends in
     let sender = known.args.sender.now in
     let receiver = known.args.receiver.now in
-    let world = known.args.source.now in
-    let baseline = known.args.baseline.now in
-    let baseline' = known.args.receivers_baseline.now in
-    let lagging = known.args.lagging in
-    let last = known.args.last.now in
+    let Marks = generics.T-Serializers.Marks in
     let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
+    let before = known.loop-delta.source in
+    let after = known.borrow-edit.new in
+    let own = known.in-Some.field-0 in
+    let other = known.in-Some-sent.field-0 in
+    let kept = known.loop-delta.kept in
+    let last = known.loop-delta.last in
+    let body = known.in-Ok-capture_delta.field-0 in
     let applied = known.in-Ok-apply_delta.field-0 in
-    let Saves = generics.T-Serializers.Saves sender ends world in
-    let entries = generics.T-Serializers.entries sender in
-    let (written, (fits, are_names)) = subst (Writes (body_bits body) (BodyFits body × AreNames body.names) known.new-bits.result
-          known.borrow-write_body.new) known.in-Ok-write_body.is known.write_body.ensures.value in
-    let bits_are : known.borrow-write_body.new ≡ record { bits = body_bits body; cursor = 0 } =
-      written ∙ ap (λ start. append start (body_bits body)) known.new-bits.ensures.value in
-    let next : IsNext (body_bits body) known.borrow-write_body.new =
-      subst (IsNext (body_bits body)) (sym bits_are) ([], sym (append-nil (body_bits body))) in
-    let (read_ok, _) = known.read_body-read.ensures.reads_back body fits are_names next in
-    let same : known.in-Ok-read_body.field-0 ≡ body = same_ok known.in-Ok-read_body.field-0 body known.in-Ok-read_body.is read_ok in
-    let delta = known.capture_delta-body.ensures.value body known.in-Ok.is in
-    let Applies = generics.T-Serializers.Applies receiver in
-    let applies = subst (λ (it : Body). IsDeltaApplyOf Applies ends baseline' last.state_token lagging it applied) same
+    let marked = cleared_first before known.borrow-clear_every_change.new known.clear_every_change.ensures.clears
+          (λ id. Marks sender id ends) selected after (λ id. generics.T-Serializers.cleared_mark sender id ends) known.edit.ensures.value in
+    let (same, are_names) = known.received-read.ensures.value known.in-Some-received.field-0 known.in-Some-received.is in
+    let applies = subst (λ (it : Body). IsDeltaApplyOf (generics.T-Serializers.Applies receiver) ends other last.state_token kept it applied) same
           (known.apply_delta-applied.ensures.applies applied known.in-Ok-apply_delta.is) in
-    let matches = generics.T-Serializers.matches_by_name sender receiver world lagging applied
-          (names_stay ends ends world baseline baseline' lagging applied Saves entries selected last 2 last.state_token body delta applies
-            known.requires.took) known.requires.matches in
-    let is_applied : applied ≡ received = grind only is in
-    subst (λ (it : World). (it.entities.entities ≡ world.entities.entities)
-        × HasParts TagIsUpToDate (λ id. generics.T-Serializers.IsUpToDate sender receiver id ends ends world) selected world it) is_applied
-      (brought_up_to_date generics.T-Serializers.entries generics.T-Serializers.Saves generics.T-Serializers.Applies generics.T-Serializers.Matches
-        generics.T-Serializers.SharesBaseline generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate generics.T-Serializers.bring_up_to_date
-        sender receiver ends ends world baseline baseline' lagging applied selected last 2 last.state_token body delta are_names applies
-        known.requires.took known.show_valid.ensures.value known.show_valid-3.ensures.value known.show_valid.ensures.paired
-        known.show_valid-2.ensures.paired matches known.requires.shares known.requires.lags)
+    let synced = synced_by_delta generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline Marks
+          generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate sender receiver ends ends selected own other
+          generics.T-Serializers.entries generics.T-Serializers.Saves generics.T-Serializers.Applies generics.T-Serializers.bring_up_to_date
+          generics.T-Serializers.marked_lag generics.T-Serializers.matches_by_name before after kept applied last (known.loop-delta.delta + 1)
+          last.state_token body known.loop-delta.invariant marked (known.capture_delta-body.ensures.value body known.in-Ok-capture_delta.is)
+          (subst (λ (it : Body). AreNames it.names) same are_names) applies known.show_valid-5.ensures.value known.show_valid-6.ensures.value
+          known.show_valid-5.ensures.paired known.show_valid-4.ensures.paired in
+    subst (λ sent. InSync (generics.T-Serializers.Matches sender receiver)
+        (λ id holder. generics.T-Serializers.SharesBaseline sender receiver id ends ends holder own other)
+        (λ id. generics.T-Serializers.IsUpToDate sender receiver id ends ends) selected sent after applied) (sym known.advance.ensures.value) synced
+
+pub tests-sending-is_named_alike-returns {𝓁} : needs.tests-sending-is_named_alike-returns-goal {𝓁}
+tests-sending-is_named_alike-returns known alike =
+    sym known.name_of.ensures.value
+    ∙ ap Some (same_text known.name_of.result.now known.name_of-2.result.now (sym known.eq.ensures.value ∙ alike))
+    ∙ known.name_of-2.ensures.value
+
+-- ---- A script of the registry's own operations
+
+pub tests-editing-run-returns-clause-edits {𝓁} : ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
+    ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-editing-run-returns-clause-edits-goal {𝓁}
+tests-editing-run-returns-clause-edits generics known start edited =
+    let key = known.args.key.now in
+    let time = known.args.time.now in
+    let ends = known.this-call.ends in
+    let world = known.args.registry in
+    let was = start.entities.entities in
+    let selected = selects known.args.selection.now.include known.args.selection.now.exclude in
+    let Marks = MarksBoth key time ends in
+    let kept = both_kept key time ends in
+    let valid = known.show_valid.ensures.value in
+    let paired = known.show_valid.ensures.paired in
+    let tracked = known.show_valid.ensures.tracked in
+    let unchanged : world.new ≡ world.old → IsEditedBoth key time ends selected start world.new =
+      λ same. subst (IsEditedBoth key time ends selected start) (sym same) edited in
+    let after : List ComponentEvent → MutValue World = λ fired. record { old = with_events world.old fired; new = world.new } in
+    let set_of = λ (id : Entity) (fired : List ComponentEvent) (old : Component) (found : component_at (with_events world.old fired) id ≡ Some old).
+          (found_at (with_events world.old fired) id old found).0 in
+    elim known.match-command.branch [
+      | inl way ↦ creates_edited Marks kept selected start world way.create.result way.create.ensures.creates way.create.ensures.components
+          way.create.ensures.holder valid edited
+      | inr (inl way) ↦ elim way.after-if-not-is_component.branch [
+          | inl way' ↦ destroys_edited Marks kept selected start world way.in-Destroy.field-0 way'.destroy.ensures.destroys
+              (grind only (way.is_component.ensures.value, way'.if-not-is_component.is))
+              (λ last. way'.if-version-ne4294967295.is (way'.version.ensures.value ∙ last)) valid paired tracked edited
+          | inr way' ↦ unchanged way'.end-registry
+        ]
+      | inr (inr (inl way)) ↦
+          let entity = way.in-Add.field-0 in
+          let value = way.in-Add.field-1 in
+          let fired = added_events world.old key.id entity in
+          by_result way.add.result way.add.ensures.adds (λ changes.
+            key_edited key time ends selected start (after fired) tracked known.requires.key changes (λ old tracked marks. adding_marks key.reading ends was world.old old changes.old changes.new tracked marks entity value changes.holds)
+              (fired_edited Marks kept selected start world fired edited)) unchanged
+      | inr (inr (inr (inl way))) ↦
+          let entity = way.in-Write.field-0 in
+          by_life (alive world.old entity) refl (λ dies. unchanged (way.write.ensures.when_dead dies).0) (λ lives.
+            let changes = way.write.ensures.when_alive lives in
+            key_edited key time ends selected start world tracked known.requires.key changes
+              (λ old tracked marks. writing_marks key.reading ends was world.old old changes.old changes.new tracked marks entity way.write.result changes.holds)
+              edited)
+      | inr (inr (inr (inr (inl way)))) ↦
+          let entity = way.in-Remove.field-0 in
+          let fired = removed_events world.old key.id entity in
+          live_edited key time ends selected start world key.id entity fired way.remove.ensures.when_dead way.remove.ensures.when_alive
+            (λ changes. key_edited key time ends selected start (after fired) tracked known.requires.key changes
+              (λ old tracked marks. removing_marks key.reading ends was world.old old changes.old changes.new tracked marks entity changes.holds)) edited
+      | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.if-is_tag.branch [
+          | inl way' ↦
+              let tag = way.in-Tag.field-0 in
+              let entity = way.in-Tag.field-1 in
+              let fired = added_events world.old tag entity in
+              live_edited key time ends selected start world tag entity fired way'.add_tag.ensures.when_dead way'.add_tag.ensures.when_alive
+                (λ changes. tag_edited Marks kept selected start (after fired) tag changes (way.is_tag.ensures.value.0 way'.if-is_tag.is) (λ old no_values lags.
+                  subst (λ it. TagLags was world.old.entities.entities it old) (sym changes.holds)
+                    (tagging_lags was world.old old changes.old (tracked tag.index changes.old (set_of tag fired changes.old changes.found)) entity
+                      lags no_values))) edited
+          | inr way' ↦ unchanged way'.end-registry
+        ]
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ elim way.if-is_tag-in-Untag.branch [
+          | inl way' ↦
+              let tag = way.in-Untag.field-0 in
+              let entity = way.in-Untag.field-1 in
+              let fired = removed_events world.old tag entity in
+              live_edited key time ends selected start world tag entity fired way'.remove_by_id.ensures.when_dead
+                way'.remove_by_id.ensures.when_alive
+                (λ changes. tag_edited Marks kept selected start (after fired) tag changes (way.is_tag-in-Untag.ensures.value.0 way'.if-is_tag-in-Untag.is) (λ old no_values lags.
+                  let at = set_of tag fired changes.old changes.found in
+                  subst (λ it. TagLags was world.old.entities.entities it old) (sym changes.holds)
+                    (untagging_lags was world.old old changes.old (tracked tag.index changes.old at) entity lags (paired tag.index changes.old at)))) edited
+          | inr way' ↦ unchanged way'.end-registry
+        ]
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦
+          let changes = way.write_singleton.ensures.writes in
+          singleton_edited key time ends selected start world tracked known.requires.key known.requires.time changes
+            (λ old tracked marks. writing_marks time.reading ends was world.old old changes.old changes.new tracked marks world.old.holder
+              (Some way.write_singleton.result) changes.holds) edited
+    ]
+  where
+    by_life : {Goal : Type 0} → (is : Bool) → {it : Bool} → it ≡ is → (it ≡ false → Goal) → (it ≡ true → Goal) → Goal
+    by_life true is _ lives = lives is
+    by_life false is dies _ = dies is
+    by_result : {A B Same Goal Changed Dead : Type 0} {Alive Was : A → Type 0} {Back : B → Type 0} → (result : Result A B)
+        → (elim result [ Ok it ↦ Alive it × Was it × Changed | Err back ↦ Dead × Same × Back back ]) → (Changed → Goal) → (Same → Goal) → Goal
+    by_result (Ok _) (_, _, changes) changed _ = changed changes
+    by_result (Err _) (_, same, _) _ unchanged = unchanged same

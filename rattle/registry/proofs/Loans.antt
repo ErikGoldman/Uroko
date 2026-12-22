@@ -1,4 +1,4 @@
--- The answers to the goals of `lend_each`.
+-- The answers to the goals of `lend_each`, and of clearing every component's changes, which changes each one alike.
 from RattleGenerated.Prelude use ThisTarget
 mod Loans ⦃this_target : ThisTarget⦄ where
 
@@ -8,7 +8,7 @@ from Rattle.core.specs.Sequences.Slice use GetsOr, IsKept, LendsFirst
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.crate.proofs.Worlds use changed_by, lent, lent_each, lent_valid, value_at_place
 from Rattle.registry.specs.Components use Component
-from Rattle.registry.specs.Worlds use AreOf, ChangedAt, LeftBy, IsRegistry, LentEach, World
+from Rattle.registry.specs.Worlds use AreOf, ChangedAt, ClearsChanges, LeavesUnmarked, LeftBy, IsRegistry, LentEach, World
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -71,3 +71,37 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           (way.offer.ensures.held first world (each 0 way.in-Some.field-0.0.old refl) holds)
     | inr way ↦ subst (λ it. generics.B-Borrower.holds first it known.this-call.ends world) (sym way.end-borrower) holds
   ]
+
+-- ---- `clear_every_change`
+
+mod _ {𝓁} (known : needs.registry-listing-impl-Registry-clear_every_change-known-0 {𝓁}) where
+  abbrev before_clearing : World
+  before_clearing = record {
+    entities = known.fields_of-self.entities;
+    components = known.fields_of-self.components.value;
+    holder = known.fields_of-self.holder;
+    events = known.fields_of-self.events;
+    jobs = known.fields_of-self.jobs;
+  }
+
+  cleared : (index : ℕ) → ChangedAt (LeftBy LeavesUnmarked) (before_clearing.components index) (known.borrow-values_mut.new.value index)
+  cleared = changed_by (LeftBy LeavesUnmarked) known.fields_of-self.components known.borrow-values_mut.new known.values_mut.result.old
+      known.borrow.new known.values_mut.ensures.lends
+      (subst (AreValuesOf known.borrow-values_mut.new) known.end-value known.values_mut.ensures.writes_back)
+      known.values_mut.ensures.entities known.clear_each.ensures.value
+
+pub registry-listing-impl-Registry-clear_every_change-invariant_of-self {𝓁} : needs.registry-listing-impl-Registry-clear_every_change-invariant_of-self-goal {𝓁}
+registry-listing-impl-Registry-clear_every_change-invariant_of-self known =
+    record { valid = lent_valid LeavesUnmarked (before_clearing known) known.borrow-values_mut.new.value (cleared known) known.invariant_of-self.valid }
+
+pub registry-listing-impl-Registry-clear_every_change-returns-clause-clears {𝓁} : needs.registry-listing-impl-Registry-clear_every_change-returns-clause-clears-goal {𝓁}
+registry-listing-impl-Registry-clear_every_change-returns-clause-clears known =
+    let before = known.at-invariant_of-self in
+    subst (λ new. ClearsChanges known.args.self.old new) (sym known.end-self)
+      (subst (λ old. ClearsChanges old (lent LeavesUnmarked (before_clearing before) before.borrow-values_mut.new.value (cleared before)))
+        (sym known.fields_of-self.is)
+        (lent_each LeavesUnmarked (before_clearing before) before.borrow-values_mut.new.value (cleared before)))
+
+pub registry-listing-impl-Registry-clear_every_change-returns-clause-keys {𝓁} : needs.registry-listing-impl-Registry-clear_every_change-returns-clause-keys-goal {𝓁}
+registry-listing-impl-Registry-clear_every_change-returns-clause-keys known =
+    (registry-listing-impl-Registry-clear_every_change-returns-clause-clears known).kept

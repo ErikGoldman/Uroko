@@ -8,6 +8,7 @@ use crate::{
     Sent, capture, capture_delta, restore,
 };
 
+mod editing;
 mod sending;
 
 #[test]

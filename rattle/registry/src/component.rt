@@ -79,10 +79,11 @@ impl Component {
     }
 
     /// Its invariant, for the registry's `show_valid`. It does nothing.
-    pub(crate) fn show_paired(&self)
+    pub(crate) fn show_valid(&self)
         ensures { specs.IsPaired self.now.entities self.now.values }
+        ensures tracked { specs.AreTracked self.now.entities }
     {
-        let _ = &self.entities;
+        self.entities.show_valid();
     }
 
     pub(crate) fn id(&self) -> Entity

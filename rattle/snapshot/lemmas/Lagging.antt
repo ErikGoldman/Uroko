@@ -62,6 +62,19 @@ cleared_lags round entities saved contents copy same = record {
             grind only (alive, dead)
         go false live = grind only (sym at ∙ ap there live)
 
+-- What was up to date lags behind the sender once that has marked its changes since, so that its own contents then lag behind.
+pub lags_once_marked : {A : Type 0} (round : A → A) (was now : Entities) (set : Set) (contents before copy : ℕ → Option A)
+    → SameContents round before copy → IsBehind (λ it. it) was now set contents before → IsBehind round was now set contents copy
+lags_once_marked round was now set contents before copy same marks = record {
+  kept = λ index value has clean.
+    let (there, lives, stays) = marks.kept index value has clean in
+    (same index ∙ ap (mapped round) there, lives, stays);
+  gone = λ index absent. elim (marks.gone index absent) [
+    | inl none ↦ inl (same index ∙ ap (mapped round) none)
+    | inr went ↦ inr went
+  ];
+}
+
 -- ---- Edits
 
 -- An edit at one index: every other index has the contents, the dirty flag and the removal that it had, and this one is dirty if

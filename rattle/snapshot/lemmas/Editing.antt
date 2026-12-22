@@ -1,0 +1,609 @@
+-- The registry's own edits mark what they change, so a chain of deltas stays in sync through any script of them.
+
+mod Editing where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, refl, true, ⊤, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.registry.specs use
+    ArePairedAll, AreTrackedAll, Changes, ClearsChanges, Component, Destroys, Fires, IsKeyOf, IsRegistry, IsSame, IsSingletonOf, IsTag, KeyValue, Reading, World, alive, component_at, contains, destroyed,
+    destroys, if_is, is_entity, is_internal, kind_at, kind_if_some, name_at, name_if_some, row_gone, typed, unmarked, with_events, without_everything, without_row
+from Rattle.registry.specs.Components use IsPaired, changed_items, kind_of, with_tagged, without_item
+from Rattle.registry.specs.Lemmas.Framing use same_itself, same_then
+from Rattle.registry.specs.Lemmas.Merging use contents_absent, contents_of, members_of, paired_distinct, row_gone_contents, row_gone_members, tagged_members
+from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, found_new, is_itself, is_live_of, others_kept, same_entity
+from Rattle.registry.types use Ordinary, Singleton, Internal, component-Role as Role, registry-events-ComponentEvent as ComponentEvent
+from Rattle.snapshot.specs.Bodies use Ends, Entity
+from Rattle.snapshot.specs.Copies use HasMarked, IsBehind, MarksChanges, MarksValues, TagLags
+from Rattle.snapshot.specs.Lemmas.Chains use cleared_from
+from Rattle.snapshot.specs.Lemmas.Copying use member_alive
+from Rattle.snapshot.specs.Lemmas.Lagging use adding_lags, cleared_lags, creating_lags, destroying_lags, removing_lags
+from Rattle.storage.specs.Columns use AreTracked, Values, Writes, with_dirty_at, with_entity_at, with_value, without_value
+from Rattle.storage.specs.Handles use Creates, Entities, Store, entity_at, is_alive, next_version, without_live
+from Rattle.storage.specs.Lemmas.Lists use at_place_of, eqb_itself, updated_other, updated_same
+from Rattle.storage.specs.Lists use IsIn, place_of, updated
+from Rattle.storage.specs.Lemmas.Places use is_in_at
+from Rattle.storage.specs.Sets use without_changes
+from Rattle.storage.types use NO_INDEX
+from RattleLanguage.Types use Concrete
+from RattleOwnership.References use MutValue
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One component
+
+-- `Marks` stays so of a component through what the registry does to every one: clearing it, and creating and destroying entities.
+pub record AreKept (Marks : Entity → (was : Entities) → World → (before after : Component) → Type 0) : Type 0 where
+  pub elsewhere : (id : Entity) (was : Entities) (now now' : World) (old new : Component) → now'.entities.entities ≡ now.entities.entities
+      → Marks id was now old new → Marks id was now' old new
+  pub begins : (id : Entity) (now : World) (component : Component)
+      → Marks id now.entities.entities now (unmarked component) (unmarked component)
+  pub creates : (id : Entity) (was : Entities) (now now' : World) (entity : Entity) (old new : Component)
+      → Creates now.entities entity now'.entities → is_alive was entity ≡ false → place_of new.entities.members entity.index ≡ None
+      → Marks id was now old new → Marks id was now' old new
+  pub destroys : (id : Entity) (was : Entities) (now now' : World) (entity : Entity) (old new : Component)
+      → now'.entities ≡ without_live now.entities entity → AreTracked new.entities → IsPaired new.entities new.values
+      → ((place : ℕ) → place_of old.entities.members entity.index ≡ Some place → (it : Entity) × (entity_at was entity.index ≡ Some it))
+      → Marks id was now old new → Marks id was now' old (without_row new entity true)
+
+-- Whatever reads a component's contents by its members' indices.
+mod _ {A : Type 0} (contents : Component → ℕ → Option A)
+    (absent : (component : Component) (index : ℕ) → place_of component.entities.members index ≡ None → contents component index ≡ None)
+    (gone : (component : Component) (entity : Entity) (destroyed : Bool) → IsPaired component.entities component.values
+      → contents (without_row component entity destroyed) ≡ updated (contents component) entity.index None)
+    (clears : (component : Component) → contents (unmarked component) ≡ contents component) where
+  abbrev Trails : Entity → (was : Entities) → World → (before after : Component) → Type 0
+  Trails _ was now before after = IsBehind (λ it. it) was now.entities.entities after.entities (contents after) (contents before)
+
+  abbrev column : Component → Values A
+  column component = record { entities = component.entities; value = contents component }
+
+  trails_kept : AreKept Trails
+  trails_kept = record {
+    elsewhere = λ _ was now now' old new same trails.
+      subst (λ entities. IsBehind (λ it. it) was entities new.entities (contents new) (contents old)) (sym same) trails;
+    begins = λ _ now component.
+      cleared_lags (λ it. it) now.entities.entities component.entities (contents (unmarked component)) (contents (unmarked component))
+        (λ index. itself (contents (unmarked component) index));
+    creates = λ _ was now now' entity old new creates unknown none trails.
+      creating_lags (λ it. it) was now.entities now'.entities entity new.entities (contents new) (contents old) creates unknown
+        (absent new entity.index none) trails;
+    destroys = λ _ was now now' entity old new same tracked paired known trails.
+      subst (λ (store : Store). IsBehind (λ it. it) was store.entities (without_row new entity true).entities
+          (contents (without_row new entity true)) (contents old)) (sym same)
+        (subst (λ them. IsBehind (λ it. it) was (without_live now.entities entity).entities (without_row new entity true).entities them (contents old))
+          (sym (gone new entity true paired))
+          (destroying_lags (column new) entity tracked (absent new entity.index) (λ it. it) was now.entities (contents old) trails
+            (λ value has. held old was entity known value has (place_of old.entities.members entity.index) refl)));
+  }
+    where
+      itself : (found : Option A) → found ≡ Rattle.codec.specs.mapped (λ it. it) found
+      itself None = refl
+      itself (Some _) = refl
+      held : (old : Component) (was : Entities) (entity : Entity)
+          → ((place : ℕ) → place_of old.entities.members entity.index ≡ Some place → (it : Entity) × (entity_at was entity.index ≡ Some it))
+          → (value : A) → contents old entity.index ≡ Some value → (at : Option ℕ) → place_of old.entities.members entity.index ≡ at
+          → (it : Entity) × (entity_at was entity.index ≡ Some it)
+      held old was entity known value has None is = absurd (grind only (absent old entity.index is, has))
+      held old was entity known value has (Some place) is = known place is
+
+mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
+  pub values_kept : AreKept (λ _. MarksValues reading ends)
+  values_kept = trails_kept (contents_of reading ends) (contents_absent reading ends) (row_gone_contents reading ends) (λ _. refl)
+
+  mod _ (was : Entities) (now : World) (old mid new : Component) (tracked : AreTracked mid.entities) (marks : MarksValues reading ends was now old mid) where
+    pub adding_marks : (entity : Entity) (value : T) → typed reading ends new ≡ with_value (typed reading ends mid) entity value
+        → MarksValues reading ends was now old new
+    adding_marks entity value is =
+        subst (λ (it : Values T). IsBehind (λ value. value) was now.entities.entities it.entities it.value (contents_of reading ends old)) (sym is)
+          (adding_lags (typed reading ends mid) entity tracked (contents_absent reading ends mid entity.index) (λ value. value) was now.entities
+            (contents_of reading ends old) marks value)
+
+    pub removing_marks : (entity : Entity) → typed reading ends new ≡ without_value (typed reading ends mid) entity false
+        → MarksValues reading ends was now old new
+    removing_marks entity is =
+        subst (λ (it : Values T). IsBehind (λ value. value) was now.entities.entities it.entities it.value (contents_of reading ends old)) (sym is)
+          (removing_lags (typed reading ends mid) entity tracked (contents_absent reading ends mid entity.index) (λ value. value) was now.entities
+            (contents_of reading ends old) marks)
+
+    -- Writing to a member marks it as adding a value to it does.
+    pub writing_marks : (entity : Entity) (written : Option (MutValue T)) → Writes (typed reading ends mid) entity.index written (typed reading ends new)
+        → MarksValues reading ends was now old new
+    writing_marks entity None (_, same) =
+        subst (λ (it : Values T). IsBehind (λ value. value) was now.entities.entities it.entities it.value (contents_of reading ends old)) (sym same) marks
+    writing_marks entity (Some written) (has, is) = adding_marks entity written.new (is ∙ by_place (place_of mid.entities.members entity.index) refl)
+      where
+        by_place : (at : Option ℕ) → place_of mid.entities.members entity.index ≡ at
+            → record {
+                entities = with_dirty_at mid.entities (place_of mid.entities.members entity.index);
+                value = updated (contents_of reading ends mid) entity.index (Some written.new);
+              } ≡ with_value (typed reading ends mid) entity written.new
+        by_place None absent = absurd (grind only (contents_absent reading ends mid entity.index absent, has))
+        by_place (Some place) placed = λ i. record {
+          entities = (ap (with_dirty_at mid.entities) placed ∙ sym (ap (with_entity_at mid.entities entity) placed)) i;
+          value = updated (contents_of reading ends mid) entity.index (Some written.new);
+        }
+
+abbrev TagMarks : Entity → (was : Entities) → World → (before after : Component) → Type 0
+TagMarks _ was now before after = TagLags was now.entities.entities after before
+
+tags_kept : AreKept TagMarks
+tags_kept = trails_kept members_of (λ component index none. ap (Rattle.storage.specs.Columns.value_at component.entities.members) none)
+    row_gone_members (λ _. refl)
+
+mod _ (was : Entities) (now : World) (old mid : Component) (tracked : AreTracked mid.entities) (entity : Entity)
+    (lags : TagLags was now.entities.entities mid old) where
+  abbrev tag_column : Values ℕ
+  tag_column = record { entities = mid.entities; value = members_of mid }
+  none_there : place_of mid.entities.members entity.index ≡ None → members_of mid entity.index ≡ None
+  none_there none = ap (Rattle.storage.specs.Columns.value_at mid.entities.members) none
+
+  pub tagging_lags : mid.values ≡ None → TagLags was now.entities.entities (with_tagged mid entity) old
+  tagging_lags tag =
+      subst (λ them. IsBehind (λ it. it) was now.entities.entities (with_tagged mid entity).entities them (members_of old))
+        (sym (tagged_members mid entity tag tracked.distinct).0)
+        (adding_lags tag_column entity tracked none_there (λ it. it) was now.entities (members_of old) lags entity.index)
+
+  pub untagging_lags : IsPaired mid.entities mid.values → TagLags was now.entities.entities (without_row mid entity false) old
+  untagging_lags paired =
+      subst (λ them. IsBehind (λ it. it) was now.entities.entities (without_row mid entity false).entities them (members_of old))
+        (sym (row_gone_members mid entity false paired))
+        (removing_lags tag_column entity tracked none_there (λ it. it) was now.entities (members_of old) lags)
+
+-- ---- Several serializers
+
+pub nothing_kept : AreKept (λ _ _ _ _ _. ⊤)
+nothing_kept = record {
+  elsewhere = λ _ _ _ _ _ _ _ _. tt;
+  begins = λ _ _ _. tt;
+  creates = λ _ _ _ _ _ _ _ _ _ _ _. tt;
+  destroys = λ _ _ _ _ _ _ _ _ _ _ _ _. tt;
+}
+
+-- The first is for the component `id`, and the others for the rest.
+mod _ (First Rest : Entity → (was : Entities) → World → (before after : Component) → Type 0) (id : Entity) where
+  abbrev pub EitherMarks : Entity → (was : Entities) → World → (before after : Component) → Type 0
+  EitherMarks component was now before after =
+      ((is_entity id component ≡ true) × First component was now before after) ⊎ ((is_entity id component ≡ false) × Rest component was now before after)
+
+  pub either_kept : AreKept First → AreKept Rest → AreKept EitherMarks
+  either_kept first rest = record {
+    elsewhere = λ component was now now' old new same marks. elim marks [
+      | inl (is, it) ↦ inl (is, first.elsewhere component was now now' old new same it)
+      | inr (is, it) ↦ inr (is, rest.elsewhere component was now now' old new same it)
+    ];
+    begins = λ component now it. go component now it (is_entity id component) refl;
+    creates = λ component was now now' entity old new creates unknown none marks. elim marks [
+      | inl (is, it) ↦ inl (is, first.creates component was now now' entity old new creates unknown none it)
+      | inr (is, it) ↦ inr (is, rest.creates component was now now' entity old new creates unknown none it)
+    ];
+    destroys = λ component was now now' entity old new same tracked paired known marks. elim marks [
+      | inl (is, it) ↦ inl (is, first.destroys component was now now' entity old new same tracked paired known it)
+      | inr (is, it) ↦ inr (is, rest.destroys component was now now' entity old new same tracked paired known it)
+    ];
+  }
+    where
+      go : (component : Entity) (now : World) (it : Component) (is : Bool) → is_entity id component ≡ is
+          → EitherMarks component now.entities.entities now (unmarked it) (unmarked it)
+      go component now it true is = inl (is, first.begins component now it)
+      go component now it false is = inr (is, rest.begins component now it)
+
+-- ---- Which entities an earlier state had
+
+-- Since the earlier state no index's version has gone back, and it has gone up wherever a live entity died. A version wraps round
+-- only once an index has had 2^32 - 1 entities.
+abbrev pub HasAdvanced : (start now : Entities) → Type 0
+HasAdvanced start now = (index : ℕ) → ((start index).version ≤ (now index).version)
+    × ((start index).is_live ≡ true → ((now index).is_live ≡ true) ⊎ ((start index).version < (now index).version))
+
+advanced_itself : (entities : Entities) → HasAdvanced entities entities
+advanced_itself entities index = (omega, λ live. inl live)
+
+-- So a new entity isn't one that the earlier state had.
+created_is_new : (start : Entities) (old new : Store) (entity : Entity) → HasAdvanced start old.entities → Creates old entity new
+    → (is_alive start entity ≡ false) × HasAdvanced start new.entities
+created_is_new start old new entity advanced creates = (go (is_alive start entity) refl, after)
+  where
+    ahead : ((start entity.index).version ≤ entity.version) × ((start entity.index).is_live ≡ true → (start entity.index).version < entity.version)
+    ahead =
+        let (behind, lives) = advanced entity.index in
+        (subst (λ (it : Rattle.storage.specs.Handles.Index). (start entity.index).version ≤ it.version) creates.was_free behind,
+          λ live. elim (lives live) [
+            | inl still ↦ absurd (grind only (still, creates.was_free))
+            | inr less ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). (start entity.index).version < it.version) creates.was_free less
+          ])
+    go : (alive : Bool) → is_alive start entity ≡ alive → is_alive start entity ≡ false
+    go false is = is
+    go true is =
+        let live = is_live_of start entity is in
+        let version : (start entity.index).version ≡ entity.version = grind only is in
+        absurd (omega only (ahead.1 live, version))
+    after : HasAdvanced start new.entities
+    after index = subst (λ (them : Entities). ((start index).version ≤ (them index).version)
+          × ((start index).is_live ≡ true → ((them index).is_live ≡ true) ⊎ ((start index).version < (them index).version))) (sym creates.is_live)
+        (elim (same_or_not index entity.index) [
+          | inl same ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+                × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+              (sym (ap (updated old.entities entity.index _) same ∙ updated_same old.entities entity.index _))
+              (subst (λ k. (start k).version ≤ entity.version) (sym same) ahead.0, λ _. inl refl)
+          | inr apart ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+                × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+              (sym (updated_other old.entities entity.index _ index apart)) (advanced index)
+        ])
+
+destroyed_advances : (start : Entities) (old : Store) (entity : Entity) → HasAdvanced start old.entities → is_alive old.entities entity ≡ true
+    → entity.version ≢ NO_INDEX → HasAdvanced start (without_live old entity).entities
+destroyed_advances start old entity advanced alive last index = elim (same_or_not index entity.index) [
+    | inl same ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+          × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+        (sym (ap (updated old.entities entity.index _) same ∙ updated_same old.entities entity.index _))
+        (omega only (behind same, next), λ _. inr (omega only (behind same, next)))
+    | inr apart ↦ subst (λ (it : Rattle.storage.specs.Handles.Index). ((start index).version ≤ it.version)
+          × ((start index).is_live ≡ true → (it.is_live ≡ true) ⊎ ((start index).version < it.version)))
+        (sym (updated_other old.entities entity.index _ index apart)) (advanced index)
+  ]
+  where
+    next : next_version entity.version ≡ entity.version + 1
+    next = ap (λ is. cond is 1 (entity.version + 1)) (Rattle.storage.specs.Lemmas.Lists.eqb_apart entity.version NO_INDEX last)
+    behind : index ≡ entity.index → (start index).version ≤ entity.version
+    behind same =
+        let version : (old.entities entity.index).version ≡ entity.version = grind only alive in
+        subst (λ v. (start index).version ≤ v) (ap (λ k. (old.entities k).version) same ∙ version) (advanced index).0
+
+-- ---- A registry
+
+-- Every change since `start`, which had none marked itself, is marked.
+pub record IsEdited (Marks : Entity → (was : Entities) → World → (before after : Component) → Type 0) (selected : Entity → Bool) (start now : World)
+    : Type 0 where
+  pub valid : IsRegistry start
+  pub marks : MarksChanges Marks selected start now
+  pub advanced : HasAdvanced start.entities.entities now.entities.entities
+
+mod _ (Marks : Entity → (was : Entities) → World → (before after : Component) → Type 0) (kept : AreKept Marks) (selected : Entity → Bool) where
+  -- What a component was before an edit, and that what is marked of it stays so.
+  record Carries (start now now' : World) (new : Component) : Type 0 where
+    mid : Component
+    found : component_at now new.id ≡ Some mid
+    same : IsSame mid new
+    tag : (old : Component) → component_at start new.id ≡ Some old → IsTag now' new.id
+        → TagMarks new.id start.entities.entities now old mid → TagMarks new.id start.entities.entities now' old new
+    valued : (old : Component) → component_at start new.id ≡ Some old → ¬ IsTag now' new.id
+        → Marks new.id start.entities.entities now old mid → Marks new.id start.entities.entities now' old new
+
+  carried : (start now now' : World) → now'.holder ≡ now.holder → ((id : Entity) → name_at now' id ≡ name_at now id)
+      → ((new : Component) → component_at now' new.id ≡ Some new → is_internal new.role ≡ false → selected new.id ≡ true → Carries start now now' new)
+      → MarksChanges Marks selected start now → MarksChanges Marks selected start now'
+  carried start now now' holder names carries marked = record {
+    holder = holder ∙ marked.holder;
+    names = λ id. names id ∙ marked.names id;
+    each = λ new found external selects.
+      let it = carries new found external selects in
+      let is_id : it.mid.id ≡ new.id = sym it.same.id in
+      let has = marked.each it.mid (ap (component_at now) is_id ∙ it.found) (sym (ap is_internal it.same.role) ∙ external) (ap selected is_id ∙ selects) in
+      let found_old : component_at start new.id ≡ Some has.old = ap (component_at start) (sym is_id) ∙ has.found in
+      let still : IsTag now it.mid.id → IsTag now' new.id =
+        λ tagged. grind only (ap (component_at now) is_id ∙ it.found, tagged, found, it.same.kind, it.same.role) in
+      let was : IsTag now' new.id → IsTag now it.mid.id =
+        λ tagged. grind only (ap (component_at now) is_id ∙ it.found, tagged, found, it.same.kind, it.same.role) in
+      record {
+        old = has.old;
+        found = found_old;
+        same = same_then has.old it.mid new has.same it.same;
+        marks = elim has.marks [
+          | inl (tagged, lags) ↦ inl (still tagged, it.tag has.old found_old (still tagged) lags)
+          | inr (untagged, marks) ↦ inr (λ tagged. untagged (was tagged), it.valued has.old found_old (λ tagged. untagged (was tagged))
+              (subst (λ id. Marks id start.entities.entities now has.old it.mid) is_id marks))
+        ];
+      };
+  }
+
+  -- A component that an edit leaves as it was.
+  untouched : (start now now' : World) (new : Component) → now'.entities.entities ≡ now.entities.entities → component_at now new.id ≡ Some new
+      → Carries start now now' new
+  untouched start now now' new entities found = record {
+    mid = new;
+    found = found;
+    same = same_itself new;
+    tag = λ old _ _. tags_kept.elsewhere new.id start.entities.entities now now' old new entities;
+    valued = λ old _ _. kept.elsewhere new.id start.entities.entities now now' old new entities;
+  }
+
+  -- Nothing is marked yet right after the changes were cleared.
+  pub edited_begins : (before start : World) → ClearsChanges before start → IsRegistry start → IsEdited Marks selected start start
+  edited_begins before start clears valid = record {
+    valid = valid;
+    marks = record {
+      holder = refl;
+      names = λ _. refl;
+      each = λ component found external selects.
+        let (was, _, is) = cleared_from before start clears component.id component found in
+        record {
+          old = component;
+          found = found;
+          same = same_itself component;
+          marks = by_kind component (kind_of component.values) refl component.role refl was is found;
+        };
+    };
+    advanced = advanced_itself start.entities.entities;
+  }
+    where
+      Begins : Component → Type 0
+      Begins component = (IsTag start component.id × TagLags start.entities.entities start.entities.entities component component)
+          ⊎ (¬ IsTag start component.id × Marks component.id start.entities.entities start component component)
+      by_kind : (component : Component) (kind : Option Concrete) → kind_of component.values ≡ kind → (role : Role) → component.role ≡ role
+          → (was : Component) → component ≡ unmarked was → component_at start component.id ≡ Some component → Begins component
+      by_kind component kind kind_is role role_is was is found = go kind role (ap kind_if_some found ∙ (λ i. Some (record { values = kind_is i; role = role_is i })))
+        where
+          has_value : ¬ IsTag start component.id → Begins component
+          has_value untagged = inr (untagged,
+            subst (λ it. Marks component.id start.entities.entities start it it) (sym is) (kept.begins component.id start was))
+          go : (kind : Option Concrete) (role : Role) → kind_at start component.id ≡ Some (record { values = kind; role = role }) → Begins component
+          go None Ordinary tagged = inl (tagged,
+            subst (λ it. TagLags start.entities.entities start.entities.entities it it) (sym is) (tags_kept.begins component.id start was))
+          go None Singleton is_kind = has_value (λ tagged. grind only (tagged, is_kind))
+          go None Internal is_kind = has_value (λ tagged. grind only (tagged, is_kind))
+          go (Some _) _ is_kind = has_value (λ tagged. grind only (tagged, is_kind))
+
+  mod _ (start : World) (world : MutValue World) where
+    -- Recording events changes nothing.
+    pub fired_edited : (fired : List ComponentEvent) → IsEdited Marks selected start world.old → IsEdited Marks selected start (with_events world.old fired)
+    fired_edited fired edited = record {
+      valid = edited.valid;
+      marks = carried start world.old (with_events world.old fired) refl (λ _. refl)
+        (λ new found _ _. untouched start world.old (with_events world.old fired) new refl found) edited.marks;
+      advanced = edited.advanced;
+    }
+
+    mod _ {id : Entity} {Holds : (old new : Component) → Type 0} (changes : Changes world id Holds) where
+      same_entities : world.new.entities.entities ≡ world.old.entities.entities
+      same_entities = ap (λ (it : World). it.entities.entities) changes.world_is
+
+      -- An edit of one component.
+      changed_edited : ((old : Component) → component_at start id ≡ Some old → IsTag world.new id
+              → TagLags start.entities.entities world.old.entities.entities changes.old old
+              → TagLags start.entities.entities world.old.entities.entities changes.new old)
+          → ((old : Component) → component_at start id ≡ Some old → ¬ IsTag world.new id
+              → Marks id start.entities.entities world.old old changes.old → Marks id start.entities.entities world.old old changes.new)
+          → IsEdited Marks selected start world.old → IsEdited Marks selected start world.new
+      changed_edited tag valued edited = record {
+        valid = edited.valid;
+        marks = carried start world.old world.new (ap (λ (it : World). it.holder) changes.world_is) (λ other. names other (is_entity other id) refl)
+          (λ new found _ _. carries new found (is_entity new.id id) refl) edited.marks;
+        advanced = subst (HasAdvanced start.entities.entities) (sym same_entities) edited.advanced;
+      }
+        where
+          names : (other : Entity) (is : Bool) → is_entity other id ≡ is → name_at world.new other ≡ name_at world.old other
+          names other true is =
+              subst (λ it. name_at world.new it ≡ name_at world.old it) (sym (same_entity other id is))
+                (ap name_if_some (found_new changes) ∙ ap Some changes.same.name ∙ sym (ap name_if_some changes.found))
+          names other false is = ap name_if_some (others_kept changes other (λ same. grind only (is, same, is_itself id)))
+          carries : (new : Component) → component_at world.new new.id ≡ Some new → (is : Bool) → is_entity new.id id ≡ is
+              → Carries start world.old world.new new
+          carries new found true is =
+              let same_id = same_entity new.id id is in
+              let is_new : changes.new ≡ new = grind only (sym (found_new changes) ∙ ap (component_at world.new) (sym same_id) ∙ found) in
+              record {
+                mid = changes.old;
+                found = ap (component_at world.old) same_id ∙ changes.found;
+                same = subst (IsSame changes.old) is_new changes.same;
+                tag = λ old found tagged lags.
+                  subst (λ entities. TagLags start.entities.entities entities new old) (sym same_entities)
+                    (subst (λ it. TagLags start.entities.entities world.old.entities.entities it old) is_new
+                      (tag old (ap (component_at start) (sym same_id) ∙ found) (subst (IsTag world.new) same_id tagged) lags));
+                valued = λ old found untagged marks.
+                  kept.elsewhere new.id start.entities.entities world.old world.new old new same_entities
+                    (subst (λ it. Marks new.id start.entities.entities world.old old it) is_new
+                      (subst (λ it. Marks it start.entities.entities world.old old changes.new) (sym same_id)
+                        (valued old (ap (component_at start) (sym same_id) ∙ found) (λ tagged. untagged (subst (IsTag world.new) (sym same_id) tagged))
+                          (subst (λ it. Marks it start.entities.entities world.old old changes.old) same_id marks))));
+              }
+          carries new found false is =
+              untouched start world.old world.new new same_entities
+                (sym (others_kept changes new.id (λ same. grind only (is, same, is_itself id))) ∙ found)
+
+    -- ---- Creating and destroying
+
+    pub creates_edited : (entity : Entity) → Creates world.old.entities entity world.new.entities → world.new.components ≡ world.old.components
+        → world.new.holder ≡ world.old.holder → IsRegistry world.old → IsEdited Marks selected start world.old → IsEdited Marks selected start world.new
+    creates_edited entity creates same holder valid edited = record {
+      valid = edited.valid;
+      marks = carried start world.old world.new holder (λ id. ap (λ it. name_if_some (if_is id (it id.index))) same)
+        (λ new found _ _.
+          let before : component_at world.old new.id ≡ Some new = ap (λ it. if_is new.id (it new.id.index)) (sym same) ∙ found in
+          let none = no_member new before (place_of new.entities.members entity.index) refl in
+          record {
+            mid = new;
+            found = before;
+            same = same_itself new;
+            tag = λ old _ _. tags_kept.creates new.id start.entities.entities world.old world.new entity old new creates unknown none;
+            valued = λ old _ _. kept.creates new.id start.entities.entities world.old world.new entity old new creates unknown none;
+          }) edited.marks;
+      advanced = (created_is_new start.entities.entities world.old.entities world.new.entities entity edited.advanced creates).1;
+    }
+      where
+        unknown : is_alive start.entities.entities entity ≡ false
+        unknown = (created_is_new start.entities.entities world.old.entities world.new.entities entity edited.advanced creates).0
+        no_member : (new : Component) → component_at world.old new.id ≡ Some new → (at : Option ℕ) → place_of new.entities.members entity.index ≡ at
+            → place_of new.entities.members entity.index ≡ None
+        no_member _ _ None is = is
+        no_member new found (Some place) is =
+            let live = valid.members_live new.id.index entity.index new (found_at world.old new.id new found).0
+                  (is_in_at new.entities.members place (at_place_of new.entities.members entity.index place is)) in
+            absurd (grind only (live, creates.was_free))
+
+    pub destroys_edited : (entity : Entity) → Destroys world entity → kind_at world.old entity ≡ None → entity.version ≢ NO_INDEX
+        → IsRegistry world.old → ArePairedAll world.old → AreTrackedAll world.old → IsEdited Marks selected start world.old → IsEdited Marks selected start world.new
+    destroys_edited entity destroys_it no_component last valid paired tracked edited = by_whether (destroys world.old entity) refl
+      where
+        by_whether : (is : Bool) → destroys world.old entity ≡ is → IsEdited Marks selected start world.new
+        by_whether false is =
+            subst (IsEdited Marks selected start) (sym (destroys_it.world_is ∙ ap (λ it. with_events (cond it (without_everything world.old entity) world.old) destroys_it.fired) is))
+              (fired_edited destroys_it.fired edited)
+        by_whether true is =
+            subst (IsEdited Marks selected start) (sym (destroys_it.world_is ∙ ap (λ it. with_events (cond it (without_everything world.old entity) world.old) destroys_it.fired) is))
+              (record {
+                valid = edited.valid;
+                marks = carried start world.old after refl names (λ new found _ _. carries new found) edited.marks;
+                advanced = destroyed_advances start.entities.entities world.old.entities entity edited.advanced alive last;
+              })
+          where
+            after : World
+            after = with_events (without_everything world.old entity) destroys_it.fired
+            alive : is_alive world.old.entities.entities entity ≡ true
+            alive = go (is_alive world.old.entities.entities entity) refl
+              where
+                go : (lives : Bool) → is_alive world.old.entities.entities entity ≡ lives → is_alive world.old.entities.entities entity ≡ true
+                go true lives = lives
+                go false lives = absurd (grind only (is, lives))
+            -- The entity is no component's own.
+            nothing_at : (at : Option Component) → world.old.components entity.index ≡ at → world.old.components entity.index ≡ None
+            nothing_at None none = none
+            nothing_at (Some component) at =
+                let (index, lives) = valid.registered entity.index component at in
+                let same : component.id ≡ entity =
+                  Rattle.registry.specs.Lemmas.Worlds.one_alive world.old.entities.entities component.id entity index lives alive in
+                absurd (grind only (no_component, ap kind_if_some (ap (component_at world.old) (sym same) ∙ at_itself world.old entity.index component valid at)))
+            here : world.old.components entity.index ≡ None
+            here = nothing_at (world.old.components entity.index) refl
+            row_at : (index : ℕ) → after.components index ≡ row_gone entity (world.old.components index)
+            row_at index = elim (same_or_not index entity.index) [
+              | inl same ↦ ap (updated (λ index. row_gone entity (world.old.components index)) entity.index None) same
+                  ∙ updated_same (λ index. row_gone entity (world.old.components index)) entity.index None
+                  ∙ sym (ap (row_gone entity) (ap world.old.components same ∙ here))
+              | inr apart ↦ updated_other (λ index. row_gone entity (world.old.components index)) entity.index None index apart
+            ]
+            names : (id : Entity) → name_at after id ≡ name_at world.old id
+            names id = ap (λ it. name_if_some (if_is id it)) (row_at id.index) ∙ go (world.old.components id.index)
+              where
+                go : (at : Option Component) → name_if_some (if_is id (row_gone entity at)) ≡ name_if_some (if_is id at)
+                go None = refl
+                go (Some component) = by_test (is_entity component.id id)
+                  where
+                    by_test : (test : Bool) → name_if_some (cond test (Some (without_row component entity true)) None) ≡ name_if_some (cond test (Some component) None)
+                    by_test true = refl
+                    by_test false = refl
+            same_kind : (component : Component) → IsSame component (without_row component entity true)
+            same_kind component = record { id = refl; name = refl; kind = go component.values; role = refl; watched = refl }
+              where
+                go : (values : _) → kind_of (changed_items (without_item (place_of component.entities.members entity.index)) values) ≡ kind_of values
+                go None = refl
+                go (Some _) = refl
+            carries : (new : Component) → component_at after new.id ≡ Some new → Carries start world.old after new
+            carries new found = go (world.old.components new.id.index) refl
+              where
+                go : (at : Option Component) → world.old.components new.id.index ≡ at → Carries start world.old after new
+                go None none = absurd (grind only (found, ap (if_is new.id) (row_at new.id.index ∙ ap (row_gone entity) none)))
+                go (Some mid) at =
+                    let is_new : without_row mid entity true ≡ new =
+                      grind only (sym (found_at after new.id new found).0 ∙ row_at new.id.index ∙ ap (row_gone entity) at) in
+                    let is_id : mid.id ≡ new.id = ap (λ (it : Component). it.id) is_new in
+                    let known : (old : Component) → component_at start new.id ≡ Some old → (place : ℕ)
+                          → place_of old.entities.members entity.index ≡ Some place
+                          → (it : Entity) × (entity_at start.entities.entities entity.index ≡ Some it) =
+                      λ old found place placed.
+                        (_, member_alive start new.id old place entity.index edited.valid found (at_place_of old.entities.members entity.index place placed)) in
+                    record {
+                      mid = mid;
+                      found = subst (λ id. component_at world.old id ≡ Some mid) is_id (at_itself world.old new.id.index mid valid at);
+                      same = subst (IsSame mid) is_new (same_kind mid);
+                      tag = λ old found _ lags. subst (λ it. TagLags start.entities.entities after.entities.entities it old) is_new
+                        (tags_kept.destroys new.id start.entities.entities world.old after entity old mid refl (tracked new.id.index mid at)
+                          (paired new.id.index mid at) (known old found) lags);
+                      valued = λ old found _ marks. subst (λ it. Marks new.id start.entities.entities after old it) is_new
+                        (kept.destroys new.id start.entities.entities world.old after entity old mid refl (tracked new.id.index mid at)
+                          (paired new.id.index mid at) (known old found) marks);
+                    }
+
+  -- ---- Editing one component
+
+  mod _ (start : World) (world : MutValue World) (id : Entity) {Holds : (old new : Component) → Type 0} (changes : Changes world id Holds) where
+    has_kind : (values : Option Concrete) (role : Role) → kind_at world.old id ≡ Some (record { values = values; role = role })
+        → kind_at world.new id ≡ Some (record { values = values; role = role })
+    has_kind values role is = ap kind_if_some (found_new changes)
+        ∙ (λ i. Some (record { values = changes.same.kind i; role = changes.same.role i })) ∙ sym (ap kind_if_some changes.found) ∙ is
+
+    -- `Marks` of the component is `MarksValues`, one way and the other.
+    pub value_edited : {T : Type 0} (reading : Reading T) (ends : Ends) (role : Role)
+        → kind_at world.old id ≡ Some (record { values = Some reading.component; role = role })
+        → ((was : Entities) (now : World) (old new : Component) → Marks id was now old new → MarksValues reading ends was now old new)
+        → ((was : Entities) (now : World) (old new : Component) → MarksValues reading ends was now old new → Marks id was now old new)
+        → ((old : Component) → MarksValues reading ends start.entities.entities world.old old changes.old
+            → MarksValues reading ends start.entities.entities world.old old changes.new)
+        → IsEdited Marks selected start world.old → IsEdited Marks selected start world.new
+    value_edited reading ends role is opens closes marks edited =
+        changed_edited start world changes
+          (λ _ _ tagged _. absurd (grind only (tagged, has_kind (Some reading.component) role is)))
+          (λ old _ _ it. closes start.entities.entities world.old old changes.new
+            (marks old (opens start.entities.entities world.old old changes.old it)))
+          edited
+
+    pub tag_edited : IsTag world.old id
+        → ((old : Component) → changes.old.values ≡ None → TagLags start.entities.entities world.old.entities.entities changes.old old
+            → TagLags start.entities.entities world.old.entities.entities changes.new old)
+        → IsEdited Marks selected start world.old → IsEdited Marks selected start world.new
+    tag_edited is lags edited =
+        changed_edited start world changes
+          (λ old _ _ it. lags old (no_values changes.old.values refl) it)
+          (λ _ _ untagged _. absurd (untagged (has_kind None Ordinary is)))
+          edited
+      where
+        no_values : (values : _) → changes.old.values ≡ values → changes.old.values ≡ None
+        no_values None none = none
+        no_values (Some _) some = absurd (grind only (is, changes.found, some))
+
+-- ---- A sender of one component and one singleton
+
+mod _ {T U : Type 0} (key : KeyValue T) (time : KeyValue U) (ends : Ends) where
+  abbrev pub MarksBoth : Entity → (was : Entities) → World → (before after : Component) → Type 0
+  MarksBoth = EitherMarks (λ _. MarksValues key.reading ends)
+      (EitherMarks (λ _. MarksValues time.reading ends) (λ _ _ _ _ _. ⊤) time.id) key.id
+
+  pub both_kept : AreKept MarksBoth
+  both_kept = either_kept (λ _. MarksValues key.reading ends) (EitherMarks (λ _. MarksValues time.reading ends) (λ _ _ _ _ _. ⊤) time.id) key.id
+      (values_kept key.reading ends)
+      (either_kept (λ _. MarksValues time.reading ends) (λ _ _ _ _ _. ⊤) time.id (values_kept time.reading ends) nothing_kept)
+
+  abbrev pub IsEditedBoth : (selected : Entity → Bool) → (start now : World) → Type 0
+  IsEditedBoth = IsEdited MarksBoth
+
+  mod _ (selected : Entity → Bool) (start : World) (world : MutValue World) (tracked : AreTrackedAll world.old) where
+    pub key_edited : {Holds : (old new : Component) → Type 0} → IsKeyOf world.old key
+        → (changes : Changes world key.id Holds)
+        → ((old : Component) → AreTracked changes.old.entities → MarksValues key.reading ends start.entities.entities world.old old changes.old
+            → MarksValues key.reading ends start.entities.entities world.old old changes.new)
+        → IsEditedBoth selected start world.old → IsEditedBoth selected start world.new
+    key_edited is_key changes marks =
+        value_edited MarksBoth both_kept selected start world key.id changes key.reading ends Ordinary is_key
+          (λ _ _ _ _ it. elim it [ inl (_, it) ↦ it | inr (not_it, _) ↦ absurd (grind only (not_it, is_itself key.id)) ])
+          (λ _ _ _ _ it. inl (is_itself key.id, it))
+          (λ old. marks old (tracked key.id.index changes.old (found_at world.old key.id changes.old changes.found).0))
+
+    pub singleton_edited : {Holds : (old new : Component) → Type 0} → IsKeyOf world.old key → IsSingletonOf world.old time
+        → (changes : Changes world time.id Holds)
+        → ((old : Component) → AreTracked changes.old.entities → MarksValues time.reading ends start.entities.entities world.old old changes.old
+            → MarksValues time.reading ends start.entities.entities world.old old changes.new)
+        → IsEditedBoth selected start world.old → IsEditedBoth selected start world.new
+    singleton_edited is_key is_singleton changes marks =
+        changed_edited MarksBoth both_kept selected start world changes
+          (λ _ _ tagged _. absurd (grind only (tagged, ap kind_if_some (found_new changes), changes.same.kind, changes.found, is_singleton)))
+          (λ old _ _ it. inr (apart (is_entity key.id time.id) refl, inl (is_itself time.id,
+            marks old (tracked time.id.index changes.old (found_at world.old time.id changes.old changes.found).0)
+              (elim it [
+                | inl (is_it, _) ↦ absurd (grind only (is_it, apart (is_entity key.id time.id) refl))
+                | inr (_, rest) ↦ elim rest [ inl (_, it) ↦ it | inr (not_it, _) ↦ absurd (grind only (not_it, is_itself time.id)) ]
+              ]))))
+      where
+        apart : (is : Bool) → is_entity key.id time.id ≡ is → is_entity key.id time.id ≡ false
+        apart false is = is
+        apart true is = absurd (grind only (is_key, is_singleton, ap (kind_at world.old) (same_entity key.id time.id is)))
+
+  -- The same for an operation that does nothing to a dead entity, and records what it does to a live one.
+  pub live_edited : (selected : Entity → Bool) (start : World) (world : MutValue World) (id entity : Entity) (fired : List ComponentEvent)
+      {Holds : (old new : Component) → Type 0} → (alive world.old entity ≡ false → world.new ≡ world.old)
+      → (alive world.old entity ≡ true → Fires world id fired Holds)
+      → (Fires world id fired Holds → IsEditedBoth selected start (with_events world.old fired) → IsEditedBoth selected start world.new)
+      → IsEditedBoth selected start world.old → IsEditedBoth selected start world.new
+  live_edited selected start world id entity fired {Holds} dead live edits edited = go (alive world.old entity) refl
+    where
+      go : (lives : Bool) → alive world.old entity ≡ lives → IsEditedBoth selected start world.new
+      go true lives = edits (live lives) (fired_edited MarksBoth both_kept selected start world fired edited)
+      go false dies = subst (IsEditedBoth selected start) (sym (dead dies)) edited

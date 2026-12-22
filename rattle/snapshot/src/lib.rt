@@ -26,7 +26,9 @@ use crate::restore::{decoded, rows_of};
 
 ghost { from Rattle.snapshot.specs.Lemmas.Copying use singleton_loads, typed_loads };
 ghost { from Rattle.snapshot.specs.Lemmas.Applying use singleton_follows, typed_follows };
-ghost { from Rattle.snapshot.specs.Lemmas.Serializers use pair_brings, pair_loads };
+ghost { from Rattle.snapshot.specs.Lemmas.Lagging use lags_once_marked };
+ghost { from Rattle.snapshot.specs.Lemmas.Marking use singleton_marked, singleton_shares, typed_current, typed_shares };
+ghost { from Rattle.snapshot.specs.Lemmas.Serializers use pair_brings, pair_cleared, pair_current, pair_loads, pair_marked, pair_shares };
 ghost { from std.Path use sym, ◌∙◌ };
 
 /// Writes and reads one component's values.
@@ -81,7 +83,7 @@ pub trait Serializer {
     };
     /// That values saved against the one baseline can be read against the other.
     ghost SharesBaseline: {
-        (sender receiver : Self) → (sent got : specs.Ends) → (world baseline baseline' : specs.World) → Type 0
+        (sender receiver : Self) → (sent got : specs.Ends) → (holder : specs.Entity) → (baseline baseline' : specs.World) → Type 0
     };
     /// That the receiver's component has a copy of each value of the sender's that isn't dirty. `was` are its entities.
     ghost Lags: {
@@ -95,6 +97,15 @@ pub trait Serializer {
     ghost brings_up_to_date: {
         specs.BringsUpToDate id payload fits Applies Matches SharesBaseline Lags IsUpToDate
     };
+    /// That whatever changed in the sender's component, since it was `before` in a registry with the entities `was`, is
+    /// dirty or has a removal.
+    ghost Marks: {
+        Self → (sent : specs.Ends) → (was : specs.Entities) → specs.World → (before after : specs.Component) → Type 0
+    };
+    ghost copies_are_current: { specs.CopiesAreCurrent Copies IsUpToDate };
+    ghost marked_lags: { specs.MarkedLags Marks Lags IsUpToDate };
+    ghost cleared_marks: { specs.ClearedMarks Marks };
+    ghost copies_share_baseline: { specs.CopiesShareBaseline id Copies SharesBaseline };
 
     /// Merges a delta's rows and values, and these removals, into the component after `Registry::apply_entities`,
     /// with each value read against the baseline's.
@@ -141,12 +152,13 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
         λ sender receiver sent got saved copy. specs.SameSet saved.entities copy.entities
           × specs.CopiesValues (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) sender.key.reading
               receiver.key.reading sent got saved copy
+          × specs.HasValues sender.key.reading sent saved
     };
     ghost loads_copy = {
-        λ sender receiver sent got world saved old new storage removals same valid found rows removed
+        λ sender receiver sent got world saved old new storage removals same valid pairs found rows removed
             (loaded, loaded_rows, restored, values).
           typed_loads C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
-            receiver.codec sent got world saved old new storage.rows removals same valid found rows removed loaded loaded_rows
+            receiver.codec sent got world saved old new storage.rows removals same valid pairs found rows removed loaded loaded_rows
             restored values
     };
     ghost Applies = {
@@ -182,6 +194,26 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
           typed_follows C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
             receiver.codec sent got world saved lagging new was baseline baseline' same valid found paired removals every latest once
             pairs shares lags rows storage.rows follows
+    };
+    ghost Marks = {
+        λ sender. specs.MarksValues sender.key.reading
+    };
+    ghost copies_are_current = {
+        λ sender receiver sent got world saved copy (same, copied, valued).
+          typed_current (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) sender.key.reading receiver.key.reading
+            sent got saved copy same copied valued
+    };
+    ghost marked_lags = {
+        λ sender receiver sent got was before after old new copy holder current marks.
+          lags_once_marked (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) was after.entities.entities new.entities
+            (specs.contents_of sender.key.reading sent new) (specs.contents_of sender.key.reading sent old)
+            (specs.contents_of receiver.key.reading got copy) current marks
+    };
+    ghost cleared_marks = { λ _ _ _ _ _ _ marks. marks };
+    ghost copies_share_baseline = {
+        λ sender receiver sent got world baseline baseline' saved copy copy' _ _ _ _ _ _ found found' own other.
+          typed_shares C-Codec.quantized C-Codec.restored sender.key receiver.key sender.codec sent got world baseline baseline'
+            saved copy copy' found found' own other
     };
 
     fn id(&self) -> Entity {
@@ -277,15 +309,16 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
     };
     ghost Matches = { λ sender receiver. sender.codec ≡ receiver.codec };
     ghost Copies = {
-        λ sender receiver sent got saved copy. specs.HasMembersOf saved.entities copy.entities
+        λ sender receiver sent got saved copy. (specs.is_singleton saved.role ≡ true) × specs.HasMembersOf saved.entities copy.entities
           × specs.CopiesValues (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) sender.key.reading
               receiver.key.reading sent got saved copy
+          × specs.HasValues sender.key.reading sent saved
     };
     ghost loads_copy = {
-        λ sender receiver sent got world saved old new storage removals same valid found rows removed
+        λ sender receiver sent got world saved old new storage removals same valid pairs found rows removed
             (row, value, replaced, only, _, reads, restores).
           singleton_loads C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
-            receiver.codec sent got world saved old new storage.rows removals same valid found rows row value replaced only reads
+            receiver.codec sent got world saved old new storage.rows removals same valid pairs found rows row value replaced only reads
             restores
     };
     ghost Applies = {
@@ -297,11 +330,11 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
           × specs.RestoresMember (specs.typed_items saver.key.reading ends) old new row.index value row.dirty replaced
     };
     ghost SharesBaseline = {
-        λ sender receiver sent got world baseline baseline'.
+        λ sender receiver sent got holder baseline baseline'.
           specs.quantized_if C-Codec.quantized sender.codec
-              (specs.baseline_singleton sender.key sent (Some baseline) world.holder.index)
+              (specs.baseline_singleton sender.key sent (Some baseline) holder.index)
             ≡ specs.quantized_if C-Codec.quantized sender.codec
-                (specs.baseline_singleton receiver.key got (Some baseline') world.holder.index)
+                (specs.baseline_singleton receiver.key got (Some baseline') holder.index)
     };
     /// Only the value that the sender's holder of singletons has matters.
     ghost Lags = {
@@ -324,6 +357,22 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
           singleton_follows C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sender.key receiver.key sender.codec
             receiver.codec sent got world saved lagging new was baseline baseline' same valid found paired every pairs shares lags
             rows storage.rows removals follows
+    };
+    ghost Marks = {
+        λ sender. specs.MarksValues sender.key.reading
+    };
+    ghost copies_are_current = { λ _ _ _ _ world _ _ (_, _, copied, _). copied world.holder.index };
+    ghost marked_lags = {
+        λ sender receiver sent got was before after old new copy holder current marks.
+          singleton_marked (specs.rounded C-Codec.quantized C-Codec.restored sender.codec) sender.key.reading receiver.key.reading
+            sent got was before after old new copy holder current marks
+    };
+    ghost cleared_marks = { λ _ _ _ _ _ _ marks. marks };
+    ghost copies_share_baseline = {
+        λ sender receiver sent got world baseline baseline' saved copy copy' valid valid' valid'' holder holder' found found_own
+            found_other own other.
+          singleton_shares C-Codec.quantized C-Codec.restored sender.key receiver.key sender.codec sent got world baseline baseline'
+            saved copy copy' found_own found_other valid valid' valid'' holder holder' found own other
     };
 
     fn id(&self) -> Entity {
@@ -762,12 +811,7 @@ pub trait Serializers {
         (sender receiver : Self) → specs.Entity → (sent got : specs.Ends) → (saved copy : specs.Component) → Type 0
     };
     ghost loads_copies: { specs.LoadsCopies entries Saves Installs Matches Copies };
-    /// Matching depends on the receiving registry only by its components' names.
-    ghost matches_by_name: {
-        (sender receiver : Self) (world schema restored : specs.World)
-        → ((id : specs.Entity) → specs.name_at restored id ≡ specs.name_at schema id)
-        → Matches sender receiver world schema → Matches sender receiver world restored
-    };
+    ghost matches_by_name: { specs.MatchesByName Matches };
 
     /// The rows of the component, with each payload relative to the baseline if there is one, which has to be of
     /// the same schema.
@@ -808,7 +852,8 @@ pub trait Serializers {
     };
     /// `SharesBaseline`, `Lags` and `IsUpToDate` of the first serializer for the component with this id.
     ghost SharesBaseline: {
-        (sender receiver : Self) → (sent got : specs.Ends) → (world baseline baseline' : specs.World) → Type 0
+        (sender receiver : Self) → specs.Entity → (sent got : specs.Ends) → (holder : specs.Entity)
+        → (baseline baseline' : specs.World) → Type 0
     };
     ghost Lags: {
         (sender receiver : Self) → specs.Entity → (sent got : specs.Ends) → (was : specs.Entities) → specs.World
@@ -820,6 +865,14 @@ pub trait Serializers {
     ghost bring_up_to_date: {
         specs.BringAllUpToDate entries Saves Applies Matches SharesBaseline Lags IsUpToDate
     };
+    /// `Marks` of the first serializer for the component with this id.
+    ghost Marks: {
+        Self → specs.Entity → (sent : specs.Ends) → (was : specs.Entities) → specs.World → (before after : specs.Component) → Type 0
+    };
+    ghost copies_are_current: { specs.AllCopiesAreCurrent Copies IsUpToDate };
+    ghost marked_lag: { specs.AllMarkedLag Marks Lags IsUpToDate };
+    ghost cleared_mark: { specs.AllClearedMark Marks };
+    ghost copies_share: { specs.AllCopiesShare Matches Copies SharesBaseline };
 
     fn apply(
         &self,
@@ -843,14 +896,19 @@ impl Serializers for () {
     ghost Saves = { λ _ _ _ _ _. ⊥ };
     ghost Installs = { λ _ _ _ _ _ _ _ _. ⊥ };
     ghost Matches = { λ _ _ _ _. ⊤ };
-    ghost matches_by_name = { λ _ _ _ _ _ _ _. tt };
+    ghost matches_by_name = { λ _ _ _ _ _ _ _ _ _. tt };
     ghost Copies = { λ _ _ _ _ _ _ _. ⊥ };
-    ghost loads_copies = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ installed. installed };
+    ghost loads_copies = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ installed. installed };
     ghost Applies = { λ _ _ _ _ _ _ _ _ _. ⊥ };
-    ghost SharesBaseline = { λ _ _ _ _ _ _ _. ⊤ };
+    ghost SharesBaseline = { λ _ _ _ _ _ _ _ _. ⊥ };
     ghost Lags = { λ _ _ _ _ _ _ _ _ _. ⊥ };
     ghost IsUpToDate = { λ _ _ _ _ _ _ _ _. ⊥ };
     ghost bring_up_to_date = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ lags _ _. absurd lags };
+    ghost Marks = { λ _ _ _ _ _ _ _. ⊤ };
+    ghost copies_are_current = { λ _ _ _ _ _ _ _ _ copies. absurd copies };
+    ghost marked_lag = { λ _ _ _ _ _ _ _ _ _ _ _ _ current _. absurd current };
+    ghost cleared_mark = { λ _ _ _ _ _ _ _ marks. marks };
+    ghost copies_share = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ own _. absurd own };
 
     fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)
         -> Result<Rows, SerializerError>
@@ -916,9 +974,9 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
           S-Serializer.loads_copy Rest-Serializers.loads_copies
     };
     ghost matches_by_name = {
-        λ sender receiver world schema restored names (same, named, rest).
-          (same, named ∙ sym (names (S-Serializer.id receiver.0)),
-            Rest-Serializers.matches_by_name sender.1 receiver.1 world schema restored names rest)
+        λ sender receiver world world' schema restored names names' (same, named, rest).
+          (same, names (S-Serializer.id sender.0) ∙ named ∙ sym (names' (S-Serializer.id receiver.0)),
+            Rest-Serializers.matches_by_name sender.1 receiver.1 world world' schema restored names names' rest)
     };
     ghost Applies = {
         λ pair id ends baseline entities storage removals old new.
@@ -927,9 +985,11 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
               × Rest-Serializers.Applies pair.1 id ends baseline entities storage removals old new)
     };
     ghost SharesBaseline = {
-        λ sender receiver sent got world baseline baseline'.
-          S-Serializer.SharesBaseline sender.0 receiver.0 sent got world baseline baseline'
-          × Rest-Serializers.SharesBaseline sender.1 receiver.1 sent got world baseline baseline'
+        λ sender receiver component sent got holder baseline baseline'.
+          ((specs.is_entity (S-Serializer.id sender.0) component ≡ true)
+              × S-Serializer.SharesBaseline sender.0 receiver.0 sent got holder baseline baseline')
+          ⊎ ((specs.is_entity (S-Serializer.id sender.0) component ≡ false)
+              × Rest-Serializers.SharesBaseline sender.1 receiver.1 component sent got holder baseline baseline')
     };
     ghost Lags = {
         λ sender receiver component sent got was world saved lagging.
@@ -950,6 +1010,36 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
           S-Serializer.SharesBaseline S-Serializer.Lags S-Serializer.IsUpToDate Rest-Serializers.entries Rest-Serializers.Saves
           Rest-Serializers.Applies Rest-Serializers.Matches Rest-Serializers.SharesBaseline Rest-Serializers.Lags
           Rest-Serializers.IsUpToDate S-Serializer.brings_up_to_date Rest-Serializers.bring_up_to_date
+    };
+    ghost Marks = {
+        λ sender component sent was now before after.
+          ((specs.is_entity (S-Serializer.id sender.0) component ≡ true) × S-Serializer.Marks sender.0 sent was now before after)
+          ⊎ ((specs.is_entity (S-Serializer.id sender.0) component ≡ false)
+              × Rest-Serializers.Marks sender.1 component sent was now before after)
+    };
+    ghost copies_are_current = {
+        pair_current S-Serializer.id S-Serializer.Matches S-Serializer.Copies S-Serializer.SharesBaseline S-Serializer.Marks S-Serializer.Lags
+          S-Serializer.IsUpToDate Rest-Serializers.Matches Rest-Serializers.Copies Rest-Serializers.SharesBaseline
+          Rest-Serializers.Marks Rest-Serializers.Lags Rest-Serializers.IsUpToDate
+          S-Serializer.copies_are_current Rest-Serializers.copies_are_current
+    };
+    ghost marked_lag = {
+        pair_marked S-Serializer.id S-Serializer.Matches S-Serializer.Copies S-Serializer.SharesBaseline S-Serializer.Marks S-Serializer.Lags
+          S-Serializer.IsUpToDate Rest-Serializers.Matches Rest-Serializers.Copies Rest-Serializers.SharesBaseline
+          Rest-Serializers.Marks Rest-Serializers.Lags Rest-Serializers.IsUpToDate
+          S-Serializer.marked_lags Rest-Serializers.marked_lag
+    };
+    ghost cleared_mark = {
+        pair_cleared S-Serializer.id S-Serializer.Matches S-Serializer.Copies S-Serializer.SharesBaseline S-Serializer.Marks S-Serializer.Lags
+          S-Serializer.IsUpToDate Rest-Serializers.Matches Rest-Serializers.Copies Rest-Serializers.SharesBaseline
+          Rest-Serializers.Marks Rest-Serializers.Lags Rest-Serializers.IsUpToDate
+          S-Serializer.cleared_marks Rest-Serializers.cleared_mark
+    };
+    ghost copies_share = {
+        pair_shares S-Serializer.id S-Serializer.Matches S-Serializer.Copies S-Serializer.SharesBaseline S-Serializer.Marks S-Serializer.Lags
+          S-Serializer.IsUpToDate Rest-Serializers.Matches Rest-Serializers.Copies Rest-Serializers.SharesBaseline
+          Rest-Serializers.Marks Rest-Serializers.Lags Rest-Serializers.IsUpToDate
+          S-Serializer.copies_share_baseline Rest-Serializers.copies_share
     };
 
     fn save_rows<K: RowFilter>(&self, registry: &Registry, baseline: Option<&Registry>, kept: &K, id: Entity)

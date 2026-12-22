@@ -179,7 +179,7 @@ are `#![total]`, so each of their functions is also proved to end and never to p
 | `bit_buffer` | Reads give back the bits that were written. |
 | `codec` | Reading gives back each value as its quantizer rounds it, for any codec whose author proves the codec laws, whatever baseline each side has. |
 | `persist` | Reading gives back exactly what was written. It succeeds only on well-formed input: a frame of the expected kind, distinct non-empty names, and a body whose parts would be written as they are read. Writing refuses exactly the bodies that wouldn't read back. |
-| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. |
+| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. So a receiver that gets a full snapshot and then any number of deltas has what the sender has after each, if neither side refuses one, whatever the sender did in between with creates, destroys, adds, writes, removes, tags and singleton writes. |
 | `storage` | Handles live and die as they should, and the index freed last is reused first. A column maps each entity index to its value. |
 | `erased` | A typed handle reads and writes its column at the type it was made with, without copies. |
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
@@ -204,6 +204,11 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   - the ImGui debugger in C++.
 - **Values that a codec rounds:** a restored registry's values are the captured ones as their codec rounds them, so
   they are the same only if the codec is exact.
+- **Chains of deltas:** the theorem that a receiver stays in sync is about `kept_in_sync`
+  (`snapshot/src/tests/sending.rt`), which sends as `DirtySnapshotTracker` does, not about the tracker itself. The
+  sender clears its changes right after each snapshot and at no other time, both sides restore their baselines from the
+  full snapshot, no component is registered or unregistered in between, and no entity index has its versions wrap
+  round, which takes 2^32 - 1 destroys of it. Writes through a view or a job aren't among the edits that it covers yet.
 - **The call of a job's body:** a receipt proves that the function it was made with was called. That this function is
   the job's body is two lines in `stage.rt`, which are tested, not proved.
 - **What parallel jobs compute:** the proofs say which components a stage may change, not the values that its jobs

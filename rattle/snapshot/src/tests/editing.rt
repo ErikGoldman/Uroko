@@ -1,0 +1,155 @@
+//! A sender whose edits are any list of a registry's own operations, sent in sync through any number of deltas.
+
+ghost { from Rattle.snapshot.specs.Lemmas.Editing use IsEditedBoth };
+
+use codec::Codec;
+use registry::{Key, Registry, SingletonKey};
+use storage::{Entity, NO_INDEX};
+
+use crate::tests::sending::{Edits, Sides, are_named_alike, kept_in_sync, registered};
+use crate::{Selection, Singleton, Typed};
+
+#[derive(Drop)]
+enum Command<A, B> {
+    Create,
+    Destroy(Entity),
+    Add(Entity, A),
+    Write(Entity, A),
+    Remove(Entity),
+    Tag(Entity, Entity),
+    Untag(Entity, Entity),
+    SetSingleton(B),
+}
+
+/// Runs the command, unless it names no tag of the registry, or would destroy a component's entity or the last that an index
+/// can have before its versions wrap round: a receiver can't tell an entity of the next round from one that it has.
+#[partial]
+fn run<A: Drop, B: Drop>(
+    registry: &mut Registry,
+    key: &Key<A>,
+    time: &SingletonKey<B>,
+    selection: &Selection,
+    command: Command<A, B>,
+)
+    requires key { specs.IsKeyOf registry.old key.now }
+    requires time { specs.IsSingletonOf registry.old time.now }
+    ensures key { specs.IsKeyOf registry.new key.now }
+    ensures time { specs.IsSingletonOf registry.new time.now }
+    ensures edits {
+        (start : specs.World)
+        → IsEditedBoth key.now time.now this-call.ends (specs.selects selection.now.include selection.now.exclude) start registry.old
+        → IsEditedBoth key.now time.now this-call.ends (specs.selects selection.now.include selection.now.exclude) start registry.new
+    }
+    panics_only_if { ⊤ }
+{
+    registry.show_valid();
+    match command {
+        Command::Create => {
+            let _ = registry.create();
+        }
+        Command::Destroy(entity) => {
+            if !registry.is_component(entity) && entity.version() != NO_INDEX {
+                registry.destroy(entity);
+            }
+        }
+        Command::Add(entity, value) => {
+            let _ = registry.add(key, entity, value);
+        }
+        Command::Write(entity, value) => {
+            if let Some(held) = registry.write(key, entity) {
+                *held = value;
+            }
+        }
+        Command::Remove(entity) => {
+            let _ = registry.remove(key, entity);
+        }
+        Command::Tag(tag, entity) => {
+            if registry.is_tag(tag) {
+                registry.add_tag(tag, entity);
+            }
+        }
+        Command::Untag(tag, entity) => {
+            if registry.is_tag(tag) {
+                registry.remove_by_id(tag, entity);
+            }
+        }
+        Command::SetSingleton(value) => {
+            *registry.write_singleton(time) = value;
+        }
+    }
+}
+
+/// The commands to run before each delta, the last list first.
+#[derive(Drop)]
+struct Script<A, B> {
+    steps: Vec<Vec<Command<A, B>>>,
+}
+
+impl<A: Drop, B: Drop, C: Codec<Value = A>, D: Codec<Value = B>> Edits<(Typed<A, C>, (Singleton<B, D>, ()))> for Script<A, B> {
+    #[partial]
+    fn edit(&mut self, registry: &mut Registry, sender: &(Typed<A, C>, (Singleton<B, D>, ())), selection: &Selection) {
+        let key = &sender.0.key;
+        let time = &sender.1.0.key;
+        registry.show_valid();
+        if !registry.owns(key) || !registry.owns_singleton(time) {
+            return;
+        }
+        let Some(mut commands) = self.steps.pop() else { return };
+        while let Some(command) = commands.pop() {
+            run(registry, key, time, selection, command);
+        }
+    }
+}
+
+/// A registry whose keys are those of `sides`, as the baseline of its side has to be.
+#[partial]
+fn registered_like(sides: &Sides) -> Registry
+    panics_only_if { ⊤ }
+{
+    let mut registry = Registry::new();
+    let _ = registry.register_like("Height", &sides.0.key).unwrap();
+    let _ = registry.register_singleton_like("Time", &sides.1.0.key, 0).unwrap();
+    let _ = registry.register_tag("Frozen").unwrap();
+    registry
+}
+
+#[test]
+#[partial]
+fn a_receiver_stays_in_sync_through_any_edits() {
+    let (mut source, sender, frozen) = registered();
+    let height = &sender.0.key;
+    let first = source.create();
+    let second = source.create();
+    let _ = source.add(height, first, 35);
+    let _ = source.add(height, second, 48);
+    source.add_tag(frozen, second);
+    let (schema, receiver, _) = registered();
+    let senders_baseline = registered_like(&sender);
+    let receivers_baseline = registered_like(&receiver);
+    // The last list goes first, and each runs from its last command.
+    let mut script = Script {
+        steps: vec![
+            vec![Command::SetSingleton(9), Command::Add(second, 1)],
+            vec![],
+            vec![Command::Untag(frozen, second), Command::Add(first, 12), Command::Create, Command::Destroy(first)],
+            vec![Command::Tag(frozen, first), Command::Remove(second), Command::Write(first, 61), Command::SetSingleton(778)],
+        ],
+    };
+    assert!(are_named_alike(&source, &sender, &senders_baseline, &sender));
+    assert!(are_named_alike(&source, &sender, &receivers_baseline, &receiver));
+    assert!(are_named_alike(&source, &sender, &schema, &receiver));
+
+    let every = Selection::every();
+    let received =
+        kept_in_sync(&mut source, &sender, &every, &mut script, 4, senders_baseline, receivers_baseline, schema, &receiver)
+            .unwrap();
+
+    let Some(&reused) = received.entity_slots().get(first.index() as usize) else { panic!("the snapshot has the slot") };
+    assert!(reused != first && received.is_alive(reused) && !received.is_alive(first));
+    let copied = &receiver.0.key;
+    assert!(received.owns(copied) && received.owns_singleton(&receiver.1.0.key) && received.is_component(frozen));
+    assert!(received.get(copied, first).is_none() && received.get(copied, reused).is_none());
+    assert!(received.get(copied, second) == Some(&0));
+    assert!(!received.contains(frozen, second) && !received.contains(frozen, reused));
+    assert!(received.singleton(&receiver.1.0.key) == &9);
+}

@@ -4,10 +4,10 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
 from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, IsPaired, IsSame, has, is_internal, is_singleton, kind_of, typed, without_row
-from Rattle.storage.specs.Columns use OthersStay, Values, no_values
+from Rattle.storage.specs.Columns use AreTracked, OthersStay, Values, no_values
 from Rattle.storage.specs.Handles use Creates, Entities, Store, empty_store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
-from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, is_dirty_at, with_changes_at
+from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, is_dirty_at, with_changes_at, without_changes
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Removal as Removal
 from Rattle.registry.types use
     Added, Invalid, Job, Removed, System, User, Component as ComponentEntity, registry-jobs-EntityKind as EntityKind,
@@ -124,6 +124,10 @@ abbrev pub ArePairedAll : World → Type 0
 ArePairedAll world = (index : ℕ) (component : Component) → world.components index ≡ Some component
     → IsPaired component.entities component.values
 
+-- And each member of a component has its changes.
+abbrev pub AreTrackedAll : World → Type 0
+AreTrackedAll world = (index : ℕ) (component : Component) → world.components index ≡ Some component → AreTracked component.entities
+
 -- ---- What a method changes
 
 abbrev pub with_component : World → Entity → Component → World
@@ -179,6 +183,17 @@ pub record Changes (world : MutValue World) (id : Entity) (Holds : (old new : Co
   pub same : IsSame old new
   pub world_is : world.new ≡ with_component world.old id new
   pub holds : Holds old new
+
+-- The component once its changes are cleared: with none, and no removals.
+abbrev pub unmarked : Component → Component
+unmarked component = record component { entities = without_changes component.entities }
+
+abbrev pub LeavesUnmarked : (old new : Component) → Type 0
+LeavesUnmarked old new = new ≡ unmarked old
+
+-- Every component's changes are cleared, and nothing else is new.
+abbrev pub ClearsChanges : (old new : World) → Type 0
+ClearsChanges = LentEach LeavesUnmarked
 
 -- What the component is, for a clause about what was lent from it.
 abbrev pub Lends : World → Entity → (Component → Type 0) → Type 0
