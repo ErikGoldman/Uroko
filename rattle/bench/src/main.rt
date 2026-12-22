@@ -14,10 +14,12 @@ use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, read, with, wi
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
 use codec::Raw64;
-use snapshot::{Selection, Sent, Serializers, Typed, capture, capture_delta, restore};
+use snapshot::{Selection, Sent, Serializers, Typed, apply_delta, capture, capture_delta, restore};
 use storage::Entity;
 
 const MIN_TIME_NS: u64 = 200_000_000;
+/// Less, since preparing can take many times as long as what is timed.
+const PREPARED_MIN_TIME_NS: u64 = 20_000_000;
 
 #[derive(Clone, Copy, Drop)]
 struct C0 {
@@ -148,6 +150,30 @@ fn measure<F: FnMut() + Drop>(name: &str, items_per_iteration: u64, mut body: F)
         let next = (iterations as f64 * multiplier) as u64;
         iterations = if next > iterations { next } else { iterations + 1 };
     }
+}
+
+/// Like `measure`, for a body that uses up what it is given: only the body is timed, not `prepare` or the drop of what
+/// the body returns, as with Google Benchmark's `PauseTiming`.
+#[unconfined]
+fn measure_prepared<I, O: Drop, P: FnMut() -> I + Drop, F: FnMut(I) -> O + Drop>(
+    name: &str,
+    items_per_iteration: u64,
+    mut prepare: P,
+    mut body: F,
+) {
+    let mut elapsed: u64 = 0;
+    let mut iterations: u64 = 0;
+    while elapsed < PREPARED_MIN_TIME_NS {
+        let input = prepare();
+        let start = Instant::now();
+        let output = black_box(body(input));
+        elapsed += start.elapsed().as_nanos() as u64;
+        iterations += 1;
+        drop(output);
+    }
+    let per_iteration = elapsed as f64 / iterations as f64;
+    let per_item = per_iteration / items_per_iteration as f64;
+    println!("{name:<48} {per_iteration:>14.1} ns/iter {per_item:>10.3} ns/item {iterations:>10} iterations");
 }
 
 #[unconfined]
@@ -535,6 +561,15 @@ fn main() {
         if wants(&format!("BM_Snapshot/{n}")) { snapshot(n); }
         if wants(&format!("BM_DeltaSnapshotDirtyValues/{n}")) { delta_snapshot_dirty_values(n); }
         if wants(&format!("BM_DeltaSnapshotStructuralChanges/{n}")) { delta_snapshot_structural_changes(n); }
+        if wants(&format!("BM_SnapshotRestore/{n}")) { snapshot_restore(n); }
+        if wants(&format!("BM_DeltaSnapshotRestoreDirtyValues/{n}")) {
+            restore_of_delta("BM_DeltaSnapshotRestoreDirtyValues", (n / 16 * 2) as u64, 8, n, eight, change_values);
+        }
+        if wants(&format!("BM_DeltaSnapshotRestoreStructuralChanges/{n}")) {
+            restore_of_delta("BM_DeltaSnapshotRestoreStructuralChanges", (n / 16) as u64, 2, n, two, change_structure);
+        }
+        if wants(&format!("BM_GroupMaintenanceAddRemove/{n}")) { group_maintenance_add_remove(n); }
+        if wants(&format!("BM_RuntimeTagFilteredView/{n}")) { runtime_tag_filtered_view(n); }
     }
     for (n, stride) in [(16384usize, 2usize), (16384, 10), (16384, 100), (65536, 10)] {
         if wants(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}")) { iterate_sparse_two_component_view(n, stride); }
@@ -594,14 +629,20 @@ fn filled(n: usize, components: usize) -> (Registry, Vec<Key<u64>>, Vec<Entity>)
     (registry, keys, entities)
 }
 
+#[unconfined]
+fn registered_like(keys: &[Key<u64>]) -> Registry {
+    let mut registry = Registry::new();
+    for (which, key) in keys.iter().enumerate() {
+        let _ = registry.register_like(&format!("C{which}"), key).unwrap();
+    }
+    registry
+}
+
 /// The full snapshot restored into a registry registered alike, which owns the same keys: a delta's baseline.
 #[unconfined]
 fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serializers: &T) -> (Sent, Registry) {
     let full = capture(registry, serializers, &Selection::every(), 1).unwrap();
-    let mut schema = Registry::new();
-    for (which, key) in keys.iter().enumerate() {
-        let _ = schema.register_like(&format!("C{which}"), key).unwrap();
-    }
+    let schema = registered_like(keys);
     let mut bits = bit_buffer::BitBuffer::new();
     persist::write_body(&full, &mut bits).unwrap();
     let restored = restore(schema, persist::read_body(&mut bits).unwrap(), serializers).unwrap();
@@ -617,11 +658,9 @@ fn snapshot(n: usize) {
     });
 }
 
+/// Writes two components of every sixteenth entity.
 #[unconfined]
-fn delta_snapshot_dirty_values(n: usize) {
-    let (mut registry, keys, entities) = filled(n, 8);
-    let serializers = eight(&keys);
-    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
+fn change_values(registry: &mut Registry, keys: &[Key<u64>], entities: &[Entity]) {
     let mut place = 0;
     while place < entities.len() {
         for key in &keys[..2] {
@@ -631,16 +670,11 @@ fn delta_snapshot_dirty_values(n: usize) {
         }
         place += 16;
     }
-    measure(&format!("BM_DeltaSnapshotDirtyValues/{n}"), (n / 16 * 2) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
-    });
 }
 
+/// Of every thirty-two entities, removes a component from one and destroys another.
 #[unconfined]
-fn delta_snapshot_structural_changes(n: usize) {
-    let (mut registry, keys, entities) = filled(n, 2);
-    let serializers = two(&keys);
-    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
+fn change_structure(registry: &mut Registry, keys: &[Key<u64>], entities: &[Entity]) {
     let mut place = 0;
     while place < entities.len() {
         let _ = registry.remove(&keys[1], entities[place]);
@@ -651,7 +685,109 @@ fn delta_snapshot_structural_changes(n: usize) {
         registry.destroy(entities[place]);
         place += 32;
     }
+}
+
+#[unconfined]
+fn delta_snapshot_dirty_values(n: usize) {
+    let (mut registry, keys, entities) = filled(n, 8);
+    let serializers = eight(&keys);
+    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
+    change_values(&mut registry, &keys, &entities);
+    measure(&format!("BM_DeltaSnapshotDirtyValues/{n}"), (n / 16 * 2) as u64, || {
+        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
+    });
+}
+
+#[unconfined]
+fn delta_snapshot_structural_changes(n: usize) {
+    let (mut registry, keys, entities) = filled(n, 2);
+    let serializers = two(&keys);
+    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
+    change_structure(&mut registry, &keys, &entities);
     measure(&format!("BM_DeltaSnapshotStructuralChanges/{n}"), (n / 16) as u64, || {
         black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
+    });
+}
+
+/// C++ restores over the registry that the snapshot is of; this restores into one with the same components and nothing
+/// else.
+#[unconfined]
+fn snapshot_restore(n: usize) {
+    let (registry, keys, _entities) = filled(n, 8);
+    let serializers = eight(&keys);
+    let full = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
+    measure_prepared(
+        &format!("BM_SnapshotRestore/{n}"),
+        (n * 8) as u64,
+        || (registered_like(&keys), full.clone()),
+        |(schema, body)| restore(schema, body, &serializers).unwrap(),
+    );
+}
+
+#[unconfined]
+fn restore_of_delta<T: Serializers + Drop>(
+    name: &str,
+    items: u64,
+    components: usize,
+    n: usize,
+    serializers: fn(&[Key<u64>]) -> T,
+    change: fn(&mut Registry, &[Key<u64>], &[Entity]),
+) {
+    let (mut registry, keys, entities) = filled(n, components);
+    let serializers = serializers(&keys);
+    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
+    let full = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
+    change(&mut registry, &keys, &entities);
+    let delta = capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap();
+    measure_prepared(
+        &format!("{name}/{n}"),
+        items,
+        || (restore(registered_like(&keys), full.clone(), &serializers).unwrap(), delta.clone()),
+        |(receiver, body)| apply_delta(receiver, &baseline, body, &serializers, 1).unwrap(),
+    );
+}
+
+#[unconfined]
+fn group_maintenance_add_remove(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    if registry.declare_owned_group(&[keys.c0.id(), keys.c1.id()]).is_err() {
+        panic!("a group of fresh components");
+    }
+    measure(&format!("BM_GroupMaintenanceAddRemove/{n}"), 2 * n as u64, || {
+        for (place, entity) in entities.iter().enumerate() {
+            let _ = black_box(registry.add(&keys.c1, *entity, C1 { value: place as i64 }));
+        }
+        for entity in entities.iter() {
+            let _ = black_box(registry.remove(&keys.c1, *entity));
+        }
+    });
+}
+
+/// Half the entities have one tag and a quarter also have another; it walks those with only the first.
+#[unconfined]
+fn runtime_tag_filtered_view(n: usize) {
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let wanted = registry.register_tag("TagA").unwrap();
+    let unwanted = registry.register_tag("TagB").unwrap();
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 1);
+    for (place, entity) in entities.iter().enumerate() {
+        if place % 2 == 0 {
+            registry.add_tag(wanted, *entity);
+        }
+        if place % 4 == 0 {
+            registry.add_tag(unwanted, *entity);
+        }
+    }
+    let ask = (read(&keys.c0), (with(wanted), (without(unwanted), ())));
+    measure(&format!("BM_RuntimeTagFilteredView/{n}"), (n / 4) as u64, || {
+        let mut total: i64 = 0;
+        let Some(mut view) = registry.view(&ask) else { panic!("missing") };
+        view.each(|_, Entry((c0, _))| total = total.wrapping_add(c0.value));
+        black_box(total);
     });
 }
