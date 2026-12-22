@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
 from Rattle.erased.specs.Raw use Contents
 from Rattle.registry.specs.Components use Component, IsPaired, hidden_items, kind_of, swapped_contents, with_swapped_rows
-from Rattle.registry.specs.Lemmas.Framing use same_rows_itself, same_rows_then
+from Rattle.registry.specs.Lemmas.Framing use regrouped_itself, same_rows_itself, same_rows_then
 from Rattle.registry.specs.Groups use Regrouped, Row, SameRows, row_at, row_of
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.specs.Worlds use IsRegistry, Kept, KeyValue, Kind, World, alive, component_at, if_is, is_entity, kind_at, kind_if_some
@@ -120,16 +120,6 @@ member_of_same a b n rows is_in = from_place (place_of a.entities.members n) ref
     from_place None placed =
         let none = rows ∙ ap (row_at a) placed in
         absurd (has_place b.entities.members n is_in (unrowed (place_of b.entities.members n) refl none))
-
-pub regrouped_itself : (world : World) → Regrouped world world
-regrouped_itself world = record {
-    entities = refl;
-    holder = refl;
-    events = refl;
-    jobs = refl;
-    absent = λ _ none. none;
-    rows = λ _ component found. (component, found, same_rows_itself component);
-}
 
 pub regrouped_then : (a b c : World) → Regrouped a b → Regrouped b c → Regrouped a c
 regrouped_then a b c first second = record {

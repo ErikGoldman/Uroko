@@ -66,6 +66,10 @@ left_by old item = record old {
   changes = record { old = item.changes.new; new = old.changes.new };
 }
 
+-- What a loan leaves once it ends is what it had then.
+abbrev pub IsFinished : {T : Type 0} → Lent T → Type 0
+IsFinished lent = (lent.values.new ≡ lent.values.old) × (lent.changes.new ≡ lent.changes.old)
+
 -- Whether a query that may hold a lent component holds one, with a member at the position.
 abbrev pub HasPosition : {T : Type 0} → Option (Lent T) → ℕ → Type 0
 HasPosition None _ = ⊥

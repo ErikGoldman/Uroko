@@ -77,6 +77,7 @@ impl<'a> Lent<'a> {
             (view : _) → result ≡ Some view
               → (view.members ≡ self.component.old.entities.members) × (specs.is_singleton self.component.old.role ≡ true)
                 × (view.values.old ≡ specs.typed_items key.now.reading this-call.ends self.component.old.values)
+                × specs.WrittenBack key.now.reading this-call.ends view self.component.old self.component.new
         }
     {
         if self.component.role() != Role::Singleton {
@@ -147,16 +148,17 @@ impl<'a> Shared<'a> {
 pub trait Borrower<'a> {
     /// What it may make of a component, on top of what `specs.StaysLent` says of all of them. No offer widens it.
     ghost leaves: { Self → (old new : specs.Component) → Type 0 };
-    /// That whatever it holds, having started as the first, is this registry's.
-    ghost holds: { (first now : Self) → specs.Ends → specs.World → Type 0 } = { λ _ _ _ _. ⊤ };
+    /// That whatever it holds, having started as the first, is the old registry's, and leaves the new one's.
+    ghost holds: { (first now : Self) → specs.Ends → (old new : specs.World) → Type 0 } = { λ _ _ _ _ _. ⊤ };
 
     fn offer(&mut self, lent: Lent<'a>)
         ensures stays { specs.StaysLent lent.component.old lent.component.new }
         ensures leaves { leaves self.old lent.component.old lent.component.new }
         ensures keeps { (old new : specs.Component) → leaves self.new old new → leaves self.old old new }
         ensures held {
-            (first : Self) (world : specs.World) → specs.IsOf world lent.alive lent.component.old
-              → holds first self.old this-call.ends world → holds first self.new this-call.ends world
+            (first : Self) (old new : specs.World)
+              → specs.IsOf old lent.alive lent.component.old → specs.IsOf new lent.alive lent.component.new
+              → holds first self.old this-call.ends old new → holds first self.new this-call.ends old new
         };
 }
 
@@ -169,8 +171,8 @@ impl Registry {
         ensures { specs.LentEach (B-Borrower.leaves borrower.old) self.old self.new }
         ensures entities { result.now ≡ self.old.entities }
         ensures held {
-            B-Borrower.holds borrower.old borrower.old this-call.ends self.old
-              → B-Borrower.holds borrower.old borrower.new this-call.ends self.old
+            B-Borrower.holds borrower.old borrower.old this-call.ends self.old self.new
+              → B-Borrower.holds borrower.old borrower.new this-call.ends self.old self.new
         }
         ensures valid { specs.IsRegistry self.old }
         panics_only_if { ⊤ }
@@ -184,9 +186,10 @@ impl Registry {
 fn offer_all<'a, B: Borrower<'a>>(entities: &'a EntityStore, components: &'a mut [Component], borrower: &mut B)
     ensures { specs.AreChanged (specs.LeftBy (B-Borrower.leaves borrower.old)) components.old components.new }
     ensures held {
-        (first : B) (world : specs.World) → specs.AreOf world entities.now.entities components.old
-        → B-Borrower.holds first borrower.old this-call.ends world
-        → B-Borrower.holds first borrower.new this-call.ends world
+        (first : B) (old new : specs.World)
+        → specs.AreOf old entities.now.entities components.old → specs.AreOf new entities.now.entities components.new
+        → B-Borrower.holds first borrower.old this-call.ends old new
+        → B-Borrower.holds first borrower.new this-call.ends old new
     }
     panics_only_if { ⊤ }
 {

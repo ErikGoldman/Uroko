@@ -5,7 +5,7 @@
 
 use core::marker::Unconditional;
 
-use parallel::{Pool, Task, run_all};
+use parallel::{Pool, run_all, run_in_order};
 use registry::{Ask, Borrower, Entry, Lent, Registry, Shared, each_listed, each_of};
 use storage::{Entity, EntityStore};
 
@@ -49,12 +49,38 @@ pub(crate) trait Restructure {
 }
 
 /// A job's body with the views that the job was lent, ready to run on any thread.
-pub(crate) trait Run: Send {
-    /// Runs the body, once: later calls give None.
+pub(crate) trait Turn<level l>: Send logic l {
+    /// What running it does, by when its loans have ended.
+    ghost Did: { Self → Type l } = { λ _. Unit {l} };
+
+    /// Runs the body.
+    fn run(self) -> Receipt
+        ensures { Did self };
+}
+
+/// A turn that hides which job it is of.
+pub(crate) trait Hidden: Send {
+    /// Runs the turn, once: later calls give None.
     fn run(&mut self) -> Option<Receipt>;
 }
 
-pub(crate) type Turn<'a> = Box<dyn Run + Drop + 'a>;
+pub(crate) type HiddenTurn<'a> = Box<dyn Hidden + Drop + 'a>;
+
+#[derive(Drop)]
+struct Waiting<T>(Option<T>);
+
+impl<T: Turn + Drop> Hidden for Waiting<T> {
+    #[partial]
+    fn run(&mut self) -> Option<Receipt>
+        panics_only_if { ⊤ }
+    {
+        Some(self.0.take()?.run())
+    }
+}
+
+pub(crate) fn hidden<'a, T: Turn + Drop + 'a>(turn: T) -> HiddenTurn<'a> {
+    Box::new(Waiting(Some(turn)))
+}
 
 /// Takes the views that a job's request names, and then gives the job's turn.
 pub(crate) trait Taker<'a> {
@@ -67,7 +93,7 @@ pub(crate) trait Taker<'a> {
 
     /// The job's turn, for the listed entities only if there is a list, as one piece or as several that may run at
     /// once. None if a component that the request names was not lent, or was another registry's.
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>>;
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<HiddenTurn<'a>>>;
 }
 
 /// A job that calls its body for each entity that its request keeps.
@@ -142,40 +168,46 @@ where
     }
 
     #[partial]
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>> {
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<HiddenTurn<'a>>> {
         let query = take_ready::<A>(&mut self.query)?;
         let body = self.body.take()?;
-        let turn: Turn<'a> = Box::new(EachTurn::<'a, A, F> { job, entities, listed, query, body: Some(body) });
-        Some(vec![turn])
+        Some(vec![hidden(EachTurn::<'a, A, F> { job, entities, listed, query, body })])
     }
 }
 
 /// A job's turn, as a type of its own rather than a closure, since a `dyn` can't yet hide a closure that holds a
 /// query.
 #[derive_where(Drop)]
-struct EachTurn<'a, A: Ask, F> {
-    job: usize,
-    entities: &'a EntityStore,
-    listed: Option<&'a [Entity]>,
-    query: A::Query<'a>,
-    body: Option<&'a mut F>,
+pub(crate) struct EachTurn<'a, A: Ask, F> {
+    pub(crate) job: usize,
+    pub(crate) entities: &'a EntityStore,
+    pub(crate) listed: Option<&'a [Entity]>,
+    pub(crate) query: A::Query<'a>,
+    pub(crate) body: &'a mut F,
 }
 
-impl<'a, A, F> Run for EachTurn<'a, A, F>
+impl<'a, A, F> Turn for EachTurn<'a, A, F>
 where
     A: Ask + 'static,
     F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
 {
+    ghost Did = {
+        λ turn. specs.RanFor (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) A-Ask.Settled turn.query turn.body
+          λ called. specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once
+            turn.entities.now.entities turn.query (specs.now_of turn.listed) called
+    };
+
     #[partial]
-    fn run(&mut self) -> Option<Receipt>
+    fn run(self) -> Receipt
         panics_only_if { ⊤ }
     {
-        let body = self.body.take()?;
-        let (entities, query) = (self.entities, &mut self.query);
-        Some(match self.listed {
-            None => Receipt::of_call(self.job, || each_of::<A, &mut F>(entities, query, body)),
-            Some(listed) => Receipt::of_call(self.job, || each_listed::<A, &mut F>(entities, query, listed, body)),
-        })
+        let EachTurn { job, entities, listed, mut query, body } = self;
+        let receipt = match listed {
+            None => Receipt::of_call(job, || each_of::<A, F>(entities, &mut query, body)),
+            Some(listed) => Receipt::of_call(job, || each_listed::<A, F>(entities, &mut query, listed, body)),
+        };
+        A::finish(query);
+        receipt
     }
 }
 
@@ -190,27 +222,24 @@ impl<'a> Taker<'a> for Skips {
 
     fn show(&mut self, _: Shared<'a>) {}
 
-    fn turn(&mut self, job: usize, _: &'a EntityStore, _: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>> {
-        let turn: Turn<'a> = Box::new(SkippedTurn { job });
-        Some(vec![turn])
+    #[partial]
+    fn turn(&mut self, job: usize, _: &'a EntityStore, _: Option<&'a [Entity]>) -> Option<Vec<HiddenTurn<'a>>> {
+        Some(vec![hidden(SkippedTurn { job })])
     }
 }
 
 /// The turn of a job that the options skip: its receipt says only that its turn came.
+#[derive(Drop)]
 struct SkippedTurn {
     job: usize,
 }
 
-impl Drop for SkippedTurn {
-    fn drop(&mut self) {}
-}
-
-impl Run for SkippedTurn {
+impl Turn for SkippedTurn {
     #[partial]
-    fn run(&mut self) -> Option<Receipt>
+    fn run(self) -> Receipt
         panics_only_if { ⊤ }
     {
-        Some(Receipt::of_call(self.job, || {}))
+        Receipt::of_call(self.job, || {})
     }
 }
 
@@ -313,7 +342,7 @@ pub(crate) fn run_stage<P: Pool>(
         }
     }
     let entities = registry.lend_each(&mut takers);
-    let mut turns: Vec<Turn> = Vec::new();
+    let mut turns: Vec<HiddenTurn> = Vec::new();
     let Takers { takers, values } = takers;
     for (job, _, mut taker) in takers {
         let Some(pieces) = taker.turn(job, entities, listed) else {
@@ -321,16 +350,17 @@ pub(crate) fn run_stage<P: Pool>(
         };
         turns.extend(pieces);
     }
-    let mut pieces = Vec::new();
-    match pool {
-        Some(pool) if values >= min_shared_values => run_on_pool(turns, pool, &mut pieces),
-        _ => {
-            for mut turn in turns {
-                let Some(receipt) = turn.run() else { panic!("a turn runs once") };
-                pieces.push(receipt);
-            }
-        }
+    let mut tasks = Vec::new();
+    for mut turn in turns {
+        tasks.push(move || panics_only_if { ⊤ } {
+            let Some(receipt) = turn.run() else { panic!("a turn runs once") };
+            receipt
+        });
     }
+    let pieces = match pool {
+        Some(pool) if values >= min_shared_values => run_all(pool, tasks),
+        _ => run_in_order(tasks),
+    };
     receipts.extend(one_per_job(pieces));
     assert!(are_of(&receipts, jobs), "a stage runs each of its jobs once");
     receipts
@@ -365,24 +395,5 @@ pub(crate) fn matching_of<A: Ask>(registry: &mut Registry, ask: &A) -> Vec<Entit
     match registry.view(ask) {
         Some(view) => view.entities(),
         None => Vec::new(),
-    }
-}
-
-#[partial]
-fn run_on_pool<P: Pool>(turns: Vec<Turn>, pool: &P, receipts: &mut Vec<Receipt>)
-    panics_only_if { ⊤ }
-{
-    let mut slots: Vec<Option<Receipt>> = Vec::new();
-    for _ in 0..turns.len() {
-        slots.push(None);
-    }
-    let mut tasks: Vec<Task> = Vec::new();
-    for (mut turn, slot) in turns.into_iter().zip(slots.iter_mut()) {
-        tasks.push(Box::new(move || panics_only_if { ⊤ } { *slot = turn.run() }));
-    }
-    run_all(pool, tasks);
-    for slot in slots {
-        let Some(receipt) = slot else { panic!("the pool has run every task") };
-        receipts.push(receipt);
     }
 }

@@ -7,7 +7,7 @@ use storage::{Entity, EntityStore};
 
 use crate::Job;
 use crate::receipt::Receipt;
-use crate::stage::{Run, Taker, Turn, Typed, matching_of, offer_to, show_to, take_ready};
+use crate::stage::{HiddenTurn, Taker, Turn, Typed, hidden, matching_of, offer_to, show_to, take_ready};
 
 /// A job whose request writes the component that it walks, and only reads others, so that the members of that
 /// component can be cut into runs for threads to walk at once.
@@ -63,21 +63,22 @@ where
         show_to(self.ask, &mut self.query, shared);
     }
 
-    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<Turn<'a>>> {
+    #[partial]
+    fn turn(&mut self, job: usize, entities: &'a EntityStore, listed: Option<&'a [Entity]>) -> Option<Vec<HiddenTurn<'a>>> {
         let (write, rest) = take_ready::<(Writes<T>, B)>(&mut self.query)?;
         let write = write?;
         let body = self.body;
-        let mut pieces: Vec<Turn<'a>> = Vec::new();
+        let mut pieces: Vec<HiddenTurn<'a>> = Vec::new();
         match listed {
             None => {
                 let threads = self.job.threads_for(write.len());
                 for run in write.into_runs(threads) {
-                    pieces.push(Box::new(Piece::<'a, T, B, F> { job, run: Some(run), rest: B::copied(&rest), body }));
+                    pieces.push(hidden(Piece::<'a, T, B, F> { job, run, rest: B::copied(&rest), body }));
                 }
             }
             Some(listed) => {
                 let query = (Some(write), rest);
-                pieces.push(Box::new(Listed::<'a, T, B, F> { job, entities, query, listed, body: Some(body) }));
+                pieces.push(hidden(Listed::<'a, T, B, F> { job, entities, query, listed, body }));
             }
         }
         Some(pieces)
@@ -88,24 +89,23 @@ where
 #[derive_where(Drop)]
 struct Piece<'a, T, B: Ask, F> {
     job: usize,
-    run: Option<registry::Run<'a, T>>,
+    run: registry::Run<'a, T>,
     rest: B::Query<'a>,
     body: &'a F,
 }
 
-impl<'a, T, B, F> Run for Piece<'a, T, B, F>
+impl<'a, T, B, F> Turn for Piece<'a, T, B, F>
 where
     T: Send + Sync + 'static,
     B: Shareable + 'static,
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
 {
     #[partial]
-    fn run(&mut self) -> Option<Receipt>
+    fn run(self) -> Receipt
         panics_only_if { ⊤ }
     {
-        let mut run = self.run.take()?;
-        let (rest, body) = (&mut self.rest, self.body);
-        Some(Receipt::of_call(self.job, || walk::<T, B, F>(&mut run, rest, body)))
+        let Piece { job, mut run, mut rest, body } = self;
+        Receipt::of_call(job, || walk::<T, B, F>(&mut run, &mut rest, body))
     }
 }
 
@@ -132,23 +132,21 @@ struct Listed<'a, T, B: Ask, F> {
     entities: &'a EntityStore,
     query: (Option<Write<'a, T>>, B::Query<'a>),
     listed: &'a [Entity],
-    body: Option<&'a F>,
+    body: &'a F,
 }
 
-impl<'a, T, B, F> Run for Listed<'a, T, B, F>
+impl<'a, T, B, F> Turn for Listed<'a, T, B, F>
 where
     T: Send + Sync + 'static,
     B: Shareable + 'static,
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
 {
     #[partial]
-    fn run(&mut self) -> Option<Receipt>
+    fn run(self) -> Receipt
         panics_only_if { ⊤ }
     {
-        let body = self.body.take()?;
-        let (entities, query, listed) = (self.entities, &mut self.query, self.listed);
-        Some(Receipt::of_call(self.job, || {
-            each_listed::<(Writes<T>, B), _>(entities, query, listed, |entity, entry| body(entity, entry))
-        }))
+        let Listed { job, entities, mut query, listed, body } = self;
+        let mut call = |entity: Entity, entry: Entry<(Writes<T>, B)>| body(entity, entry);
+        Receipt::of_call(job, || each_listed::<(Writes<T>, B), _>(entities, &mut query, listed, &mut call))
     }
 }

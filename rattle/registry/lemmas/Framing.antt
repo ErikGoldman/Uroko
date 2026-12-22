@@ -49,6 +49,16 @@ same_rows_then a b c first second = record {
 
 -- ---- The registry
 
+pub regrouped_itself : (world : World) → Regrouped world world
+regrouped_itself world = record {
+    entities = refl;
+    holder = refl;
+    events = refl;
+    jobs = refl;
+    absent = λ _ none. none;
+    rows = λ _ component found. (component, found, same_rows_itself component);
+}
+
 pub only_itself : (allowed : List ℕ) (world : World) → ChangesOnly allowed world world
 only_itself allowed world = record {
   entities = refl;

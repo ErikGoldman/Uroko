@@ -9,8 +9,9 @@ from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, has, hidden_items, is_singleton, typed_items
 from Rattle.registry.specs.Groups use Regrouped, Row, row_at, row_of
 from Rattle.registry.specs.Lemmas.Worlds use found_at
+from Rattle.registry.specs.Lending use Lent
 from Rattle.registry.specs.Queries use
-    HoldsValues, ThereIs, AllAnswer, AreHeld, HoldsPart, HoldsSingle, HoldsTag, IsAsAsked, KeepsAsAsked, Part, has_any, has_member, part_any,
+    GivesAll, GivesAt, GivesIfAny, GivesValue, LeavesValues, HoldsValues, ThereIs, AllAnswer, AreHeld, HoldsPart, HoldsSingle, HoldsTag, IsAsAsked, KeepsAsAsked, Part, has_any, has_member, part_any,
     part_finds, part_has, tag_has, tag_walks
 from Rattle.registry.specs.Worlds use KeyValue, Kind, World, component_at, kind_at, value_at_index, values_if_some
 from Rattle.registry.types use ask-Tagged as Tagged
@@ -20,6 +21,7 @@ from Rattle.storage.specs.Lists use is_some, place_of
 from Rattle.storage.types use entity-Entity as Entity
 from RattleOwnership.Ends use Ends
 from RattleOwnership.Model use Model
+from RattleOwnership.References use MutValue
 from native.List use get_elem?
 from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
@@ -232,3 +234,36 @@ holds_own {T} key ends old packed members values index kind is_key regrouped (on
         ∙ typed_in_row key.reading ends moved index ∙ ap (value_in_row key.reading ends) (rows.rows index)
         ∙ sym (typed_in_row key.reading ends component index)
         ∙ sym (ap (λ at. (values_if_some key ends at).value index) found)
+
+-- ---- Where a query's loans end
+
+mod _ {T : Type 0} (reading : Reading T) (ends : Ends) (index : ℕ) where
+  leaves_at : (old new : Option (Lent T)) (position : ℕ) (item : MutValue T) (world : World) → GivesAt old position item new
+      → LeavesValues reading ends index old world → LeavesValues reading ends index new world
+  leaves_at None _ _ _ _ never _ = absurd never
+  leaves_at (Some _) None _ _ _ never _ = absurd never
+  leaves_at (Some old) (Some new) position item world (_, is) (component, found, (values, members, changes)) =
+      ( component, found,
+        (values ∙ sym (ap (λ it. it.values.new) is), members ∙ sym (ap (λ it. it.members) is), changes ∙ sym (ap (λ it. it.changes.new) is)) )
+
+  pub value_leaves_on : (old new : Option (Lent T)) (member : ℕ) (item : MutValue T) (world : World) → GivesValue old member item new
+      → LeavesValues reading ends index old world → LeavesValues reading ends index new world
+  value_leaves_on old new _ item world (position, _, gives) = leaves_at old new position item world gives
+
+  pub single_leaves_on : (old new : Option (Lent T)) (member : ℕ) (item : MutValue T) (world : World) → GivesAt old 0 item new
+      → LeavesValues reading ends index old world → LeavesValues reading ends index new world
+  single_leaves_on old new _ = leaves_at old new 0
+
+  pub all_leaves_on : (old new : Option (Lent T)) (member : ℕ) (item : Lent T) (world : World) → GivesAll old item new
+      → LeavesValues reading ends index old world → LeavesValues reading ends index new world
+  all_leaves_on None _ _ _ _ never _ = absurd never
+  all_leaves_on (Some old) new _ item world (_, is) leaves =
+      subst (λ it. LeavesValues reading ends index it world) (sym is) leaves
+
+pub leaves_if_any : {Query Item : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0) (Leaves : Query → Ends → World → Type 0)
+    → ((old new : Query) (index : ℕ) (item : Item) (ends : Ends) (world : World) → Gives old index item new
+        → Leaves old ends world → Leaves new ends world)
+    → (old new : Query) (index : ℕ) (item : Option Item) (ends : Ends) (world : World) → GivesIfAny Gives old index item new
+    → Leaves old ends world → Leaves new ends world
+leaves_if_any Gives Leaves on old new index None ends world same = subst (λ it. Leaves it ends world) (sym same)
+leaves_if_any Gives Leaves on old new index (Some item) ends world gives = on old new index item ends world gives

@@ -1,7 +1,8 @@
 //! The terms of a request, which name components by key.
 
 ghost {
-    from Rattle.registry.specs.Lemmas.Queries use nothing_asked, pair_asked, part_asked, single_has_value, singleton_asked, tag_asked
+    from Rattle.registry.specs.Lemmas.Queries use
+        all_leaves_on, leaves_if_any, nothing_asked, pair_asked, part_asked, single_leaves_on, value_leaves_on, single_has_value, singleton_asked, tag_asked
 };
 
 use storage::{Entity, SparseSet};
@@ -23,6 +24,9 @@ impl Ask for () {
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
     ghost Filled = { λ _ _ _ _. ⊤ };
+    ghost Leaves = { λ _ _ _ _. ⊤ };
+    ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
+    ghost Settled = { λ _. ⊤ };
     ghost ready = { λ _. true };
     ghost keeps = { λ _ _. true };
     ghost finds = { λ _ _. true };
@@ -33,6 +37,8 @@ impl Ask for () {
     fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
     fn filter(&self, _: &mut Filter) {}
+
+    fn finish<'a>(_: ()) {}
 
     fn query<'a>(&self) {}
 
@@ -78,6 +84,13 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         λ pair query ends world.
           A-Ask.Filled pair.0 query.0 ends world × B-Ask.Filled pair.1 query.1 ends world
     };
+    ghost Leaves = { λ pair query ends world. A-Ask.Leaves pair.0 query.0 ends world × B-Ask.Leaves pair.1 query.1 ends world };
+    ghost leaves_on = {
+        λ pair old new index item ends world gives leaves.
+          ( A-Ask.leaves_on pair.0 old.0 new.0 index item.0 ends world gives.0 leaves.0,
+            B-Ask.leaves_on pair.1 old.1 new.1 index item.1 ends world gives.1 leaves.1 )
+    };
+    ghost Settled = { λ query. A-Ask.Settled query.0 × B-Ask.Settled query.1 };
     ghost ready = { λ query. A-Ask.ready query.0 && B-Ask.ready query.1 };
     ghost keeps = { λ query member. A-Ask.keeps query.0 member && B-Ask.keeps query.1 member };
     ghost finds = { λ query entity. A-Ask.finds query.0 entity && B-Ask.finds query.1 entity };
@@ -97,6 +110,11 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     fn filter(&self, filter: &mut Filter) {
         self.0.filter(filter);
         self.1.filter(filter);
+    }
+
+    fn finish<'a>(query: (A::Query<'a>, B::Query<'a>)) {
+        A::finish(query.0);
+        B::finish(query.1);
     }
 
     fn query<'a>(&self) -> (A::Query<'a>, B::Query<'a>) {
@@ -185,6 +203,9 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         λ term query ends world. specs.HoldsPart term.field-0.id.index (specs.part_shown query) world
           × specs.ShowsValues term.field-0.reading ends term.field-0.id.index query world
     };
+    ghost Leaves = { λ _ _ _ _. ⊤ };
+    ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
+    ghost Settled = { λ _. ⊤ };
     ghost ready = { λ query. specs.is_some (specs.part_shown query) };
     ghost keeps = { λ query. specs.part_has (specs.part_shown query) };
     ghost finds = { λ query. specs.part_finds (specs.part_shown query) };
@@ -199,6 +220,8 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     fn filter(&self, filter: &mut Filter) {
         filter.required.push(self.0.id().index());
     }
+
+    fn finish<'a>(_: Option<Read<'a, T>>) {}
 
     fn query<'a>(&self) -> Option<Read<'a, T>> {
         None
@@ -253,6 +276,9 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         λ term query ends world. specs.HoldsPart term.field-0.id.index (specs.part_lent query) world
           × specs.LendsValues term.field-0.reading ends term.field-0.id.index query world
     };
+    ghost Leaves = { λ term query ends world. specs.LeavesValues term.field-0.reading ends term.field-0.id.index query world };
+    ghost leaves_on = { λ term old new index item ends. value_leaves_on term.field-0.reading ends term.field-0.id.index old new index item };
+    ghost Settled = { specs.IsSettled };
     ghost ready = { λ query. specs.is_some (specs.part_lent query) };
     ghost keeps = { λ query. specs.part_has (specs.part_lent query) };
     ghost finds = { λ query. specs.part_finds (specs.part_lent query) };
@@ -266,6 +292,12 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
 
     fn filter(&self, filter: &mut Filter) {
         filter.required.push(self.0.id().index());
+    }
+
+    fn finish<'a>(query: Option<Write<'a, T>>) {
+        if let Some(column) = query {
+            column.finish();
+        }
     }
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
@@ -347,6 +379,9 @@ impl Ask for Tag {
     ghost excluded = { λ tag. cond tag.has [] [ tag.id.index ] };
     ghost singletons = { λ _. [] };
     ghost Filled = { λ tag query _. specs.HoldsTag tag.id.index tag.has query };
+    ghost Leaves = { λ _ _ _ _. ⊤ };
+    ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
+    ghost Settled = { λ _. ⊤ };
     ghost ready = { specs.is_some };
     ghost keeps = { specs.tag_has };
     ghost finds = { λ query entity. specs.tag_has query entity.index };
@@ -365,6 +400,8 @@ impl Ask for Tag {
             filter.excluded.push(self.id.index());
         }
     }
+
+    fn finish<'a>(_: Option<Tagged<'a>>) {}
 
     fn query<'a>(&self) -> Option<Tagged<'a>> {
         None
@@ -426,6 +463,9 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     ghost excluded = { λ _. [] };
     ghost singletons = { λ term. [ term.field-0.id.index ] };
     ghost Filled = { λ term query ends world. specs.HoldsOne term.field-0.reading ends term.field-0.id.index query world };
+    ghost Leaves = { λ _ _ _ _. ⊤ };
+    ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
+    ghost Settled = { λ _. ⊤ };
     ghost ready = { specs.is_some };
     ghost keeps = { λ query _. specs.is_some query };
     ghost finds = { λ query _. specs.is_some query };
@@ -440,6 +480,8 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     fn filter(&self, filter: &mut Filter) {
         filter.singletons.push(self.0.id().index());
     }
+
+    fn finish<'a>(_: Option<&'a T>) {}
 
     fn query<'a>(&self) -> Option<&'a T> {
         None
@@ -502,6 +544,9 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
         λ term query ends world. specs.HoldsSingle term.field-0.id.index (specs.part_lent query) world
           × specs.LendsValues term.field-0.reading ends term.field-0.id.index query world
     };
+    ghost Leaves = { λ term query ends world. specs.LeavesValues term.field-0.reading ends term.field-0.id.index query world };
+    ghost leaves_on = { λ term old new index item ends. single_leaves_on term.field-0.reading ends term.field-0.id.index old new index item };
+    ghost Settled = { specs.IsSettled };
     ghost ready = { λ query. specs.is_some (specs.part_lent query) };
     ghost keeps = { λ query _. specs.part_any (specs.part_lent query) };
     ghost finds = { λ query _. specs.part_any (specs.part_lent query) };
@@ -519,6 +564,12 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
 
     fn filter(&self, filter: &mut Filter) {
         filter.singletons.push(self.0.id().index());
+    }
+
+    fn finish<'a>(query: Option<Write<'a, T>>) {
+        if let Some(column) = query {
+            column.finish();
+        }
     }
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
@@ -581,6 +632,9 @@ impl<A: Ask> Ask for Maybe<A> {
     ghost excluded = { λ _. [] };
     ghost singletons = { λ _. [] };
     ghost Filled = { λ term. A-Ask.Filled term.field-0 };
+    ghost Leaves = { λ term. A-Ask.Leaves term.field-0 };
+    ghost leaves_on = { λ term. leaves_if_any A-Ask.Gives (A-Ask.Leaves term.field-0) (A-Ask.leaves_on term.field-0) };
+    ghost Settled = { A-Ask.Settled };
     ghost ready = { A-Ask.ready };
     ghost keeps = { λ _ _. true };
     ghost finds = { λ _ _. true };
@@ -593,6 +647,10 @@ impl<A: Ask> Ask for Maybe<A> {
     }
 
     fn filter(&self, _: &mut Filter) {}
+
+    fn finish<'a>(query: A::Query<'a>) {
+        A::finish(query);
+    }
 
     fn query<'a>(&self) -> A::Query<'a> {
         self.0.query()
@@ -656,6 +714,9 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         λ term query ends world. specs.HoldsPart term.field-0.field-0.id.index (specs.part_shown query) world
           × specs.ShowsValues term.field-0.field-0.reading ends term.field-0.field-0.id.index query world
     };
+    ghost Leaves = { λ _ _ _ _. ⊤ };
+    ghost leaves_on = { λ _ _ _ _ _ _ _ _ _. record {} };
+    ghost Settled = { λ _. ⊤ };
     ghost ready = { specs.is_some };
     ghost keeps = { λ query _. specs.is_some query };
     ghost finds = { λ query _. specs.is_some query };
@@ -668,6 +729,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     }
 
     fn filter(&self, _: &mut Filter) {}
+
+    fn finish<'a>(_: Option<Read<'a, T>>) {}
 
     fn query<'a>(&self) -> Option<Read<'a, T>> {
         None
@@ -717,6 +780,9 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         λ term query ends world. specs.HoldsPart term.field-0.field-0.id.index (specs.part_lent query) world
           × specs.LendsValues term.field-0.field-0.reading ends term.field-0.field-0.id.index query world
     };
+    ghost Leaves = { λ term query ends world. specs.LeavesValues term.field-0.field-0.reading ends term.field-0.field-0.id.index query world };
+    ghost leaves_on = { λ term old new index item ends. all_leaves_on term.field-0.field-0.reading ends term.field-0.field-0.id.index old new index item };
+    ghost Settled = { specs.IsSettled };
     ghost ready = { specs.is_some };
     ghost keeps = { λ query _. specs.is_some query };
     ghost finds = { λ query _. specs.is_some query };
@@ -729,6 +795,12 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     }
 
     fn filter(&self, _: &mut Filter) {}
+
+    fn finish<'a>(query: Option<Write<'a, T>>) {
+        if let Some(column) = query {
+            column.finish();
+        }
+    }
 
     fn query<'a>(&self) -> Option<Write<'a, T>> {
         None

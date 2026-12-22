@@ -207,6 +207,9 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
         fills = λ world is_of (first, second).
           (subst (λ (it : _). generics.A-Ask.Filled known.args.self.now.0 it.0 known.this-call.ends world) (sym query_is) (offered.fills world is_of first),
             subst (λ (it : _). Second it.1 known.this-call.ends world) (sym query_is) second);
+        leaves = λ world is_of (first, second).
+          (subst (λ (it : _). generics.A-Ask.Leaves known.args.self.now.0 it.0 known.this-call.ends world) (sym query_is) (offered.leaves world is_of first),
+            subst (λ (it : _). generics.B-Ask.Leaves known.args.self.now.1 it.1 known.this-call.ends world) (sym query_is) second);
       }
 
   pub ask-impl-Ask-for-A-B-offer-returns : needs.ask-impl-Ask-for-A-B-offer-returns-goal {𝓁}
@@ -225,4 +228,8 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           (subst (λ (it : _). generics.A-Ask.Filled known.args.self.now.0 it.0 known.this-call.ends world) (sym query_is) (first_offered.fills world is_of first),
             subst (λ (it : _). generics.B-Ask.Filled known.args.self.now.1 it.1 known.this-call.ends world) (sym query_is)
               (offered.fills world (subst (λ (lent : _). IsOf world lent.alive lent.component.old) (sym same) is_of) second));
+        leaves = λ world is_of (first, second).
+          (subst (λ (it : _). generics.A-Ask.Leaves known.args.self.now.0 it.0 known.this-call.ends world) (sym query_is) (first_offered.leaves world is_of first),
+            subst (λ (it : _). generics.B-Ask.Leaves known.args.self.now.1 it.1 known.this-call.ends world) (sym query_is)
+              (offered.leaves world (subst (λ (lent : _). IsOf world lent.alive lent.component.new) (sym same) is_of) second));
       }

@@ -1,0 +1,256 @@
+//! That a stage's jobs leave the same values run at once as run one after another.
+
+use core::marker::Unconditional;
+
+use parallel::{CallingThread, Pool, Workers, run_all, run_in_order};
+use registry::{Ask, Entry, Key, Registry, Writes, write};
+use storage::{Entity, EntityStore};
+
+use crate::receipt::Receipt;
+use crate::stage::{EachTurn, Turn};
+
+ghost { from Rattle.jobs.types use First, Later };
+ghost { from native.List use get_elem? };
+
+/// A turn of one job, or of one of the jobs after it.
+#[derive(Drop)]
+pub(crate) enum OneOf<X, Y> {
+    First(X),
+    Later(Y),
+}
+
+impl<X: Turn, Y: Turn> Turn for OneOf<X, Y> {
+    ghost Did = { λ turn. elim turn [ First turn ↦ X-Turn.Did turn | Later turn ↦ Y-Turn.Did turn ] };
+
+    #[partial]
+    fn run(self) -> Receipt
+        panics_only_if { ⊤ }
+    {
+        match self {
+            OneOf::First(turn) => turn.run(),
+            OneOf::Later(turn) => turn.run(),
+        }
+    }
+}
+
+/// A stage's turns, as nested pairs, since each is of its own type.
+pub(crate) trait Turns<level l> logic l {
+    type One: Turn<l> + Drop<l>;
+
+    /// What running all of them does.
+    ghost Done: { Self → Type l };
+
+    fn listed(self) -> Vec<Self::One>
+        ensures { ((place : ℕ) (turn : _) → get_elem? result place ≡ Some turn → Self-One-Turn.Did turn) → Done self };
+}
+
+/// No turn, so there is never one to run.
+#[derive(Drop)]
+pub(crate) enum NoTurn {}
+
+impl Turn for NoTurn {
+    fn run(self) -> Receipt {
+        match self {}
+    }
+}
+
+impl Turns for () {
+    type One = NoTurn;
+
+    ghost Done = { λ _. Unit };
+
+    fn listed(self) -> Vec<NoTurn> {
+        Vec::new()
+    }
+}
+
+impl<X: Turn + Drop, Rest: Turns> Turns for (X, Rest) {
+    type One = OneOf<X, Rest::One>;
+
+    ghost Done = { λ turns. X-Turn.Did turns.0 × Rest-Turns.Done turns.1 };
+
+    fn listed(self) -> Vec<OneOf<X, Rest::One>> {
+        let (first, rest) = self;
+        let mut turns = Vec::new();
+        turns.push(OneOf::First(first));
+        for turn in rest.listed() {
+            turns.push(OneOf::Later(turn));
+        }
+        turns
+    }
+}
+
+/// Runs a stage's turns, at once on the pool if there is one and otherwise one after another.
+///
+/// Its contract is the same either way: each turn did what it does alone.
+#[partial]
+pub(crate) fn run_turns<P: Pool, S: Turns>(turns: S, pool: Option<&P>)
+    ensures { S-Turns.Done turns }
+    panics_only_if { ⊤ }
+{
+    let mut tasks = Vec::new();
+    for turn in turns.listed() {
+        tasks.push(move || ensures { S-One-Turn.Did turn } panics_only_if { ⊤ } { turn.run() });
+    }
+    let _ = match pool {
+        Some(pool) => run_all(pool, tasks),
+        None => run_in_order(tasks),
+    };
+}
+
+/// Runs two jobs of one stage, each on its own part of the registry. False if the requests don't name the registry's
+/// components, or one of them writes what the other uses.
+///
+/// Each body was called with what the registry had, whatever the other job did meanwhile, and the registry has what
+/// both left. There is one contract for no pool and for every pool, so two bodies whose own contracts leave one
+/// outcome leave it whichever pool runs them.
+#[partial]
+pub(crate) fn run_both<P, A, F, B, G>(
+    registry: &mut Registry,
+    asks: &(A, B),
+    first: &mut F,
+    second: &mut G,
+    pool: Option<&P>,
+) -> bool
+where
+    P: Pool,
+    A: Ask + 'static,
+    F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
+    B: Ask + 'static,
+    G: for<'r> FnMut(Entity, Entry<'r, B>) + Unconditional + Drop + Send + 'static,
+    ensures ran {
+        result ≡ true
+        → (packed : specs.World) × (one : A-Query) × (two : B-Query) × specs.Regrouped registry.old packed
+          × A-Ask.Filled asks.now.0 one this-call.ends packed × B-Ask.Filled asks.now.1 two this-call.ends packed
+          × (A-Ask.ready one ≡ true) × (B-Ask.ready two ≡ true)
+          × specs.RanFor (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) A-Ask.Settled one first
+              (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once registry.old.entities.entities one None)
+          × specs.RanFor (specs.Uses B-Ask.Gives (λ item. record { field-0 = item }) G-FnMut.post) B-Ask.Settled two second
+              (specs.IsCalledFor B-Ask.keeps B-Ask.finds B-Ask.walks_members B-Ask.is_called_once registry.old.entities.entities two None)
+          × A-Ask.Leaves asks.now.0 one this-call.ends registry.new × B-Ask.Leaves asks.now.1 two this-call.ends registry.new
+    }
+    ensures keys { specs.Kept registry.old registry.new }
+    ensures entities { registry.new.entities ≡ registry.old.entities }
+    panics_only_if { ⊤ }
+{
+    let Some(view) = registry.view(asks) else { return false };
+    let (entities, (one, two)) = view.into_parts();
+    run_turns((
+        EachTurn::<A, F> { job: 0, entities, listed: None, query: one, body: first },
+        (EachTurn::<B, G> { job: 1, entities, listed: None, query: two, body: second }, ()),
+    ), pool);
+    true
+}
+
+/// Runs two jobs of one stage, each of which sets every value of a component to what its function gives for the entity
+/// and the value that is there. False if both name one component.
+///
+/// The functions are `Fn`, so they share no state that they could change. Whichever pool there is, or none, each value
+/// is then one that its function's contract allows for the value from before the stage: if that is one value, then the
+/// stage leaves the same as one thread does.
+#[partial]
+pub(crate) fn map_both<P, T, U, F, G>(
+    registry: &mut Registry,
+    first: (&Key<T>, F),
+    second: (&Key<U>, G),
+    pool: Option<&P>,
+) -> bool
+where
+    P: Pool,
+    T: Copy + Send + Sync + Drop + 'static,
+    U: Copy + Send + Sync + Drop + 'static,
+    F: Fn(Entity, T) -> T + Unconditional + Drop + Send + 'static,
+    G: Fn(Entity, U) -> U + Unconditional + Drop + Send + 'static,
+    requires { specs.IsKeyOf registry.old first.0.now × specs.IsKeyOf registry.old second.0.now }
+    ensures first {
+        result ≡ true
+        → specs.MapsEach (λ entity was. F-Fn.post first.1 (entity, was)) first.0.now this-call.ends registry.old registry.new
+    }
+    ensures second {
+        result ≡ true
+        → specs.MapsEach (λ entity was. G-Fn.post second.1 (entity, was)) second.0.now this-call.ends registry.old registry.new
+    }
+    panics_only_if { ⊤ }
+{
+    let ((first_key, first), (second_key, second)) = (first, second);
+    let mut one = move |entity: Entity, entry: Entry<Writes<T>>| ensures { F-Fn.post first (entity, entry.field-0.old) entry.field-0.new } {
+        let Entry(value) = entry;
+        *value = first(entity, *value);
+    };
+    let mut two = move |entity: Entity, entry: Entry<Writes<U>>| ensures { G-Fn.post second (entity, entry.field-0.old) entry.field-0.new } {
+        let Entry(value) = entry;
+        *value = second(entity, *value);
+    };
+    run_both(registry, &(write(first_key), write(second_key)), &mut one, &mut two, pool)
+}
+
+/// `map_both` with two functions that have one result each, so every pool is proved to leave the same values.
+#[partial]
+fn step_both<P: Pool>(registry: &mut Registry, counts: &Key<u32>, bits: &Key<u32>, pool: Option<&P>) -> bool
+    requires { specs.IsKeyOf registry.old counts.now × specs.IsKeyOf registry.old bits.now }
+    ensures counts {
+        result ≡ true → (entity : _) (was : ℕ) → specs.value_of counts.now this-call.ends registry.old entity ≡ Some was
+        → specs.value_of counts.now this-call.ends registry.new entity ≡ Some ((was + 1) % 2 ^ 32)
+    }
+    ensures bits {
+        result ≡ true → (entity : _) (was : ℕ) → specs.value_of bits.now this-call.ends registry.old entity ≡ Some was
+        → specs.value_of bits.now this-call.ends registry.new entity ≡ Some ((was * 3) % 2 ^ 32)
+    }
+    panics_only_if { ⊤ }
+{
+    let one_more = |_: Entity, n: u32| -> u32 ensures { result ≡ (n + 1) % 2 ^ 32 } { n.wrapping_add(1) };
+    let tripled = |_: Entity, n: u32| -> u32 ensures { result ≡ (n * 3) % 2 ^ 32 } { n.wrapping_mul(3) };
+    map_both(registry, (counts, one_more), (bits, tripled), pool)
+}
+
+const ENTITIES: u32 = 100;
+
+#[partial]
+fn check_steps<P: Pool>(pool: Option<&P>)
+    panics_only_if { ⊤ }
+{
+    let mut registry = Registry::new();
+    let Ok(counts) = registry.register::<u32>("counts") else { panic!() };
+    let Ok(bits) = registry.register::<u32>("bits") else { panic!() };
+    let mut entities = Vec::new();
+    for n in 0..ENTITIES {
+        let entity = registry.create();
+        assert!(registry.owns(&counts) && registry.add(&counts, entity, n).is_ok());
+        assert!(registry.owns(&bits) && registry.add(&bits, entity, n).is_ok());
+        entities.push((entity, n));
+    }
+    assert!(registry.owns(&counts) && registry.owns(&bits));
+    assert!(step_both(&mut registry, &counts, &bits, pool));
+    for (entity, n) in entities {
+        assert!(registry.owns(&counts) && registry.get(&counts, entity) == Some(&n.wrapping_add(1)));
+        assert!(registry.owns(&bits) && registry.get(&bits, entity) == Some(&n.wrapping_mul(3)));
+    }
+}
+
+#[test]
+#[partial]
+fn no_pool_leaves_what_the_functions_give()
+    panics_only_if { ⊤ }
+{
+    check_steps::<CallingThread>(None);
+}
+
+#[test]
+#[partial]
+fn any_pool_leaves_what_the_functions_give()
+    panics_only_if { ⊤ }
+{
+    check_steps(Some(&CallingThread));
+    check_steps(Some(&Workers::new(3)));
+}
+
+#[test]
+#[partial]
+fn two_jobs_that_write_one_component_are_refused()
+    panics_only_if { ⊤ }
+{
+    let mut registry = Registry::new();
+    let Ok(counts) = registry.register::<u32>("counts") else { panic!() };
+    assert!(registry.owns(&counts));
+    assert!(!step_both::<CallingThread>(&mut registry, &counts, &counts, None));
+}

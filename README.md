@@ -185,8 +185,8 @@ are `#![total]`, so each of their functions is also proved to end and never to p
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
 | `registry` | Every member of a component is alive, names are unique, and a key reads its component at one type. Each operation changes only what its contract says, including which events it records, and an edit of one entity leaves which others have a component, and their change flags, as they were. A view gets to exactly the entities that its request keeps, each once, and changes only the components that its request writes. Jobs and the holder of singletons can't be destroyed. |
 | `schedule` | Conflicting jobs run in order, in different stages. |
-| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. A structural job changes only the components that its request writes and those that it declared, and with `Reach::Current` edits the declared ones only on the entities that it runs for. If no job is given the whole registry and no event reaches a handler, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. |
-| `parallel` | Tasks that borrow can be given to any `Pool`, even one that loses or delays them, with no undefined behaviour. |
+| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. A structural job changes only the components that its request writes and those that it declared, and with `Reach::Current` edits the declared ones only on the entities that it runs for. If no job is given the whole registry and no event reaches a handler, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. Whichever pool runs two jobs at once, or none, if their types are known, each body is called with what the registry had before and what the body's own calls left since, and the registry then has what both left. So if each sets a component's values by a function, every entity's new value is one that the function's contract allows for its old one (`map_both`); see the limits below. |
+| `parallel` | Tasks that borrow can be given to any `Pool`, even one that loses or delays them, with no undefined behaviour. `run_all` returns only if every task ran, with what each task gave, in the tasks' order: the same contract as `run_in_order`, which uses no pool. It panics if the pool loses a task's result, and hangs if the pool keeps a task forever. |
 | `debug_server` | A string that it writes reads back as the same bytes. A request is cut off when it would pass the size limit, and its body lies within what was read. Each entity, component, tag and singleton that it lists is alive and is what it is listed as. |
 
 [`rattle/README.md`](rattle/README.md) gives each crate's contracts in full. The contracts themselves are in each
@@ -209,11 +209,14 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   sender clears its changes right after each snapshot and at no other time, both sides restore their baselines from the
   full snapshot, no component is registered or unregistered in between, and no entity index has its versions wrap
   round, which takes 2^32 - 1 destroys of it. Writes through a view or a job aren't among the edits that it covers yet.
-- **The call of a job's body:** a receipt proves that the function it was made with was called. That this function is
-  the job's body is two lines in `stage.rt`, which are tested, not proved.
-- **What parallel jobs compute:** the proofs say which components a stage may change, not the values that its jobs
-  leave in them. That any pool gives what one thread does is tested, and holds as long as job bodies don't share
-  state of their own, such as an atomic.
+- **The call of a job's body:** in `run_jobs`, a receipt proves that the function it was made with was called. That
+  this function is the job's body is proved of each typed job's turn, but not that the turn is the job's.
+- **What jobs added to `Jobs` compute:** `Jobs` holds each job behind a `dyn`, which can't say what the job's body
+  promises, so `run_jobs` promises which components a stage may change and not the values that its jobs leave there.
+  The proof about values is of jobs whose types are known (`run_both` and `map_both` in
+  `jobs/src/tests/together.rt`). They run by the same turns and the same `run_all` as `run_jobs` does. A body that
+  shares state with others, such as an atomic counter, may leave what its contract allows, which can differ from run
+  to run. Bodies split by `each_split` are outside this proof.
 - **Termination:** functions marked `#[partial]` may panic or fail to end. Event handlers that keep causing events
   are one case: nothing bounds them.
 - **Correct contracts:** a proof shows that the code meets its contract, not that the contract is what you

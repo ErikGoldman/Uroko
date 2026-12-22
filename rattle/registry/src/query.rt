@@ -47,9 +47,24 @@ pub trait Ask {
     /// That whatever the query holds is this registry's.
     ghost Filled: { Self → Self-Query → specs.Ends → specs.World → Type 0 };
 
+    /// That this registry has, once the loans end, what they leave in each component that the query holds for writing.
+    ghost Leaves: { Self → Self-Query → specs.Ends → specs.World → Type 0 };
+    /// Giving out items doesn't change where the loans end.
+    ghost leaves_on: {
+        (ask : Self) (old new : Self-Query) (index : ℕ) (item : Self-Item) (ends : specs.Ends) (world : specs.World)
+        → Gives old index item new → Leaves ask old ends world → Leaves ask new ends world
+    };
+    /// That the loans leave what the query has now.
+    ghost Settled: { Self-Query → Type 0 };
+
+    /// Ends the query's loans.
+    fn finish<'a>(query: Self::Query<'a>)
+        ensures { Settled query };
+
     /// The query, holding no component yet.
     fn query<'a>(&self) -> Self::Query<'a>
-        ensures { (world : specs.World) → Filled self.now result this-call.ends world };
+        ensures { (world : specs.World) → Filled self.now result this-call.ends world }
+        ensures leaves { (world : specs.World) → Leaves self.now result this-call.ends world };
 
     /// Takes the component if the request writes it, and otherwise gives it back.
     fn offer<'a>(&self, query: &mut Self::Query<'a>, lent: Lent<'a>) -> Option<Lent<'a>>
@@ -59,6 +74,10 @@ pub trait Ask {
         ensures fills {
             (world : specs.World) → specs.IsOf world lent.alive lent.component.old
               → Filled self.now query.old this-call.ends world → Filled self.now query.new this-call.ends world
+        }
+        ensures leaves {
+            (world : specs.World) → specs.IsOf world lent.alive lent.component.new
+              → Leaves self.now query.old this-call.ends world → Leaves self.now query.new this-call.ends world
         };
 
     /// Keeps the component if the request reads it.
@@ -66,6 +85,9 @@ pub trait Ask {
         ensures {
             (world : specs.World) → specs.IsOf world shared.alive shared.component
               → Filled self.now query.old this-call.ends world → Filled self.now query.new this-call.ends world
+        }
+        ensures leaves {
+            (world : specs.World) → Leaves self.now query.old this-call.ends world → Leaves self.now query.new this-call.ends world
         };
 
     ghost ready: { Self-Query → Bool };
@@ -225,11 +247,18 @@ impl<'a, A: Ask> View<'a, A> {
         View { entities, query }
     }
 
+    /// The query, for `each_of`, and the entities that it is of.
+    pub fn into_parts(self) -> (&'a EntityStore, A::Query<'a>)
+        ensures { (result.0 ≡ self.entities) × (result.1 ≡ self.query) }
+    {
+        (self.entities, self.query)
+    }
+
     /// Calls the body for each live entity that the request's filters keep, with its item, as its `Walk` says. The
     /// order is that of the members of the component that it walks, which is unspecified, or of the entities'
     /// indices when it walks every live entity.
     #[partial]
-    pub fn each<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, body: F)
+    pub fn each<F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(&mut self, mut body: F)
         ensures calls {
             (called : List specs.Entity) × (after : F) × specs.Calls (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post)
                 (self.old.query, body) called (self.new.query, after)
@@ -242,7 +271,7 @@ impl<'a, A: Ask> View<'a, A> {
         ensures entities { self.new.entities ≡ self.old.entities }
         panics_only_if { ⊤ }
     {
-        each_of::<A, F>(self.entities, &mut self.query, body);
+        each_of::<A, F>(self.entities, &mut self.query, &mut body);
     }
 
     /// `each`, in the opposite order, as C++'s `each_reverse`.
@@ -262,7 +291,7 @@ impl<'a, A: Ask> View<'a, A> {
     {
         let walk = A::driver(&self.query);
         let Some(positions) = walk.positions(self.entities) else {
-            return each_of::<A, F>(self.entities, &mut self.query, body);
+            return each_of::<A, F>(self.entities, &mut self.query, &mut body);
         };
         for step in 0..positions {
             if let Some(walked) = walk.at(self.entities, positions - 1 - step) {
@@ -314,15 +343,15 @@ impl<'a, A: Ask> View<'a, A> {
 
 /// `View::each` for only these entities, in their order, as C++'s `run_jobs_for_entities` does.
 #[partial]
-pub fn each_listed<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(
+pub fn each_listed<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional>(
     entities: &'a EntityStore,
     query: &mut A::Query<'a>,
     listed: &[Entity],
-    mut body: F,
+    body: &mut F,
 )
     ensures calls {
-        (after : F) × specs.Calls (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) (query.old, body)
-            (specs.chosen (λ entity. specs.is_alive entities.now.entities entity && A-Ask.finds query.old entity) listed.now) (query.new, after)
+        specs.Calls (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) (query.old, body.old)
+            (specs.chosen (λ entity. specs.is_alive entities.now.entities entity && A-Ask.finds query.old entity) listed.now) (query.new, body.new)
     }
     ensures same {
         specs.KeepsSame A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once query.old query.new
@@ -341,14 +370,14 @@ pub fn each_listed<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Uncondit
 
 /// `View::each` on a query that is held apart from its view, as a job's is.
 #[partial]
-pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop>(
+pub fn each_of<'a, A: Ask, F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional>(
     entities: &'a EntityStore,
     query: &mut A::Query<'a>,
-    mut body: F,
+    body: &mut F,
 )
     ensures calls {
-        (called : List specs.Entity) × (after : F) × specs.Calls (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post)
-            (query.old, body) called (query.new, after)
+        (called : List specs.Entity) × specs.Calls (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post)
+            (query.old, body.old) called (query.new, body.new)
         × specs.AreCalled (specs.is_walk (A-Ask.walks_members query.old) (A-Ask.is_called_once query.old))
             (specs.IsKept entities.now.entities (A-Ask.keeps query.old)) (A-Ask.finds query.old specs.nobody) called
     }

@@ -77,6 +77,14 @@ impl<'a, T> Write<'a, T> {
         Write { entities: self.entities, values: &mut *self.values, changes: self.changes.reborrow() }
     }
 
+    /// Ends the loan, which leaves what was written.
+    pub fn finish(self)
+        ensures { specs.IsFinished self }
+    {
+        let Write { entities: _, values: _, changes } = self;
+        let _ = changes.into_parts();
+    }
+
     pub fn len(&self) -> usize
         ensures { result ≡ length self.now.members }
     {

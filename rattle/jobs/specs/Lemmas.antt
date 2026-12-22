@@ -1,4 +1,5 @@
 pub mod Commuting
 pub mod Framing
+pub mod Mapping
 pub mod Reordering
 pub mod Scheduled

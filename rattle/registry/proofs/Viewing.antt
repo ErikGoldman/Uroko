@@ -135,7 +135,8 @@ registry-views-impl-Registry-3-view-returns-clause-keeps generics known view is 
     let required = generics.A-Ask.required ask in
     let excluded = generics.A-Ask.excluded ask in
     let singletons = generics.A-Ask.singletons ask in
-    let (_, filled) = known.lend_each-entities.ensures.held (refl, known.query.ensures.value packed) in
+    let (_, filled, _) = known.lend_each-entities.ensures.held
+        (refl, known.query.ensures.value packed, known.query.ensures.leaves known.args.self.new) in
     let asked = generics.A-Ask.as_asked ask query known.this-call.ends packed filled (held old packed regrouped valid) (sym known.is_ready.ensures.value ∙ known.if-not-is_ready.is) in
     let same_entities : packed.entities.entities ≡ old.entities.entities = ap (λ (it : Store). it.entities) regrouped.entities in
     let is_view : known.new.result ≡ view = grind only is in

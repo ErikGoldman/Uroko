@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, length, ◌++◌, ◌≡◌
+from Rattle.parallel.crate.given use results_of-given, run_in_order-given, slots_for-given, spawn_each-given
+from Rattle.parallel.specs use Agree, AreEach, IsFor
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
+
+abbrev pub slots_for {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → (generics : _) → slots_for-given {𝓁, _} generics
+slots_for _ = record { loop-which = λ now. (length now.slots ≡ now.which) × Agree IsFor now.args.tasks.now now.slots }
+
+abbrev pub spawn_each {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → (generics : _) → spawn_each-given {𝓁, _} generics
+spawn_each _ = record { loop-task = λ now. Agree IsFor now.task-iterator.left now.task-iterator.right }
+
+abbrev pub results_of {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → (generics : _) → results_of-given {𝓁, _} generics
+results_of generics = record {
+  loop-which = λ now. (length now.results ≡ now.which)
+      × Agree (λ slot. generics.F-FnOnce.post slot.first.task.1 tt) now.args.slots.now now.results;
+}
+
+abbrev pub run_in_order {𝓁} : (generics : _) → run_in_order-given {𝓁, _} generics
+run_in_order generics = record {
+  loop-task = λ now. (done : List generics.F.Value) × (now.args.tasks ≡ done ++ now.task-iterator)
+      × AreEach (λ task. generics.F-FnOnce.post task tt) done now.results;
+}

@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, length, not, true, ⊤, ℕ, ◌&&◌, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌
 from Rattle.erased.specs.Raw use Reading
 from Rattle.registry.specs.Components use Component, has, is_singleton, typed_items
-from Rattle.registry.specs.Lending use Lent, LendsOn, LentWritesAt, Shown, left_by
+from Rattle.registry.specs.Lending use IsFinished, Lent, LendsOn, LentWritesAt, Shown, left_by
 from Rattle.registry.specs.Worlds use World
 from Rattle.registry.types use registry-jobs-Filter as Filter, ask-Tagged as Tagged
 from Rattle.storage.specs.Columns use value_in
@@ -131,6 +131,18 @@ ShowsValues reading ends index (Some shown) world = HoldsValues reading ends ind
 abbrev pub LendsValues : {T : Type 0} → Reading T → Ends → (index : ℕ) → Option (Lent T) → World → Type 0
 LendsValues _ _ _ None _ = ⊤
 LendsValues reading ends index (Some lent) world = HoldsValues reading ends index lent.values.old world
+
+-- The component has what the loan left: its values, as code of their type sees them, and its changes.
+abbrev pub LeavesValues : {T : Type 0} → Reading T → Ends → (index : ℕ) → Option (Lent T) → World → Type 0
+LeavesValues _ _ _ None _ = ⊤
+LeavesValues reading ends index (Some lent) world =
+    ThereIs world index λ component.
+      (typed_items reading ends component.values ≡ lent.values.new) × (component.entities.members ≡ lent.members)
+      × (component.entities.changes ≡ lent.changes.new)
+
+abbrev pub IsSettled : {T : Type 0} → Option (Lent T) → Type 0
+IsSettled None = ⊤
+IsSettled (Some lent) = IsFinished lent
 
 abbrev pub HoldsOne : {T : Type 0} → Reading T → Ends → (index : ℕ) → Option (RefValue T) → World → Type 0
 HoldsOne _ _ _ None _ = ⊤

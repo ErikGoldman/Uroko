@@ -1,0 +1,38 @@
+-- What running a job for the entities of its query does.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, ⊤, ℕ, ◌&&◌, ◌≡◌
+from Rattle.registry.specs use AreCalled, Calls, Entity, IsKept, chosen, is_alive, is_walk, nobody
+from Rattle.registry.specs.Worlds use KeyValue, World, value_of
+from Rattle.storage.specs.Handles use Entities
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use MutValue
+from native.List use get_elem?
+
+-- The body was called for each of the entities in turn, with what the query then gave of each. The query's loans end with
+-- what the last call left, and so does the body.
+abbrev pub RanFor {𝓁} : {Query Body Item : Type 0} → (gives : Query × Body → Entity × Item → ⊤ → Query × Body → Type 𝓁)
+    → (Settled : Query → Type 0) → Query → MutValue Body → (IsCalled : List Entity → Type 0) → Type 𝓁
+RanFor {Query = Query} gives Settled query body IsCalled =
+    (called : List Entity) × (left : Query) × Calls gives (query, body.old) called (left, body.new) × Settled left × IsCalled called
+
+-- Which entities it is called for: those that the query keeps, or that are listed, if there is a list.
+abbrev pub IsCalledFor : {Query : Type 0} (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool)
+    (walks_members is_called_once : Query → Bool) → Entities → Query → Option (List Entity) → List Entity → Type 0
+IsCalledFor keeps finds walks_members is_called_once entities query None called =
+    AreCalled (is_walk (walks_members query) (is_called_once query)) (IsKept entities (keeps query)) (finds query nobody) called
+IsCalledFor keeps finds walks_members is_called_once entities query (Some listed) called =
+    called ≡ chosen (λ entity. is_alive entities entity && finds query entity) listed
+
+-- Each of the items has one of the others, wherever it is.
+abbrev pub Covers : {A B : Type 0} → (A → B → Type 0) → List A → List B → Type 0
+Covers {B = B} Is items others =
+    (place : ℕ) (item : _) → get_elem? items place ≡ Some item
+    → (found : ℕ) × (other : B) × (get_elem? others found ≡ Some other) × Is item other
+
+-- A component of which each entity's value became one that `Post` says of the entity and the value that it had, and no
+-- entity gained or lost its value.
+abbrev pub MapsEach {𝓁} : {T : Type 0} → (Post : Entity → (was now : T) → Type 𝓁) → KeyValue T → Ends → (old new : World) → Type 𝓁
+MapsEach {T = T} Post key ends old new =
+    ((entity : Entity) (was : T) → value_of key ends old entity ≡ Some was
+      → (now : T) × (value_of key ends new entity ≡ Some now) × Post entity was now)
+    × ((entity : Entity) → value_of key ends old entity ≡ None → value_of key ends new entity ≡ None)

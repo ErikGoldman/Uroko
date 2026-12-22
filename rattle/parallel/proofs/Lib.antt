@@ -1,4 +1,178 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌++◌, ◌%◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
+use Rattle.parallel.crate.needs as needs
+from Rattle.parallel.specs use Agree, AreEach, IfSome, IsFor
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, take
+from native.Nat use mod-eq_of_lt
+from std.List use append_assoc, append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+counts_up : (counter end space : ℕ) → counter < end → end < space → (counter + 1) % space ≡ suc counter
+counts_up counter end space below fits = ap (λ it. it % space) (omega) ∙ mod-eq_of_lt (omega only (below, fits))
+
+pushed_at : {A : Type 0} (list : List A) (x y : A) (place : ℕ) → get_elem? (list ++ (x ∷ [])) place ≡ Some y
+    → (get_elem? list place ≡ Some y) ⊎ ((place ≡ length list) × (x ≡ y))
+pushed_at [] x y zero at = inr (refl, grind only at)
+pushed_at [] x y (suc _) never = absurd (grind only never)
+pushed_at (first ∷ rest) x y zero at = inl at
+pushed_at (first ∷ rest) x y (suc place) at = elim (pushed_at rest x y place at) [
+  | inl before ↦ inl before
+  | inr (is, same) ↦ inr (ap suc is, same)
+]
+
+none_past : {A : Type 0} (list : List A) (place : ℕ) (item : A) → get_elem? list place ≡ Some item → place ≢ length list
+none_past [] _ _ never _ = absurd (grind only never)
+none_past (_ ∷ _) zero _ _ never = absurd (omega only never)
+none_past (_ ∷ rest) (suc place) item at is = none_past rest place item at (omega only is)
+
+in_taken : {A : Type 0} (list : List A) (count place : ℕ) (item : A) → get_elem? (take count list) place ≡ Some item
+    → get_elem? list place ≡ Some item
+in_taken _ zero _ _ never = absurd (grind only never)
+in_taken [] (suc _) _ _ never = absurd (grind only never)
+in_taken (_ ∷ _) (suc _) zero _ at = at
+in_taken (_ ∷ rest) (suc count) (suc place) item at = in_taken rest count place item at
+
+taken_length : {A : Type 0} (list : List A) (count : ℕ) → count ≤ length list → length (take count list) ≡ count
+taken_length _ zero _ = refl
+taken_length [] (suc _) never = absurd (omega only never)
+taken_length (_ ∷ rest) (suc count) fits = ap suc (taken_length rest count (omega only fits))
+
+one_longer : {A : Type 0} (list : List A) (x : A) → length (list ++ (x ∷ [])) ≡ suc (length list)
+one_longer [] _ = refl
+one_longer (_ ∷ rest) x = ap suc (one_longer rest x)
+
+same_place : {A B : Type 0} (items : List A) (others : List B) (place : ℕ) (item : A) → length others ≡ length items
+    → get_elem? items place ≡ Some item → (other : B) × (get_elem? others place ≡ Some other)
+same_place [] _ _ _ _ never = absurd (grind only never)
+same_place (_ ∷ _) [] _ _ never _ = absurd (omega only never)
+same_place (_ ∷ _) (other ∷ _) zero _ _ _ = (other, refl)
+same_place (_ ∷ items) (_ ∷ others) (suc place) item same at = same_place items others place item (omega only same) at
+
+agree_pushed {𝓁} : {A B : Type 0} (Gives : A → B → Type 𝓁) (items : List A) (results : List B) (item : A) (result : B)
+    → Agree Gives items results → get_elem? items (length results) ≡ Some item → Gives item result
+    → Agree Gives items (results ++ (result ∷ []))
+agree_pushed Gives items results item result agree at gives place other found at_other at_found =
+    elim (pushed_at results result found place at_found) [
+      | inl before ↦ agree place other found at_other before
+      | inr (last, same) ↦
+          let is : item ≡ other = grind only (at, at_other, last) in
+          subst (λ it. Gives it found) is (subst (Gives item) same gives)
+    ]
+
+each_pushed {𝓁} : {A B : Type 0} (Gives : A → B → Type 𝓁) (items : List A) (results : List B) (item : A) (result : B)
+    → AreEach Gives items results → Gives item result → AreEach Gives (items ++ (item ∷ [])) (results ++ (result ∷ []))
+each_pushed Gives items results item result (as_many, agree) gives =
+    ( one_longer results result ∙ ap suc as_many ∙ sym (one_longer items item),
+      λ place other found at_other at_found.
+        elim (pushed_at items item other place at_other) [
+          | inl other_before ↦ elim (pushed_at results result found place at_found) [
+              | inl before ↦ agree place other found other_before before
+              | inr (last, _) ↦ absurd (none_past items place other other_before (last ∙ as_many))
+            ]
+          | inr (other_last, is_other) ↦ elim (pushed_at results result found place at_found) [
+              | inl before ↦ absurd (none_past results place found before (other_last ∙ sym as_many))
+              | inr (_, is_found) ↦ subst (λ it. Gives it found) is_other (subst (Gives item) is_found gives)
+            ]
+        ] )
+
+agree_taken {𝓁} : {A B : Type 0} (Gives : A → B → Type 𝓁) (items : List A) (results : List B) (count : ℕ) → Agree Gives items results
+    → Agree Gives (take count items) (take count results)
+agree_taken Gives items results count agree place item result at_item at_result =
+    agree place item result (in_taken items count place item at_item) (in_taken results count place result at_result)
+
+pub slots_for-loop-which-preserved {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.slots_for-loop-which-preserved-goal {𝓁}
+slots_for-loop-which-preserved _ known =
+    let (counted, agree) = known.loop-which.invariant in
+    let next = counts_up known.loop-which.which known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
+    let pushed = known.push.ensures.value in
+    ( ap length pushed ∙ one_longer known.loop-which.slots known.new.result ∙ ap suc counted ∙ sym next,
+      subst (Agree IsFor known.args.tasks.now) (sym pushed)
+        (agree_pushed IsFor known.args.tasks.now known.loop-which.slots known.element-tasks.value known.new.result agree
+          (ap (get_elem? known.args.tasks.now) counted ∙ known.element-tasks.is)
+          (ap (λ it. it.task.1) known.new.ensures.value ∙ known.of.ensures.value)) )
+
+pub results_of-loop-which-preserved {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.results_of-loop-which-preserved-goal {𝓁}
+results_of-loop-which-preserved generics known =
+    let (counted, agree) = known.loop-which.invariant in
+    let next = counts_up known.loop-which.which known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
+    let pushed = known.push.ensures.value in
+    let Gives : _ → _ → Type 𝓁 = λ slot result. generics.F-FnOnce.post slot.first.task.1 tt result in
+    let (value, same, ran) = known.with-result.ensures.ran in
+    ( ap length pushed ∙ one_longer known.loop-which.results known.in-Some.field-0 ∙ ap suc counted ∙ sym next,
+      subst (Agree Gives known.args.slots.now) (sym pushed)
+        (agree_pushed Gives known.args.slots.now known.loop-which.results known.element-slots.value known.in-Some.field-0 agree
+          (ap (get_elem? known.args.slots.now) counted ∙ known.element-slots.is)
+          (subst (λ task. generics.F-FnOnce.post task tt known.in-Some.field-0) same
+            (subst (IfSome (generics.F-FnOnce.post value.old.task.1 tt)) known.in-Some.is ran.lower.given))) )
+
+pub run_all-returns {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.run_all-returns-goal {𝓁}
+run_all-returns generics known =
+    let (as_many, for_each) = known.slots_for-slots.ensures.value in
+    let (all, given) = known.results_of.ensures.value in
+    let tasks : known.deref.result.now ≡ known.args.tasks = known.deref.ensures.value in
+    let slots : known.deref-3.result.now ≡ known.slots_for-slots.result = known.deref-3.ensures.value in
+    ( all ∙ ap length slots ∙ as_many ∙ ap length tasks,
+      λ place task result at_task at_result.
+        let at : get_elem? known.deref.result.now place ≡ Some task = ap (λ it. get_elem? it place) tasks ∙ at_task in
+        let (slot, at_slot) = same_place known.deref.result.now known.slots_for-slots.result place task as_many at in
+        subst (λ it. generics.F-FnOnce.post it tt result) (for_each place task slot at at_slot)
+          (given place slot result (ap (λ it. get_elem? it place) slots ∙ at_slot) at_result) )
+
+pub run_into-scope-requires {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.run_into-scope-requires-goal {𝓁}
+run_into-scope-requires _ known =
+    let (as_many, for_each) = known.requires in
+    let tasks = known.args.tasks in
+    let others = known.pop-own.ensures.rest in
+    let before : known.len.result ≡ length tasks - 1 =
+      known.len.ensures.value ∙ ap length others ∙ taken_length tasks (length tasks - 1) (omega) in
+    let slots : known.index.result.now ≡ take (length tasks - 1) known.args.slots.now =
+      known.index.ensures.value ∙ ap (λ count. take count known.args.slots.now) before in
+    λ _. record { lower = record {
+      others =
+        ( ap length slots ∙ taken_length known.args.slots.now (length tasks - 1) (omega only as_many)
+            ∙ sym (ap length others ∙ taken_length tasks (length tasks - 1) (omega)),
+          subst (λ it. Agree IsFor it known.index.result.now) (sym others)
+            (subst (Agree IsFor (take (length tasks - 1) tasks)) (sym slots)
+              (agree_taken IsFor tasks known.args.slots.now (length tasks - 1) for_each)) );
+      own = for_each (length tasks - 1) known.in-Some.field-0 known.element-slots.value
+        (sym known.pop-own.ensures.last ∙ known.in-Some.is)
+        (ap (get_elem? known.args.slots.now) (sym (known.len-2.ensures.value ∙ sym known.len.ensures.value ∙ before)) ∙ known.element-slots.is);
+    } }
+
+pub spawn_each-defer-spawned-requires {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.spawn_each-defer-spawned-requires-goal {𝓁}
+spawn_each-defer-spawned-requires _ known =
+    let (task, slot) = known.in-Some.field-0 in
+    let gives = known.next.ensures.value in
+    record { lower = known.loop-task.invariant 0 task slot.now (grind only (gives, known.in-Some.is)) (grind only (gives, known.in-Some.is)) }
+
+pub run_in_order-loop-task-preserved {𝓁} : needs.run_in_order-loop-task-preserved-goal {𝓁}
+run_in_order-loop-task-preserved generics known =
+    let (done, tasks, each) = known.loop-task.invariant in
+    let task = known.in-Some.field-0 in
+    let gives = known.next.ensures.value in
+    let left : known.loop-task.task-iterator ≡ task ∷ known.borrow-next.new = grind only (gives, known.in-Some.is) in
+    let Gives : generics.F.Value → generics.T.Value → Type 𝓁 = λ task result. generics.F-FnOnce.post task tt result in
+    ( done ++ (task ∷ []),
+      tasks ∙ ap (λ it. done ++ it) left ∙ sym (append_assoc done (task ∷ []) known.borrow-next.new),
+      subst (AreEach Gives (done ++ (task ∷ []))) (sym known.push.ensures.value)
+        (each_pushed Gives done known.loop-task.results task known.task.result each known.task.ensures.value) )
+
+pub run_in_order-returns {𝓁} : needs.run_in_order-returns-goal {𝓁}
+run_in_order-returns generics known =
+    let (done, tasks, each) = known.loop-task.invariant in
+    let gives = known.next.ensures.value in
+    let none_left : known.loop-task.task-iterator ≡ [] = grind only (gives, known.in-None.is) in
+    let Gives : generics.F.Value → generics.T.Value → Type 𝓁 = λ task result. generics.F-FnOnce.post task tt result in
+    subst (λ it. AreEach Gives it known.loop-task.results) (sym (tasks ∙ ap (λ it. done ++ it) none_left ∙ append-nil done)) each

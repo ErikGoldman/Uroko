@@ -1,0 +1,163 @@
+-- That a job whose body sets each value from the one that was there maps the whole component.
+
+mod Mapping where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, not, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
+from Rattle.registry.specs.Lending use dirty_at
+from Rattle.registry.specs use Calls, Entity, GivesValue, Lent, Uses, indices_of
+from Rattle.jobs.specs.Turns use IsCalledFor, MapsEach, RanFor
+from Rattle.registry.specs.Groups use Regrouped
+from Rattle.registry.specs.Queries use HoldsPart, IsSettled, LeavesValues, LendsValues, part_finds, part_has, part_lent
+from Rattle.registry.specs.Worlds use IsKeyOf, KeyValue, World, alive, value_at_index, value_of
+from Rattle.registry.specs.Lemmas.Framing use regrouped_itself
+from Rattle.registry.specs.Lemmas.Queries use holds_own
+from Rattle.storage.specs.Handles use is_alive
+from Rattle.storage.specs.Columns use value_at, value_in
+from Rattle.storage.specs.Lists use IsIn, NoneTwice, is_some, place_of
+from Rattle.storage.specs.Lemmas.Places use at_place_of
+from RattleOwnership.Ends use Ends
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, set
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {T : Type 0} (members : List ℕ) where
+  set_own : (values : List T) (index place : ℕ) (was now : T) → place_of members index ≡ Some place → get_elem? values place ≡ Some was
+      → value_in members (set values place now) index ≡ Some now
+  set_own values index place was now at found =
+      ap (value_at (set values place now)) at ∙ at_set_same values place now (at_bound values place found)
+
+  set_other : (values : List T) (index other place : ℕ) (now : T) → place_of members index ≡ Some place → index ≢ other
+      → value_in members (set values place now) other ≡ value_in members values other
+  set_other values index other place now at apart = go (place_of members other) refl
+    where
+      go : (there : Option ℕ) → place_of members other ≡ there → value_at (set values place now) there ≡ value_at values there
+      go None _ = refl
+      go (Some there) is = at_set_other values place there now λ same.
+        apart (let found = at_place_of members index place at in
+          let other_found = at_place_of members other there is in grind only (found, other_found, same))
+
+index_in : (list : List Entity) (place : ℕ) (entity : Entity) → get_elem? list place ≡ Some entity → IsIn entity.index (indices_of list)
+index_in [] _ _ never = absurd (grind only never)
+index_in (first ∷ _) zero entity is = inl (ap (λ (it : Entity). it.index) (sym (let same : first ≡ entity = grind only is in same)))
+index_in (_ ∷ rest) (suc place) entity is = inr (index_in rest place entity is)
+
+if_live : {T : Type 0} (live : Bool) (value : Option T) (was : T) → cond live value None ≡ Some was → (live ≡ true) × (value ≡ Some was)
+if_live true _ _ is = (refl, is)
+if_live false _ _ never = absurd (grind only never)
+
+still_none : {T : Type 0} (live : Bool) (was now : Option T) → (was ≡ None → now ≡ None) → cond live was None ≡ None → cond live now None ≡ None
+still_none true _ _ if_none none = if_none none
+still_none false _ _ _ _ = refl
+
+placed : {T : Type 0} (at : Option ℕ) (values : List T) (was : T) → value_at values at ≡ Some was → is_some at ≡ true
+placed None _ _ never = absurd (grind only never)
+placed (Some _) _ _ _ = refl
+
+mod _ {𝓁} {T Body Entry : Type 0} (entry : MutValue T → Entry) (post : Body → Entity × Entry → ⊤ → Body → Type 𝓁)
+    (Post : Entity → (was now : T) → Type 𝓁) where
+
+  -- That a call does as `Post` says, and leaves the body as it was, as a body with no state of its own is.
+  abbrev pub Does : Body → Type 𝓁
+  Does body = (after : Body) (entity : Entity) (item : MutValue T) → post body (entity, entry item) tt after
+      → (after ≡ body) × Post entity item.old item.new
+
+  -- What the calls for these entities leave of what the query held.
+  pub record Mapped (old : Lent T) (called : List Entity) (new : Lent T) : Type 𝓁 where
+    pub members : new.members ≡ old.members
+    pub ends : new.values.new ≡ old.values.new
+    pub own : (place : ℕ) (entity : Entity) (was : T) → get_elem? called place ≡ Some entity
+        → value_in old.members old.values.old entity.index ≡ Some was
+        → (now : T) × (value_in old.members new.values.old entity.index ≡ Some now) × Post entity was now
+    pub others : (index : ℕ) → (IsIn index (indices_of called) → ⊥)
+        → value_in old.members new.values.old index ≡ value_in old.members old.values.old index
+    pub absent : (index : ℕ) → value_in old.members old.values.old index ≡ None → value_in old.members new.values.old index ≡ None
+
+  called_first : (old next new : Lent T) (entity : Entity) (rest : List Entity) (item : MutValue T) (place : ℕ)
+      → (IsIn entity.index (indices_of rest) → ⊥) → place_of old.members entity.index ≡ Some place → get_elem? old.values.old place ≡ Some item.old
+      → next ≡ record old {
+          values = record { old = set old.values.old place item.new; new = old.values.new };
+          changes = record { old = dirty_at old.changes.old (Some place); new = old.changes.new };
+        }
+      → Post entity item.old item.new → Mapped next rest new → Mapped old (entity ∷ rest) new
+  called_first old next new entity rest item place not_again at was_there is did mapped = record {
+    members = mapped.members ∙ ap (λ it. it.members) is;
+    ends = mapped.ends ∙ ap (λ it. it.values.new) is;
+    own = own;
+    others = λ index not_in. sym (then index) ∙ mapped.others index (λ is_in. not_in (inr is_in)) ∙ untouched index (λ same. not_in (inl (sym same)));
+    absent = λ index none. sym (then index) ∙ mapped.absent index (untouched index (λ same.
+      let value = ap (value_at old.values.old) at ∙ was_there in
+      let nothing = ap (value_in old.members old.values.old) same ∙ none in grind only (value, nothing)) ∙ none);
+  }
+    where
+      before : (index : ℕ) → value_in next.members next.values.old index ≡ value_in old.members (set old.values.old place item.new) index
+      before index = λ i. value_in (is i).members (is i).values.old index
+      then : (index : ℕ) → value_in next.members new.values.old index ≡ value_in old.members new.values.old index
+      then index = λ i. value_in (is i).members new.values.old index
+      untouched : (index : ℕ) → entity.index ≢ index → value_in next.members next.values.old index ≡ value_in old.members old.values.old index
+      untouched index apart = before index ∙ set_other old.members old.values.old entity.index index place item.new at apart
+      own : (which : ℕ) (one : Entity) (was : T) → get_elem? (entity ∷ rest) which ≡ Some one
+          → value_in old.members old.values.old one.index ≡ Some was
+          → (now : T) × (value_in old.members new.values.old one.index ≡ Some now) × Post one was now
+      own zero one was is_first found =
+          let same : entity ≡ one = grind only is_first in
+          let value = ap (value_at old.values.old) at ∙ was_there in
+          let found' = ap (λ it. value_in old.members old.values.old it.index) same ∙ found in
+          let was_is : item.old ≡ was = grind only (value, found') in
+          let now_is = sym (then entity.index) ∙ mapped.others entity.index not_again ∙ before entity.index
+              ∙ set_own old.members old.values.old entity.index place item.old item.new at was_there in
+          subst (λ it. (now : T) × (value_in old.members new.values.old it.index ≡ Some now) × Post it was now) same
+            (item.new, now_is, subst (λ it. Post entity it item.new) was_is did)
+      own (suc which) one was there found =
+          let apart : entity.index ≢ one.index = λ same. not_again (subst (λ it. IsIn it (indices_of rest)) (sym same) (index_in rest which one there)) in
+          let (now, now_is, did) = mapped.own which one was there (untouched one.index apart ∙ found) in
+          (now, sym (then one.index) ∙ now_is, did)
+
+  pub maps : (called : List Entity) (old : Lent T) (body after : Body) (left : Option (Lent T)) → Does body → NoneTwice (indices_of called)
+      → Calls (Uses GivesValue entry post) (Some old, body) called (left, after) → (new : Lent T) × (left ≡ Some new) × Mapped old called new
+  maps [] old body after left _ _ same =
+      ( old, ap (λ it. it.0) same.lower,
+        record {
+          members = refl;
+          ends = refl;
+          own = λ _ _ _ never _. absurd (grind only never);
+          others = λ _ _. refl;
+          absent = λ _ none. none;
+        } )
+  maps (entity ∷ rest) old body after left does (not_again, once) (item, (None, _), ((_, _, never), _), _) = absurd never
+  maps (entity ∷ rest) old body after left does (not_again, once) (item, (Some next, then), ((place, (_, at), (was_there, is)), ran), calls) =
+      let (same, did) = does then entity item ran in
+      let (new, left_is, rest_mapped) = maps rest next then after left (subst Does (sym same) does) once calls in
+      (new, left_is, called_first old next new entity rest item place not_again at was_there is did rest_mapped)
+
+  -- From where the registry lends the component to where it has it back.
+  pub maps_each : (key : KeyValue T) (ends : Ends) (old packed new : World) (query : Option (Lent T)) (body : MutValue Body)
+      → IsKeyOf old key → IsKeyOf new key → new.entities ≡ old.entities → Regrouped old packed
+      → HoldsPart key.id.index (part_lent query) packed → LendsValues key.reading ends key.id.index query packed
+      → is_some (part_lent query) ≡ true
+      → RanFor (Uses GivesValue entry post) IsSettled query body
+          (IsCalledFor (λ query. part_has (part_lent query)) (λ query. part_finds (part_lent query)) (λ query. is_some (part_lent query))
+            (λ query. not (is_some (part_lent query))) old.entities.entities query None)
+      → LeavesValues key.reading ends key.id.index query new → Does body.old → MapsEach Post key ends old new
+  maps_each key ends old packed new None body _ _ _ _ _ _ never _ _ _ = absurd (grind only never)
+  maps_each key ends old packed new (Some lent) body is_key still_key entities regrouped (_, (part, found, members)) values _
+      (called, left, calls, settled, are_called) (after, at_after, (left_values, left_members, _)) does =
+      let (last, left_is, mapped) = maps called lent body.old body.new left does are_called.once calls in
+      let finished = subst IsSettled left_is settled in
+      let kept_back : lent.values.new ≡ last.values.old = sym mapped.ends ∙ finished.0 in
+      let started : (index : ℕ) → value_in lent.members lent.values.old index ≡ value_at_index key ends old index =
+        λ index. holds_own key ends old packed lent.members lent.values.old index _ is_key regrouped (part, found, members) values in
+      let ended : (index : ℕ) → value_in lent.members last.values.old index ≡ value_at_index key ends new index =
+        λ index. holds_own key ends new new lent.members last.values.old index _ still_key (regrouped_itself new)
+          (after, at_after, sym left_members) (after, at_after, sym (left_values ∙ kept_back)) in
+      let new_value : (entity : Entity) → value_of key ends new entity ≡ cond (alive old entity) (value_in lent.members last.values.old entity.index) None =
+        λ entity i. cond (is_alive (entities i).entities entity) (sym (ended entity.index) i) None in
+      ( λ entity was is.
+          let (live, here) = if_live (alive old entity) (value_at_index key ends old entity.index) was is in
+          let there = started entity.index ∙ here in
+          let (place, at) = are_called.all entity (live, placed (place_of lent.members entity.index) lent.values.old was there) in
+          let (now, now_is, did) = mapped.own place entity was at there in
+          (now, new_value entity ∙ ap (λ live. cond live (value_in lent.members last.values.old entity.index) None) live ∙ now_is, did),
+        λ entity none. new_value entity ∙ still_none (alive old entity) (value_at_index key ends old entity.index) (value_in lent.members last.values.old entity.index)
+          (λ gone. mapped.absent entity.index (started entity.index ∙ gone)) none )

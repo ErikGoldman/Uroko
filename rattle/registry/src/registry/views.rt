@@ -193,6 +193,7 @@ impl Registry {
               → (A-Ask.ready view.query ≡ true) × (packed : specs.World) × specs.Regrouped self.old packed
                 × A-Ask.Filled ask.now view.query this-call.ends packed
         }
+        ensures leaves { (view : _) → result ≡ Some view → A-Ask.Leaves ask.now view.query this-call.ends self.new }
         ensures keeps {
             (view : _) → result ≡ Some view
             → (view.entities.now.entities ≡ self.old.entities.entities)
@@ -228,7 +229,10 @@ impl<'k, 'a, A: Ask> Borrower<'a> for Asking<'k, 'a, A> {
     ghost leaves = {
         λ asking old new. (specs.IsIn old.id.index (A-Ask.written asking.ask.now) → ⊥) → new ≡ old
     };
-    ghost holds = { λ first asking ends world. (asking.ask ≡ first.ask) × A-Ask.Filled first.ask.now asking.query ends world };
+    ghost holds = {
+        λ first asking ends old new.
+          (asking.ask ≡ first.ask) × A-Ask.Filled first.ask.now asking.query ends old × A-Ask.Leaves first.ask.now asking.query ends new
+    };
 
     #[partial]
     fn offer(&mut self, lent: Lent<'a>)

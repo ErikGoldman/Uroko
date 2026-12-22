@@ -10,8 +10,10 @@ pub use std::thread::Deferred;
 pub use workers::Workers;
 
 use core::marker::Unconditional;
+use std::cell::{HasKey, Seen};
+use std::sync::KeyedMutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::thread::{self, Scope};
 
 /// What an engine implements to lend its threads.
 ///
@@ -40,22 +42,141 @@ impl Pool for CallingThread {
 
 pub type Task<'a> = Box<dyn FnOnce() + Unconditional + Drop + Send + 'a>;
 
-/// Runs each task once, the last on this thread and the others on the pool's, and returns when all have.
-pub fn run_all<'a, P: Pool>(pool: &P, mut tasks: Vec<Task<'a>>) {
+/// Runs each task once, the last on this thread and the others on the pool's, and returns what each gave, in their
+/// order, when all have run.
+///
+/// The contract names no thread and no order, so it says the same of every pool: each result is what its own task gave
+/// for being called once. If the tasks' postconditions leave one result for each, then every pool gives the same ones.
+#[partial]
+pub fn run_all<'a, P: Pool, T, F>(pool: &P, tasks: Vec<F>) -> Vec<T>
+where
+    T: Send + Drop + 'a,
+    F: FnOnce() -> T + Unconditional + Send + Drop + 'a,
+    ensures { specs.AreEach (λ task. F-FnOnce.post task tt) tasks result }
+    panics_only_if { ⊤ }
+{
+    let slots = slots_for(&tasks);
+    run_into(pool, tasks, &slots);
+    results_of(&slots)
+}
+
+/// `run_all` with no pool: each task on this thread, one after another. The contract is the same, word for word.
+#[partial]
+pub fn run_in_order<T: Drop, F: FnOnce() -> T + Unconditional + Drop>(tasks: Vec<F>) -> Vec<T>
+    ensures { specs.AreEach (λ task. F-FnOnce.post task tt) tasks result }
+    panics_only_if { ⊤ }
+{
+    let mut results = Vec::new();
+    for task in tasks {
+        results.push(task());
+    }
+    results
+}
+
+/// Where a task's result goes. Whatever is found there, that task gave it.
+#[derive(Drop)]
+#[keyed_by(FnOnce)]
+struct Slot<T: Drop, F: FnOnce() -> T> {
+    task: Seen<F>,
+    result: Option<T>,
+    ghost given: { specs.IfSome (F-FnOnce.post task.1 tt) result },
+}
+
+impl<T: Drop, F: FnOnce() -> T> HasKey for Slot<T, F> {
+    ghost Key = { F };
+    ghost key = { λ slot. slot.task.1 };
+}
+
+#[partial]
+fn slots_for<T: Drop, F: FnOnce() -> T>(tasks: &[F]) -> Vec<KeyedMutex<Slot<T, F>>>
+    ensures { specs.AreEach specs.IsFor tasks.now result }
+{
+    let mut slots = Vec::new();
+    for which in 0..tasks.len() {
+        slots.push(KeyedMutex::new(Slot { task: Seen::of(&tasks[which]), result: None }));
+    }
+    slots
+}
+
+#[partial]
+fn run_into<P: Pool, T, F>(pool: &P, mut tasks: Vec<F>, slots: &[KeyedMutex<Slot<T, F>>])
+where
+    T: Send + Drop,
+    F: FnOnce() -> T + Unconditional + Send + Drop,
+    requires { specs.AreEach specs.IsFor tasks slots.now }
+    panics_only_if { ⊤ }
+{
     let Some(own) = tasks.pop() else { return };
+    let (slots, own_slot) = (&slots[..tasks.len()], &slots[tasks.len()]);
     let unfinished = AtomicUsize::new(tasks.len());
     let unfinished = &unfinished;
-    thread::scope(move |scope| {
-        for task in tasks {
-            let spawned = scope.defer(move || {
-                task();
-                unfinished.fetch_sub(1, Ordering::Release);
-            });
-            if let Ok(spawned) = spawned {
-                pool.spawn(spawned);
-            }
-        }
-        own();
+    thread::scope(move |scope|
+        requires others { specs.AreEach specs.IsFor tasks slots.now }
+        requires own { specs.IsFor own own_slot.now }
+        panics_only_if { ⊤ }
+    {
+        spawn_each(scope, pool, tasks, slots, unfinished);
+        run_task(own, own_slot);
         while unfinished.load(Ordering::Acquire) > 0 && pool.run_one() {}
     });
+}
+
+/// Gives the pool each task, to run into the slot at its place. Each that has run takes one off `unfinished`.
+#[partial]
+fn spawn_each<'env, P: Pool, T, F>(
+    scope: &Scope<'env>,
+    pool: &P,
+    tasks: Vec<F>,
+    slots: &'env [KeyedMutex<Slot<T, F>>],
+    unfinished: &'env AtomicUsize,
+)
+where
+    T: Send + Drop + 'env,
+    F: FnOnce() -> T + Unconditional + Send + Drop + 'env,
+    requires { specs.AreEach specs.IsFor tasks slots.now }
+    panics_only_if { ⊤ }
+{
+    for (task, slot) in tasks.into_iter().zip(slots.iter()) {
+        let spawned = scope.defer(move || requires { specs.IsFor task slot.now } panics_only_if { ⊤ } {
+            run_task(task, slot);
+            unfinished.fetch_sub(1, Ordering::Release);
+        });
+        if let Ok(spawned) = spawned {
+            pool.spawn(spawned);
+        }
+    }
+}
+
+#[partial]
+fn run_task<T: Drop, F: FnOnce() -> T + Unconditional>(task: F, slot: &KeyedMutex<Slot<T, F>>)
+    requires { specs.IsFor task slot.now }
+    panics_only_if { ⊤ }
+{
+    let given = task();
+    slot.with(move |slot|
+        requires { F-FnOnce.post slot.old.task.1 tt given }
+        ensures { slot.new.task ≡ slot.old.task }
+        panics_only_if { ⊤ }
+    {
+        slot.result = Some(given);
+    });
+}
+
+#[partial]
+fn results_of<T: Drop, F: FnOnce() -> T>(slots: &[KeyedMutex<Slot<T, F>>]) -> Vec<T>
+    ensures { specs.AreEach (λ slot. F-FnOnce.post slot.first.task.1 tt) slots.now result }
+    panics_only_if { ⊤ }
+{
+    let mut results = Vec::new();
+    for which in 0..slots.len() {
+        let result = slots[which].with(|slot|
+            ensures same { slot.new.task ≡ slot.old.task }
+            ensures given { specs.IfSome (F-FnOnce.post slot.old.task.1 tt) result }
+        {
+            slot.result.take()
+        });
+        let Some(result) = result else { panic!("the pool has run every task") };
+        results.push(result);
+    }
+    results
 }

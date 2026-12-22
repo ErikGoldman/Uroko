@@ -1,0 +1,149 @@
+-- The answers to the goals of the tests' own functions.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+use Rattle.jobs.crate.needs as needs
+from Rattle.jobs.specs use Covers
+from Rattle.jobs.specs.Lemmas.Mapping use maps_each
+from Rattle.jobs.specs.Turns use MapsEach
+from Rattle.jobs.crate.closures use tests-together-map_both-closure-1-FnMut-members, tests-together-map_both-closure-2-FnMut-members
+from Rattle.registry.contracts use ask-Writes-Value, key-Key-read-Hidden, query-Entry-Value, registry-Registry-read-Hidden, view-Write-Value
+from Rattle.core.contracts use option-Option-Value
+from RattleOwnership.References use MutValue
+from Rattle.registry.specs use IsKeyOf
+from Rattle.jobs.types use First, Later
+from native.List use get_elem?
+from std.List use append_assoc, append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+still_at : {A : Type 0} (list : List A) (pushed item : A) (place : ℕ) → get_elem? list place ≡ Some item
+    → get_elem? (list ++ (pushed ∷ [])) place ≡ Some item
+still_at [] _ _ _ never = absurd (grind only never)
+still_at (_ ∷ _) _ _ zero at = at
+still_at (_ ∷ rest) pushed item (suc place) at = still_at rest pushed item place at
+
+at_end : {A : Type 0} (list : List A) (pushed : A) → get_elem? (list ++ (pushed ∷ [])) (length list) ≡ Some pushed
+at_end [] _ = refl
+at_end (_ ∷ rest) pushed = at_end rest pushed
+
+covers_pushed : {A B : Type 0} (Is : A → B → Type 0) (items : List A) (others : List B) (item : A) (other : B)
+    → Covers Is items others → Is item other → Covers Is (items ++ (item ∷ [])) (others ++ (other ∷ []))
+covers_pushed Is [] others item other _ is zero it at =
+    (length others, other, at_end others other, subst (λ it. Is it other) (grind only at) is)
+covers_pushed Is [] others item other _ _ (suc _) it never = absurd (grind only never)
+covers_pushed Is (first ∷ items) others item other covers is zero it at =
+    let (found, there, at_found, is) = covers zero it at in (found, there, still_at others other there found at_found, is)
+covers_pushed Is (first ∷ items) others item other covers is (suc place) it at =
+    covers_pushed Is items others item other (λ place. covers (suc place)) is place it at
+
+-- What `next` took is the end of what is done.
+taken : {A : Type 0} (all done left left' : List A) (item : A) → all ≡ done ++ left → left ≡ item ∷ left'
+    → all ≡ (done ++ (item ∷ [])) ++ left'
+taken all done left left' item is next = is ∙ ap (λ it. done ++ it) next ∙ sym (append_assoc done (item ∷ []) left')
+
+finished : {A : Type 0} (all done left : List A) → all ≡ done ++ left → left ≡ [] → all ≡ done
+finished all done left is none = is ∙ ap (λ it. done ++ it) none ∙ append-nil done
+
+result_at : {A B : Type 0} (items : List A) (others : List B) (place : ℕ) (item : A) → length others ≡ length items
+    → get_elem? items place ≡ Some item → (other : B) × (get_elem? others place ≡ Some other)
+result_at [] _ _ _ _ never = absurd (grind only never)
+result_at (_ ∷ _) [] _ _ never _ = absurd (omega only never)
+result_at (_ ∷ _) (other ∷ _) zero _ _ _ = (other, refl)
+result_at (_ ∷ items) (_ ∷ others) (suc place) item same at = result_at items others place item (omega only same) at
+
+pub tests-together-impl-Turns-for-X-Rest-listed-loop-turn-preserved {𝓁} : needs.tests-together-impl-Turns-for-X-Rest-listed-loop-turn-preserved-goal {𝓁}
+tests-together-impl-Turns-for-X-Rest-listed-loop-turn-preserved generics known =
+    let (first, done, all, covers) = known.loop-turn.invariant in
+    let turn = known.in-Some.field-0 in
+    let gives = known.next.ensures.value in
+    let next : known.loop-turn.turn-iterator ≡ turn ∷ known.borrow-next.new = grind only (gives, known.in-Some.is) in
+    let pushed = sym known.push-2.ensures.value in
+    ( subst (λ turns. get_elem? turns 0 ≡ Some (First known.args.self.0)) pushed
+        (still_at known.loop-turn.turns (Later turn) (First known.args.self.0) 0 first),
+      done ++ (turn ∷ []),
+      taken known.into_iter.result done known.loop-turn.turn-iterator known.borrow-next.new turn all next,
+      subst (Covers (λ turn listed. listed ≡ Later turn) (done ++ (turn ∷ []))) pushed
+        (covers_pushed (λ turn listed. listed ≡ Later turn) done known.loop-turn.turns turn (Later turn) covers refl) )
+
+pub tests-together-impl-Turns-for-X-Rest-listed-returns {𝓁} : needs.tests-together-impl-Turns-for-X-Rest-listed-returns-goal {𝓁}
+tests-together-impl-Turns-for-X-Rest-listed-returns generics known did =
+    let (first, done, all, covers) = known.loop-turn.invariant in
+    let gives = known.next.ensures.value in
+    let taken_from = known.into_iter.ensures.value in
+    let none : known.loop-turn.turn-iterator ≡ [] = grind only (gives, known.in-None.is) in
+    let is_done : known.listed.result ≡ done = sym taken_from ∙ finished known.into_iter.result done known.loop-turn.turn-iterator all none in
+    ( did 0 (First known.args.self.0) first,
+      known.listed.ensures.value λ place turn at.
+        let (found, listed, at_found, is) = covers place turn (ap (λ it. get_elem? it place) (sym is_done) ∙ at) in
+        did found (Later turn) (at_found ∙ ap Some is) )
+
+pub tests-together-run_turns-loop-turn-preserved {𝓁} : needs.tests-together-run_turns-loop-turn-preserved-goal {𝓁}
+tests-together-run_turns-loop-turn-preserved generics known =
+    let (done, all, covers) = known.loop-turn.invariant in
+    let turn = known.in-Some.field-0 in
+    let gives = known.next.ensures.value in
+    let next : known.loop-turn.turn-iterator ≡ turn ∷ known.borrow-next.new = grind only (gives, known.in-Some.is) in
+    ( done ++ (turn ∷ []),
+      taken known.into_iter.result done known.loop-turn.turn-iterator known.borrow-next.new turn all next,
+      subst (Covers (λ turn task. task.turn ≡ turn) (done ++ (turn ∷ []))) (sym known.push.ensures.value)
+        (covers_pushed (λ turn task. task.turn ≡ turn) done known.loop-turn.tasks turn (record { turn = turn }) covers refl) )
+
+pub tests-together-run_turns-returns {𝓁} : needs.tests-together-run_turns-returns-goal {𝓁}
+tests-together-run_turns-returns generics known =
+    let (done, all, covers) = known.loop-turn.invariant in
+    let gives = known.next.ensures.value in
+    let taken_from = known.into_iter.ensures.value in
+    let none : known.loop-turn.turn-iterator ≡ [] = grind only (gives, known.in-None.is) in
+    let is_done : known.listed.result ≡ done = sym taken_from ∙ finished known.into_iter.result done known.loop-turn.turn-iterator all none in
+    known.listed.ensures.value λ place turn at.
+      let (found, task, at_found, is) = covers place turn (ap (λ it. get_elem? it place) (sym is_done) ∙ at) in
+      subst (λ turn. generics.S-One-Turn.Did turn) is
+        (elim known.match-pool.branch [
+          | inl way ↦
+              let (as_many, each) = way.run_all.ensures.value in
+              let (receipt, at_receipt) = result_at known.loop-turn.tasks way.run_all.result found task as_many at_found in
+              (each found task receipt at_found at_receipt).lower
+          | inr way ↦
+              let (as_many, each) = way.run_in_order.ensures.value in
+              let (receipt, at_receipt) = result_at known.loop-turn.tasks way.run_in_order.result found task as_many at_found in
+              (each found task receipt at_found at_receipt).lower
+        ])
+
+pub tests-together-map_both-returns-clause-first {𝓁} : ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-together-map_both-returns-clause-first-goal {𝓁}
+tests-together-map_both-returns-clause-first generics known done =
+    let old = known.args.registry.old in
+    let new = known.args.registry.new in
+    let ends = known.this-call.ends in
+    let (packed, one, _, regrouped, (part, values), _, ready, _, ran, _, leaves, _) = known.run_both.ensures.ran done in
+    let key_is : known.write.result.field-0 ≡ known.args.first.0.now = ap (λ it. it.field-0) known.write.ensures.value in
+    let is_key = subst (IsKeyOf old) (sym key_is) known.requires.0 in
+    subst (λ key. MapsEach (λ entity was. generics.F-Fn.post known.args.first.1 (entity, was)) key ends old new) key_is
+      (maps_each {Entry = query-Entry-Value (ask-Writes-Value generics.T.Value) (MutValue generics.T.Value) (option-Option-Value (view-Write-Value generics.T.Value)) ℕ}
+        (λ item. record { field-0 = item })
+        (tests-together-map_both-closure-1-FnMut-members generics.P.Value generics.T.Value generics.U.Value generics.F.Value generics.G.Value generics.P-Pool
+          generics.T-Drop generics.U-Drop generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.T-Clone generics.U-Clone (record {})).post
+        (λ entity was. generics.F-Fn.post known.args.first.1 (entity, was))
+        known.write.result.field-0 ends old packed new one (record { old = record { first = known.args.first.1 }; new = known.borrow-run_both.new }) is_key (known.run_both.ensures.keys.0 known.write.result.field-0.id _ is_key) known.run_both.ensures.entities regrouped part values ready ran leaves
+        λ after entity item did. let (gives, same) = did.lower in ((λ i. record { first = same i }), gives))
+
+pub tests-together-map_both-returns-clause-second {𝓁} : ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.tests-together-map_both-returns-clause-second-goal {𝓁}
+tests-together-map_both-returns-clause-second generics known done =
+    let old = known.args.registry.old in
+    let new = known.args.registry.new in
+    let ends = known.this-call.ends in
+    let (packed, _, two, regrouped, _, (part, values), _, ready, _, ran, _, leaves) = known.run_both.ensures.ran done in
+    let key_is : known.write-2.result.field-0 ≡ known.args.second.0.now = ap (λ it. it.field-0) known.write-2.ensures.value in
+    let is_key = subst (IsKeyOf old) (sym key_is) known.requires.1 in
+    subst (λ key. MapsEach (λ entity was. generics.G-Fn.post known.args.second.1 (entity, was)) key ends old new) key_is
+      (maps_each {Entry = query-Entry-Value (ask-Writes-Value generics.U.Value) (MutValue generics.U.Value) (option-Option-Value (view-Write-Value generics.U.Value)) ℕ}
+        (λ item. record { field-0 = item })
+        (tests-together-map_both-closure-2-FnMut-members generics.P.Value generics.T.Value generics.U.Value generics.F.Value generics.G.Value generics.P-Pool
+          generics.T-Drop generics.U-Drop generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.T-Clone generics.U-Clone (record {})).post
+        (λ entity was. generics.G-Fn.post known.args.second.1 (entity, was))
+        known.write-2.result.field-0 ends old packed new two (record { old = record { second = known.args.second.1 }; new = known.borrow-run_both-2.new }) is_key (known.run_both.ensures.keys.0 known.write-2.result.field-0.id _ is_key) known.run_both.ensures.entities regrouped part values ready ran leaves
+        λ after entity item did. let (gives, same) = did.lower in ((λ i. record { second = same i }), gives))
