@@ -183,6 +183,7 @@ impl SparseSet {
     pub fn position(&self, index: u32) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members index }
         ensures fits { length self.now.members < 2 ^ usize_bits }
+        ensures tracked { specs.AreTracked self.now }
     {
         self.positions.get(index)
     }
@@ -260,6 +261,7 @@ impl SparseSet {
     pub fn swap_remove(&mut self, entity: Entity, entity_destroyed: bool) -> Option<usize>
         ensures position { result ≡ specs.place_of self.old.members entity.index }
         ensures set { self.new ≡ specs.without_member self.old entity entity_destroyed }
+        ensures tracked { specs.AreTracked self.old }
     {
         let index = entity.index();
         let Some(position) = self.position(index) else {

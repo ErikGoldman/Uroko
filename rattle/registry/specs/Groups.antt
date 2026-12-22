@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use List, None, Option, Some, length, ℕ, ◌≡◌, ◌⊎◌
 from Rattle.registry.specs.Components use Component, IsSame, hidden_items
 from Rattle.registry.specs.Worlds use World
+from Rattle.storage.specs.Columns use flags_of
 from Rattle.storage.specs.Lists use IsIn, place_of
 from Rattle.storage.types use sparse_set-Changes as Changes
 from native.List use get_elem?
@@ -50,3 +51,12 @@ pub record ChangesOnly (allowed : List ℕ) (old new : World) : Type 0 where
   pub absent : (index : ℕ) → old.components index ≡ None → new.components index ≡ None
   pub present : (index : ℕ) (component : Component) → old.components index ≡ Some component
       → (now : Component) × (new.components index ≡ Some now) × IsSame component now × (SameRows component now ⊎ IsIn index allowed)
+
+-- What the component at an index knows of an entity index: the changes of the member that has it, if one does.
+abbrev pub flags_at : World → (index member : ℕ) → Option Changes
+flags_at world index member = elim (world.components index) [ None ↦ None | Some component ↦ flags_of component.entities member ]
+
+-- Only these entity indices, each in the components that go with it, may have been added, removed, or marked as changed.
+-- What the values are isn't said: they are of types that only their keys know.
+abbrev pub TouchesOnly : (May : (index member : ℕ) → Type 0) → (old new : World) → Type 0
+TouchesOnly May old new = (index member : ℕ) → (flags_at new index member ≡ flags_at old index member) ⊎ May index member

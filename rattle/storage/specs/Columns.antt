@@ -1,9 +1,9 @@
 -- What a column knows, and what each of its methods does to that.
 
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, length, ℕ, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, length, ℕ, ◌≡◌, ◌≢◌
 from Rattle.storage.specs.Lists use NoneTwice, place_of, updated
 from Rattle.storage.specs.Sets use Set, empty_set, with_dirty, with_member, without_member
-from Rattle.storage.types use entity-Entity as Entity
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Changes as Changes
 from RattleOwnership.References use MutValue, RefValue
 from native.List use get_elem?
 
@@ -19,6 +19,19 @@ value_at values (Some place) = get_elem? values place
 -- The value at a member's position is its own.
 abbrev pub value_in : {T : Type 0} (members : List ℕ) (values : List T) (index : ℕ) → Option T
 value_in members values index = value_at values (place_of members index)
+
+-- An entity index's changes, if it is a member.
+abbrev pub flags_of : Set → (index : ℕ) → Option Changes
+flags_of set = value_in set.members set.changes
+
+-- That each member has its changes, and is one once.
+pub record AreTracked (set : Set) : Type 0 where
+  pub lengths : length set.changes ≡ length set.members
+  pub distinct : NoneTwice set.members
+
+-- Every other index is a member if it was one, with the changes that it had.
+abbrev pub OthersStay : (old new : Set) (index : ℕ) → Type 0
+OthersStay old new index = (other : ℕ) → other ≢ index → flags_of new other ≡ flags_of old other
 
 abbrev pub with_dirty_at : Set → (place : Option ℕ) → Set
 with_dirty_at set None = set

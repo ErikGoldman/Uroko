@@ -4,3 +4,4 @@ pub mod Lists
 pub mod Reuse
 pub mod Versions
 pub mod Values
+pub mod Flags

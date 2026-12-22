@@ -10,7 +10,9 @@ from Rattle.storage.contracts use sparse_set-SparseSet-read-Hidden
 from native.List use length-map
 from Rattle.erased.specs.Raw use Contents, TakesSome
 use Rattle.registry.crate.needs as needs
-from Rattle.registry.specs.Components use IsPaired, changed_items, swapped_contents, without_item, without_row
+from Rattle.registry.specs.Components use Component, IsPaired, changed_items, swapped_contents, without_item, without_row
+from Rattle.storage.specs.Lemmas.Flags use others_stay_with, others_stay_without
+from Rattle.storage.specs.Columns use OthersStay, with_entity_at
 from Rattle.storage.specs.Columns use Writes, column_of, now_of, value_at, value_in, with_entity_at
 from Rattle.storage.specs.Lemmas.Lists use
     at_place_of, gone, has_place, length-swapped, length-without_place, place_of_at, place_of_in, pushed_distinct,
@@ -290,3 +292,32 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
         (ap length known.values_mut.ensures.lends ∙ length-map items _ ∙ paired.lengths)
         (subst (λ it. IsIn known.args.index it.entities.members) self.is known.requires.member)
         none)
+
+-- ---- The other members
+
+pub component-impl-Component-3-insert_tag-returns-clause-others {𝓁} : needs.component-impl-Component-3-insert_tag-returns-clause-others-goal {𝓁}
+component-impl-Component-3-insert_tag-returns-clause-others known =
+    let old = known.fields_of-self.entities in
+    let entity = known.args.entity in
+    let placed : place_of old.members entity.index ≡ known.position.result =
+      sym (known.position.ensures.value ∙ ap (place_of old.members) known.index.ensures.value) in
+    let stay = others_stay_with old entity known.position.ensures.tracked in
+    let from_place : (at : Option ℕ) → known.position.result ≡ at → known.match-position.self-entities ≡ with_entity_at old entity at
+        → OthersStay old known.match-position.self-entities entity.index =
+      λ at is new. subst (λ set. OthersStay old set entity.index) (ap (with_entity_at old entity) (placed ∙ is) ∙ sym new) stay in
+    let stays : OthersStay old known.match-position.self-entities entity.index = elim known.match-position.branch [
+          | inl way ↦ from_place (Some way.in-Some.field-0) way.in-Some.is (way.self-entities-is ∙ way.mark_dirty.ensures.value)
+          | inr way ↦ from_place None way.in-None.is (way.self-entities-is ∙ way.insert.ensures.value)
+        ] in
+    subst (λ (new : Component). OthersStay known.args.self.old.entities new.entities entity.index) (sym known.end-self)
+      (subst (λ (old : Component). OthersStay old.entities known.match-position.self-entities entity.index) (sym known.fields_of-self.is) stays)
+
+pub component-impl-Component-3-remove_untyped-returns-clause-others {𝓁} : needs.component-impl-Component-3-remove_untyped-returns-clause-others-goal {𝓁}
+component-impl-Component-3-remove_untyped-returns-clause-others known =
+    let old = known.fields_of-self.entities in
+    let entity = known.args.entity in
+    let removed = known.swap_remove-position.ensures in
+    subst (λ (new : Component). OthersStay known.args.self.old.entities new.entities entity.index) (sym known.end-self)
+      (subst (λ (was : Component). OthersStay was.entities known.borrow-swap_remove.new entity.index) (sym known.fields_of-self.is)
+        (subst (λ set. OthersStay old set entity.index) (sym removed.set)
+          (others_stay_without old entity known.args.entity_destroyed removed.tracked)))

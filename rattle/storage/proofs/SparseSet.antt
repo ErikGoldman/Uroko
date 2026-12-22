@@ -9,6 +9,7 @@ from Rattle.alloc.specs.Vec use swap_remove
 
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.storage.specs.Columns use AreTracked
 from Rattle.storage.specs.Lemmas.Lists use
     among_swapped, at_place_of, changed_at_is, gone, has_room, has_small_places, inverse_after_push, inverse_after_swap,
     inverse_after_swap_remove, inverse_distinct, inverse_is_place_of, place_of_at, is_in_at, is_in_if_placed, is_updated,
@@ -65,6 +66,12 @@ sparse_set-impl-SparseSet-position-returns known =
     known.get.ensures.value
     ∙ inverse_is_place_of self.members self.positions known.invariant_of-self.placed known.args.index
     ∙ ap (λ it. place_of it.members known.args.index) (sym self.is)
+
+pub sparse_set-impl-SparseSet-position-returns-clause-tracked {𝓁} : needs.sparse_set-impl-SparseSet-position-returns-clause-tracked-goal {𝓁}
+sparse_set-impl-SparseSet-position-returns-clause-tracked known =
+    let self = known.fields_of-self in
+    subst AreTracked (sym self.is)
+      (record { lengths = known.invariant_of-self.paired; distinct = inverse_distinct self.members self.positions known.invariant_of-self.placed })
 
 -- ---- `insert`
 

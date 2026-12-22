@@ -546,6 +546,7 @@ impl Registry {
     /// Returns the value that this replaces, or gives the new one back if the entity is dead.
     pub fn add<T>(&mut self, key: &Key<T>, entity: Entity, value: T) -> Result<Option<T>, T>
         requires { specs.IsKeyOf self.old key.now }
+        ensures touches { specs.TouchesOnly (λ _ member. member ≡ entity.index) self.old self.new }
         ensures keys { specs.Kept self.old self.new }
         ensures adds {
             elim result [
@@ -570,6 +571,7 @@ impl Registry {
 
     pub fn remove<T>(&mut self, key: &Key<T>, entity: Entity) -> Option<T>
         requires { specs.IsKeyOf self.old key.now }
+        ensures touches { specs.TouchesOnly (λ _ member. member ≡ entity.index) self.old self.new }
         ensures keys { specs.Kept self.old self.new }
         ensures removed { result ≡ specs.value_of key.now this-call.ends self.old entity }
         ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
@@ -597,6 +599,7 @@ impl Registry {
     /// Adds the entity to the tag, or marks it as dirty if it is there. Returns whether it is alive.
     pub fn add_tag(&mut self, tag: Entity, entity: Entity) -> bool
         requires { specs.IsTag self.old tag }
+        ensures touches { specs.TouchesOnly (λ _ member. member ≡ entity.index) self.old self.new }
         ensures keys { specs.Kept self.old self.new }
         ensures is_alive { result ≡ specs.alive self.old entity }
         ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }
@@ -619,6 +622,7 @@ impl Registry {
     #[partial]
     pub fn remove_by_id(&mut self, id: Entity, entity: Entity) -> bool
         requires { specs.IsOrdinary self.old id }
+        ensures touches { specs.TouchesOnly (λ _ member. member ≡ entity.index) self.old self.new }
         ensures keys { specs.Kept self.old self.new }
         ensures had_it { result ≡ specs.contains self.old id entity }
         ensures when_dead { specs.alive self.old entity ≡ false → self.new ≡ self.old }

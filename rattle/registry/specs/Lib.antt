@@ -19,7 +19,7 @@ pub from Deltas use *
 pub from Lending use *
 pub from Views use *
 pub from Rattle.storage.specs.Lists use IsIn, NoneTwice, is_some, place_of, updated
-pub from Rattle.storage.specs.Columns use Values, Writes, no_values, now_of, with_value, without_value
+pub from Rattle.storage.specs.Columns use OthersStay, Values, Writes, no_values, now_of, with_value, without_value
 pub from Rattle.storage.specs.Sets use empty_set, has_record, without_added, without_changes, without_dirty
 pub from Rattle.storage.specs.Handles use Creates, Entities, IsFull, IsImage, empty_store, entities_in, first_or, is_alive, store_in
 pub from Rattle.storage.types use entity-Entity as Entity

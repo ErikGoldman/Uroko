@@ -1,0 +1,43 @@
+-- Which members' changes an edit of one member leaves alone.
+
+mod Flags where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, refl, true, ℕ, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same, has_some
+from Rattle.storage.specs.Columns use AreTracked, OthersStay, value_in, with_entity_at
+from Rattle.storage.specs.Lemmas.Lists use at_place_of, changed_at_is, updated_other
+from Rattle.storage.specs.Lemmas.Values use values_after_push, values_after_removal, values_after_set
+from Rattle.storage.specs.Lists use changed_at, place_of
+from Rattle.storage.specs.Sets use Set, with_dirty, with_member, without_member, without_place_in
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Changes as Changes, sparse_set-Removal as Removal
+from native.List use get_elem?, set as set_at
+from std.Path use ap, sym, ◌∙◌
+
+pub others_stay_with : (set : Set) (entity : Entity) → AreTracked set
+    → OthersStay set (with_entity_at set entity (place_of set.members entity.index)) entity.index
+others_stay_with set entity tracked = by_place (place_of set.members entity.index) refl
+  where
+    by_place : (at : Option ℕ) → place_of set.members entity.index ≡ at → OthersStay set (with_entity_at set entity at) entity.index
+    by_place None absent other apart =
+        (λ i. values_after_push set.members set.changes entity.index (record { dirty = true; added = true }) tracked.lengths tracked.distinct absent i other)
+        ∙ updated_other (value_in set.members set.changes) entity.index _ other apart
+    by_place (Some place) placed other apart =
+        let inside = at_bound set.members place (at_place_of set.members entity.index place placed) in
+        let (it, there) = has_some set.changes place (omega only (tracked.lengths, inside)) in
+        let marked : Changes = record { dirty = true; added = it.added } in
+        let changed : (with_dirty set place).changes ≡ set_at set.changes place marked = changed_at_is set.changes place _ it there in
+        ap (λ changes. value_in set.members changes other) changed
+        ∙ (λ i. values_after_set set.members set.changes entity.index place marked tracked.lengths tracked.distinct placed i other)
+        ∙ updated_other (value_in set.members set.changes) entity.index _ other apart
+
+pub others_stay_without : (set : Set) (entity : Entity) (destroyed : Bool) → AreTracked set
+    → OthersStay set (without_member set entity destroyed) entity.index
+others_stay_without set entity destroyed tracked = by_place (place_of set.members entity.index) refl
+  where
+    removal : Removal
+    removal = record { entity = entity; entity_destroyed = destroyed }
+    by_place : (at : Option ℕ) → place_of set.members entity.index ≡ at → OthersStay set (without_place_in set at entity.index removal) entity.index
+    by_place None _ other _ = refl
+    by_place (Some place) placed other apart =
+        (λ i. values_after_removal set.members set.changes entity.index place tracked.lengths tracked.distinct placed i other)
+        ∙ updated_other (value_in set.members set.changes) entity.index None other apart

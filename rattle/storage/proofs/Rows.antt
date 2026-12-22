@@ -2,8 +2,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Rows ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Bool, List, None, Some, [], inl, inr, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], inl, inr, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.storage.specs.Lemmas.Flags use others_stay_with, others_stay_without
+from Rattle.storage.specs.Columns use OthersStay
 from Rattle.storage.specs.Lemmas.Lists use
     at_place_of, length-swapped, length-without_place, place_of_at, place_of_in, pushed_distinct, removed_distinct,
     swap_remove_is, swapped_distinct, swapped_is
@@ -270,3 +272,27 @@ rows-swap-returns-clause-same_values _ known =
     let members = ap (λ it. it.members) known.swap.ensures.value in
     (λ i. value_in (members i) (are_swapped i))
     ∙ values_after_swap entities.members values left right valid.lengths valid.distinct in_left in_right
+
+-- ---- The other members
+
+pub rows-insert-returns-clause-others {𝓁} : needs.rows-insert-returns-clause-others-goal {𝓁}
+rows-insert-returns-clause-others generics known =
+    let old = known.args.entities.old in
+    let entity = known.args.entity in
+    let placed : place_of old.members entity.index ≡ known.position.result =
+      sym (known.position.ensures.value ∙ ap (place_of old.members) known.index.ensures.value) in
+    let stay = others_stay_with old entity known.position.ensures.tracked in
+    let from_place : (at : Option ℕ) → known.position.result ≡ at → known.args.entities.new ≡ with_entity_at old entity at
+        → OthersStay old known.args.entities.new entity.index =
+      λ at is new. subst (λ set. OthersStay old set entity.index) (ap (with_entity_at old entity) (placed ∙ is) ∙ sym new) stay in
+    elim known.match-position.branch [
+      | inl way ↦ from_place (Some way.in-Some.field-0) way.in-Some.is way.mark_dirty.ensures.value
+      | inr way ↦ from_place None way.in-None.is way.insert.ensures.value
+    ]
+
+pub rows-remove-returns-clause-others {𝓁} : needs.rows-remove-returns-clause-others-goal {𝓁}
+rows-remove-returns-clause-others generics known =
+    let removed = known.swap_remove-position.ensures in
+    subst (λ set. OthersStay known.args.entities.old set known.args.entity.index) (sym removed.set)
+      (others_stay_without known.args.entities.old known.args.entity known.args.entity_destroyed removed.tracked)
+

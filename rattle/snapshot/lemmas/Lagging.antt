@@ -10,7 +10,7 @@ from Rattle.codec.specs use mapped
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, at_bound, has_some, same_or_not
 from Rattle.snapshot.specs use Entity, Removal, quantized_if
 from Rattle.snapshot.specs.Copies use IsBehind, IsDead, IsTaken, SameContents, rounded
-from Rattle.storage.specs.Columns use Values, with_entity_at, value_at, value_in, with_value, without_value
+from Rattle.storage.specs.Columns use AreTracked, Values, with_entity_at, value_at, value_in, with_value, without_value
 from Rattle.storage.specs.Handles use Creates, Entities, Store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lemmas.Lists use at_place_of, changed_at_is, eqb_itself, length-without_place, pushed_distinct, removed_distinct, updated_other, updated_same
 from Rattle.storage.specs.Lemmas.Values use values_after_push, values_after_removal, values_after_set
@@ -25,11 +25,6 @@ from std.Path use ap, fun_ext, subst, sym, ◌∙◌
 abbrev dirty_by : Option Removal → Option Changes → Bool
 dirty_by removal None = is_some removal
 dirty_by _ (Some changes) = changes.dirty
-
--- Each member has its changes.
-pub record AreTracked (set : Set) : Type 0 where
-  pub lengths : length set.changes ≡ length set.members
-  pub distinct : NoneTwice set.members
 
 is_dirty_by : (set : Set) (index : ℕ) → AreTracked set
     → is_dirty set index ≡ dirty_by (set.removals index) (value_in set.members set.changes index)
