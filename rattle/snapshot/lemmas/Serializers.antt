@@ -11,7 +11,7 @@ from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, same_entity
 from Rattle.snapshot.specs.Bodies use Ends, Entity, Entry, IsRow, IsSavedAt, Pairwise, Removal, dirty_only, entry_of, every_row, first_serializer
 from Rattle.snapshot.specs.Copies use
     AllClearedMark, AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, BringAllUpToDate, BringsUpToDate, ByFirst, ClearedMarks, CopiesAreCurrent,
-    CopiesShareBaseline, HasCopy, IsNamesake, IsSavedAs, LoadsCopies, LoadsCopy, MarkedLags, Sides, firsts, own_side, rests
+    CopiesShareBaseline, HasCopy, HasFollowed, HasLoaded, IsNamesake, IsSavedAs, LoadsCopies, LoadsCopy, MarkedLags, Sides, firsts, own_side, rests
 from Rattle.snapshot.specs.Lemmas.Pairs use weakened
 from Rattle.storage.specs.Handles use Entities, entity_at
 from std.Path use ap, subst, sym, ◌∙◌
@@ -138,6 +138,39 @@ mod _ (first : Entry) (rest : List Entry) (Fits : Entity → Type 0) (SavesRest 
       (first_is_for rest saved.id) (λ member. of_rest (is_entity first.id saved.id) is) saved_by_pair;
   }
 
+-- What was loaded or applied by a pair, as the one of its serializers that is for the component did it.
+mod _ {Saves Saves' : (component member : Entity) → Type 0} {serializer serializer' : Option Entry} {sent : Ends} {world : World}
+    {id id' : Entity} {saved new : Component} where
+  loaded_by : {Installs Installs' : Storage → List Removal → (old new : Component) → Type 0}
+      → (loaded : HasLoaded Saves serializer Installs sent world id saved new)
+      → IsSavedAs None sent world Saves' every_row serializer' id' saved loaded.storage.rows
+      → Installs' loaded.storage loaded.removals loaded.old new → HasLoaded Saves' serializer' Installs' sent world id' saved new
+  loaded_by loaded saved_as installs = record {
+    old = loaded.old; storage = loaded.storage; removals = loaded.removals; latest = loaded.latest;
+    saved_as = saved_as;
+    installs = installs;
+  }
+
+  followed_by : {Applies Applies' : World → Storage → List Removal → (old new : Component) → Type 0}
+      {Shares Shares' : (baseline baseline' : World) → Type 0} {Lags Lags' : (was : Entities) → (lagging : Component) → Type 0}
+      → (followed : HasFollowed Saves serializer Applies Shares Lags sent world id saved new)
+      → IsSavedAs (Some followed.baseline) sent world Saves' dirty_only serializer' id' saved followed.every
+      → Shares' followed.baseline followed.baseline' → Lags' followed.was followed.lagging
+      → ((old : Component) → Applies followed.baseline' followed.storage followed.removals old new
+          → Applies' followed.baseline' followed.storage followed.removals old new)
+      → HasFollowed Saves' serializer' Applies' Shares' Lags' sent world id' saved new
+  followed_by followed saved_as shares lags applies = record {
+    baseline = followed.baseline; baseline' = followed.baseline'; was = followed.was; lagging = followed.lagging; storage = followed.storage;
+    removals = followed.removals; every = followed.every; paired = followed.paired; latest = followed.latest; once = followed.once;
+    saved_as = saved_as;
+    shares = shares;
+    lags = lags;
+    follows = elim followed.follows [
+      | inl unchanged ↦ inl unchanged
+      | inr (are, applied) ↦ inr (are, applies _ applied)
+    ];
+  }
+
 mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option World → World → Entity → List Bool)
     (fits : S → Ends → World → Entity → Type 0) (Matches : (sender receiver : S) → Type 0)
     (entries : Rest → List Entry) (Saves : Rest → Ends → World → (component member : Entity) → Type 0)
@@ -166,18 +199,14 @@ mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option Wor
   pair_loads Installs InstallsRest Copies CopiesRest first_loads rest_loads sides world restored there saved new (matches, names, matches_rest)
       namesake loaded =
       by_first (is_entity (id sides.sender.0) saved.id) (Copies (firsts sides) saved new) (CopiesRest (rests sides) saved.id saved new)
-        (λ is. first_loads (firsts sides) world saved new matches (record {
-          old = loaded.old; storage = loaded.storage; removals = loaded.removals; latest = loaded.latest;
-          saved_as = saved_by_first first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world
-            every_row saved loaded.storage.rows is loaded.saved_as;
-          installs = of_first (is_entity (id sides.receiver.0) there) (alike ∙ is) loaded.installs;
-        }))
-        (λ is. rest_loads (rests sides) world restored there saved new matches_rest namesake (record {
-          old = loaded.old; storage = loaded.storage; removals = loaded.removals; latest = loaded.latest;
-          saved_as = saved_by_rest first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world
-            every_row saved loaded.storage.rows is loaded.saved_as;
-          installs = of_rest (is_entity (id sides.receiver.0) there) (alike ∙ is) loaded.installs;
-        }))
+        (λ is. first_loads (firsts sides) world saved new matches (loaded_by loaded
+          (saved_by_first first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world every_row
+            saved loaded.storage.rows is loaded.saved_as)
+          (of_first (is_entity (id sides.receiver.0) there) (alike ∙ is) loaded.installs)))
+        (λ is. rest_loads (rests sides) world restored there saved new matches_rest namesake (loaded_by loaded
+          (saved_by_rest first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world every_row
+            saved loaded.storage.rows is loaded.saved_as)
+          (of_rest (is_entity (id sides.receiver.0) there) (alike ∙ is) loaded.installs)))
     where
       first : Entry
       first = entry_of (id sides.sender.0) (payload sides.sender.0)
@@ -210,30 +239,16 @@ mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option Wor
               (IsUpToDate (firsts sides) world saved copy) (IsUpToDateRest (rests sides) component world saved copy))
     pair_brings first_brings rest_brings sides world applied there saved new (matches, names, matches_rest) namesake followed =
         by_first is_first (IsUpToDate (firsts sides) world saved new) (IsUpToDateRest (rests sides) saved.id world saved new)
-          (λ is. first_brings (firsts sides) world saved new matches (record {
-            baseline = followed.baseline; baseline' = followed.baseline'; was = followed.was; lagging = followed.lagging; storage = followed.storage;
-            removals = followed.removals; every = followed.every; paired = followed.paired; latest = followed.latest; once = followed.once;
-            shares = of_first is_first is followed.shares;
-            lags = of_first is_first is followed.lags;
-            saved_as = saved_by_first first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world)
-              (Some followed.baseline) sides.sent world dirty_only saved followed.every is followed.saved_as;
-            follows = elim followed.follows [
-              | inl unchanged ↦ inl unchanged
-              | inr (are, applies) ↦ inr (are, of_first (is_entity (id sides.receiver.0) there) (alike ∙ is) applies)
-            ];
-          }))
-          (λ is. rest_brings (rests sides) world applied there saved new matches_rest namesake (record {
-            baseline = followed.baseline; baseline' = followed.baseline'; was = followed.was; lagging = followed.lagging; storage = followed.storage;
-            removals = followed.removals; every = followed.every; paired = followed.paired; latest = followed.latest; once = followed.once;
-            shares = of_rest is_first is followed.shares;
-            lags = of_rest is_first is followed.lags;
-            saved_as = saved_by_rest first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world)
-              (Some followed.baseline) sides.sent world dirty_only saved followed.every is followed.saved_as;
-            follows = elim followed.follows [
-              | inl unchanged ↦ inl unchanged
-              | inr (are, applies) ↦ inr (are, of_rest (is_entity (id sides.receiver.0) there) (alike ∙ is) applies)
-            ];
-          }))
+          (λ is. first_brings (firsts sides) world saved new matches (followed_by followed
+            (saved_by_first first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) (Some followed.baseline)
+              sides.sent world dirty_only saved followed.every is followed.saved_as)
+            (of_first is_first is followed.shares) (of_first is_first is followed.lags)
+            (λ _. of_first (is_entity (id sides.receiver.0) there) (alike ∙ is))))
+          (λ is. rest_brings (rests sides) world applied there saved new matches_rest namesake (followed_by followed
+            (saved_by_rest first rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) (Some followed.baseline)
+              sides.sent world dirty_only saved followed.every is followed.saved_as)
+            (of_rest is_first is followed.shares) (of_rest is_first is followed.lags)
+            (λ _. of_rest (is_entity (id sides.receiver.0) there) (alike ∙ is))))
       where
         is_first : Bool
         is_first = is_entity (id sides.sender.0) saved.id

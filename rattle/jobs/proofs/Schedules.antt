@@ -152,23 +152,43 @@ runner-impl-Jobs-access_of-returns known =
 
 -- ---- `schedule_of`
 
-chosen_next : (among entities : List Entity) (entity : Entity) (place : ℕ) → get_elem? entities place ≡ Some entity
-    → chosen (is_among among) (take (suc place) entities)
-      ≡ cond (is_among among entity) (chosen (is_among among) (take place entities) ++ (entity ∷ [])) (chosen (is_among among) (take place entities))
-chosen_next _ [] _ _ never = absurd (grind only never)
-chosen_next among (first ∷ _) entity zero at = grind only at
-chosen_next among (first ∷ rest) entity (suc place) at = grind (chosen_next among rest entity place at)
+-- What the first `suc place` entities and jobs choose, if the one at `place` is chosen and if it isn't.
+mod _ (among : List Entity) where
+  abbrev first_chosen : ℕ → List Entity → List Entity
+  first_chosen count entities = chosen (is_among among) (take count entities)
 
-jobs_next : (among entities : List Entity) (jobs : List Declared) (entity : Entity) (job : Declared) (place : ℕ)
-    → get_elem? entities place ≡ Some entity → get_elem? jobs place ≡ Some job
-    → chosen_jobs among (take (suc place) entities) (take (suc place) jobs)
-      ≡ cond (is_among among entity) (chosen_jobs among (take place entities) (take place jobs) ++ (job ∷ []))
-          (chosen_jobs among (take place entities) (take place jobs))
-jobs_next _ [] _ _ _ _ never _ = absurd (grind only never)
-jobs_next _ (_ ∷ _) [] _ _ _ _ never = absurd (grind only never)
-jobs_next among (first ∷ _) (own ∷ _) entity job zero at at_job = grind only (at, at_job)
-jobs_next among (first ∷ entities) (own ∷ jobs) entity job (suc place) at at_job =
-    grind (jobs_next among entities jobs entity job place at at_job)
+  abbrev first_jobs : ℕ → List Entity → List Declared → List Declared
+  first_jobs count entities jobs = chosen_jobs among (take count entities) (take count jobs)
+
+  chosen_with : (entities : List Entity) (entity : Entity) (place : ℕ) → get_elem? entities place ≡ Some entity → is_among among entity ≡ true
+      → first_chosen (suc place) entities ≡ first_chosen place entities ++ (entity ∷ [])
+  chosen_with [] _ _ never _ = absurd (grind only never)
+  chosen_with (first ∷ _) entity zero at is = grind only (at, is)
+  chosen_with (first ∷ rest) entity (suc place) at is = grind (chosen_with rest entity place at is)
+
+  chosen_without : (entities : List Entity) (entity : Entity) (place : ℕ) → get_elem? entities place ≡ Some entity → is_among among entity ≡ false
+      → first_chosen (suc place) entities ≡ first_chosen place entities
+  chosen_without [] _ _ never _ = absurd (grind only never)
+  chosen_without (first ∷ _) entity zero at is = grind only (at, is)
+  chosen_without (first ∷ rest) entity (suc place) at is = grind (chosen_without rest entity place at is)
+
+  jobs_with : (entities : List Entity) (jobs : List Declared) (entity : Entity) (job : Declared) (place : ℕ)
+      → get_elem? entities place ≡ Some entity → get_elem? jobs place ≡ Some job → is_among among entity ≡ true
+      → first_jobs (suc place) entities jobs ≡ first_jobs place entities jobs ++ (job ∷ [])
+  jobs_with [] _ _ _ _ never _ _ = absurd (grind only never)
+  jobs_with (_ ∷ _) [] _ _ _ _ never _ = absurd (grind only never)
+  jobs_with (first ∷ _) (own ∷ _) entity job zero at at_job is = grind only (at, at_job, is)
+  jobs_with (first ∷ entities) (own ∷ jobs) entity job (suc place) at at_job is =
+      grind (jobs_with entities jobs entity job place at at_job is)
+
+  jobs_without : (entities : List Entity) (jobs : List Declared) (entity : Entity) (job : Declared) (place : ℕ)
+      → get_elem? entities place ≡ Some entity → get_elem? jobs place ≡ Some job → is_among among entity ≡ false
+      → first_jobs (suc place) entities jobs ≡ first_jobs place entities jobs
+  jobs_without [] _ _ _ _ never _ _ = absurd (grind only never)
+  jobs_without (_ ∷ _) [] _ _ _ _ never _ = absurd (grind only never)
+  jobs_without (first ∷ _) (own ∷ _) entity job zero at at_job is = grind only (at, at_job, is)
+  jobs_without (first ∷ entities) (own ∷ jobs) entity job (suc place) at at_job is =
+      grind (jobs_without entities jobs entity job place at at_job is)
 
 among_if {𝓁} : (list : List Entity) (entity : Entity) → is_among list entity ≡ true
     → HasAny (λ x. (entity-Entity-impl-PartialEq-members {𝓁}).eq x entity) list
@@ -196,9 +216,6 @@ among_is list entity false (_, all) = go (is_among list entity) refl
     go false is = is
     go true is = absurd (grind only (all (among_if {𝓁} list entity is)))
 
-found_once : {A : Type 0} (list : List A) (place : ℕ) (one other : A) → get_elem? list place ≡ Some one → get_elem? list place ≡ Some other → one ≡ other
-found_once list place one other at at_other = grind only (at, at_other)
-
 length_chosen : (among entities : List Entity) (jobs : List Declared) → length entities ≡ length jobs
     → length (chosen (is_among among) entities) ≡ length (chosen_jobs among entities jobs)
 length_chosen _ [] [] _ = refl
@@ -214,46 +231,33 @@ runner-impl-Jobs-schedule_of-loop-which-preserved known =
     let entities = known.args.self.now.entities in
     let jobs = known.args.self.now.jobs in
     let at : get_elem? entities which ≡ Some entity = subst (λ list. get_elem? list which ≡ Some entity)
-          (known.deref.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) known.element-value.is in
+          (known.deref-entity.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) known.element-value.is in
     let lengths = as_many_entities known.fields_of-self.is known.invariant_of-self.aligned.0 in
     let (job, at_job) = has_some jobs which (omega only (at_bound entities which at, lengths)) in
     let is : is_among among entity ≡ known.contains.result = among_is {𝓁} among entity known.contains.result known.contains.ensures.value in
-    let next = counts_up which known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
-    let chosen_now = chosen_next among entities entity which at in
-    let jobs_now = jobs_next among entities jobs entity job which at at_job in
+    let next = sym (counts_up which known.len.result (address_space known.target) known.loop-which-test.is known.len.range) in
+    let next_chosen = ap (λ n. first_chosen among n entities) next in
+    let next_jobs = ap (λ n. as_jobs (first_jobs among n entities jobs)) next in
     let (entities_are, accesses_are) = known.loop-which.invariant in
     elim known.if-contains.branch [
       | inl way ↦
-          let among_them : is_among among entity ≡ true = is ∙ way.if-contains.is in
-          let same_entity : way.element-value-2.value ≡ entity =
-            found_once entities which way.element-value-2.value entity
-              (subst (λ list. get_elem? list which ≡ Some way.element-value-2.value)
-                (way.deref-then-contains.ensures.value ∙ ap (λ (it : Listed). it.entities) (sym known.fields_of-self.is)) way.element-value-2.is) at in
-          let same_job : way.element-value-3.value ≡ job =
-            found_once jobs which way.element-value-3.value job
-              (subst (λ list. get_elem? list which ≡ Some way.element-value-3.value)
-                (way.deref-then-contains-2.ensures.value ∙ ap (λ (it : Listed). it.jobs) (sym known.fields_of-self.is)) way.element-value-3.is) at_job in
-          (way.entities-is ∙ way.push.ensures.value ∙ (λ i. entities_are i ++ (same_entity i ∷ []))
-              ∙ sym (chosen_now ∙ ap (λ is. cond is (chosen (is_among among) (take which entities) ++ (entity ∷ [])) (chosen (is_among among) (take which entities))) among_them)
-              ∙ ap (λ n. chosen (is_among among) (take n entities)) (sym next),
+          let chosen_here = is ∙ way.if-contains.is in
+          let at_access = subst (λ list. get_elem? list which ≡ Some way.element-value-2.value)
+                (way.deref.ensures.value ∙ ap (λ (it : Listed). it.jobs) (sym known.fields_of-self.is)) way.element-value-2.is in
+          let same_job : way.element-value-2.value ≡ job = grind only (at_access, at_job) in
+          (way.entities-is ∙ way.push.ensures.value ∙ ap (λ list. list ++ (entity ∷ [])) entities_are
+              ∙ sym (chosen_with among entities entity which at chosen_here) ∙ next_chosen,
             way.accesses-is ∙ way.push-then-contains.ensures.value
               ∙ (λ i. accesses_are i ++ ((way.job_access.ensures.value ∙ ap as_job same_job) i ∷ []))
-              ∙ sym (map_pushed as_job (chosen_jobs among (take which entities) (take which jobs)) job)
-              ∙ ap as_jobs (sym (jobs_now ∙ ap (λ is. cond is (chosen_jobs among (take which entities) (take which jobs) ++ (job ∷ []))
-                  (chosen_jobs among (take which entities) (take which jobs))) among_them))
-              ∙ ap (λ n. as_jobs (chosen_jobs among (take n entities) (take n jobs))) (sym next))
+              ∙ sym (map_pushed as_job (first_jobs among which entities jobs) job)
+              ∙ ap as_jobs (sym (jobs_with among entities jobs entity job which at at_job chosen_here)) ∙ next_jobs)
       | inr way ↦
-          let not_among : is_among among entity ≡ false = is ∙ way.if-contains.is in
-          (way.entities-is ∙ entities_are
-              ∙ sym (chosen_now ∙ ap (λ is. cond is (chosen (is_among among) (take which entities) ++ (entity ∷ [])) (chosen (is_among among) (take which entities))) not_among)
-              ∙ ap (λ n. chosen (is_among among) (take n entities)) (sym next),
-            way.accesses-is ∙ accesses_are
-              ∙ ap as_jobs (sym (jobs_now ∙ ap (λ is. cond is (chosen_jobs among (take which entities) (take which jobs) ++ (job ∷ []))
-                  (chosen_jobs among (take which entities) (take which jobs))) not_among))
-              ∙ ap (λ n. as_jobs (chosen_jobs among (take n entities) (take n jobs))) (sym next))
+          let not_chosen = is ∙ way.if-contains.is in
+          (way.entities-is ∙ entities_are ∙ sym (chosen_without among entities entity which at not_chosen) ∙ next_chosen,
+            way.accesses-is ∙ accesses_are ∙ ap as_jobs (sym (jobs_without among entities jobs entity job which at at_job not_chosen)) ∙ next_jobs)
     ]
 
-mod _ {𝓁} (known : needs.runner-impl-Jobs-schedule_of-known-15 {𝓁}) where
+mod _ {𝓁} (known : needs.runner-impl-Jobs-schedule_of-known-13 {𝓁}) where
   chosen_all : (known.loop-which.entities ≡ chosen (is_among known.args.jobs.now) known.args.self.now.entities)
       × (known.loop-which.accesses ≡ as_jobs (chosen_jobs known.args.jobs.now known.args.self.now.entities known.args.self.now.jobs))
       × (length known.args.self.now.entities ≡ length known.args.self.now.jobs)

@@ -375,8 +375,9 @@ impl Jobs {
         let mut entities = Vec::new();
         let mut accesses = Vec::new();
         for which in 0..self.entities.len() {
-            if jobs.contains(&self.entities[which]) {
-                entities.push(self.entities[which]);
+            let entity = self.entities[which];
+            if jobs.contains(&entity) {
+                entities.push(entity);
                 accesses.push(self.accesses[which].job_access());
             }
         }
