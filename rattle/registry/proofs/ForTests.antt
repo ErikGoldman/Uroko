@@ -1,0 +1,84 @@
+-- The answers to the goals of the tests' own functions.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌≡◌
+use Rattle.registry.crate.needs as needs
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.registry.specs use Entity, HoldsPart, KeyValue, Kind, Regrouped, Shown, ShowsValue, ShowsValues, World, alive, is_alive, is_some, kind_at, part_finds, part_shown, place_of, value_in, value_of
+from Rattle.registry.specs.Lemmas.Queries use holds_own
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.registry.specs.Worlds use value_at_index
+from Rattle.storage.specs.Columns use value_at
+from Rattle.storage.specs.Handles use Store
+from RattleOwnership.Ends use Ends
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A view that reads a key's component finds a live entity's value in the registry, or that it has none.
+finds_own : {T : Type 0} (key : KeyValue T) (ends : Ends) (old packed : World) (shown : Shown T) (entity : Entity) (kind : Kind)
+    → kind_at old key.id ≡ Some kind → Regrouped old packed → HoldsPart key.id.index (part_shown (Some shown)) packed
+    → ShowsValues key.reading ends key.id.index (Some shown) packed → alive old entity ≡ true
+    → value_in shown.members shown.values entity.index ≡ value_of key ends old entity
+finds_own {T} key ends old packed shown entity kind is_key regrouped (_, holds) values live =
+    let own : value_in shown.members shown.values entity.index ≡ value_at_index key ends old entity.index =
+      holds_own key ends old packed shown.members shown.values entity.index kind is_key regrouped holds values in
+    let nothing : Option T = None in
+    own ∙ sym (ap (λ live. cond live (value_at_index key ends old entity.index) nothing) live)
+
+seen_is_own : {T : Type 0} (key : KeyValue T) (ends : Ends) (old packed : World) (query : Option (Shown T)) (entity : Entity) (kind : Kind)
+    → kind_at old key.id ≡ Some kind → Regrouped old packed → HoldsPart key.id.index (part_shown query) packed
+    → ShowsValues key.reading ends key.id.index query packed → is_some (part_shown query) ≡ true
+    → (got : Option T) → is_some got ≡ (alive old entity && part_finds (part_shown query) entity)
+    → ((value : T) → got ≡ Some value → ShowsValue query entity.index value) → got ≡ value_of key ends old entity
+seen_is_own key ends old packed None entity kind _ _ _ _ ready _ _ _ = absurd (grind only ready)
+seen_is_own {T} key ends old packed (Some shown) entity kind is_key regrouped holds values _ got found gives = by_live (alive old entity) refl got refl
+  where
+    nothing : Option T
+    nothing = None
+    by_live : (live : Bool) → alive old entity ≡ live → (what : Option T) → got ≡ what → got ≡ value_of key ends old entity
+    by_live false dead None is = is ∙ sym (ap (λ live. cond live (value_at_index key ends old entity.index) nothing) dead)
+    by_live false dead (Some value) is = absurd (grind only (found, dead, is))
+    by_live true live (Some value) is =
+        is ∙ sym (gives value is) ∙ finds_own key ends old packed shown entity kind is_key regrouped holds values live
+    by_live true live None is =
+        let same_alive : is_alive shown.alive entity ≡ true =
+          ap (λ them. is_alive them entity) (holds.0 ∙ ap (λ (it : Store). it.entities) regrouped.entities) ∙ live in
+        let absent : is_some (place_of shown.members entity.index) ≡ false = grind only (found, live, is, same_alive) in
+        is ∙ sym (none_there (place_of shown.members entity.index) absent)
+        ∙ finds_own key ends old packed shown entity kind is_key regrouped holds values live
+      where
+        none_there : (at : Option ℕ) → is_some at ≡ false → value_at shown.values at ≡ None
+        none_there None _ = refl
+        none_there (Some _) never = absurd (grind only never)
+
+pub tests-query-seen_by_a_view-returns {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
+    ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.tests-query-seen_by_a_view-returns-goal {𝓁}
+tests-query-seen_by_a_view-returns generics known seen is =
+    let T = generics.T.Value in
+    let view = known.in_ok-view.field-0 in
+    let (ready, packed, regrouped, ((holds, values), _)) = known.view-view.ensures.holds view known.in_ok-view.is in
+    let key_is : known.read.result.field-0 ≡ known.args.key.now = ap (λ (it : _). it.field-0) known.read.ensures.value in
+    let key = known.args.key.now in
+    let old = known.args.registry.old in
+    let entities_are = (known.view-view.ensures.keeps view known.in_ok-view.is).0 in
+    let got = known.match-get.value in
+    let found : is_some got ≡ is_some known.get.result = elim known.match-get.branch [
+          | inl way ↦ ap is_some way.value-is ∙ sym (ap is_some way.in-Some.is)
+          | inr way ↦ ap is_some way.value-is ∙ sym (ap is_some way.in-None.is)
+        ] in
+    let own : got ≡ value_of key known.this-call.ends old known.args.entity =
+      seen_is_own key known.this-call.ends old packed view.query.0 known.args.entity _ known.requires regrouped
+        (subst (λ (key : KeyValue T). HoldsPart key.id.index (part_shown view.query.0) packed) key_is holds)
+        (subst (λ (key : KeyValue T). ShowsValues key.reading known.this-call.ends key.id.index view.query.0 packed) key_is values)
+        (grind only ready) got
+        (found ∙ known.get.ensures.value ∙ grind only entities_are)
+        (λ value has. elim known.match-get.branch [
+          | inl way ↦ subst (ShowsValue view.query.0 known.args.entity.index) (grind only (way.value-is, has))
+              (known.get.ensures.gives way.in-Some.field-0 way.in-Some.is).0.0
+          | inr way ↦ absurd (grind only (way.value-is, has))
+        ]) in
+    sym (grind only is) ∙ own

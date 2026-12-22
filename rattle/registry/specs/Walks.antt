@@ -85,3 +85,9 @@ mod _ {𝓁} {State Item : Type 0} where
   Calls _ state [] after = Lift {0, 𝓁} (after ≡ state)
   Calls gives state (entity ∷ rest) after =
       (item : Item) × (next : State) × gives state (entity, item) tt next × Calls gives next rest after
+
+-- A call of a body for an entity, with what the query gives of it, as `entry` wraps it. The next call has the query that
+-- this one left.
+abbrev pub Uses {𝓁} : {Query Body Item Entry : Type 0} → (Gives : Query → (index : ℕ) → Item → Query → Type 0) → (entry : Item → Entry)
+    → (post : Body → Entity × Entry → ⊤ → Body → Type 𝓁) → Query × Body → Entity × Item → ⊤ → Query × Body → Type 𝓁
+Uses Gives entry post old call _ new = Gives old.0 call.0.index call.1 new.0 × post old.1 (call.0, entry call.1) tt new.1

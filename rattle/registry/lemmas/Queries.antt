@@ -5,16 +5,23 @@ mod Queries where
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, length, not, refl, true, ⊤, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌
-from Rattle.registry.specs.Components use Component, has, is_singleton
+from Rattle.erased.specs.Raw use Contents, Reading
+from Rattle.registry.specs.Components use Component, has, hidden_items, is_singleton, typed_items
+from Rattle.registry.specs.Groups use Regrouped, Row, row_at, row_of
+from Rattle.registry.specs.Lemmas.Worlds use found_at
 from Rattle.registry.specs.Queries use
-    AllAnswer, AreHeld, HoldsPart, HoldsSingle, HoldsTag, IsAsAsked, KeepsAsAsked, Part, has_any, has_member, part_any,
+    HoldsValues, ThereIs, AllAnswer, AreHeld, HoldsPart, HoldsSingle, HoldsTag, IsAsAsked, KeepsAsAsked, Part, has_any, has_member, part_any,
     part_finds, part_has, tag_has, tag_walks
-from Rattle.registry.specs.Worlds use World
+from Rattle.registry.specs.Worlds use KeyValue, Kind, World, component_at, kind_at, value_at_index, values_if_some
 from Rattle.registry.types use ask-Tagged as Tagged
+from Rattle.storage.specs.Columns use value_at, value_in
 from Rattle.storage.specs.Handles use is_alive
 from Rattle.storage.specs.Lists use is_some, place_of
 from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Model use Model
 from native.List use get_elem?
+from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- ---- Lists of what is asked
@@ -160,21 +167,68 @@ both_asked required excluded singletons required' excluded' singletons' keeps ke
 }
 
 pub pair_asked : {Asks Query Asks' Query' : Type 0}
-    (required excluded singletons : Asks → List ℕ) (Filled : Asks → Query → World → Type 0) (ready : Query → Bool)
+    (required excluded singletons : Asks → List ℕ) (Filled : Asks → Query → Ends → World → Type 0) (ready : Query → Bool)
     (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool) (walks once : Query → Bool)
-    (required' excluded' singletons' : Asks' → List ℕ) (Filled' : Asks' → Query' → World → Type 0) (ready' : Query' → Bool)
+    (required' excluded' singletons' : Asks' → List ℕ) (Filled' : Asks' → Query' → Ends → World → Type 0) (ready' : Query' → Bool)
     (keeps' : Query' → ℕ → Bool) (finds' : Query' → Entity → Bool) (walks' once' : Query' → Bool)
     → KeepsAsAsked required excluded singletons Filled ready keeps finds walks once
     → KeepsAsAsked required' excluded' singletons' Filled' ready' keeps' finds' walks' once'
-    → (pair : Asks × Asks') (query : Query × Query') (world : World)
-    → Filled pair.0 query.0 world × Filled' pair.1 query.1 world
+    → (pair : Asks × Asks') (query : Query × Query') (ends : Ends) (world : World)
+    → Filled pair.0 query.0 ends world × Filled' pair.1 query.1 ends world
     → AreHeld world → (ready query.0 && ready' query.1) ≡ true
     → IsAsAsked (required pair.0 ++ required' pair.1) (excluded pair.0 ++ excluded' pair.1) (singletons pair.0 ++ singletons' pair.1)
         (λ member. keeps query.0 member && keeps' query.1 member) (λ entity. finds query.0 entity && finds' query.1 entity)
         (walks query.0 || walks' query.1) (once query.0 || once' query.1) world
 pair_asked required excluded singletons Filled ready keeps finds walks once required' excluded' singletons' Filled' ready' keeps' finds' walks' once'
-    first second pair query world (filled, filled') held are_ready =
+    first second pair query ends world (filled, filled') held are_ready =
         let (is_ready, is_ready') = both (ready query.0) (ready' query.1) are_ready in
         both_asked (required pair.0) (excluded pair.0) (singletons pair.0) (required' pair.1) (excluded' pair.1) (singletons' pair.1)
           (keeps query.0) (keeps' query.1) (finds query.0) (finds' query.1) (walks query.0) (once query.0) (walks' query.1) (once' query.1) world
-          (first pair.0 query.0 world filled held is_ready) (second pair.1 query.1 world filled' held is_ready')
+          (first pair.0 query.0 ends world filled held is_ready) (second pair.1 query.1 ends world filled' held is_ready')
+
+-- ---- Whose values a query has
+
+-- The value in a row, as code of its type sees it.
+abbrev value_in_row : {T : Type 0} → Reading T → Ends → Option Row → Option T
+value_in_row _ _ None = None
+value_in_row reading ends (Some row) = elim row.value [ None ↦ None | Some hidden ↦ Some (reading.read ends hidden) ]
+
+read_at : {T : Type 0} (reading : Reading T) (ends : Ends) (values : Option Contents) (place : ℕ)
+    → get_elem? (typed_items reading ends values) place ≡ elim (get_elem? (hidden_items values) place) [ None ↦ None | Some hidden ↦ Some (reading.read ends hidden) ]
+read_at reading ends None place = refl
+read_at reading ends (Some values) place = go values.items place
+  where
+    go : (items : List Model) (place : ℕ) → get_elem? (map (reading.read ends) items) place
+        ≡ elim (get_elem? items place) [ None ↦ None | Some hidden ↦ Some (reading.read ends hidden) ]
+    go [] _ = refl
+    go (_ ∷ _) zero = refl
+    go (_ ∷ rest) (suc place) = go rest place
+
+typed_in_row : {T : Type 0} (reading : Reading T) (ends : Ends) (component : Component) (index : ℕ)
+    → value_in component.entities.members (typed_items reading ends component.values) index ≡ value_in_row reading ends (row_of component index)
+typed_in_row reading ends component index = by_place (place_of component.entities.members index)
+  where
+    by_place : (at : Option ℕ) → value_at (typed_items reading ends component.values) at ≡ value_in_row reading ends (row_at component at)
+    by_place None = refl
+    by_place (Some place) = read_at reading ends component.values place
+
+-- What a query holds of a key's component is what the registry has, by entity index, though packing may have moved it.
+pub holds_own : {T : Type 0} (key : KeyValue T) (ends : Ends) (old packed : World) (members : List ℕ) (values : List T) (index : ℕ) (kind : Kind)
+    → kind_at old key.id ≡ Some kind → Regrouped old packed
+    → ThereIs packed key.id.index (λ component. members ≡ component.entities.members) → HoldsValues key.reading ends key.id.index values packed
+    → value_in members values index ≡ value_at_index key ends old index
+holds_own {T} key ends old packed members values index kind is_key regrouped (one, at_one, members_are) (other, at_other, values_are) =
+    go (component_at old key.id) refl
+  where
+    go : (at : Option Component) → component_at old key.id ≡ at → value_in members values index ≡ value_at_index key ends old index
+    go None none = absurd (grind only (is_key, none))
+    go (Some component) found =
+        let (there, _) = found_at old key.id component found in
+        let (moved, at_moved, rows) = regrouped.rows key.id.index component there in
+        let is_one : one ≡ moved = grind only (at_one, at_moved) in
+        let is_other : other ≡ moved = grind only (at_other, at_moved) in
+        (λ i. value_in (members_are i) (values_are i) index)
+        ∙ (λ i. value_in (is_one i).entities.members (typed_items key.reading ends (is_other i).values) index)
+        ∙ typed_in_row key.reading ends moved index ∙ ap (value_in_row key.reading ends) (rows.rows index)
+        ∙ sym (typed_in_row key.reading ends component index)
+        ∙ sym (ap (λ at. (values_if_some key ends at).value index) found)

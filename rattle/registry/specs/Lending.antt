@@ -56,6 +56,16 @@ LentWritesAt old place it new =
         changes = record { old = dirty_at old.changes.old (Some place); new = old.changes.new };
       })
 
+-- What is lent again for a shorter time, and what the first loan has once that ends.
+abbrev pub LendsOn : {T : Type 0} → (old item : Lent T) → Type 0
+LendsOn old item = (item.alive ≡ old.alive) × (item.members ≡ old.members) × (item.values.old ≡ old.values.old) × (item.changes.old ≡ old.changes.old)
+
+abbrev pub left_by : {T : Type 0} → (old item : Lent T) → Lent T
+left_by old item = record old {
+  values = record { old = item.values.new; new = old.values.new };
+  changes = record { old = item.changes.new; new = old.changes.new };
+}
+
 -- Whether a query that may hold a lent component holds one, with a member at the position.
 abbrev pub HasPosition : {T : Type 0} → Option (Lent T) → ℕ → Type 0
 HasPosition None _ = ⊥

@@ -69,5 +69,5 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
         let each = subst (AreOf world known.args.entities.now.entities) (lends.1.0) are_of in
         way.offer_all.ensures.held first world (λ place. each (suc place))
           (way.offer.ensures.held first world (each 0 way.in-Some.field-0.0.old refl) holds)
-    | inr way ↦ subst (λ it. generics.B-Borrower.holds first it world) (sym way.end-borrower) holds
+    | inr way ↦ subst (λ it. generics.B-Borrower.holds first it known.this-call.ends world) (sym way.end-borrower) holds
   ]

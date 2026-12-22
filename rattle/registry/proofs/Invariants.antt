@@ -33,7 +33,7 @@ from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.registry.crate.proofs.Rebuilds use RemovalsSoFar, RowsSoFar
 from Rattle.registry.crate.proofs.Visits use Visited
 from Rattle.registry.crate.proofs.Walks use Called, backwards
-from Rattle.registry.specs use Calls, IsKept, KeepsSame, chosen, walk_at
+from Rattle.registry.specs use Calls, Uses, IsKept, KeepsSame, chosen, walk_at
 from RattleGenerated.Prelude use ◌&&◌
 from Rattle.registry.specs use Matches
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -288,7 +288,7 @@ abbrev pub query-each_of {𝓁} : ⦃the-string-String-read : string-String-read
     ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     → (generics : _) → query-each_of-given {𝓁, _} generics
 query-each_of generics = record {
-  loop-position = λ now. Called generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once
+  loop-position = λ now. Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once
       now.args.body now.body now.args.query.old now.query.old
       now.args.entities.now.entities (walk_at now.walk) now.position;
 }
@@ -297,7 +297,7 @@ abbrev pub query-impl-View-a-A-each_reverse {𝓁} : ⦃the-string-String-read :
     ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     → (generics : _) → query-impl-View-a-A-each_reverse-given {𝓁, _} generics
 query-impl-View-a-A-each_reverse generics = record {
-  loop-step = λ now. Called generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once
+  loop-step = λ now. Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once
       now.args.body now.body now.args.self.old.query now.self.old.query
       now.args.self.old.entities.now.entities (backwards (walk_at now.walk) now.positions) now.step;
 }
@@ -314,6 +314,6 @@ abbrev pub query-each_listed {𝓁} : ⦃the-string-String-read : string-String-
     → (generics : _) → query-each_listed-given {𝓁, _} generics
 query-each_listed generics = record {
   loop-which = λ now. KeepsSame generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once now.args.query.old now.query.old
-      × Calls generics.F-FnMut.post now.args.body
-          (chosen (λ entity. is_alive now.args.entities.now.entities entity && generics.A-Ask.finds now.args.query.old entity) (take now.which now.args.listed.now)) now.body;
+      × Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (now.args.query.old, now.args.body)
+          (chosen (λ entity. is_alive now.args.entities.now.entities entity && generics.A-Ask.finds now.args.query.old entity) (take now.which now.args.listed.now)) (now.query.old, now.body);
 }

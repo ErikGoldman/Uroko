@@ -1,5 +1,7 @@
 use std::marker::Model;
 
+ghost { from native.List use get_elem? };
+
 use storage::{Entity, EntityStore, SparseSet};
 
 use super::Registry;
@@ -74,6 +76,7 @@ impl<'a> Lent<'a> {
         ensures lends {
             (view : _) → result ≡ Some view
               → (view.members ≡ self.component.old.entities.members) × (specs.is_singleton self.component.old.role ≡ true)
+                × (view.values.old ≡ specs.typed_items key.now.reading this-call.ends self.component.old.values)
         }
     {
         if self.component.role() != Role::Singleton {
@@ -108,6 +111,7 @@ impl<'a> Shared<'a> {
         ensures {
             (read : _) → result ≡ Some read
               → (read.alive ≡ self.now.alive) × (read.members ≡ self.now.component.entities.members)
+                × (read.values ≡ specs.typed_items key.now.reading this-call.ends self.now.component.values)
         }
     {
         if self.component.id() != key.id || !self.component.is_of(&key.type_key) {
@@ -125,7 +129,12 @@ impl<'a> Shared<'a> {
     }
 
     /// Its value, if it is the key's singleton.
-    pub fn single<T>(&self, key: &SingletonKey<T>) -> Option<&'a T> {
+    pub fn single<T>(&self, key: &SingletonKey<T>) -> Option<&'a T>
+        ensures {
+            (value : _) → result ≡ Some value
+              → get_elem? (specs.typed_items key.now.reading this-call.ends self.now.component.values) 0 ≡ Some value.now
+        }
+    {
         if self.component.id() != key.0.id || self.component.role() != Role::Singleton || !self.component.is_of(&key.0.type_key) {
             return None;
         }
@@ -139,7 +148,7 @@ pub trait Borrower<'a> {
     /// What it may make of a component, on top of what `specs.StaysLent` says of all of them. No offer widens it.
     ghost leaves: { Self → (old new : specs.Component) → Type 0 };
     /// That whatever it holds, having started as the first, is this registry's.
-    ghost holds: { (first now : Self) → specs.World → Type 0 } = { λ _ _ _. ⊤ };
+    ghost holds: { (first now : Self) → specs.Ends → specs.World → Type 0 } = { λ _ _ _ _. ⊤ };
 
     fn offer(&mut self, lent: Lent<'a>)
         ensures stays { specs.StaysLent lent.component.old lent.component.new }
@@ -147,7 +156,7 @@ pub trait Borrower<'a> {
         ensures keeps { (old new : specs.Component) → leaves self.new old new → leaves self.old old new }
         ensures held {
             (first : Self) (world : specs.World) → specs.IsOf world lent.alive lent.component.old
-              → holds first self.old world → holds first self.new world
+              → holds first self.old this-call.ends world → holds first self.new this-call.ends world
         };
 }
 
@@ -159,7 +168,10 @@ impl Registry {
     pub fn lend_each<'a, B: Borrower<'a>>(&'a mut self, borrower: &mut B) -> &'a EntityStore
         ensures { specs.LentEach (B-Borrower.leaves borrower.old) self.old self.new }
         ensures entities { result.now ≡ self.old.entities }
-        ensures held { B-Borrower.holds borrower.old borrower.old self.old → B-Borrower.holds borrower.old borrower.new self.old }
+        ensures held {
+            B-Borrower.holds borrower.old borrower.old this-call.ends self.old
+              → B-Borrower.holds borrower.old borrower.new this-call.ends self.old
+        }
         ensures valid { specs.IsRegistry self.old }
         panics_only_if { ⊤ }
     {
@@ -173,7 +185,8 @@ fn offer_all<'a, B: Borrower<'a>>(entities: &'a EntityStore, components: &'a mut
     ensures { specs.AreChanged (specs.LeftBy (B-Borrower.leaves borrower.old)) components.old components.new }
     ensures held {
         (first : B) (world : specs.World) → specs.AreOf world entities.now.entities components.old
-        → B-Borrower.holds first borrower.old world → B-Borrower.holds first borrower.new world
+        → B-Borrower.holds first borrower.old this-call.ends world
+        → B-Borrower.holds first borrower.new this-call.ends world
     }
     panics_only_if { ⊤ }
 {

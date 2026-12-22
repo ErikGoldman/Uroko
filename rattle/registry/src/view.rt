@@ -71,7 +71,8 @@ impl<'a, T> Write<'a, T> {
 
     /// Lends the same values again, for a shorter time.
     pub fn reborrow<'r>(&'r mut self) -> Write<'r, T>
-        ensures same { (self.new.alive ≡ self.old.alive) × (self.new.members ≡ self.old.members) }
+        ensures lends { specs.LendsOn self.old result }
+        ensures leaves { self.new ≡ specs.left_by self.old result }
     {
         Write { entities: self.entities, values: &mut *self.values, changes: self.changes.reborrow() }
     }
@@ -289,6 +290,7 @@ impl<'a, T> Read<'a, T> {
     /// `get`, for an entity that a walk found alive: it looks first at the walk's position.
     pub fn get_walked(&self, walked: Walked) -> Option<&'a T>
         ensures { specs.is_some result ≡ specs.is_some (specs.place_of self.now.members walked.entity.index) }
+        ensures gives { specs.now_of result ≡ specs.value_in self.now.members self.now.values walked.entity.index }
     {
         let position = self.members.position_hinted(walked.entity().index(), walked.position())?;
         Some(&self.values[position])

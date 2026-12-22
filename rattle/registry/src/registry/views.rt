@@ -188,6 +188,11 @@ impl Registry {
     pub fn view<'a, A: Ask>(&'a mut self, ask: &A) -> Option<View<'a, A>>
         ensures keys { specs.Kept self.old self.new }
         ensures frames { specs.ChangesOnly (A-Ask.written ask.now) self.old self.new }
+        ensures holds {
+            (view : _) → result ≡ Some view
+              → (A-Ask.ready view.query ≡ true) × (packed : specs.World) × specs.Regrouped self.old packed
+                × A-Ask.Filled ask.now view.query this-call.ends packed
+        }
         ensures keeps {
             (view : _) → result ≡ Some view
             → (view.entities.now.entities ≡ self.old.entities.entities)
@@ -223,7 +228,7 @@ impl<'k, 'a, A: Ask> Borrower<'a> for Asking<'k, 'a, A> {
     ghost leaves = {
         λ asking old new. (specs.IsIn old.id.index (A-Ask.written asking.ask.now) → ⊥) → new ≡ old
     };
-    ghost holds = { λ first asking world. (asking.ask ≡ first.ask) × A-Ask.Filled first.ask.now asking.query world };
+    ghost holds = { λ first asking ends world. (asking.ask ≡ first.ask) × A-Ask.Filled first.ask.now asking.query ends world };
 
     #[partial]
     fn offer(&mut self, lent: Lent<'a>)

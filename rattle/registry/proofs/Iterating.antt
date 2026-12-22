@@ -11,7 +11,7 @@ from Rattle.registry.crate.proofs.Visits use Visited
 from Rattle.registry.crate.proofs.Walks use
     Called, all_taken, backwards, backwards_apart, backwards_reaches, called_too, chosen_next, finished, gets_to_all, on_past_kept, on_past_left_out, on_past_nobody, past_kept,
     past_left_out, past_nobody, still_same, walk_apart, walks_if_counted
-from Rattle.registry.specs use AreCalled, Calls, Drives, KeepsSame, chosen, is_alive, Entity, FindsAt, HasPositions, IsKept, entity_of, is_some, is_walk, nobody, walk_at
+from Rattle.registry.specs use AreCalled, Calls, Uses, Drives, KeepsSame, chosen, is_alive, Entity, FindsAt, HasPositions, IsKept, entity_of, is_some, is_walk, nobody, walk_at
 from Rattle.registry.types use Once
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -68,7 +68,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let keeps = generics.A-Ask.keeps in
       let then : (which + 1) % address_space known.target ≡ which + 1 = fits_next which count (address_space known.target) known.loop-position-test.is known.ranges-positions.positions in
       let apart = walk_apart (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) (keeps query) walk count known.driver-walk.ensures.value in
-      let On = Called generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body in
+      let On = Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body in
       let answer = known.at.ensures.value in
       let so_far = known.loop-position.invariant in
       let result : On known.after-match-at.body query known.after-match-at.query entities at (which + 1) =
@@ -84,22 +84,23 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
               elim way.after-match-fetch_walked.branch [
                 | inl item ↦
                     moved item.borrow-body-in-Some.new (way.body-is ∙ item.body-is)
-                      (on_past_kept generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-position.body query
-                        known.loop-position.query entities at which so_far count entity (record { field-0 = item.in-Some-fetch_walked.field-0 })
+                      (on_past_kept (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-position.body query
+                        known.loop-position.query entities at which so_far count entity item.in-Some-fetch_walked.field-0
                         way.borrow-fetch_walked.new item.borrow-body-in-Some.new known.loop-position-test.is apart here
                         (sym way.fetch_walked.ensures.found ∙ ap is_some item.in-Some-fetch_walked.is) way.fetch_walked.ensures.same
-                        (subst (λ entity. generics.F-FnMut.post known.loop-position.body (entity, record { field-0 = item.in-Some-fetch_walked.field-0 }) tt
+                        (way.fetch_walked.ensures.gives item.in-Some-fetch_walked.field-0 item.in-Some-fetch_walked.is,
+                          subst (λ entity. generics.F-FnMut.post known.loop-position.body (entity, record { field-0 = item.in-Some-fetch_walked.field-0 }) tt
                             item.borrow-body-in-Some.new) item.entity.ensures.value item.body-in-Some.ensures.value))
                 | inr none ↦
                     moved known.loop-position.body (way.body-is ∙ none.body-is)
-                      (on_past_left_out generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-position.body query
+                      (on_past_left_out (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-position.body query
                         known.loop-position.query entities at which so_far entity way.borrow-fetch_walked.new here
-                        (sym way.fetch_walked.ensures.found ∙ ap is_some none.in-None-fetch_walked.is) way.fetch_walked.ensures.same)
+                        (sym way.fetch_walked.ensures.found ∙ ap is_some none.in-None-fetch_walked.is) (way.fetch_walked.ensures.misses none.in-None-fetch_walked.is))
               ]
           | inr way ↦
               subst (λ query'. On known.after-match-at.body query query' entities at (which + 1)) (sym way.query-is)
                 (subst (λ body. On body query known.loop-position.query entities at (which + 1)) (sym way.body-is)
-                  (on_past_nobody generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-position.body query
+                  (on_past_nobody (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-position.body query
                     known.loop-position.query entities at which so_far
                     (subst (λ found. FindsAt entities (at which) (entity_of found)) way.in-None-at.is answer)))
         ] in
@@ -119,7 +120,9 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let keeps = generics.A-Ask.keeps query in
       let (_, called, calls, visited) = known.loop-position.invariant in
       let all = subst (λ which. Visited (IsKept entities keeps) at which called) (ended known.loop-position.position count known.loop-position.is-between known.loop-position-test.is) visited in
-      (called, known.loop-position.body, calls,
+      (called, known.loop-position.body,
+        subst (λ query'. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (query, known.args.body) called (query', known.loop-position.body))
+          (sym known.end-query) calls,
         subst (λ walks. AreCalled walks (IsKept entities keeps) (generics.A-Ask.finds query nobody) called)
           (sym (walks_if_counted entities walks once keeps walk count drives has))
           (finished (IsKept entities keeps) at count called all λ entity keep. gets_to_all entities walks once keeps walk count drives has entity keep))
@@ -141,12 +144,16 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       elim known.after-match-fetch.branch [
         | inl way ↦
             ([ nobody ], way.borrow-body.new,
-              (record { field-0 = way.in-Some-fetch.field-0 }, way.borrow-body.new,
-                subst (λ entity. generics.F-FnMut.post known.args.body (entity, record { field-0 = way.in-Some-fetch.field-0 }) tt way.borrow-body.new)
-                  (zeros way.default-in-Some.result way.default-in-Some.ensures.value.version way.default-in-Some.ensures.value.index) way.body.ensures.value, record { lower = refl }),
+              (way.in-Some-fetch.field-0, (known.args.query.new, way.borrow-body.new),
+                (subst (λ (entity : Entity). generics.A-Ask.Gives query entity.index way.in-Some-fetch.field-0 known.args.query.new)
+                    (zeros known.default.result known.default.ensures.value.version known.default.ensures.value.index)
+                    (known.fetch.ensures.gives way.in-Some-fetch.field-0 way.in-Some-fetch.is),
+                  subst (λ entity. generics.F-FnMut.post known.args.body (entity, record { field-0 = way.in-Some-fetch.field-0 }) tt way.borrow-body.new)
+                    (zeros way.default-in-Some.result way.default-in-Some.ensures.value.version way.default-in-Some.ensures.value.index) way.body.ensures.value),
+                record { lower = refl }),
               answer [ nobody ] (ap (λ found. cond found [ nobody ] []) (sym (ap is_some way.in-Some-fetch.is) ∙ finds)))
         | inr way ↦
-            ([], known.args.body, record { lower = refl },
+            ([], known.args.body, record { lower = ap (λ query'. (query', known.args.body)) (known.fetch.ensures.misses way.in-None-fetch.is) },
               answer [] (ap (λ found. cond found [ nobody ] []) (sym (ap is_some way.in-None-fetch.is) ∙ finds)))
       ]
 
@@ -161,7 +168,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let keeps = generics.A-Ask.keeps in
       let then : (which + 1) % address_space known.target ≡ which + 1 = fits_next which count (address_space known.target) known.loop-step-test.is known.ranges-positions.positions in
       let apart = backwards_apart (walk_at walk) count (walk_apart (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) (keeps query) walk count known.driver-walk.ensures.value) in
-      let On = Called generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body in
+      let On = Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body in
       let answer = known.at.ensures.value in
       let so_far = known.loop-step.invariant in
       let result : On known.after-match-at.body query known.after-match-at.self-query entities at (which + 1) =
@@ -177,22 +184,23 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
               elim way.after-match-fetch_walked.branch [
                 | inl item ↦
                     moved item.borrow-body.new (way.body-is ∙ item.body-is)
-                      (on_past_kept generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-step.body query
-                        known.loop-step.self-query entities at which so_far count entity (record { field-0 = item.in-Some-fetch_walked.field-0 })
+                      (on_past_kept (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-step.body query
+                        known.loop-step.self-query entities at which so_far count entity item.in-Some-fetch_walked.field-0
                         way.borrow-fetch_walked.new item.borrow-body.new known.loop-step-test.is apart here
                         (sym way.fetch_walked.ensures.found ∙ ap is_some item.in-Some-fetch_walked.is) way.fetch_walked.ensures.same
-                        (subst (λ entity. generics.F-FnMut.post known.loop-step.body (entity, record { field-0 = item.in-Some-fetch_walked.field-0 }) tt
+                        (way.fetch_walked.ensures.gives item.in-Some-fetch_walked.field-0 item.in-Some-fetch_walked.is,
+                          subst (λ entity. generics.F-FnMut.post known.loop-step.body (entity, record { field-0 = item.in-Some-fetch_walked.field-0 }) tt
                             item.borrow-body.new) item.entity.ensures.value item.body.ensures.value))
                 | inr none ↦
                     moved known.loop-step.body (way.body-is ∙ none.body-is)
-                      (on_past_left_out generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-step.body query
+                      (on_past_left_out (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-step.body query
                         known.loop-step.self-query entities at which so_far entity way.borrow-fetch_walked.new here
-                        (sym way.fetch_walked.ensures.found ∙ ap is_some none.in-None-fetch_walked.is) way.fetch_walked.ensures.same)
+                        (sym way.fetch_walked.ensures.found ∙ ap is_some none.in-None-fetch_walked.is) (way.fetch_walked.ensures.misses none.in-None-fetch_walked.is))
               ]
           | inr way ↦
               subst (λ query'. On known.after-match-at.body query query' entities at (which + 1)) (sym way.self-query-is)
                 (subst (λ body. On body query known.loop-step.self-query entities at (which + 1)) (sym way.body-is)
-                  (on_past_nobody generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-step.body query
+                  (on_past_nobody (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once known.args.body known.loop-step.body query
                     known.loop-step.self-query entities at which so_far
                     (subst (λ found. FindsAt entities (at which) (entity_of found)) way.in-None-at.is answer)))
         ] in
@@ -212,7 +220,9 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let keeps = generics.A-Ask.keeps query in
       let (_, called, calls, visited) = known.loop-step.invariant in
       let all = subst (λ which. Visited (IsKept entities keeps) at which called) (ended known.loop-step.step count known.loop-step.is-between known.loop-step-test.is) visited in
-      (called, known.loop-step.body, calls,
+      (called, known.loop-step.body,
+        subst (λ query'. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (query, known.args.body) called (query', known.loop-step.body))
+          (sym (ap (λ (it : _). it.query) known.end-self)) calls,
         subst (λ walks. AreCalled walks (IsKept entities keeps) (generics.A-Ask.finds query nobody) called)
           (sym (walks_if_counted entities walks once keeps walk count drives has))
           (finished (IsKept entities keeps) at count called all λ entity keep. backwards_reaches (walk_at walk) count entity.index (gets_to_all entities walks once keeps walk count drives has entity keep)))
@@ -288,38 +298,44 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let before = chosen test (take which listed) in
       let (same, calls) = known.loop-which.invariant in
       let Same = KeepsSame generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once query in
-      let Gives = Calls generics.F-FnMut.post known.args.body in
+      let On = Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (query, known.args.body) in
       let next : chosen test (take (which + 1) listed) ≡ cond (test entity) (before ++ [ entity ]) before = chosen_next test listed which entity known.element-listed.is in
-      let left_out : test entity ≡ false → (body : generics.F.Value) → body ≡ known.loop-which.body → Gives (chosen test (take (which + 1) listed)) body =
-        λ out body body_is. subst (λ list. Gives list body) (sym (next ∙ ap (λ takes. cond takes (before ++ [ entity ]) before) out)) (subst (Gives before) (sym body_is) calls) in
-      let result : Same known.if-is_alive.query × Gives (chosen test (take (which + 1) listed)) known.if-is_alive.body =
+      let left_out : test entity ≡ false → (query' : generics.A-Query.Value) → query' ≡ now_query → (body : generics.F.Value) → body ≡ known.loop-which.body
+          → On (chosen test (take (which + 1) listed)) (query', body) =
+        λ out query' query_is body body_is. subst (λ list. On list (query', body)) (sym (next ∙ ap (λ takes. cond takes (before ++ [ entity ]) before) out))
+          (subst (λ query'. On before (query', body)) (sym query_is) (subst (λ body. On before (now_query, body)) (sym body_is) calls)) in
+      let result : Same known.if-is_alive.query × On (chosen test (take (which + 1) listed)) (known.if-is_alive.query, known.if-is_alive.body) =
         elim known.if-is_alive.branch [
           | inl way ↦
               let still : Same known.if-is_alive.query = subst Same (sym way.query-is)
-                    (still_same generics.F-FnMut.post generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once query now_query way.borrow-fetch.new same way.fetch.ensures.same) in
+                    (still_same (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once query now_query way.borrow-fetch.new same way.fetch.ensures.same) in
               let live : is_alive entities entity ≡ true = sym known.is_alive.ensures.value ∙ way.if-is_alive.is in
               let tested : test entity ≡ is_some way.fetch.result =
                 ap (λ live. live && generics.A-Ask.finds query entity) live ∙ sym (same.finds_same entity) ∙ sym way.fetch.ensures.found in
               elim way.after-match-fetch.branch [
                 | inl item ↦
-                    (still, subst (λ list. Gives list known.if-is_alive.body) (sym (next ∙ ap (λ takes. cond takes (before ++ [ entity ]) before) (tested ∙ ap is_some item.in-Some.is)))
-                      (subst (Gives (before ++ [ entity ])) (sym (way.body-is ∙ item.body-is))
-                        (called_too generics.F-FnMut.post known.args.body known.loop-which.body item.borrow-body.new before entity
-                          (record { field-0 = item.in-Some.field-0 }) calls item.body.ensures.value)))
-                | inr none ↦ (still, left_out (tested ∙ ap is_some none.in-None.is) known.if-is_alive.body (way.body-is ∙ none.body-is))
+                    (still, subst (λ list. On list (known.if-is_alive.query, known.if-is_alive.body)) (sym (next ∙ ap (λ takes. cond takes (before ++ [ entity ]) before) (tested ∙ ap is_some item.in-Some.is)))
+                      (subst (λ query'. On (before ++ [ entity ]) (query', known.if-is_alive.body)) (sym way.query-is)
+                        (subst (λ body. On (before ++ [ entity ]) (way.borrow-fetch.new, body)) (sym (way.body-is ∙ item.body-is))
+                          (called_too (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (query, known.args.body) (now_query, known.loop-which.body) (way.borrow-fetch.new, item.borrow-body.new) before entity
+                            item.in-Some.field-0 calls (way.fetch.ensures.gives item.in-Some.field-0 item.in-Some.is, item.body.ensures.value)))))
+                | inr none ↦ (still, left_out (tested ∙ ap is_some none.in-None.is) known.if-is_alive.query (way.query-is ∙ way.fetch.ensures.misses none.in-None.is)
+                    known.if-is_alive.body (way.body-is ∙ none.body-is))
               ]
           | inr way ↦
               (subst Same (sym way.query-is) same,
-                left_out (ap (λ live. live && generics.A-Ask.finds query entity) (sym known.is_alive.ensures.value ∙ way.if-is_alive.is)) known.if-is_alive.body way.body-is)
+                left_out (ap (λ live. live && generics.A-Ask.finds query entity) (sym known.is_alive.ensures.value ∙ way.if-is_alive.is))
+                  known.if-is_alive.query way.query-is known.if-is_alive.body way.body-is)
         ] in
       let then : (which + 1) % address_space known.target ≡ which + 1 = fits_next which known.len.result (address_space known.target) known.loop-which-test.is known.len.range in
-      (result.0, subst (λ which. Gives (chosen test (take which listed)) known.if-is_alive.body) (sym then) result.1)
+      (result.0, subst (λ which. On (chosen test (take which listed)) (known.if-is_alive.query, known.if-is_alive.body)) (sym then) result.1)
 
   pub query-each_listed-returns-clause-calls : needs.query-each_listed-returns-clause-calls-goal {𝓁}
   query-each_listed-returns-clause-calls generics known =
       let listed = known.args.listed.now in
       let test = λ (entity : Entity). is_alive known.args.entities.now.entities entity && generics.A-Ask.finds known.args.query.old entity in
       let (_, calls) = known.loop-which.invariant in
-      (known.loop-which.body, subst (λ list. Calls generics.F-FnMut.post known.args.body (chosen test list) known.loop-which.body)
-        (all_taken listed known.loop-which.which (subst (λ count. count ≤ known.loop-which.which) known.len.ensures.value known.loop-which-test.is)) calls)
+      (known.loop-which.body, subst (λ list. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (known.args.query.old, known.args.body) (chosen test list) (known.args.query.new, known.loop-which.body))
+        (all_taken listed known.loop-which.which (subst (λ count. count ≤ known.loop-which.which) known.len.ensures.value known.loop-which-test.is))
+        (subst (λ query'. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (known.args.query.old, known.args.body) (chosen test (take known.loop-which.which listed)) (query', known.loop-which.body)) (sym known.end-query) calls))
 

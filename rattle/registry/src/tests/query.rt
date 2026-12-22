@@ -1,5 +1,7 @@
 use std::any::Any;
 
+use storage::Entity;
+
 use crate::{Entry, Key, Registry, lookup, optional, read, singleton, with, without, write, write_singleton};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
@@ -22,6 +24,36 @@ fn registered<T: Any + Drop>(registry: &mut Registry, name: &str) -> Key<T>
         Ok(key) => key,
         Err(_) => panic!(),
     }
+}
+
+/// The entity's value, read through a view: the one that the registry has, or None if it has none. None at all if the
+/// view was refused.
+#[partial]
+pub(crate) fn seen_by_a_view<T: Copy + Send + Sync + 'static>(registry: &mut Registry, key: &Key<T>, entity: Entity) -> Option<Option<T>>
+    requires { specs.IsKeyOf registry.old key.now }
+    ensures { (seen : _) → result ≡ Some seen → seen ≡ specs.value_of key.now this-call.ends registry.old entity }
+    panics_only_if { ⊤ }
+{
+    let mut view = registry.view(&(read(key), ()))?;
+    Some(match view.get(entity) {
+        Some((value, ())) => Some(*value),
+        None => None,
+    })
+}
+
+#[test]
+#[partial]
+fn a_view_gives_each_entity_its_own_value() {
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let first = registry.create();
+    let second = registry.create();
+    let without = registry.create();
+    assert!(registry.owns(&position) && registry.add(&position, first, Position { x: 1 }).is_ok());
+    assert!(registry.owns(&position) && registry.add(&position, second, Position { x: 2 }).is_ok());
+    assert!(registry.owns(&position) && seen_by_a_view(&mut registry, &position, first) == Some(Some(Position { x: 1 })));
+    assert!(registry.owns(&position) && seen_by_a_view(&mut registry, &position, second) == Some(Some(Position { x: 2 })));
+    assert!(registry.owns(&position) && seen_by_a_view(&mut registry, &position, without) == Some(None));
 }
 
 #[test]

@@ -97,12 +97,12 @@ called_too gives state now next [] entity item same call =
 called_too gives state now next (first ∷ rest) entity item (its, then, gave, later) call =
     (its, then, gave, called_too gives then now next rest entity item later call)
 
-mod _ {𝓁} {State Item Query : Type 0} (gives : State → Entity × Item → ⊤ → State → Type 𝓁)
+mod _ {𝓁} {Body Item Query : Type 0} (gives : Query × Body → Entity × Item → ⊤ → Query × Body → Type 𝓁)
     (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool) (walks once : Query → Bool) where
   -- What the body has been called for, part way through a walk, by a query that still keeps what it did.
-  abbrev pub Called : (body now : State) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ) → Type 𝓁
+  abbrev pub Called : (body now : Body) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ) → Type 𝓁
   Called body now query query' entities at which = KeepsSame keeps finds walks once query query'
-      × (called : List Entity) × Calls gives body called now × Visited (IsKept entities (keeps query)) at which called
+      × (called : List Entity) × Calls gives (query, body) called (query', now) × Visited (IsKept entities (keeps query)) at which called
 
   pub still_same : (first then last : Query) → KeepsSame keeps finds walks once first then → KeepsSame keeps finds walks once then last
       → KeepsSame keeps finds walks once first last
@@ -113,7 +113,7 @@ mod _ {𝓁} {State Item Query : Type 0} (gives : State → Entity × Item → �
     called_once_same = two.called_once_same ∙ one.called_once_same;
   }
 
-  mod _ (body now : State) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ)
+  mod _ (body now : Body) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ)
       (called : Called body now query query' entities at which) where
     pub on_past_nobody : FindsAt entities (at which) None → Called body now query query' entities at (which + 1)
     on_past_nobody none =
@@ -121,21 +121,21 @@ mod _ {𝓁} {State Item Query : Type 0} (gives : State → Entity × Item → �
         (same, list, calls, past_nobody entities (keeps query) at which list visited none)
 
     pub on_past_left_out : (entity : Entity) (query'' : Query) → FindsAt entities (at which) (Some entity)
-        → keeps query' entity.index ≡ false → KeepsSame keeps finds walks once query' query''
+        → keeps query' entity.index ≡ false → query'' ≡ query'
         → Called body now query query'' entities at (which + 1)
-    on_past_left_out entity query'' here out then =
+    on_past_left_out entity query'' here out unused =
         let (same, list, calls, visited) = called in
-        (still_same query query' query'' same then,
-          list, calls, past_left_out entities (keeps query) at which list visited entity here (sym (same.keeps_same entity.index) ∙ out))
+        subst (λ query''. Called body now query query'' entities at (which + 1)) (sym unused)
+          (same, list, calls, past_left_out entities (keeps query) at which list visited entity here (sym (same.keeps_same entity.index) ∙ out))
 
-    pub on_past_kept : (count : ℕ) (entity : Entity) (item : Item) (query'' : Query) (next : State) → which < count → AreApart at count
+    pub on_past_kept : (count : ℕ) (entity : Entity) (item : Item) (query'' : Query) (next : Body) → which < count → AreApart at count
         → FindsAt entities (at which) (Some entity) → keeps query' entity.index ≡ true → KeepsSame keeps finds walks once query' query''
-        → gives now (entity, item) tt next → Called body next query query'' entities at (which + 1)
+        → gives (query', now) (entity, item) tt (query'', next) → Called body next query query'' entities at (which + 1)
     on_past_kept count entity item query'' next inside apart here keep then call =
         let (same, list, calls, visited) = called in
         (still_same query query' query'' same then,
           list ++ [ entity ],
-            called_too gives body now next list entity item calls call,
+            called_too gives (query, body) (query', now) (query'', next) list entity item calls call,
               past_kept entities (keeps query) at which list visited count entity inside apart here (sym (same.keeps_same entity.index) ∙ keep))
 
 -- ---- A list
