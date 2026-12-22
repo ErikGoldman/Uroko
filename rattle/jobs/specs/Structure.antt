@@ -1,16 +1,22 @@
 -- What a structural job may change, and what its body asks to.
 
-from RattleGenerated.Prelude use Bool, List, Some, [], false, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌++◌, ◌≡◌, ◌∷◌, ◌⊎◌
 from Rattle.jobs.types use structural-Edit as Edit
-from Rattle.registry.specs use indices_of
-from Rattle.registry.types use registry-jobs-Reach as Reach, Any, Current
+from Rattle.registry.specs use Keeps, World, indices_of
+from Rattle.registry.types use registry-jobs-Filter as Filter, registry-jobs-Reach as Reach, Any, Current
 from Rattle.storage.types use entity-Entity as Entity
+from RattleOwnership.References use RefValue
 from native.List use get_elem?
 from std.List use map
 
 -- The components that its request writes, and those that it declared.
 abbrev pub may_write : (written : List ℕ) (declared : List Entity) → List ℕ
 may_write written declared = written ++ indices_of declared
+
+-- The entity index is of an entity that the job runs for: a listed one, or if none are listed, one that its filter keeps.
+abbrev pub RunsFor : World → Filter → Option (RefValue (List Entity)) → (member : ℕ) → Type 0
+RunsFor world filter None member = (entity : Entity) × (entity.index ≡ member) × Keeps world filter entity
+RunsFor world filter (Some listed) member = (entity : Entity) × (entity.index ≡ member) × (place : ℕ) × (get_elem? listed.now place ≡ Some entity)
 
 -- An edit that was asked for: of which component, on which entity.
 pub record Asked : Type 0 where

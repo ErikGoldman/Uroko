@@ -9,7 +9,7 @@ use storage::Entity;
 use crate::receipt::Receipt;
 use crate::stage::{Body, ForEach, run_stage};
 use crate::split::ForEachSplit;
-use crate::structural::{Edits, Structural, WholeRegistry};
+use crate::structural::{Edits, Structural};
 use registry::Reach;
 use crate::{Access, Job};
 
@@ -83,6 +83,8 @@ impl<H: Handler + Drop> Handlers<H> {
     fn handle_each(&mut self, registry: &mut Registry, events: &[ComponentEvent], trace: &mut Vec<Dispatch>)
         ensures same { self.new ≡ self.old }
         ensures traced { trace.new ≡ trace.old ++ specs.dispatched self.old events.now }
+        ensures unhandled { length trace.new ≡ length trace.old → registry.new ≡ registry.old }
+        ensures grows { length trace.old ≤ length trace.new }
         panics_only_if { ⊤ }
     {
         let mut which = 0;
@@ -97,6 +99,8 @@ impl<H: Handler + Drop> Handlers<H> {
     fn handle_all(&mut self, registry: &mut Registry, event: ComponentEvent, trace: &mut Vec<Dispatch>)
         ensures same { self.new ≡ self.old }
         ensures traced { trace.new ≡ trace.old ++ specs.handled_by self.old event 0 }
+        ensures unhandled { length trace.new ≡ length trace.old → registry.new ≡ registry.old }
+        ensures grows { length trace.old ≤ length trace.new }
         panics_only_if { ⊤ }
     {
         let mut which = 0;
@@ -120,6 +124,7 @@ pub fn dispatch<H: Handler + Drop>(registry: &mut Registry, handlers: &mut Handl
     ensures same { handlers.new ≡ handlers.old }
     ensures drained { registry.new.events ≡ [] }
     ensures quiet { registry.old.events ≡ [] → registry.new ≡ registry.old }
+    ensures unhandled { result.trace ≡ [] → specs.ChangesOnly [] registry.old registry.new }
     ensures dispatches { specs.Dispatches handlers.old registry.old.events result }
     panics_only_if { ⊤ }
 {
@@ -223,7 +228,8 @@ impl Jobs {
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
         ensures adds {
-            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × (access.whole_registry ≡ false)
+              × (access.writes ≡ A-Ask.written ask) × specs.Inserted self.old access self.new
         }
         panics_only_if { ⊤ }
     {
@@ -242,7 +248,8 @@ impl Jobs {
         B: Shareable + Drop + 'static,
         F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
         ensures adds {
-            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (specs.is_structural access.kind ≡ false) × (access.whole_registry ≡ false)
+              × specs.Inserted self.old access self.new
         }
         panics_only_if { ⊤ }
     {
@@ -264,7 +271,7 @@ impl Jobs {
         ensures records { specs.IsJob this-call.ends registry job specs.structural result }
         panics_only_if { ⊤ }
     {
-        self.push(registry, job, Access::structural(), Body::Structural(Box::new(WholeRegistry(body))))
+        self.push(registry, job, Access::structural(), Body::WholeRegistry(Box::new(body)))
     }
 
     /// A job that calls its body for each entity that the request keeps, as `each` does, and that may add and
@@ -285,7 +292,8 @@ impl Jobs {
         A: Ask + Drop + 'static,
         F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional + Drop + 'static,
         ensures adds {
-            (access : specs.Declared) × (specs.is_structural access.kind ≡ true) × specs.Inserted self.old access self.new
+            (access : specs.Declared) × (specs.is_structural access.kind ≡ true) × (access.whole_registry ≡ false)
+              × (access.writes ≡ specs.may_write (A-Ask.written ask) declared.now) × specs.Inserted self.old access self.new
         }
         panics_only_if { ⊤ }
     {
@@ -332,7 +340,8 @@ impl Jobs {
         let position = self.entities.iter().position(|entity| *entity == job)?;
         match self.bodies.get(position)? {
             Body::Typed(typed) => Some(typed.matching(registry)),
-            Body::Structural(restructure) => restructure.matching(registry),
+            Body::Structural(restructure) => Some(restructure.matching(registry)),
+            Body::WholeRegistry(_) => None,
         }
     }
 
@@ -392,6 +401,10 @@ impl Jobs {
             specs.NoneOf (λ job. specs.is_structural job.kind) self.old → registry.old.events ≡ []
               → specs.Framed self.old registry.old registry.new
         }
+        ensures changes {
+            specs.NoneOf (λ job. job.whole_registry) self.old → specs.NoneHandled result
+              → specs.ChangesOnly (specs.written_by self.old) registry.old registry.new
+        }
         panics_only_if { ⊤ }
     {
         self.run_jobs_with(registry, handlers, pool, &RunOptions::default())
@@ -414,6 +427,10 @@ impl Jobs {
         ensures framed {
             specs.NoneOf (λ job. specs.is_structural job.kind) self.old → registry.old.events ≡ []
               → specs.Framed self.old registry.old registry.new
+        }
+        ensures changes {
+            specs.NoneOf (λ job. job.whole_registry) self.old → specs.NoneHandled result
+              → specs.ChangesOnly (specs.written_by self.old) registry.old registry.new
         }
         panics_only_if { ⊤ }
     {

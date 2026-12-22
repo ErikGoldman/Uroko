@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 use Rattle.jobs.crate.needs as needs
 from std.List use map, map-append
-from native.List use drop, map-drop, map-take, take
+from native.List use drop, length-append, map-drop, map-take, take
 from Rattle.jobs.specs use dispatched, dispatched_rounds, handled_by
 from Rattle.jobs.types use runner-Dispatch as Dispatch
 from Rattle.registry.contracts use registry-Registry-read-Hidden
@@ -104,17 +104,20 @@ rounds_pushed handlers (first ∷ rest) round =
 
 -- ---- The goals
 
+pushed_longer : {A : Type 0} (list : List A) (item : A) (pushed : List A) → pushed ≡ list ++ [ item ] → length pushed ≡ length list + 1
+pushed_longer list item pushed is = ap length is ∙ length-append list [ item ]
+
 next_is : (next here : ℕ) → next ≡ here + 1 → suc here ≡ next
 next_is next here is = omega only is
 
 mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
   pub runner-impl-Handlers-H-handle_all-loop-which-init : needs.runner-impl-Handlers-H-handle_all-loop-which-init-goal {𝓁}
-  runner-impl-Handlers-H-handle_all-loop-which-init _ known = (sym known.fields_of-self.is, sym (append_nothing known.args.trace.old))
+  runner-impl-Handlers-H-handle_all-loop-which-init _ known = (sym known.fields_of-self.is, sym (append_nothing known.args.trace.old), omega, λ _. refl)
 
   pub runner-impl-Handlers-H-handle_all-loop-which-preserved :
       needs.runner-impl-Handlers-H-handle_all-loop-which-preserved-goal {𝓁}
   runner-impl-Handlers-H-handle_all-loop-which-preserved _ known =
-      let (same, so_far) = known.loop-which.invariant in
+      let (same, so_far, grown, unhandled) = known.loop-which.invariant in
       let components = known.args.self.old in
       let event = known.args.event in
       let here = known.loop-which.which in
@@ -144,12 +147,20 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
         this ∙ ap (λ it. it ++ handled_here component event (0 + here)) so_far
         ∙ append_assoc known.args.trace.old (handled_by (take here components) event 0) (handled_here component event (0 + here))
         ∙ ap (λ it. known.args.trace.old ++ it) (sym (handled_taken components event 0 here component at))
-        ∙ ap (λ n. known.args.trace.old ++ handled_by (take n components) event 0) (next_is known.which.result here known.which.is))
+        ∙ ap (λ n. known.args.trace.old ++ handled_by (take n components) event 0) (next_is known.which.result here known.which.is),
+        elim known.if-eq.branch [
+          | inl way ↦ omega only (grown, pushed_longer known.loop-which.trace _ known.if-eq.trace (way.trace-is ∙ way.push.ensures.value))
+          | inr way ↦ omega only (grown, ap length way.trace-is)
+        ],
+        elim known.if-eq.branch [
+          | inl way ↦ λ still. absurd (omega only (grown, still, pushed_longer known.loop-which.trace _ known.if-eq.trace (way.trace-is ∙ way.push.ensures.value)))
+          | inr way ↦ λ still. way.registry-is ∙ unhandled (omega only (still, ap length way.trace-is))
+        ])
 
   pub runner-impl-Handlers-H-handle_all-returns-clause-traced :
       needs.runner-impl-Handlers-H-handle_all-returns-clause-traced-goal {𝓁}
   runner-impl-Handlers-H-handle_all-returns-clause-traced _ known =
-      let (same, so_far) = known.loop-which.invariant in
+      let (same, so_far, _, _) = known.loop-which.invariant in
       let lengths : length known.loop-which.self-entries ≡ length known.args.self.old = length_mapped (λ e. e.0) known.loop-which.self-entries ∙ ap length same in
       known.end-trace ∙ so_far
       ∙ ap (λ it. known.args.trace.old ++ handled_by it known.args.event 0)
@@ -157,12 +168,12 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
             (omega only (known.loop-which-test.is, known.len.ensures.value, lengths)))
 
   pub runner-impl-Handlers-H-handle_each-loop-which-init : needs.runner-impl-Handlers-H-handle_each-loop-which-init-goal {𝓁}
-  runner-impl-Handlers-H-handle_each-loop-which-init _ known = (refl, sym (append_nothing known.args.trace.old))
+  runner-impl-Handlers-H-handle_each-loop-which-init _ known = (refl, sym (append_nothing known.args.trace.old), omega, λ _. refl)
 
   pub runner-impl-Handlers-H-handle_each-loop-which-preserved :
       needs.runner-impl-Handlers-H-handle_each-loop-which-preserved-goal {𝓁}
   runner-impl-Handlers-H-handle_each-loop-which-preserved _ known =
-      let (same, so_far) = known.loop-which.invariant in
+      let (same, so_far, grown, unhandled) = known.loop-which.invariant in
       let handlers = known.args.self.old in
       let events = known.args.events.now in
       let here = known.loop-which.which in
@@ -173,7 +184,10 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
         ∙ ap (λ it. it ++ handled_by handlers event 0) so_far
         ∙ append_assoc known.args.trace.old (dispatched handlers (take here events)) (handled_by handlers event 0)
         ∙ ap (λ it. known.args.trace.old ++ it) (sym (dispatched_taken handlers events here event known.element-events.is))
-        ∙ ap (λ n. known.args.trace.old ++ dispatched handlers (take n events)) (next_is known.which.result here known.which.is))
+        ∙ ap (λ n. known.args.trace.old ++ dispatched handlers (take n events)) (next_is known.which.result here known.which.is),
+        omega only (grown, known.handle_all.ensures.grows),
+        λ still. known.handle_all.ensures.unhandled (omega only (grown, still, known.handle_all.ensures.grows))
+          ∙ unhandled (omega only (still, known.handle_all.ensures.grows)))
 
   pub runner-impl-Handlers-H-handle_each-returns-clause-traced :
       needs.runner-impl-Handlers-H-handle_each-returns-clause-traced-goal {𝓁}

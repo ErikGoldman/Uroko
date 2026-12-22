@@ -5,6 +5,7 @@ use registry::{ComponentEvent, EntityKind, Entry, EventKind, Filter, JobKind, Jo
 use storage::Entity;
 
 use crate::receipt::are_of;
+use crate::structural::Edits;
 use crate::{Dispatch, Handler, Handlers, Job, Jobs, Reach, RunOptions, dispatch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Drop)]
@@ -360,6 +361,39 @@ fn a_structural_job_adds_and_removes_declared_components_on_the_current_entity()
     assert!(ran.stages.len() == 1 && ran.stages[0].handled.is_some());
     assert!(registry.is_tag(disabled) && registry.contains(disabled, entity));
     assert!(registry.is_tag(other) && !registry.contains(other, entity));
+}
+
+/// No body outside this crate can do this, since it can't get hold of other `Edits`, but no contract says so.
+#[test]
+#[partial]
+fn a_body_that_replaces_its_edits_still_changes_only_what_its_job_may() {
+    let mut registry = Registry::new();
+    let Ok(position) = registry.register::<Position>("Position") else { panic!() };
+    let declared = tag(&mut registry, "Declared");
+    let undeclared = tag(&mut registry, "Undeclared");
+    let entity = registry.create();
+    let bystander = registry.create();
+    assert!(registry.owns(&position) && registry.add(&position, entity, Position { x: 1 }).is_ok());
+
+    let mut handlers: Handlers<Mark> = Handlers::new();
+    let mut jobs = Jobs::sharing_from(0);
+    let _ = jobs.each_structural(
+        &mut registry,
+        Job::named("replace"),
+        Reach::Current,
+        &[declared],
+        (read(&position), ()),
+        move |edits, current, _| {
+            *edits = Edits::new(Reach::Any, vec![declared, undeclared]);
+            assert!(edits.add_tag_to(current, undeclared));
+            assert!(edits.add_tag_to(bystander, declared));
+            assert!(edits.add_tag_to(current, declared));
+        },
+    );
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(2));
+    assert!(registry.is_tag(undeclared) && !registry.contains(undeclared, entity));
+    assert!(registry.is_tag(declared) && !registry.contains(declared, bystander));
+    assert!(registry.is_tag(declared) && registry.contains(declared, entity));
 }
 
 #[test]

@@ -51,12 +51,12 @@ pub record Dispatches (handlers : List Entity) (first : List ComponentEvent) (do
 -- ---- Jobs
 
 abbrev pub declared_of : {T : Type 0} → KeyValue T → Declared
-declared_of key = record { reads = []; writes = key.id.index ∷ []; filter = requiring (key.id.index ∷ []); kind = Typed }
+declared_of key = record { reads = []; writes = key.id.index ∷ []; filter = requiring (key.id.index ∷ []); kind = Typed; whole_registry = false }
 
 abbrev pub declared_of_pair : {A B : Type 0} → KeyValue A × KeyValue B → Declared
 declared_of_pair keys = record {
     reads = []; writes = keys.0.id.index ∷ keys.1.id.index ∷ [];
-    filter = requiring (keys.0.id.index ∷ keys.1.id.index ∷ []); kind = Typed;
+    filter = requiring (keys.0.id.index ∷ keys.1.id.index ∷ []); kind = Typed; whole_registry = false;
 }
 
 abbrev pub record_of : Job → Declared → JobRecord
@@ -72,7 +72,7 @@ record_of job declared = record {
 }
 
 abbrev pub structural : Declared
-structural = record { reads = []; writes = []; filter = requiring []; kind = Structural Any }
+structural = record { reads = []; writes = []; filter = requiring []; kind = Structural Any; whole_registry = true }
 
 -- The registry has a new entity, which is a job with this record, and keeps every key and user entity.
 abbrev pub IsJob : Ends → MutValue Registry → Job → Declared → Entity → Type 0
@@ -108,3 +108,8 @@ pub record Runs (handlers : List Entity) (jobs : List Declared) (first : List Co
   pub lengths : length ran.stages ≡ length stages
   pub each : (place : ℕ) (stage : Stage ℕ) → get_elem? ran.stages place ≡ Some stage
       → (get_elem? stages place ≡ Some stage.jobs) × After handlers (has_structural (as_jobs jobs) stage.jobs) stage.handled
+
+-- That no handler was given an event, before, between or after the stages.
+pub record NoneHandled (ran : Ran ℕ) : Type 0 where
+  pub first : ran.first.trace ≡ []
+  pub after : (place : ℕ) (stage : Stage ℕ) (done : Dispatched) → get_elem? ran.stages place ≡ Some stage → stage.handled ≡ Some done → done.trace ≡ []

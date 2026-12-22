@@ -13,27 +13,37 @@ pub struct Access {
     writes: Vec<u32>,
     filter: Filter,
     kind: JobKind,
+    /// Whether the job is given the registry itself, and so may change anything.
+    whole_registry: bool,
 }
 
 impl Model for Access {
     ghost Value = { specs.Declared };
     ghost Access = {
-        λ reads writes filter kind. record { reads = reads; writes = writes; filter = filter; kind = kind }
+        λ reads writes filter kind whole_registry. record {
+          reads = reads; writes = writes; filter = filter; kind = kind; whole_registry = whole_registry;
+        }
     };
 }
 
 impl Access {
     pub fn new() -> Access
-        ensures { result ≡ record { reads = []; writes = []; filter = specs.requiring []; kind = specs.Typed } }
+        ensures { result ≡ record { reads = []; writes = []; filter = specs.requiring []; kind = specs.Typed; whole_registry = false } }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), filter: Filter::default(), kind: JobKind::Typed }
+        Access { reads: Vec::new(), writes: Vec::new(), filter: Filter::default(), kind: JobKind::Typed, whole_registry: false }
     }
 
     /// For a job that is given the registry itself, so that nothing may run beside it, and that may edit any entity.
     pub fn structural() -> Access
         ensures { result ≡ specs.structural }
     {
-        Access { reads: Vec::new(), writes: Vec::new(), filter: Filter::default(), kind: JobKind::Structural(Reach::Any) }
+        Access {
+            reads: Vec::new(),
+            writes: Vec::new(),
+            filter: Filter::default(),
+            kind: JobKind::Structural(Reach::Any),
+            whole_registry: true,
+        }
     }
 
     /// Reads the component, and requires it, as `read` in a request does: the job runs only for entities that have
@@ -72,6 +82,24 @@ impl Access {
         self.kind.is_structural()
     }
 
+    pub(crate) fn is_whole_registry(&self) -> bool
+        ensures { result ≡ self.now.whole_registry }
+    {
+        self.whole_registry
+    }
+
+    /// Whether it writes each of these components.
+    pub(crate) fn has_writes(&self, components: &[u32]) -> bool
+        ensures { result ≡ true → (component : ℕ) → specs.IsIn component components.now → specs.IsIn component self.now.writes }
+    {
+        for which in 0..components.len() {
+            if !self.has_write(components[which]) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(crate) fn has_write(&self, component: u32) -> bool
         ensures { result ≡ specs.member component self.now.writes }
     {
@@ -87,17 +115,20 @@ impl Access {
     /// The access that the request declares, for a job that runs for the entities that the filter keeps.
     pub fn of<A: Ask>(ask: &A, filter: Filter) -> Access
         ensures { result.kind ≡ specs.Typed }
+        ensures writes { result.writes ≡ A-Ask.written ask.now }
+        ensures lent { result.whole_registry ≡ false }
     {
         let mut reads = Vec::new();
         let mut writes = Vec::new();
         ask.declare(&mut reads, &mut writes);
-        Access { reads, writes, filter, kind: JobKind::Typed }
+        Access { reads, writes, filter, kind: JobKind::Typed, whole_registry: false }
     }
 
     /// The access of a structural job that runs for the entities that the filter keeps, and that adds and removes the
     /// declared components.
     pub fn structural_of<A: Ask>(ask: &A, filter: Filter, reach: Reach, declared: &[Entity]) -> Access
         ensures { result.kind ≡ specs.Structural reach }
+        ensures lent { result.whole_registry ≡ false }
         ensures writes { result.writes ≡ specs.may_write (A-Ask.written ask.now) declared.now }
     {
         let mut reads = Vec::new();
@@ -106,7 +137,7 @@ impl Access {
         for which in 0..declared.len() {
             writes.push(declared[which].index());
         }
-        Access { reads, writes, filter, kind: JobKind::Structural(reach) }
+        Access { reads, writes, filter, kind: JobKind::Structural(reach), whole_registry: false }
     }
 
     /// What the registry records of the job.

@@ -11,6 +11,8 @@ pub record Declared : Type 0 where
   -- Which entities the job runs for.
   pub filter : Filter
   pub kind : JobKind
+  -- Whether it is given the registry itself, and so may change anything.
+  pub whole_registry : Bool
 
 -- A filter that keeps the entities that have each of these components.
 abbrev pub requiring : List ℕ → Filter

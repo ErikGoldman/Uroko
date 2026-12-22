@@ -2,15 +2,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Stage ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc
+from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    List, Some, [], false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌%◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, List, Some, [], eqb, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌%◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌||◌
 use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.crate.proofs.Hooks use get_mapped, map_pushed, map_set, take_all
-from Rattle.jobs.crate.proofs.Runs use counts_up, member_at, pushed_at, take_more
-from Rattle.jobs.specs use NoneWrites, shared_accesses_of
+from Rattle.jobs.crate.proofs.Runs use counts_up, lent_wider, member_at, pushed_at, take_more
+from Rattle.jobs.specs use ChangesOnly, Declared, IsIn, NoneWrites, shared_accesses_of, written_by
+from Rattle.registry.specs.Lemmas.Framing use only_lent, only_then, only_these
+from Rattle.registry.specs.Lemmas.Lists use in_first, in_second
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.schedule.specs use member
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from native.Bool use eqb-eq-true_iff
 from native.List use get_elem?, set, take
 from RattleLanguage.Target use address_space
@@ -102,11 +106,29 @@ stage-impl-Borrower-a-for-Takers-a-offer-returns-then-has_write known =
       held = λ _ _ _ _. record {};
     }
 
+-- ---- What the jobs write
+
+pub is_in_if_member : (index : ℕ) (list : List ℕ) → member index list ≡ true → IsIn index list
+is_in_if_member index [] never = absurd (grind only never)
+is_in_if_member index (first ∷ rest) is = go (eqb index first) refl (is_in_if_member index rest)
+  where
+    go : (same : Bool) → eqb index first ≡ same → (member index rest ≡ true → IsIn index rest) → IsIn index (first ∷ rest)
+    go true same _ = inl ((eqb-eq-true_iff index first).0 same)
+    go false apart later = inr (later (ap (λ same. same || member index rest) (sym apart) ∙ is))
+
+written_here : (jobs : List Declared) (place : ℕ) (job : Declared) (index : ℕ) → get_elem? jobs place ≡ Some job → IsIn index job.writes
+    → IsIn index (written_by jobs)
+written_here [] _ _ _ never _ = absurd (grind only never)
+written_here (first ∷ rest) zero job index at is_in =
+    let is : first ≡ job = grind only at in
+    in_first index first.writes (written_by rest) (subst (λ (it : Declared). IsIn index it.writes) (sym is) is_in)
+written_here (first ∷ rest) (suc place) job index at is_in = in_second index first.writes (written_by rest) (written_here rest place job index at is_in)
+
 -- ---- `run_stage`
 
 pub stage-run_stage-loop-next-preserved {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.stage-run_stage-loop-next-preserved-goal {𝓁}
 stage-run_stage-loop-next-preserved _ known =
-    let (fits, unchanged, apart) = known.loop-next.invariant in
+    let (fits, unchanged, apart, changed) = known.loop-next.invariant in
     let at_job = known.element-jobs.is in
     let here = known.loop-next.next in
     let job = known.element-jobs.value in
@@ -115,11 +137,14 @@ stage-run_stage-loop-next-preserved _ known =
       elim known.match-body.branch [
         | inl way ↦ λ none. absurd (none here job way.element-accesses.value at_job way.element-accesses.is
             (sym way.assert!is_structural.ensures.value ∙ way.assert!if-is_structural.is))
-        | inr way ↦ λ none. way.registry-is ∙ unchanged none
+        | inr (inl way) ↦ λ none. absurd (none here job way.element-accesses.value at_job way.element-accesses.is
+            (sym way.assert!is_structural-in-WholeRegistry.ensures.value ∙ way.assert!if-is_structural-in-WholeRegistry.is))
+        | inr (inr way) ↦ λ none. way.registry-is ∙ unchanged none
       ],
       elim known.match-body.branch [
         | inl way ↦ λ index none. subst (λ it. NoneWrites (shared_accesses_of it) index) (sym way.takers-takers-is) (apart index none)
-        | inr way ↦ λ index none place access at.
+        | inr (inl way) ↦ λ index none. subst (λ it. NoneWrites (shared_accesses_of it) index) (sym way.takers-takers-is) (apart index none)
+        | inr (inr way) ↦ λ index none place access at.
             let access_here = way.element-accesses.value in
             let pushed : shared_accesses_of known.match-body.takers-takers
                 ≡ shared_accesses_of known.loop-next.takers-takers ++ (access_here ∷ []) =
@@ -131,7 +156,38 @@ stage-run_stage-loop-next-preserved _ known =
               | inr (_, is) ↦ λ writes_it. none here job access_here at_job way.element-accesses.is
                   (ap (λ it. member index it.writes) (sym is) ∙ writes_it)
             ]
-      ])
+      ],
+      λ none.
+        let all = written_by known.args.accesses.now in
+        let before = known.args.registry.old in
+        let so_far = changed none in
+        elim known.match-body.branch [
+          | inl way ↦ subst (ChangesOnly all before) (sym way.registry-is) (elim way.if-skipped.branch [
+              | inl skipped ↦ subst (ChangesOnly all before) (sym skipped.registry-is) so_far
+              | inr runs ↦
+                  let ran = runs.of_call-else-skipped.ensures.ran.lower in
+                  let access = ran.element-value-accesses in
+                  subst (ChangesOnly all before) (sym (runs.registry-is ∙ ran.end-value.1.0))
+                    (only_then all before known.loop-next.registry ran.borrow-run.new so_far
+                      (only_these access.value.writes all known.loop-next.registry ran.borrow-run.new
+                        (λ index is_in. written_here known.args.accesses.now job access.value index access.is is_in) ran.run.ensures))
+            ])
+          | inr (inl way) ↦ absurd (none here job way.element-accesses.value at_job way.element-accesses.is
+              (sym way.assert!is_whole_registry-then-is_structural.ensures.value ∙ way.assert!if-is_whole_registry-then-is_structural.is))
+          | inr (inr way) ↦ subst (ChangesOnly all before) (sym way.registry-is) so_far
+        ])
+
+pub stage-run_stage-returns-clause-changes {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ → needs.stage-run_stage-returns-clause-changes-goal {𝓁}
+stage-run_stage-returns-clause-changes _ known none =
+    let all = written_by known.args.accesses.now in
+    let (_, _, apart, changed) = known.loop-next.invariant in
+    only_then all known.args.registry.old known.loop-next.registry known.args.registry.new (changed none)
+      (only_lent all known.loop-next.registry known.args.registry.new known.lend_each-entities.ensures.valid
+        (lent_wider (λ index not_written. apart index (λ next place job _ at writes.
+            not_written (written_here known.args.accesses.now place job index at (is_in_if_member index job.writes writes))))
+          known.lend_each-entities.ensures.value))
 
 pub stage-run_stage-in_bounds-value {𝓁} : ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.stage-run_stage-in_bounds-value-goal {𝓁}
 stage-run_stage-in_bounds-value _ known =

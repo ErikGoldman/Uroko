@@ -5,14 +5,15 @@ mod Framing where
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, refl, true, ℕ, ◌++◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.registry.specs.Components use Component, IsSame
-from Rattle.registry.specs.Groups use ChangesOnly, Regrouped, SameRows
+from Rattle.registry.specs.Groups use ChangesOnly, Regrouped, Row, SameRows, TouchesOnly, flags_at, row_at, row_of
 from Rattle.registry.specs.Lemmas.Lists use in_or_not
 from Rattle.registry.specs.Lemmas.Worlds use found_at
 from Rattle.registry.specs.Worlds use Changes, ChangedAt, Fires, IsRegistry, LeftBy, LentEach, World, alive
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
 from Rattle.storage.specs.Lemmas.Lists use updated_other, updated_same
-from Rattle.storage.specs.Lists use IsIn
-from Rattle.storage.types use entity-Entity as Entity
+from Rattle.storage.specs.Columns use flags_of, value_at
+from Rattle.storage.specs.Lists use IsIn, place_of
+from Rattle.storage.types use entity-Entity as Entity, sparse_set-Changes as Flags
 from RattleOwnership.References use MutValue
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -124,25 +125,87 @@ only_for_live world id entity fired Holds when_dead when_alive = go (alive world
     go true live = only_fired world id fired Holds (when_alive live)
     go false dead = subst (ChangesOnly [ id.index ] world.old) (sym (when_dead dead)) (only_itself [ id.index ] world.old)
 
--- Moving rows, and then lending each component to one who changes only these.
-pub only_lent : (allowed : List ℕ) (old packed new : World) → Regrouped old packed → IsRegistry packed
-    → LentEach (λ old new. (IsIn old.id.index allowed → ⊥) → new ≡ old) packed new → ChangesOnly allowed old new
-only_lent allowed old packed new regrouped valid lent = record {
-  entities = lent.entities ∙ regrouped.entities;
-  holder = lent.holder ∙ regrouped.holder;
-  jobs = lent.jobs ∙ regrouped.jobs;
-  absent = λ index none. subst (λ at. Changed at (new.components index)) (regrouped.absent index none) (lent.each index);
+-- Packing the components moves rows but changes none.
+pub only_regrouped : (allowed : List ℕ) (old packed : World) → Regrouped old packed → ChangesOnly allowed old packed
+only_regrouped allowed old packed regrouped = record {
+  entities = regrouped.entities;
+  holder = regrouped.holder;
+  jobs = regrouped.jobs;
+  absent = regrouped.absent;
   present = λ index component found.
-    let (moved, at_moved, rows) = regrouped.rows index component found in
-    let (now, at_now, (stays, leaves)) = subst (λ at. Changed at (new.components index)) at_moved (lent.each index) in
-    (now, at_now, same_then component moved now rows.same stays.same,
+    let (moved, at_moved, rows) = regrouped.rows index component found in (moved, at_moved, rows.same, inl rows);
+}
+
+-- Lending each component to one who changes only these.
+pub only_lent : (allowed : List ℕ) (old new : World) → IsRegistry old
+    → LentEach (λ old new. (IsIn old.id.index allowed → ⊥) → new ≡ old) old new → ChangesOnly allowed old new
+only_lent allowed old new valid lent = record {
+  entities = lent.entities;
+  holder = lent.holder;
+  jobs = lent.jobs;
+  absent = λ index none. subst (λ at. Changed at (new.components index)) none (lent.each index);
+  present = λ index component found.
+    let (now, at_now, (stays, leaves)) = subst (λ at. Changed at (new.components index)) found (lent.each index) in
+    (now, at_now, stays.same,
       elim (in_or_not index allowed) [
         | inl is_in ↦ inr is_in
         | inr not_in ↦
-            let unchanged = leaves (λ is_in. not_in (subst (λ index. IsIn index allowed) (valid.registered index moved at_moved).0 is_in)) in
-            inl (subst (SameRows component) (sym unchanged) rows)
+            let unchanged = leaves (λ is_in. not_in (subst (λ index. IsIn index allowed) (valid.registered index component found).0 is_in)) in
+            inl (subst (SameRows component) (sym unchanged) (same_rows_itself component))
       ]);
 }
   where
     Changed : Option Component → Option Component → Type 0
     Changed = ChangedAt (LeftBy (λ (old : Component) (new : Component). (IsIn old.id.index allowed → ⊥) → new ≡ old))
+
+-- ---- Entity indices
+
+pub touches_nothing : (May : (index member : ℕ) → Type 0) (world : World) → TouchesOnly May world world
+touches_nothing May world _ _ = inl refl
+
+pub touches_then : (May : (index member : ℕ) → Type 0) (old between new : World) → TouchesOnly May old between → TouchesOnly May between new
+    → TouchesOnly May old new
+touches_then May old between new first second index member = elim (first index member) [
+  | inl same ↦ elim (second index member) [ inl same' ↦ inl (same' ∙ same) | inr may ↦ inr may ]
+  | inr may ↦ inr may
+]
+
+pub touches_these : (Few All : (index member : ℕ) → Type 0) (old new : World) → ((index member : ℕ) → Few index member → All index member)
+    → TouchesOnly Few old new → TouchesOnly All old new
+touches_these Few All old new within touches index member = elim (touches index member) [
+  | inl same ↦ inl same
+  | inr may ↦ inr (within index member may)
+]
+
+-- A component that may not have changed has the same rows, and so the same members with the same changes.
+pub touches_if_only : (allowed : List ℕ) (old new : World) → ChangesOnly allowed old new → TouchesOnly (λ index _. IsIn index allowed) old new
+touches_if_only allowed old new only index member = go (old.components index) refl
+  where
+    flags_if : Option Component → Option Flags
+    flags_if at = elim at [ None ↦ None | Some component ↦ flags_of component.entities member ]
+    flags_in : Option Row → Option Flags
+    flags_in row = elim row [ None ↦ None | Some row ↦ row.changes ]
+    from_row : (component : Component) → flags_of component.entities member ≡ flags_in (row_of component member)
+    from_row component = by_place (place_of component.entities.members member)
+      where
+        by_place : (at : Option ℕ) → value_at component.entities.changes at ≡ flags_in (row_at component at)
+        by_place None = refl
+        by_place (Some _) = refl
+    go : (at : Option Component) → old.components index ≡ at → (flags_at new index member ≡ flags_at old index member) ⊎ IsIn index allowed
+    go None none = inl (ap flags_if (only.absent index none) ∙ sym (ap flags_if none))
+    go (Some component) found =
+        let (now, at_now, _, rows) = only.present index component found in
+        elim rows [
+          | inl same ↦ inl (ap flags_if at_now ∙ from_row now ∙ ap flags_in (same.rows member) ∙ sym (from_row component) ∙ sym (ap flags_if found))
+          | inr is_in ↦ inr is_in
+        ]
+
+-- Taking the events that were recorded changes no component.
+pub only_events : (allowed : List ℕ) (world : World) (events : List ComponentEvent) → ChangesOnly allowed world (record world { events = events })
+only_events allowed world events = record {
+  entities = refl;
+  holder = refl;
+  jobs = refl;
+  absent = λ _ none. none;
+  present = λ _ component found. (component, found, same_itself component, inl (same_rows_itself component));
+}

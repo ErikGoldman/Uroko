@@ -19,6 +19,8 @@ pub(crate) enum Body {
     Typed(Box<dyn Typed + Drop>),
     /// Given the registry, and the entities that the options list, if they list any.
     Structural(Box<dyn Restructure + Drop>),
+    /// Given the registry, to do as it likes with.
+    WholeRegistry(Box<dyn FnMut(&mut Registry) + Unconditional + Drop>),
 }
 
 impl Drop for Body {
@@ -35,13 +37,15 @@ pub(crate) trait Typed {
     fn matching(&self, registry: &mut Registry) -> Vec<Entity>;
 }
 
-/// A structural job's body, which is given the registry.
+/// The body of a structural job that has a request, and adds and removes the components that it declared.
 pub(crate) trait Restructure {
-    /// Runs the body, for the entities that the options list, if they list any.
-    fn run(&mut self, registry: &mut Registry, listed: Option<&[Entity]>);
+    /// Runs the body, for the entities that the options list, if they list any. It changes only what the job's access
+    /// says that it writes.
+    fn run(&mut self, registry: &mut Registry, listed: Option<&[Entity]>, access: &Access)
+        ensures { specs.ChangesOnly access.now.writes registry.old registry.new };
 
-    /// The entities that the request keeps now, or None if the job has no request and is given the whole registry.
-    fn matching(&self, registry: &mut Registry) -> Option<Vec<Entity>>;
+    /// The entities that the request keeps now.
+    fn matching(&self, registry: &mut Registry) -> Vec<Entity>;
 }
 
 /// A job's body with the views that the job was lent, ready to run on any thread.
@@ -247,8 +251,8 @@ impl<'a> Borrower<'a> for Takers<'a> {
 
 /// Runs these jobs, for the listed entities only if there is a list, the typed ones at once on the pool if there is
 /// one and they are lent at least `min_shared_values`. A job that `skipped` marks has its turn, which calls nothing. A
-/// typed job changes only the components that its access writes, since it is lent views of no others. A structural
-/// job has to be alone in its stage. Returns a receipt for each job, in order, and panics if any is missing.
+/// job changes only the components that its access writes, unless it is given the whole registry. A structural job
+/// has to be alone in its stage. Returns a receipt for each job, in order, and panics if any is missing.
 #[partial]
 pub(crate) fn run_stage<P: Pool>(
     registry: &mut Registry,
@@ -269,6 +273,10 @@ pub(crate) fn run_stage<P: Pool>(
           → specs.LentEach (λ old new. specs.NoneWritesIn accesses.now jobs.now old.id.index → new ≡ old)
               registry.old registry.new
     }
+    ensures changes {
+        specs.NoneWhole accesses.now jobs.now
+          → specs.ChangesOnly (specs.written_by accesses.now) registry.old registry.new
+    }
     panics_only_if { ⊤ }
 {
     let mut waiting: Vec<Option<&mut Body>> = Vec::new();
@@ -286,7 +294,16 @@ pub(crate) fn run_stage<P: Pool>(
                 if skipped[job] {
                     receipts.push(Receipt::of_call(job, || {}));
                 } else {
-                    receipts.push(Receipt::of_call(job, || run.run(registry, listed)));
+                    receipts.push(Receipt::of_call(job, || run.run(registry, listed, &accesses[job])));
+                }
+            }
+            Body::WholeRegistry(run) => {
+                assert!(accesses[job].is_structural(), "only a structural job is given the registry");
+                assert!(accesses[job].is_whole_registry(), "a job given the whole registry says so");
+                if skipped[job] {
+                    receipts.push(Receipt::of_call(job, || {}));
+                } else {
+                    receipts.push(Receipt::of_call(job, || run(registry)));
                 }
             }
             Body::Typed(typed) => {

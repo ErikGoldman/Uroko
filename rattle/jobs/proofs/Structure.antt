@@ -4,19 +4,21 @@ from RattleGenerated.Prelude use ThisTarget
 mod Structure ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌, ◌⊎◌
 use Rattle.jobs.crate.needs as needs
-from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not, take_next
 from Rattle.jobs.crate.proofs.Hooks use append_assoc, append_nothing, take_all
 from Rattle.jobs.types use structural-Edit as Edit
-from Rattle.jobs.specs use ChangesOnly, Edits, Entity, IsIn, asked_of, indices_of, may_write
+from Rattle.jobs.specs use ChangesOnly, TouchesOnly, Edits, Entity, IsIn, asked_of, indices_of, may_write
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.registry.specs use World
-from Rattle.registry.specs.Lemmas.Framing use only_for_live, only_itself, only_then, only_these
+from Rattle.registry.specs.Lemmas.Framing use only_for_live, only_itself, only_then, only_these, touches_if_only, touches_nothing, touches_then, touches_these
 from Rattle.registry.specs.Lemmas.Lists use in_first, in_second, indices_pushed
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-Entity-impl-PartialEq-members, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from RattleLanguage.Target use address_space
+from Rattle.jobs.crate.proofs.Stage use is_in_if_member
+from Rattle.storage.specs.Lemmas.Lists use place_of_in
 from native.List use get_elem?, take
 from native.Nat use mod-eq_of_lt
 from std.Path use ap, subst, sym, ◌∙◌
@@ -29,19 +31,13 @@ equal_entities left right is =
     let index : left.index ≡ right.index = grind only is in
     λ i. record { version = version i; index = index i }
 
-index_among : (declared : List Entity) (place : ℕ) (item : Entity) → get_elem? declared place ≡ Some item → (index : ℕ) → index ≡ item.index
-    → IsIn index (indices_of declared)
-index_among [] _ _ never _ _ = absurd (grind only never)
-index_among (first ∷ _) zero item at index same = (let is : first ≡ item = grind only at in inl (same ∙ sym (ap (λ (it : Entity). it.index) is)))
-index_among (_ ∷ rest) (suc place) item at index same = inr (index_among rest place item at index same)
-
 asked_too : (edits : List Edit) (edit : Edit) → asked_of (edits ++ [ edit ]) ≡ asked_of edits ++ [ record { component = edit.component; target = edit.target } ]
 asked_too [] edit = refl
 asked_too (first ∷ rest) edit = ap (λ later. record { component = first.component; target = first.target } ∷ later) (asked_too rest edit)
 
 mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
-  pub structural-impl-Edit-make-returns : needs.structural-impl-Edit-make-returns-goal {𝓁}
-  structural-impl-Edit-make-returns known =
+  pub structural-impl-Edit-make-returns-clause-changes : needs.structural-impl-Edit-make-returns-clause-changes-goal {𝓁}
+  structural-impl-Edit-make-returns-clause-changes known =
       let unchanged : known.args.registry.new ≡ known.args.registry.old → ChangesOnly [ known.args.self.component.index ] known.args.registry.old known.args.registry.new =
         λ same. subst (ChangesOnly [ known.args.self.component.index ] known.args.registry.old) (sym same)
           (only_itself [ known.args.self.component.index ] known.args.registry.old) in
@@ -54,24 +50,38 @@ mod _ {𝓁} ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
             | inl tag ↦ only_for_live known.args.registry known.args.self.component known.args.self.target _ _ tag.remove_by_id.ensures.when_dead tag.remove_by_id.ensures.when_alive
             | inr other ↦ unchanged other.end-registry
           ]
-        | inr (inr way) ↦ way.make.ensures.value
+        | inr (inr way) ↦ way.make.ensures.changes
       ]
+
+  pub structural-impl-Edits-apply-loop-edit-init : needs.structural-impl-Edits-apply-loop-edit-init-goal {𝓁}
+  structural-impl-Edits-apply-loop-edit-init known =
+      (only_itself known.args.access.now.writes known.args.registry.old, λ entity _. touches_nothing (λ _ member. member ≡ entity.index) known.args.registry.old)
 
   pub structural-impl-Edits-apply-loop-edit-preserved : needs.structural-impl-Edits-apply-loop-edit-preserved-goal {𝓁}
   structural-impl-Edits-apply-loop-edit-preserved known =
-      let allowed = indices_of known.args.declared.now in
+      let allowed = known.args.access.now.writes in
       let before = known.args.registry.old in
-      elim known.if-contains.branch [
+      let edit = known.in-Some.field-0 in
+      let (changes, touches) = known.loop-edit.invariant in
+      elim known.after-if-has_write.branch [
         | inl way ↦
-            subst (ChangesOnly allowed before) (sym way.registry-is)
-              (only_then allowed before known.loop-edit.registry way.borrow-make.new known.loop-edit.invariant
-                (only_these [ known.in-Some.field-0.component.index ] allowed known.loop-edit.registry way.borrow-make.new
-                  (λ index one.
-                    let (place, item, at, is_it) = known.contains.ensures.value.0 way.if-contains.is in
-                    let same : index ≡ item.index = (elim one [ inl is ↦ is | inr never ↦ absurd never ])
-                          ∙ sym (ap (λ (id : Entity). id.index) (equal_entities {𝓁} item known.in-Some.field-0.component is_it)) in
-                    index_among known.args.declared.now place item at index same) way.make.ensures.value))
-        | inr way ↦ subst (ChangesOnly allowed before) (sym way.registry-is) known.loop-edit.invariant
+            let allows : IsIn edit.component.index allowed =
+              subst (λ index. IsIn index allowed) known.index.ensures.value
+                (is_in_if_member known.index.result allowed (sym known.has_write.ensures.value ∙ way.if-has_write.is)) in
+            (subst (ChangesOnly allowed before) (sym way.registry-is)
+              (only_then allowed before known.loop-edit.registry way.borrow-make.new changes
+                (only_these [ edit.component.index ] allowed known.loop-edit.registry way.borrow-make.new
+                  (λ index one. elim one [ inl is ↦ subst (λ index. IsIn index allowed) (sym is) allows | inr never ↦ absurd never ])
+                  way.make.ensures.changes)),
+              λ entity is_only.
+                let on_it : edit.target ≡ entity = way.is_on.ensures.value way.if-is_on.is entity is_only in
+                subst (TouchesOnly (λ _ member. member ≡ entity.index) before) (sym way.registry-is)
+                  (touches_then (λ _ member. member ≡ entity.index) before known.loop-edit.registry way.borrow-make.new (touches entity is_only)
+                    (touches_these (λ _ member. member ≡ edit.target.index) (λ _ member. member ≡ entity.index) known.loop-edit.registry way.borrow-make.new
+                      (λ _ member is. is ∙ ap (λ (it : Entity). it.index) on_it) way.make.ensures.touches)))
+        | inr way ↦
+            (subst (ChangesOnly allowed before) (sym way.registry-is) changes,
+              λ entity is_only. subst (TouchesOnly (λ _ member. member ≡ entity.index) before) (sym way.registry-is) (touches entity is_only))
       ]
 
 pub structural-impl-ChangesValue-for-Removes-T-make-returns {𝓁} : ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
@@ -80,10 +90,17 @@ structural-impl-ChangesValue-for-Removes-T-make-returns generics known = elim kn
     | inl way ↦
         let same : known.args.self.old.field-0.id ≡ known.args.component =
           sym known.id.ensures.value ∙ equal_entities {𝓁} known.id.result known.args.component (sym known.eq.ensures.value ∙ way.if-eq.is) in
-        subst (λ (id : Entity). ChangesOnly [ id.index ] known.args.registry.old known.args.registry.new) same
-          (only_for_live known.args.registry known.args.self.old.field-0.id known.args.target _ _ way.remove.ensures.when_dead way.remove.ensures.when_alive)
-    | inr way ↦ subst (ChangesOnly [ known.args.component.index ] known.args.registry.old) (sym way.end-registry)
-        (only_itself [ known.args.component.index ] known.args.registry.old)
+        record {
+          changes = subst (λ (id : Entity). ChangesOnly [ id.index ] known.args.registry.old known.args.registry.new) same
+            (only_for_live known.args.registry known.args.self.old.field-0.id known.args.target _ _ way.remove.ensures.when_dead way.remove.ensures.when_alive);
+          touches = way.remove.ensures.touches;
+        }
+    | inr way ↦ record {
+        changes = subst (ChangesOnly [ known.args.component.index ] known.args.registry.old) (sym way.end-registry)
+          (only_itself [ known.args.component.index ] known.args.registry.old);
+        touches = subst (TouchesOnly (λ _ member. member ≡ known.args.target.index) known.args.registry.old) (sym way.end-registry)
+          (touches_nothing (λ _ member. member ≡ known.args.target.index) known.args.registry.old);
+      }
   ]
 
 pub structural-impl-Edits-take-returns {𝓁} : needs.structural-impl-Edits-take-returns-goal {𝓁}
@@ -128,60 +145,22 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       known.loop-which.invariant ∙ ap (may_write (generics.A-Ask.written known.args.ask.now))
         (take_all known.args.declared.now known.loop-which.which (subst (λ count. count ≤ known.loop-which.which) known.len.ensures.value known.loop-which-test.is))
 
+pub access-impl-Access-has_writes-loop-which-preserved {𝓁} : needs.access-impl-Access-has_writes-loop-which-preserved-goal {𝓁}
+access-impl-Access-has_writes-loop-which-preserved known place component below at =
+    let which = known.loop-which.which in
+    let then : (which + 1) % address_space known.target ≡ which + 1 = mod-eq_of_lt (omega only (known.loop-which-test.is, known.len.range)) in
+    elim (same_or_not place which) [
+      | inl same ↦
+          let is_it : component ≡ known.element-components.value = grind only (at, ap (get_elem? known.args.components.now) same, known.element-components.is) in
+          subst (λ component. IsIn component known.args.self.now.writes) (sym is_it)
+            (is_in_if_member known.element-components.value known.args.self.now.writes (sym known.has_write.ensures.value ∙ known.if-not-has_write.is))
+      | inr apart ↦ known.loop-which.invariant place component (omega only (below, then, apart)) at
+    ]
+
+pub access-impl-Access-has_writes-returns {𝓁} : needs.access-impl-Access-has_writes-returns-goal {𝓁}
+access-impl-Access-has_writes-returns known _ component is_in =
+    let (place, at) = place_of_in known.args.components.now component is_in in
+    known.loop-which.invariant place component
+      (omega only (at_bound known.args.components.now place at, known.loop-which-test.is, known.len.ensures.value)) at
+
 -- ---- A run
-
-mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
-    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
-  pub structural-impl-Structural-A-F-2-run_until_edited-returns-else-view-clause-changes : needs.structural-impl-Structural-A-F-2-run_until_edited-returns-else-view-clause-changes-goal {𝓁}
-  structural-impl-Structural-A-F-2-run_until_edited-returns-else-view-clause-changes generics known =
-      only_these (generics.A-Ask.written known.args.self.old.ask) _ known.args.registry.old _
-        (λ index is_in. in_first index (generics.A-Ask.written known.args.self.old.ask) (indices_of known.args.self.old.declared) is_in) known.view-view.ensures.frames
-
-  pub structural-impl-Structural-A-F-2-run_until_edited-returns-then-not-is_empty-clause-changes : needs.structural-impl-Structural-A-F-2-run_until_edited-returns-then-not-is_empty-clause-changes-goal {𝓁}
-  structural-impl-Structural-A-F-2-run_until_edited-returns-then-not-is_empty-clause-changes generics known =
-      only_these (generics.A-Ask.written known.args.self.old.ask) _ known.args.registry.old _
-        (λ index is_in. in_first index (generics.A-Ask.written known.args.self.old.ask) (indices_of known.args.self.old.declared) is_in) known.view-view.ensures.frames
-
-  pub structural-impl-Structural-A-F-2-run_until_edited-returns-clause-changes : needs.structural-impl-Structural-A-F-2-run_until_edited-returns-clause-changes-goal {𝓁}
-  structural-impl-Structural-A-F-2-run_until_edited-returns-clause-changes generics known =
-      only_these (generics.A-Ask.written known.args.self.old.ask) _ known.args.registry.old _
-        (λ index is_in. in_first index (generics.A-Ask.written known.args.self.old.ask) (indices_of known.args.self.old.declared) is_in) known.view-view.ensures.frames
-
-  pub structural-impl-Structural-A-F-2-run_for-returns-in-None-clause-changes : needs.structural-impl-Structural-A-F-2-run_for-returns-in-None-clause-changes-goal {𝓁}
-  structural-impl-Structural-A-F-2-run_for-returns-in-None-clause-changes generics known =
-      only_these (generics.A-Ask.written known.args.self.old.ask) _ known.args.registry.old _
-        (λ index is_in. in_first index (generics.A-Ask.written known.args.self.old.ask) (indices_of known.args.self.old.declared) is_in) (subst (ChangesOnly _ known.args.registry.old) (sym known.end-registry) known.view.ensures.frames)
-
-  pub structural-impl-Structural-A-F-2-run_for-loop-next-init : needs.structural-impl-Structural-A-F-2-run_for-loop-next-init-goal {𝓁}
-  structural-impl-Structural-A-F-2-run_for-loop-next-init generics known =
-      let written = generics.A-Ask.written known.args.self.old.ask in
-      let declared = known.args.self.old.declared in
-      let allowed = may_write written declared in
-      let before = known.args.registry.old in
-      (refl, refl, elim known.match-listed.branch [
-        | inl way ↦ subst (ChangesOnly allowed before) (sym way.registry-is) (only_itself allowed before)
-        | inr way ↦ subst (ChangesOnly allowed before) (sym way.registry-is)
-            (only_these written allowed before way.borrow-view.new (λ index is_in. in_first index written (indices_of declared) is_in) way.view.ensures.frames)
-      ])
-
-  pub structural-impl-Structural-A-F-2-run_for-loop-next-preserved : needs.structural-impl-Structural-A-F-2-run_for-loop-next-preserved-goal {𝓁}
-  structural-impl-Structural-A-F-2-run_for-loop-next-preserved generics known =
-      let written = generics.A-Ask.written known.args.self.old.ask in
-      let declared = known.args.self.old.declared in
-      let allowed = may_write written declared in
-      let before = known.args.registry.old in
-      let ran = known.run_until_edited-next.ensures in
-      let (ask_is, declared_is, so_far) = known.loop-next.invariant in
-      let still_declared = ran.declares ∙ declared_is in
-      let run : ChangesOnly allowed known.loop-next.registry known.borrow-run_until_edited-2.new =
-        subst (λ allowed. ChangesOnly allowed known.loop-next.registry known.borrow-run_until_edited-2.new)
-          (λ i. may_write (generics.A-Ask.written (ask_is i)) (declared_is i)) ran.changes in
-      let applied : ChangesOnly allowed known.borrow-run_until_edited-2.new known.borrow-apply-2.new =
-        only_these (indices_of declared) allowed known.borrow-run_until_edited-2.new known.borrow-apply-2.new
-          (λ index is_in. in_second index written (indices_of declared) is_in)
-          (subst (λ declared. ChangesOnly (indices_of declared) known.borrow-run_until_edited-2.new known.borrow-apply-2.new)
-            (known.deref-2.ensures.value ∙ still_declared) known.apply.ensures.value) in
-      (ran.asks ∙ ask_is, still_declared,
-        only_then allowed before known.loop-next.registry known.borrow-apply-2.new so_far
-          (only_then allowed known.loop-next.registry known.borrow-run_until_edited-2.new known.borrow-apply-2.new run applied))

@@ -1,6 +1,6 @@
 -- Which components a stage's jobs may change.
 
-from RattleGenerated.Prelude use Bool, List, Some, true, ℕ, ◌≡◌, ◌≢◌
+from RattleGenerated.Prelude use Bool, List, Some, [], true, ℕ, ◌++◌, ◌≡◌, ◌≢◌, ◌∷◌
 from Rattle.jobs.specs.Effects use Declared
 from Rattle.registry.specs use LentEach, Regrouped, World, is_structural
 from Rattle.schedule.specs use member
@@ -31,3 +31,11 @@ NoneWritesIn jobs stage index = EachOf (λ job. member index job.writes ≢ true
 
 abbrev pub NoneStructural : List Declared → (stage : List ℕ) → Type 0
 NoneStructural jobs stage = EachOf (λ job. is_structural job.kind ≢ true) jobs stage
+
+-- What any of the jobs writes.
+abbrev pub written_by : List Declared → List ℕ
+written_by [] = []
+written_by (job ∷ rest) = job.writes ++ written_by rest
+
+abbrev pub NoneWhole : List Declared → (stage : List ℕ) → Type 0
+NoneWhole jobs stage = EachOf (λ job. job.whole_registry ≢ true) jobs stage

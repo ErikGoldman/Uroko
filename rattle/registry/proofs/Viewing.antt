@@ -10,8 +10,9 @@ from Rattle.registry.crate.proofs.Groups use member_of_same
 from Rattle.registry.specs use
     AreHeld, Component, Entity, IsAsAsked, IsIn, IsKept, IsRegistry, Keeps, World, alive, component_at, has, has_any, has_at, has_member, if_is, is_alive, is_some,
     is_walk, no_filter, place_of, with_terms
-from Rattle.registry.specs.Groups use Regrouped, SameRows
-from Rattle.registry.specs.Lemmas.Framing use only_lent
+from Rattle.registry.specs.Groups use ChangesOnly, Regrouped, SameRows
+from Rattle.registry.specs.Worlds use LentEach
+from Rattle.registry.specs.Lemmas.Framing use only_lent, only_regrouped, only_then
 from Rattle.registry.specs.Lemmas.Worlds use is_itself
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
@@ -113,6 +114,11 @@ mod _ (old packed : World) (regrouped : Regrouped old packed) (valid : IsRegistr
             (λ place index at. sym (has_there index entity keep.alive) ∙ keep.required place index at)
             (λ place index at. sym (has_there index entity keep.alive) ∙ keep.excluded place index at)))
 
+only_packed_and_lent : (allowed : List ℕ) (old packed new : World) → Regrouped old packed → IsRegistry packed
+    → LentEach (λ old new. (IsIn old.id.index allowed → ⊥) → new ≡ old) packed new → ChangesOnly allowed old new
+only_packed_and_lent allowed old packed new regrouped valid lent =
+    only_then allowed old packed new (only_regrouped allowed old packed regrouped) (only_lent allowed packed new valid lent)
+
 -- ---- `view`
 
 pub registry-views-impl-Registry-3-view-returns-clause-keeps {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
@@ -153,7 +159,7 @@ pub registry-views-impl-Registry-3-view-returns-clause-frames {𝓁} : ⦃string
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     → needs.registry-views-impl-Registry-3-view-returns-clause-frames-goal {𝓁}
 registry-views-impl-Registry-3-view-returns-clause-frames generics known =
-    only_lent (generics.A-Ask.written known.args.ask.now) known.args.self.old known.borrow-pack_groups.new known.args.self.new
+    only_packed_and_lent (generics.A-Ask.written known.args.ask.now) known.args.self.old known.borrow-pack_groups.new known.args.self.new
       known.pack_groups.ensures.value known.lend_each-entities.ensures.valid known.lend_each-entities.ensures.value
 
 pub registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
@@ -161,5 +167,5 @@ pub registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames 
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     → needs.registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames-goal {𝓁}
 registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames generics known =
-    only_lent (generics.A-Ask.written known.args.ask.now) known.args.self.old known.borrow-pack_groups.new known.args.self.new
+    only_packed_and_lent (generics.A-Ask.written known.args.ask.now) known.args.self.old known.borrow-pack_groups.new known.args.self.new
       known.pack_groups.ensures.value known.lend_each-entities.ensures.valid known.lend_each-entities.ensures.value

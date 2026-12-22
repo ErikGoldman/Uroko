@@ -5,6 +5,7 @@ use std::marker::Model;
 
 use registry::{Ask, Entry, Key, Reach, Registry};
 
+use crate::Access;
 use crate::stage::{Restructure, matching_of};
 use storage::Entity;
 
@@ -28,7 +29,8 @@ impl Edit {
     /// Makes it, unless the component is no longer the registry's.
     #[partial]
     fn make(self, registry: &mut Registry)
-        ensures { specs.ChangesOnly [ self.component.index ] registry.old registry.new }
+        ensures changes { specs.ChangesOnly [ self.component.index ] registry.old registry.new }
+        ensures touches { specs.TouchesOnly (λ _ member. member ≡ self.target.index) registry.old registry.new }
         panics_only_if { ⊤ }
     {
         let Edit { component, target, change } = self;
@@ -53,7 +55,8 @@ trait ChangesValue {
     /// Makes it. The component is what the job was let change, so a change of any other isn't made: what a box holds
     /// can't promise which one it changes.
     fn make(&mut self, registry: &mut Registry, component: Entity, target: Entity)
-        ensures { specs.ChangesOnly [ component.index ] registry.old registry.new };
+        ensures changes { specs.ChangesOnly [ component.index ] registry.old registry.new }
+        ensures touches { specs.TouchesOnly (λ _ member. member ≡ target.index) registry.old registry.new };
 }
 
 #[derive_where(Drop)]
@@ -90,6 +93,16 @@ impl<T: Drop> ChangesValue for Removes<T> {
     }
 }
 
+/// Whether the target is the `only` entity, if there is one.
+fn is_on(only: Option<Entity>, target: Entity) -> bool
+    ensures { result ≡ true → (entity : specs.Entity) → only ≡ Some entity → target ≡ entity }
+{
+    match only {
+        Some(entity) => target == entity,
+        None => true,
+    }
+}
+
 /// The adds and removes that a structural job's body asks for. Each is made before the body is called for the next
 /// entity, so an entity that stops matching is skipped, as in C++. Each refuses a component that the job didn't
 /// declare, or another entity than the current one if the job's reach is `Current`, and returns whether it was
@@ -121,7 +134,7 @@ impl Model for Edits {
 }
 
 impl Edits {
-    fn new(reach: Reach, declared: Vec<Entity>) -> Edits {
+    pub(crate) fn new(reach: Reach, declared: Vec<Entity>) -> Edits {
         Edits { current: Entity::default(), reach, declared, pending: Vec::new() }
     }
 
@@ -217,40 +230,23 @@ impl Edits {
     }
 
     /// Makes the edits that are waiting, in the order that they were asked for, keeping the list's room for the
-    /// next ones. `declared` is the job's own list: a body can swap its `Edits` for another job's, which was let ask
-    /// for other components.
+    /// next ones. Each has to be one that the job's access allows and, if there is an `only` entity, on that one. It
+    /// was when it was asked for, but a body is lent its `Edits`, and no contract of a body says that it leaves
+    /// them so.
     #[partial]
-    fn apply(&mut self, registry: &mut Registry, declared: &[Entity])
-        ensures { specs.ChangesOnly (specs.indices_of declared.now) registry.old registry.new }
+    fn apply(&mut self, registry: &mut Registry, access: &Access, only: Option<Entity>)
+        ensures changes { specs.ChangesOnly access.now.writes registry.old registry.new }
+        ensures touches {
+            (entity : specs.Entity) → only ≡ Some entity
+              → specs.TouchesOnly (λ _ member. member ≡ entity.index) registry.old registry.new
+        }
         panics_only_if { ⊤ }
     {
         for edit in self.pending.drain(..) {
-            if declared.contains(&edit.component) {
+            if access.has_write(edit.component.index()) && is_on(only, edit.target) {
                 edit.make(registry);
             }
         }
-    }
-}
-
-/// A job that is given the whole registry, as `Jobs::add_structural` adds it.
-pub(crate) struct WholeRegistry<F>(pub(crate) F);
-
-impl<F: Drop> Drop for WholeRegistry<F> {
-    #[partial]
-    fn drop(&mut self)
-        panics_only_if { ⊤ };
-}
-
-impl<F: FnMut(&mut Registry) + Unconditional> Restructure for WholeRegistry<F> {
-    #[partial]
-    fn run(&mut self, registry: &mut Registry, _: Option<&[Entity]>)
-        panics_only_if { ⊤ }
-    {
-        (self.0)(registry)
-    }
-
-    fn matching(&self, _: &mut Registry) -> Option<Vec<Entity>> {
-        None
     }
 }
 
@@ -260,17 +256,17 @@ where
     F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional,
 {
     #[partial]
-    fn run(&mut self, registry: &mut Registry, listed: Option<&[Entity]>)
+    fn run(&mut self, registry: &mut Registry, listed: Option<&[Entity]>, access: &Access)
         panics_only_if { ⊤ }
     {
-        self.run_for(registry, listed)
+        self.run_for(registry, listed, access)
     }
 
     #[partial]
-    fn matching(&self, registry: &mut Registry) -> Option<Vec<Entity>>
+    fn matching(&self, registry: &mut Registry) -> Vec<Entity>
         panics_only_if { ⊤ }
     {
-        Some(matching_of(registry, &self.ask))
+        matching_of(registry, &self.ask)
     }
 }
 
@@ -278,15 +274,15 @@ where
 pub(crate) struct Structural<A, F> {
     ask: A,
     body: F,
-    declared: Vec<Entity>,
+    reach: Reach,
     edits: Edits,
 }
 
 impl<A, F> Structural<A, F> {
     pub(crate) fn new(ask: A, body: F, reach: Reach, declared: &[Entity]) -> Structural<A, F>
-        ensures { (result.ask ≡ ask) × (result.declared ≡ declared.now) }
+        ensures { (result.ask ≡ ask) × (result.reach ≡ reach) }
     {
-        Structural { ask, body, declared: declared.to_vec(), edits: Edits::new(reach, declared.to_vec()) }
+        Structural { ask, body, reach, edits: Edits::new(reach, declared.to_vec()) }
     }
 }
 
@@ -302,16 +298,26 @@ where
     F: for<'r> FnMut(&mut Edits, Entity, Entry<'r, A>) + Unconditional,
 {
     /// Calls the body for each entity that the request keeps when the job starts, or for each listed one, if it
-    /// still matches when its turn comes.
+    /// still matches when its turn comes. `access` is the job's own, which has to say what its request writes.
     #[partial]
-    fn run_for(&mut self, registry: &mut Registry, listed: Option<&[Entity]>)
-        ensures changes {
-            specs.ChangesOnly (specs.may_write (A-Ask.written self.old.ask) self.old.declared) registry.old registry.new
+    fn run_for(&mut self, registry: &mut Registry, listed: Option<&[Entity]>, access: &Access)
+        ensures changes { specs.ChangesOnly access.now.writes registry.old registry.new }
+        ensures touches {
+            self.old.reach ≡ specs.Current
+              → specs.TouchesOnly
+                  (λ index member. specs.IsIn index (A-Ask.written self.old.ask)
+                    ⊎ specs.RunsFor registry.old
+                        (specs.with_terms specs.no_filter (A-Ask.required self.old.ask) (A-Ask.excluded self.old.ask)
+                          (A-Ask.singletons self.old.ask))
+                        listed member)
+                  registry.old registry.new
         }
-        ensures asks { self.new.ask ≡ self.old.ask }
-        ensures declares { self.new.declared ≡ self.old.declared }
         panics_only_if { ⊤ }
     {
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        self.ask.declare(&mut reads, &mut writes);
+        assert!(access.has_writes(&writes), "a job's access says what its request writes");
         let targets = match listed {
             Some(listed) => listed.to_vec(),
             None => match registry.view(&self.ask) {
@@ -320,23 +326,21 @@ where
             },
         };
         let mut next = 0;
-        for _ in 0..targets.len() {
-            if next >= targets.len() {
-                return;
-            }
+        while next < targets.len() {
             next = self.run_until_edited(registry, &targets, next);
-            self.edits.apply(registry, &self.declared);
+            let only = if self.reach == Reach::Current { Some(targets[next - 1]) } else { None };
+            self.edits.apply(registry, access, only);
         }
     }
 
-    /// Calls the body for the targets from `from` on, until it asks for an edit. Returns where to go on from.
+    /// Calls the body for the targets from `from` on, until it asks for an edit. Returns where to go on from, after
+    /// the last that it was called for.
     #[partial]
     fn run_until_edited(&mut self, registry: &mut Registry, targets: &[Entity], from: usize) -> usize
-        ensures changes {
-            specs.ChangesOnly (specs.may_write (A-Ask.written self.old.ask) self.old.declared) registry.old registry.new
-        }
-        ensures asks { self.new.ask ≡ self.old.ask }
-        ensures declares { self.new.declared ≡ self.old.declared }
+        requires { from < length targets.now }
+        ensures goes_on { (from < result) × (result ≤ length targets.now) }
+        ensures changes { specs.ChangesOnly (A-Ask.written self.old.ask) registry.old registry.new }
+        ensures same { (self.new.ask ≡ self.old.ask) × (self.new.reach ≡ self.old.reach) }
         panics_only_if { ⊤ }
     {
         let Some(mut view) = registry.view(&self.ask) else { return targets.len() };

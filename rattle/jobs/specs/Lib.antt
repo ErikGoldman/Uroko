@@ -7,8 +7,8 @@ pub from Structure use *
 pub from Hooks use *
 pub from Stages use *
 pub from Effects use *
-pub from Rattle.registry.specs use ChangesOnly, ChangesTwo, Changes, Component, IsEach, IsIn, IsKeyOf, Keeps, IsTag, Kept, LentEach, StaysLent, indices_of, is_structural, no_filter, with_terms
-pub from Rattle.registry.types use Typed, Structural
+pub from Rattle.registry.specs use ChangesOnly, ChangesTwo, Changes, Component, IsEach, IsIn, IsKeyOf, Keeps, IsTag, Kept, LentEach, StaysLent, TouchesOnly, indices_of, is_structural, no_filter, with_terms
+pub from Rattle.registry.types use Current, Typed, Structural
 pub from Rattle.storage.specs.Handles use IsFull
 pub from Rattle.schedule.specs use EachOnce, Ordered, member
 pub from Rattle.storage.types use entity-Entity as Entity
