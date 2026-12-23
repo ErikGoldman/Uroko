@@ -6,6 +6,7 @@ pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub mod Hooks
 pub mod Runs
 pub mod Schedules
+pub mod Split
 pub mod Stage
 pub mod Structure
 pub mod Together

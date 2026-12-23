@@ -1,0 +1,15 @@
+-- The answers to the goals of `split`.
+from RattleGenerated.Prelude use ThisTarget
+mod Split ⦃this_target : ThisTarget⦄ where
+
+use Rattle.jobs.crate.needs as needs
+from Rattle.registry.contracts use key-Key-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, shared-ArcSlice-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
+
+pub split-walk-take-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → needs.split-walk-take-requires-goal {𝓁}
+split-walk-take-requires generics known =
+    (_, known.find_held-place.ensures.value known.in-Some-find_held.field-0 known.in-Some-find_held.is)

@@ -155,7 +155,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let index = known.element-members.value in
       let keeps = generics.A-Ask.keeps in
       let On = Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body.old in
-      let (so_far, ends, held, shared) = known.loop-position.invariant in
+      let (so_far, ends, held, shared, owned) = known.loop-position.invariant in
       let there : at which ≡ Some index = known.element-members.is in
       let inside : which < count = at_bound members which there in
       let then : (which + 1) % address_space known.target ≡ which + 1 =
@@ -174,7 +174,8 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let Next = λ (body : generics.F.Value) (query' : generics.A-Query.Value). On body query query' entities at (which + 1)
             × (known.if-start-known.value-field-1 ≡ true → known.if-start-known.value-field-0 ≡ known.args.known)
             × (generics.A-Ask.ready query' ≡ true)
-            × ((position index : ℕ) → position < known.args.known → at position ≡ Some index → generics.A-Ask.LinesUp query' index position) in
+            × ((position index : ℕ) → position < known.args.known → at position ≡ Some index → generics.A-Ask.LinesUp query' index position)
+            × ((position index : ℕ) → at position ≡ Some index → generics.A-Ask.Owns query' known.args.own index position) in
       let result : Next known.after-match-place.body known.after-match-place.query = elim known.after-match-place.branch [
           | inl way ↦
               let entity = way.live_at-entity.result in
@@ -188,16 +189,17 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
                     way.borrow-take.new way.borrow-body.new inside apart here (ap (keeps now) own ∙ keep) way.take.ensures.same
                     (subst (λ index. generics.A-Ask.Gives now index way.take.result way.borrow-take.new) (sym own) gave, way.body.ensures.value),
                   ends, way.take.ensures.held ∙ held,
-                  λ position index before is. way.take.ensures.lined_up index position (shared position index before is) ) in
+                  λ position index before is. way.take.ensures.lined_up index position (shared position index before is),
+                  λ position index is. way.take.ensures.own known.args.own index position (owned position index is) ) in
               subst (λ body. Next body known.after-match-place.query) (sym way.body-is) (subst (Next way.borrow-body.new) (sym way.query-is) next)
           | inr way ↦
               let next : Next known.loop-position.body now =
                 ( on_past_left_out (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body.old known.loop-position.body query now entities at which so_far index now there
                     (sym found ∙ ap is_some way.in-None.is) refl,
-                  ends, held, shared ) in
+                  ends, held, shared, owned ) in
               subst (λ body. Next body known.after-match-place.query) (sym way.body-is) (subst (Next known.loop-position.body) (sym way.query-is) next)
         ] in
-      ( subst (On known.after-match-place.body query known.after-match-place.query entities at) (sym then) result.0, result.1, result.2, result.3 )
+      ( subst (On known.after-match-place.body query known.after-match-place.query entities at) (sym then) result.0, result.1, result.2, result.3, result.4 )
 
   pub query-each_member-returns-clause-calls : needs.query-each_member-returns-clause-calls-goal {𝓁}
   query-each_member-returns-clause-calls generics known =
@@ -205,7 +207,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let entities = known.args.entities.now.entities in
       let members = known.args.members.now in
       let keeps = generics.A-Ask.keeps query in
-      let (within, _, _, so_far) = known.loop-start.invariant in
+      let (within, _, _, _, so_far) = known.loop-start.invariant in
       let (_, called, calls, visited) = so_far in
       let all : known.loop-start.start ≡ length members = omega only (within, known.loop-start-test.is, known.len.ensures.value) in
       (called,

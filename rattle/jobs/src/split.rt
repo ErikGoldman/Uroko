@@ -110,11 +110,15 @@ where
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional,
     panics_only_if { ⊤ }
 {
+    // `take_ready` saw to it. Asked once here, it needn't be asked for each entity.
+    if !B::is_ready(rest) {
+        return;
+    }
     for position in 0..run.len() {
         let Some((entity, walked)) = run.walked(position) else { continue };
-        let Some(item) = B::fetch_walked(rest, walked) else { continue };
+        let Some(place) = B::find_held(rest, B::owns_none(), walked) else { continue };
         let Some(value) = run.write_at(position) else { continue };
-        body(entity, Entry((value, item)));
+        body(entity, Entry((value, B::take(rest, place))));
     }
 }
 

@@ -54,7 +54,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
     ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub query-each_of-loop-position-preserved : needs.query-each_of-loop-position-preserved-goal {𝓁}
   query-each_of-loop-position-preserved generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.query.old in
       let entities = known.walked_of-entities.result.now.entities in
       let count = known.in-Some.field-0 in
@@ -104,7 +104,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
 
   pub query-each_of-returns-clause-calls : needs.query-each_of-returns-clause-calls-goal {𝓁}
   query-each_of-returns-clause-calls generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.query.old in
       let entities = known.walked_of-entities.result.now.entities in
       let count = known.in-Some.field-0 in
@@ -128,7 +128,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
 
   pub query-each_of-returns-else-positions-clause-calls : needs.query-each_of-returns-else-positions-clause-calls-goal {𝓁}
   query-each_of-returns-else-positions-clause-calls generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.query.old in
       let entities = known.walked_of-entities.result.now.entities in
       let keeps = generics.A-Ask.keeps query in
@@ -177,9 +177,16 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
   query-impl-View-a-A-each_reverse-at-requires generics known =
       (known.in-Some.field-0, omega only (known.position.is, known.loop-step-test.is), known.positions-positions.ensures.counts known.in-Some.field-0 known.in-Some.is)
 
+  pub query-impl-View-a-A-each_reverse-take-requires : needs.query-impl-View-a-A-each_reverse-take-requires-goal {𝓁}
+  query-impl-View-a-A-each_reverse-take-requires generics known =
+      (known.new-walked.result.index, elim known.if-is_ready.branch [
+        | inl ready ↦ ready.find_held-place.ensures.value known.in-Some-place.field-0 (sym ready.place-is ∙ known.in-Some-place.is)
+        | inr not_ready ↦ not_ready.find_walked-place.ensures.value known.in-Some-place.field-0 (sym not_ready.place-is ∙ known.in-Some-place.is)
+      ])
+
   pub query-impl-View-a-A-each_reverse-loop-step-preserved : needs.query-impl-View-a-A-each_reverse-loop-step-preserved-goal {𝓁}
   query-impl-View-a-A-each_reverse-loop-step-preserved generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.self.old.query in
       let entities = known.walked_of-entities.result.now.entities in
       let count = known.in-Some.field-0 in
@@ -190,46 +197,60 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let apart = backwards_apart (walk_at walk) count (walk_apart (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) (keeps query) walk count known.driver-walk.ensures.value) in
       let On = Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body in
       let answer = subst (λ place. FindsAt entities (walk_at walk place) known.at.result) known.position.is known.at.ensures.value in
-      let so_far = known.loop-step.invariant in
-      let result : On known.after-match-at.body query known.after-match-at.self-query entities at (which + 1) =
+      let (so_far, held, owned) = known.loop-step.invariant in
+      let own = known.driver-walk.result.1 in
+      let now = known.loop-step.self-query in
+      let Next = λ (body : generics.F.Value) (query' : generics.A-Query.Value). On body query query' entities at (which + 1)
+            × (known.is_ready-is_ready.result ≡ true → generics.A-Ask.ready query' ≡ true)
+            × ((position index : ℕ) → walk_at walk position ≡ Some index → generics.A-Ask.Owns query' own index position) in
+      let result : Next known.after-match-at.body known.after-match-at.self-query =
         elim known.after-match-at.branch [
           | inl way ↦
               let entity = way.in-Some-at.field-0 in
-              let is_index : way.new.result.index ≡ entity.index = ap (λ it. it.index) way.new.ensures.value ∙ way.index.ensures.value in
+              let is_index : way.new-walked.result.index ≡ entity.index = ap (λ it. it.index) way.new-walked.ensures.value ∙ way.index.ensures.value in
               let here : FindsAt entities (at which) (Some entity) = subst (λ found. FindsAt entities (at which) found) way.in-Some-at.is answer in
-              let moved : (body : generics.F.Value) → known.after-match-at.body ≡ body
-                  → On body query way.borrow-fetch_walked.new entities at (which + 1)
-                  → On known.after-match-at.body query known.after-match-at.self-query entities at (which + 1) =
-                λ body body_is it. subst (λ query'. On known.after-match-at.body query query' entities at (which + 1)) (sym way.self-query-is)
-                  (subst (λ body. On body query way.borrow-fetch_walked.new entities at (which + 1)) (sym body_is) it) in
-              elim way.after-match-fetch_walked.branch [
+              let found : is_some way.if-is_ready.place ≡ keeps now entity.index = elim way.if-is_ready.branch [
+                  | inl ready ↦ ap is_some ready.place-is ∙ ready.find_held-place.ensures.found ∙ ap (keeps now) is_index
+                  | inr not_ready ↦ ap is_some not_ready.place-is ∙ not_ready.find_walked-place.ensures.found ∙ ap (keeps now) is_index
+                ] in
+              let is_place : (place : generics.A-Place.Value) → way.if-is_ready.place ≡ Some place → generics.A-Ask.is_at now entity.index place =
+                λ place is. subst (λ index. generics.A-Ask.is_at now index place) is_index (elim way.if-is_ready.branch [
+                    | inl ready ↦ ready.find_held-place.ensures.value place (sym ready.place-is ∙ is)
+                    | inr not_ready ↦ not_ready.find_walked-place.ensures.value place (sym not_ready.place-is ∙ is)
+                  ]) in
+              let next : Next way.after-match-place.body way.after-match-place.self-query = elim way.after-match-place.branch [
                 | inl item ↦
-                    moved item.borrow-body.new (way.body-is ∙ item.body-is)
-                      (on_past_kept (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body known.loop-step.body query
-                        known.loop-step.self-query entities at which so_far count entity item.in-Some-fetch_walked.field-0
-                        way.borrow-fetch_walked.new item.borrow-body.new known.loop-step-test.is apart here
-                        (ap (generics.A-Ask.keeps known.loop-step.self-query) (sym is_index) ∙ sym way.fetch_walked.ensures.found ∙ ap is_some item.in-Some-fetch_walked.is) way.fetch_walked.ensures.same
-                        (subst (λ index. generics.A-Ask.Gives known.loop-step.self-query index item.in-Some-fetch_walked.field-0 way.borrow-fetch_walked.new) is_index
-                            (way.fetch_walked.ensures.gives item.in-Some-fetch_walked.field-0 item.in-Some-fetch_walked.is),
-                          item.body.ensures.value))
+                    let place = item.in-Some-place.field-0 in
+                    let at_place = is_place place item.in-Some-place.is in
+                    subst (λ body. Next body way.after-match-place.self-query) (sym item.body-is)
+                      (subst (Next item.borrow-body.new) (sym item.self-query-is)
+                        ( on_past_kept (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body known.loop-step.body query
+                            now entities at which so_far count entity item.take.result
+                            item.borrow-take.new item.borrow-body.new known.loop-step-test.is apart here
+                            (sym found ∙ ap is_some item.in-Some-place.is) item.take.ensures.same
+                            (item.take.ensures.gives entity.index at_place, item.body.ensures.value),
+                          λ ready. item.take.ensures.held ∙ held ready,
+                          λ position index there. item.take.ensures.own own index position (owned position index there) ))
                 | inr none ↦
-                    moved known.loop-step.body (way.body-is ∙ none.body-is)
-                      (on_past_left_out (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body known.loop-step.body query
-                        known.loop-step.self-query entities at which so_far entity.index way.borrow-fetch_walked.new here.0
-                        (ap (generics.A-Ask.keeps known.loop-step.self-query) (sym is_index) ∙ sym way.fetch_walked.ensures.found ∙ ap is_some none.in-None-fetch_walked.is) (way.fetch_walked.ensures.misses none.in-None-fetch_walked.is))
-              ]
+                    subst (λ body. Next body way.after-match-place.self-query) (sym none.body-is)
+                      (subst (Next known.loop-step.body) (sym none.self-query-is)
+                        ( on_past_left_out (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body known.loop-step.body query
+                            now entities at which so_far entity.index now here.0
+                            (sym found ∙ ap is_some none.in-None-place.is) refl,
+                          held, owned ))
+                ] in
+              subst (λ body. Next body known.after-match-at.self-query) (sym way.body-is) (subst (Next way.after-match-place.body) (sym way.self-query-is) next)
           | inr way ↦
-              subst (λ query'. On known.after-match-at.body query query' entities at (which + 1)) (sym way.self-query-is)
-                (subst (λ body. On body query known.loop-step.self-query entities at (which + 1)) (sym way.body-is)
-                  (on_past_nobody (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body known.loop-step.body query
-                    known.loop-step.self-query entities at which so_far
-                    (subst (λ found. FindsAt entities (at which) found) way.in-None-at.is answer)))
+              subst (λ body. Next body known.after-match-at.self-query) (sym way.body-is) (subst (Next known.loop-step.body) (sym way.self-query-is)
+                ( on_past_nobody (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body known.loop-step.body query
+                    now entities at which so_far (subst (λ found. FindsAt entities (at which) found) way.in-None-at.is answer),
+                  held, owned ))
         ] in
-      subst (On known.after-match-at.body query known.after-match-at.self-query entities at) (sym then) result
+      ( subst (On known.after-match-at.body query known.after-match-at.self-query entities at) (sym then) result.0, result.1, result.2 )
 
   pub query-impl-View-a-A-each_reverse-returns-clause-calls : needs.query-impl-View-a-A-each_reverse-returns-clause-calls-goal {𝓁}
   query-impl-View-a-A-each_reverse-returns-clause-calls generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.self.old.query in
       let entities = known.walked_of-entities.result.now.entities in
       let count = known.in-Some.field-0 in
@@ -239,7 +260,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let walks = generics.A-Ask.walks_members query in
       let once = generics.A-Ask.is_called_once query in
       let keeps = generics.A-Ask.keeps query in
-      let (_, called, calls, visited) = known.loop-step.invariant in
+      let ((_, called, calls, visited), _, _) = known.loop-step.invariant in
       let all = subst (λ which. Visited (IsKept entities keeps) at which called) (ended known.loop-step.step count known.loop-step.is-between known.loop-step-test.is) visited in
       (called, known.loop-step.body,
         subst (λ query'. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (query, known.args.body) called (query', known.loop-step.body))
@@ -251,7 +272,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
 
   pub query-impl-View-a-A-entities-loop-position-preserved : needs.query-impl-View-a-A-entities-loop-position-preserved-goal {𝓁}
   query-impl-View-a-A-entities-loop-position-preserved generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.self.now.query in
       let entities = known.walked_of-entities.result.now.entities in
       let keeps = generics.A-Ask.keeps query in
@@ -290,7 +311,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
 
   pub query-impl-View-a-A-entities-returns : needs.query-impl-View-a-A-entities-returns-goal {𝓁}
   query-impl-View-a-A-entities-returns generics known =
-      let walk = known.driver-walk.result in
+      let walk = known.driver-walk.result.0 in
       let query = known.args.self.now.query in
       let entities = known.walked_of-entities.result.now.entities in
       let keeps = generics.A-Ask.keeps query in

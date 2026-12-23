@@ -6,8 +6,9 @@ mod Queries ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, length, not, refl, true, ⊤, ℕ, ◌++◌, ◌≡◌, ◌∷◌
 use Rattle.registry.crate.needs as needs
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.registry.crate.proofs.LinedUp use own_line_up
-from Rattle.registry.specs use AreLinedUp, Drives, Entity, IsIn, IsLedBy, IsLinedUp, IsOf, NoneTwice, StaysLent, is_some, now_of, part_has, part_lent, part_lines_up, part_shown, place_of, tag_has, tag_walks, with_terms
+from Rattle.registry.specs use AreLinedUp, Drives, Entity, IsIn, IsLedBy, IsLinedUp, IsOf, NoneTwice, StaysLent, is_some, now_of, part_has, part_lent, part_lines_up, part_shown, place_of, tag_has, tag_walks, walk_at, with_terms
 from Rattle.registry.specs.Lemmas.Lists use in_first, in_second
 from Rattle.registry.types use Every, Members, Once, ask-Tagged as Tagged, query-Walk as Walk, registry-jobs-Filter as Filter
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
@@ -140,15 +141,28 @@ tag_members_drive tagged shown front lined_up has same distinct led =
 pub ask-impl-Ask-for-Tag-driver-returns {𝓁} : needs.ask-impl-Ask-for-Tag-driver-returns-goal {𝓁}
 ask-impl-Ask-for-Tag-driver-returns known = record {
     value = elim known.after-match-query.branch [
-      | inl way ↦ is_so (Some way.in-Some.field-0) (Members way.members-members.result way.front.result way.len.result) way.in-Some.is way.value-is
+      | inl way ↦ is_so (Some way.in-Some.field-0) (Members way.members-members.result way.front.result way.len.result) way.in-Some.is (ap (λ it. it.0) way.value-is)
           (tag_members_drive way.in-Some.field-0 way.members-members.result way.front.result way.len.result (sym way.keeps_members.ensures.value ∙ way.if-keeps_members.is) way.members-members.ensures.value way.members-members.ensures.distinct way.front.ensures.value)
-      | inr (inl way) ↦ is_so (Some way.in-Some.field-0) Every way.in-Some.is way.value-is (sym way.keeps_members.ensures.value ∙ way.if-keeps_members.is, refl)
-      | inr (inr way) ↦ is_so None Once way.in-None.is way.value-is (refl, refl)
+      | inr (inl way) ↦ is_so (Some way.in-Some.field-0) Every way.in-Some.is (ap (λ it. it.0) way.value-is) (sym way.keeps_members.ensures.value ∙ way.if-keeps_members.is, refl)
+      | inr (inr way) ↦ is_so None Once way.in-None.is (ap (λ it. it.0) way.value-is) (refl, refl)
     ];
     lined_up = elim known.after-match-query.branch [
-        | inl way ↦ subst Any (sym way.value-is) (omega only way.len.ensures.value, λ _ _ _ _. tt)
-        | inr (inl way) ↦ subst Any (sym way.value-is) tt
-        | inr (inr way) ↦ subst Any (sym way.value-is) tt
+        | inl way ↦ subst Any (sym (ap (λ it. it.0) way.value-is)) (omega only way.len.ensures.value, λ _ _ _ _. tt)
+        | inr (inl way) ↦ subst Any (sym (ap (λ it. it.0) way.value-is)) tt
+        | inr (inr way) ↦ subst Any (sym (ap (λ it. it.0) way.value-is)) tt
+      ];
+    own = λ position index there is_own. elim known.after-match-query.branch [
+        | inl way ↦
+            let tagged = way.in-Some.field-0 in
+            let at = subst (λ it. walk_at it.0 position ≡ Some index) way.value-is there in
+            let (_, line_up) = own_line_up way.members-members.result.now tagged.members.now.members way.members-members.ensures.value way.members-members.ensures.distinct in
+            let has : is_some (place_of tagged.members.now.members index) ≡ true =
+              ap is_some (line_up position index (at_bound way.members-members.result.now position at) at) in
+            subst (λ query. tag_has query index ≡ true) (sym way.in-Some.is)
+              (ap (λ (keeps_members : Bool). cond keeps_members (is_some (place_of tagged.members.now.members index)) (not (is_some (place_of tagged.members.now.members index))))
+                (sym way.keeps_members.ensures.value ∙ way.if-keeps_members.is) ∙ has)
+        | inr (inl way) ↦ absurd (grind only (is_own, ap (λ it. it.1) way.value-is))
+        | inr (inr way) ↦ absurd (grind only (is_own, ap (λ it. it.1) way.value-is))
       ];
   }
   where
@@ -156,9 +170,9 @@ ask-impl-Ask-for-Tag-driver-returns known = record {
     Any = IsLinedUp (λ _ _. ⊤)
     Goes : Option Tagged → Walk → Type 0
     Goes query walk = Drives (tag_walks query) (not (is_some query)) (tag_has query) walk
-    is_so : (query : Option Tagged) (walk : Walk) → known.args.query.now ≡ query → known.after-match-query.value ≡ walk → Goes query walk
-        → Goes known.args.query.now known.after-match-query.value
-    is_so query walk is value goes = subst (λ query. Goes query known.after-match-query.value) (sym is) (subst (Goes query) (sym value) goes)
+    is_so : (query : Option Tagged) (walk : Walk) → known.args.query.now ≡ query → known.after-match-query.value.0 ≡ walk → Goes query walk
+        → Goes known.args.query.now known.after-match-query.value.0
+    is_so query walk is value goes = subst (λ query. Goes query known.after-match-query.value.0) (sym is) (subst (Goes query) (sym value) goes)
 
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
@@ -166,21 +180,29 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_rea
   ask-impl-Ask-for-Reads-T-driver-returns generics known = record {
     value = elim known.match-query.branch [
       | inl way ↦
-          subst (λ query. Drives (is_some (part_shown query)) (not (is_some (part_shown query))) (part_has (part_shown query)) known.match-query.value) (sym way.in-Some.is)
-            (subst (Drives true false (part_has (part_shown (Some way.in-Some.field-0)))) (sym way.value-is)
+          subst (λ query. Drives (is_some (part_shown query)) (not (is_some (part_shown query))) (part_has (part_shown query)) known.match-query.value.0) (sym way.in-Some.is)
+            (subst (Drives true false (part_has (part_shown (Some way.in-Some.field-0)))) (sym (ap (λ it. it.0) way.value-is))
               (members_drive way.in-Some.field-0.members way.indices-members.result way.front.result way.len.result way.indices-members.ensures.value way.indices-members.ensures.distinct way.front.ensures.value))
       | inr way ↦
-          subst (λ query. Drives (is_some (part_shown query)) (not (is_some (part_shown query))) (part_has (part_shown query)) known.match-query.value) (sym way.in-None.is)
-            (subst (Drives false true (λ _. false)) (sym way.value-is) (refl, refl))
+          subst (λ query. Drives (is_some (part_shown query)) (not (is_some (part_shown query))) (part_has (part_shown query)) known.match-query.value.0) (sym way.in-None.is)
+            (subst (Drives false true (λ _. false)) (sym (ap (λ it. it.0) way.value-is)) (refl, refl))
     ];
     lined_up = elim known.match-query.branch [
         | inl way ↦
             let members = way.indices-members.result.now in
-            subst (IsLinedUp (part_lines_up (part_shown known.args.query.now))) (sym way.value-is)
+            subst (IsLinedUp (part_lines_up (part_shown known.args.query.now))) (sym (ap (λ it. it.0) way.value-is))
               (subst (AreLinedUp (part_lines_up (part_shown known.args.query.now)) members) (sym way.len.ensures.value)
                 (subst (λ query. AreLinedUp (part_lines_up (part_shown query)) members (length members)) (sym way.in-Some.is)
                   (own_line_up members way.in-Some.field-0.members way.indices-members.ensures.value way.indices-members.ensures.distinct)))
-        | inr way ↦ subst (IsLinedUp (part_lines_up (part_shown known.args.query.now))) (sym way.value-is) tt
+        | inr way ↦ subst (IsLinedUp (part_lines_up (part_shown known.args.query.now))) (sym (ap (λ it. it.0) way.value-is)) tt
+      ];
+    own = λ position index there is_own. elim known.match-query.branch [
+        | inl way ↦
+            let members = way.indices-members.result.now in
+            let at = subst (λ it. walk_at it.0 position ≡ Some index) way.value-is there in
+            let (_, line_up) = own_line_up members way.in-Some.field-0.members way.indices-members.ensures.value way.indices-members.ensures.distinct in
+            subst (λ query. part_lines_up (part_shown query) index position) (sym way.in-Some.is) (line_up position index (at_bound members position at) at)
+        | inr way ↦ absurd (grind only (is_own, ap (λ it. it.1) way.value-is))
       ];
   }
 
@@ -190,21 +212,29 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
   ask-impl-Ask-for-Writes-T-driver-returns generics known = record {
     value = elim known.match-query.branch [
       | inl way ↦
-          subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value) (sym way.in-Some.is)
-            (subst (Drives true false (part_has (part_lent (Some way.in-Some.field-0)))) (sym way.value-is)
+          subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value.0) (sym way.in-Some.is)
+            (subst (Drives true false (part_has (part_lent (Some way.in-Some.field-0)))) (sym (ap (λ it. it.0) way.value-is))
               (members_drive way.in-Some.field-0.members way.indices-members.result way.front.result way.len.result way.indices-members.ensures.value way.indices-members.ensures.distinct way.front.ensures.value))
       | inr way ↦
-          subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value) (sym way.in-None.is)
-            (subst (Drives false true (λ _. false)) (sym way.value-is) (refl, refl))
+          subst (λ query. Drives (is_some (part_lent query)) (not (is_some (part_lent query))) (part_has (part_lent query)) known.match-query.value.0) (sym way.in-None.is)
+            (subst (Drives false true (λ _. false)) (sym (ap (λ it. it.0) way.value-is)) (refl, refl))
     ];
     lined_up = elim known.match-query.branch [
         | inl way ↦
             let members = way.indices-members.result.now in
-            subst (IsLinedUp (part_lines_up (part_lent known.args.query.now))) (sym way.value-is)
+            subst (IsLinedUp (part_lines_up (part_lent known.args.query.now))) (sym (ap (λ it. it.0) way.value-is))
               (subst (AreLinedUp (part_lines_up (part_lent known.args.query.now)) members) (sym way.len.ensures.value)
                 (subst (λ query. AreLinedUp (part_lines_up (part_lent query)) members (length members)) (sym way.in-Some.is)
                   (own_line_up members way.in-Some.field-0.members way.indices-members.ensures.value way.indices-members.ensures.distinct)))
-        | inr way ↦ subst (IsLinedUp (part_lines_up (part_lent known.args.query.now))) (sym way.value-is) tt
+        | inr way ↦ subst (IsLinedUp (part_lines_up (part_lent known.args.query.now))) (sym (ap (λ it. it.0) way.value-is)) tt
+      ];
+    own = λ position index there is_own. elim known.match-query.branch [
+        | inl way ↦
+            let members = way.indices-members.result.now in
+            let at = subst (λ it. walk_at it.0 position ≡ Some index) way.value-is there in
+            let (_, line_up) = own_line_up members way.in-Some.field-0.members way.indices-members.ensures.value way.indices-members.ensures.distinct in
+            subst (λ query. part_lines_up (part_lent query) index position) (sym way.in-Some.is) (line_up position index (at_bound members position at) at)
+        | inr way ↦ absurd (grind only (is_own, ap (λ it. it.1) way.value-is))
       ];
   }
 

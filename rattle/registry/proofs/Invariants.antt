@@ -241,6 +241,7 @@ query-each_member generics = record {
   loop-start = λ now. (now.start ≤ length now.args.members.now) × (generics.A-Ask.ready now.query.old ≡ true)
       × ((position index : ℕ) → position < now.args.known → get_elem? now.args.members.now position ≡ Some index
           → generics.A-Ask.LinesUp now.query.old index position)
+      × ((position index : ℕ) → get_elem? now.args.members.now position ≡ Some index → generics.A-Ask.Owns now.query.old now.args.own index position)
       × Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with
       now.args.body.old now.body.old now.args.query.old now.query.old now.args.entities.now.entities (get_elem? now.args.members.now) now.start;
   loop-position = λ now. Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with
@@ -248,7 +249,8 @@ query-each_member generics = record {
       × (now.lined_up ≡ true → now.end ≡ now.args.known)
       × (generics.A-Ask.ready now.query.old ≡ true)
       × ((position index : ℕ) → position < now.args.known → get_elem? now.args.members.now position ≡ Some index
-          → generics.A-Ask.LinesUp now.query.old index position);
+          → generics.A-Ask.LinesUp now.query.old index position)
+      × ((position index : ℕ) → get_elem? now.args.members.now position ≡ Some index → generics.A-Ask.Owns now.query.old now.args.own index position);
 }
 
 abbrev pub query-impl-View-a-A-each_reverse {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
@@ -257,7 +259,9 @@ abbrev pub query-impl-View-a-A-each_reverse {𝓁} : ⦃the-string-String-read :
 query-impl-View-a-A-each_reverse generics = record {
   loop-step = λ now. Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with
       now.args.body now.body now.args.self.old.query now.self.old.query
-      now.entities.now.entities (backwards (walk_at now.walk) now.positions) now.step;
+      now.entities.now.entities (backwards (walk_at now.walk) now.positions) now.step
+      × (now.is_ready ≡ true → generics.A-Ask.ready now.self.old.query ≡ true)
+      × ((position index : ℕ) → walk_at now.walk position ≡ Some index → generics.A-Ask.Owns now.self.old.query now.own index position);
 }
 
 abbrev pub query-impl-View-a-A-entities {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄

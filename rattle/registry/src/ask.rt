@@ -20,6 +20,7 @@ impl Ask for () {
     type Item<'r> = ();
     type Query<'a> = ();
     type Place<'a> = ();
+    type Own = ();
 
     ghost is_at = { λ _ _ _. ⊤ };
     ghost Gives = { λ old _ _ new. new ≡ old };
@@ -60,8 +61,10 @@ impl Ask for () {
         true
     }
 
-    fn driver<'a>(_: &()) -> Walk<'a> {
-        Walk::Every
+    fn owns_none() {}
+
+    fn driver<'a>(_: &()) -> (Walk<'a>, Self::Own) {
+        (Walk::Every, ())
     }
 
     fn find<'a>(_: &(), _: Entity) -> Option<()> {
@@ -87,6 +90,7 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     type Item<'r> = (A::Item<'r>, B::Item<'r>);
     type Query<'a> = (A::Query<'a>, B::Query<'a>);
     type Place<'a> = (A::Place<'a>, B::Place<'a>);
+    type Own = (A::Own, B::Own);
 
     ghost is_at = { λ query index place. A-Ask.is_at query.0 index place.0 × B-Ask.is_at query.1 index place.1 };
     ghost Gives = {
@@ -132,6 +136,7 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
     ghost LinesUp = {
         λ query index position. A-Ask.LinesUp query.0 index position × B-Ask.LinesUp query.1 index position
     };
+    ghost Owns = { λ query own index position. A-Ask.Owns query.0 own.0 index position × B-Ask.Owns query.1 own.1 index position };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -166,27 +171,31 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         A::is_ready(&query.0) && B::is_ready(&query.1)
     }
 
+    fn owns_none() -> (A::Own, B::Own) {
+        (A::owns_none(), B::owns_none())
+    }
+
     /// The cheapest walk that finds every entity that both keep: the shorter of two member lists, then once, for
     /// singletons, then every live entity, which a term that requires nothing leaves.
     // As a call, it takes the query's address, and the walk then loads each column from memory for every entity: a walk of
     // two grouped components was three times slower.
     #[inline(always)]
-    fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Walk<'a> {
+    fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> (Walk<'a>, Self::Own) {
         match (A::driver(&query.0), B::driver(&query.1)) {
-            (Walk::Members { members: first, .. }, Walk::Members { members, front, lined_up }) if members.len() < first.len() => {
+            ((Walk::Members { members: first, .. }, _), (Walk::Members { members, front, lined_up }, own)) if members.len() < first.len() => {
                 let lined_up = lined_up.min(A::count_lined_up(&query.0, members, front));
-                Walk::Members { members, front, lined_up }
+                (Walk::Members { members, front, lined_up }, (A::owns_none(), own))
             }
-            (Walk::Members { members, front, lined_up }, _) => {
+            ((Walk::Members { members, front, lined_up }, own), _) => {
                 let lined_up = lined_up.min(B::count_lined_up(&query.1, members, front));
-                Walk::Members { members, front, lined_up }
+                (Walk::Members { members, front, lined_up }, (own, B::owns_none()))
             }
-            (_, Walk::Members { members, front, lined_up }) => {
+            (_, (Walk::Members { members, front, lined_up }, own)) => {
                 let lined_up = lined_up.min(A::count_lined_up(&query.0, members, front));
-                Walk::Members { members, front, lined_up }
+                (Walk::Members { members, front, lined_up }, (A::owns_none(), own))
             }
-            (Walk::Once, _) | (_, Walk::Once) => Walk::Once,
-            (Walk::Every, Walk::Every) => Walk::Every,
+            ((Walk::Once, _), _) | (_, (Walk::Once, _)) => (Walk::Once, Self::owns_none()),
+            ((Walk::Every, _), (Walk::Every, _)) => (Walk::Every, Self::owns_none()),
         }
     }
 
@@ -198,8 +207,8 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         Some((A::find_walked(&query.0, walked)?, B::find_walked(&query.1, walked)?))
     }
 
-    fn find_held<'a>(query: &(A::Query<'a>, B::Query<'a>), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
-        Some((A::find_held(&query.0, walked)?, B::find_held(&query.1, walked)?))
+    fn find_held<'a>(query: &(A::Query<'a>, B::Query<'a>), own: (A::Own, B::Own), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
+        Some((A::find_held(&query.0, own.0, walked)?, B::find_held(&query.1, own.1, walked)?))
     }
 
     fn entities_lent_with<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Option<&'a EntityStore> {
@@ -252,6 +261,7 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     type Item<'r> = &'r T;
     type Query<'a> = Option<Read<'a, T>>;
     type Place<'a> = &'a T;
+    type Own = bool;
 
     ghost is_at = { λ query index place. specs.ShowsValue query index place.now };
     ghost Gives = { λ old index item new. specs.ShowsValue old index item.now × (new ≡ old) };
@@ -278,6 +288,7 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     ghost lent_with = { λ query. specs.part_alive (specs.part_shown query) };
     ghost lent_as_asked = { λ term query _ world filled. part_lent_as_asked term.field-0.id.index (specs.part_shown query) world filled.0 };
     ghost LinesUp = { λ query. specs.part_lines_up (specs.part_shown query) };
+    ghost Owns = { λ query own index position. own ≡ true → specs.part_lines_up (specs.part_shown query) index position };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -307,13 +318,17 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Read<'a, T>>) -> Walk<'a> {
+    fn owns_none() -> bool {
+        false
+    }
+
+    fn driver<'a>(query: &Option<Read<'a, T>>) -> (Walk<'a>, Self::Own) {
         match query {
             Some(column) => {
                 let members = column.indices();
-                Walk::Members { members, front: column.front(), lined_up: members.len() }
+                (Walk::Members { members, front: column.front(), lined_up: members.len() }, true)
             }
-            None => Walk::Once,
+            None => (Walk::Once, false),
         }
     }
 
@@ -325,8 +340,9 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         query.as_ref()?.get_walked(walked)
     }
 
-    fn find_held<'a>(query: &Option<Read<'a, T>>, walked: Walked) -> Option<&'a T> {
-        unsafe { query.as_ref().unwrap_unchecked() }.get_walked(walked)
+    fn find_held<'a>(query: &Option<Read<'a, T>>, own: bool, walked: Walked) -> Option<&'a T> {
+        let column = unsafe { query.as_ref().unwrap_unchecked() };
+        if own { Some(column.get_lined_up(walked)) } else { column.get_walked(walked) }
     }
 
     fn entities_lent_with<'a>(query: &Option<Read<'a, T>>) -> Option<&'a EntityStore> {
@@ -354,6 +370,7 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
     type Item<'r> = &'r mut T;
     type Query<'a> = Option<Write<'a, T>>;
     type Place<'a> = usize;
+    type Own = bool;
 
     ghost is_at = { specs.IsPlaceOf };
     ghost Gives = { specs.GivesValue };
@@ -380,6 +397,7 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
     ghost lent_with = { λ query. specs.part_alive (specs.part_lent query) };
     ghost lent_as_asked = { λ term query _ world filled. part_lent_as_asked term.field-0.id.index (specs.part_lent query) world filled.0 };
     ghost LinesUp = { λ query. specs.part_lines_up (specs.part_lent query) };
+    ghost Owns = { λ query own index position. own ≡ true → specs.part_lines_up (specs.part_lent query) index position };
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
@@ -413,13 +431,17 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Write<'a, T>>) -> Walk<'a> {
+    fn owns_none() -> bool {
+        false
+    }
+
+    fn driver<'a>(query: &Option<Write<'a, T>>) -> (Walk<'a>, Self::Own) {
         match query {
             Some(column) => {
                 let members = column.indices();
-                Walk::Members { members, front: column.front(), lined_up: members.len() }
+                (Walk::Members { members, front: column.front(), lined_up: members.len() }, true)
             }
-            None => Walk::Once,
+            None => (Walk::Once, false),
         }
     }
 
@@ -431,8 +453,9 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         query.as_ref()?.position_walked(walked)
     }
 
-    fn find_held<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<usize> {
-        unsafe { query.as_ref().unwrap_unchecked() }.position_walked(walked)
+    fn find_held<'a>(query: &Option<Write<'a, T>>, own: bool, walked: Walked) -> Option<usize> {
+        let column = unsafe { query.as_ref().unwrap_unchecked() };
+        if own { Some(column.position_lined_up(walked)) } else { column.position_walked(walked) }
     }
 
     fn entities_lent_with<'a>(query: &Option<Write<'a, T>>) -> Option<&'a EntityStore> {
@@ -510,6 +533,7 @@ impl Ask for Tag {
     type Item<'r> = ();
     type Query<'a> = Option<Tagged<'a>>;
     type Place<'a> = ();
+    type Own = bool;
 
     ghost is_at = { λ _ _ _. ⊤ };
     ghost Gives = { λ old _ _ new. new ≡ old };
@@ -532,6 +556,7 @@ impl Ask for Tag {
     ghost as_asked = { λ tag query _ world filled _. tag_asked tag.id.index tag.has query world filled };
     ghost lent_with = { specs.tag_alive };
     ghost lent_as_asked = { λ tag query _ world filled. tag_lent_as_asked tag.id.index tag.has query world filled };
+    ghost Owns = { λ query own index _. own ≡ true → specs.tag_has query index ≡ true };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.id.index());
@@ -566,14 +591,18 @@ impl Ask for Tag {
         query.is_some()
     }
 
-    fn driver<'a>(query: &Option<Tagged<'a>>) -> Walk<'a> {
+    fn owns_none() -> bool {
+        false
+    }
+
+    fn driver<'a>(query: &Option<Tagged<'a>>) -> (Walk<'a>, Self::Own) {
         match *query {
             Some(tagged) if tagged.keeps_members() => {
                 let members = tagged.members.members();
-                Walk::Members { members, front: tagged.members.front(), lined_up: members.len() }
+                (Walk::Members { members, front: tagged.members.front(), lined_up: members.len() }, true)
             }
-            Some(_) => Walk::Every,
-            None => Walk::Once,
+            Some(_) => (Walk::Every, false),
+            None => (Walk::Once, false),
         }
     }
 
@@ -585,6 +614,10 @@ impl Ask for Tag {
     fn find_walked<'a>(query: &Option<Tagged<'a>>, walked: Walked) -> Option<()> {
         let tagged = (*query)?;
         if tagged.members.contains(walked.index()) == tagged.keeps_members() { Some(()) } else { None }
+    }
+
+    fn find_held<'a>(query: &Option<Tagged<'a>>, own: bool, walked: Walked) -> Option<()> {
+        if own { Some(()) } else { Self::find_walked(query, walked) }
     }
 
     fn entities_lent_with<'a>(query: &Option<Tagged<'a>>) -> Option<&'a EntityStore> {
@@ -612,6 +645,7 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     type Item<'r> = &'r T;
     type Query<'a> = Option<&'a T>;
     type Place<'a> = &'a T;
+    type Own = ();
 
     ghost is_at = { λ query _ place. query ≡ Some place };
     ghost Gives = { λ old _ item new. (old ≡ Some item) × (new ≡ old) };
@@ -662,8 +696,10 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<&'a T>) -> Walk<'a> {
-        Walk::Once
+    fn owns_none() {}
+
+    fn driver<'a>(_: &Option<&'a T>) -> (Walk<'a>, Self::Own) {
+        (Walk::Once, ())
     }
 
     fn find<'a>(query: &Option<&'a T>, _: Entity) -> Option<&'a T> {
@@ -702,6 +738,7 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
     type Item<'r> = &'r mut T;
     type Query<'a> = Option<Write<'a, T>>;
     type Place<'a> = ();
+    type Own = ();
 
     ghost is_at = { λ query _ _. specs.HasPosition query 0 };
     ghost Gives = { λ old _ item new. specs.GivesAt old 0 item new };
@@ -763,8 +800,10 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<Write<'a, T>>) -> Walk<'a> {
-        Walk::Once
+    fn owns_none() {}
+
+    fn driver<'a>(_: &Option<Write<'a, T>>) -> (Walk<'a>, Self::Own) {
+        (Walk::Once, ())
     }
 
     fn find<'a>(query: &Option<Write<'a, T>>, _: Entity) -> Option<()> {
@@ -805,6 +844,7 @@ impl<A: Ask> Ask for Maybe<A> {
     type Item<'r> = Option<A::Item<'r>>;
     type Query<'a> = A::Query<'a>;
     type Place<'a> = Option<A::Place<'a>>;
+    type Own = ();
 
     ghost is_at = { λ query index place. specs.IfSome (A-Ask.is_at query index) place };
     ghost Gives = { specs.GivesIfAny A-Ask.Gives };
@@ -853,8 +893,10 @@ impl<A: Ask> Ask for Maybe<A> {
         A::is_ready(query)
     }
 
-    fn driver<'a>(_: &A::Query<'a>) -> Walk<'a> {
-        Walk::Every
+    fn owns_none() {}
+
+    fn driver<'a>(_: &A::Query<'a>) -> (Walk<'a>, Self::Own) {
+        (Walk::Every, ())
     }
 
     fn find<'a>(query: &A::Query<'a>, entity: Entity) -> Option<Option<A::Place<'a>>> {
@@ -896,6 +938,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     type Item<'r> = Read<'r, T>;
     type Query<'a> = Option<Read<'a, T>>;
     type Place<'a> = Read<'a, T>;
+    type Own = ();
 
     ghost is_at = { λ query _ place. query ≡ Some place };
     ghost Gives = { λ old _ item new. (old ≡ Some item) × (new ≡ old) };
@@ -945,8 +988,10 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<Read<'a, T>>) -> Walk<'a> {
-        Walk::Every
+    fn owns_none() {}
+
+    fn driver<'a>(_: &Option<Read<'a, T>>) -> (Walk<'a>, Self::Own) {
+        (Walk::Every, ())
     }
 
     fn find<'a>(query: &Option<Read<'a, T>>, _: Entity) -> Option<Read<'a, T>> {
@@ -974,6 +1019,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     type Item<'r> = Write<'r, T>;
     type Query<'a> = Option<Write<'a, T>>;
     type Place<'a> = ();
+    type Own = ();
 
     ghost is_at = { λ query _ _. query ≢ None };
     ghost Gives = { λ old _ item new. specs.GivesAll old item new };
@@ -1025,8 +1071,10 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         query.is_some()
     }
 
-    fn driver<'a>(_: &Option<Write<'a, T>>) -> Walk<'a> {
-        Walk::Every
+    fn owns_none() {}
+
+    fn driver<'a>(_: &Option<Write<'a, T>>) -> (Walk<'a>, Self::Own) {
+        (Walk::Every, ())
     }
 
     fn find<'a>(query: &Option<Write<'a, T>>, _: Entity) -> Option<()> {

@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, true, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.jobs.crate.given use
-    receipt-are_of-given,
+    split-walk-given, receipt-are_of-given,
     access-lists-given, access-impl-Access-structural_of-given, access-impl-Access-has_writes-given, structural-are_allowed-given, structural-make_all-given, structural-count_of-given,
     structural-impl-Structural-A-F-2-run_until_edited-given, structural-impl-Structural-A-F-2-run_for-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
@@ -11,10 +11,10 @@ from Rattle.jobs.crate.given use
 from Rattle.registry.specs use IsIn, indices_of, no_filter, with_terms
 from Rattle.registry.types use Current
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
-from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.jobs.specs use AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
-from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.jobs.types use runner-Stage as Stage, structural-Edit as Edit
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
 from native.List use get_elem?, take
@@ -185,4 +185,12 @@ abbrev pub access-impl-Access-structural_of {𝓁} : ⦃the-string-String-read :
     → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → access-impl-Access-structural_of-given {𝓁, _} generics
 access-impl-Access-structural_of generics = record {
   loop-which = λ now. now.writes ≡ may_write (generics.A-Ask.written now.args.ask.now) (take now.which now.args.declared.now);
+}
+
+abbrev pub split-walk {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → (generics : _) → split-walk-given {𝓁, _} generics
+split-walk generics = record {
+  loop-position = λ now. generics.B-Ask.ready now.rest.old ≡ true;
 }
