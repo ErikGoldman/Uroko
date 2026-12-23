@@ -4,9 +4,10 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, not, true, ⊤, ℕ, ◌||◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌, length
 from Rattle.registry.specs.Views use indices_of
 from Rattle.registry.types use query-Walk as Walk, query-Walked as Walked, Members, Once, Every
-from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
+from Rattle.storage.specs.Handles use Entities, Store, entity_at, is_alive
 from Rattle.storage.specs.Lists use IsIn, NoneTwice
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
+from RattleOwnership.References use RefValue
 from native.List use get_elem?
 from std.Logic use Lift
 
@@ -40,19 +41,32 @@ abbrev pub FindsAt : Entities → Option ℕ → Option Entity → Type 0
 FindsAt entities at (Some entity) = (at ≡ Some entity.index) × (is_alive entities entity ≡ true)
 FindsAt entities at None = (index : ℕ) → at ≡ Some index → entity_at entities index ≡ None
 
-abbrev pub entity_of : Option Walked → Option Entity
+-- The entities that a query walks: those that its components were lent with, if it says, or else these.
+abbrev pub walked_of : Option Entities → Entities → Entities
+walked_of None entities = entities
+walked_of (Some lent_with) _ = lent_with
+
+abbrev pub entities_if_some : Option (RefValue Store) → Option Entities
+entities_if_some None = None
+entities_if_some (Some store) = Some store.now.entities
+
+abbrev pub AreLive : Entities → (members : List ℕ) → Type 0
+AreLive entities members = (member : ℕ) → IsIn member members → (entities member).is_live ≡ true
+
+abbrev pub entity_of : Option (Entity × Walked) → Option Entity
 entity_of None = None
-entity_of (Some walked) = Some walked.entity
+entity_of (Some (entity, _)) = Some entity
 
 -- ---- What the walk's entities are given to
 
 -- That giving out an item doesn't change what the query keeps.
 pub record KeepsSame {Query : Type 0} (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool)
-    (walks_members is_called_once : Query → Bool) (old new : Query) : Type 0 where
+    (walks_members is_called_once : Query → Bool) (lent_with : Query → Option Entities) (old new : Query) : Type 0 where
   pub keeps_same : (member : ℕ) → keeps new member ≡ keeps old member
   pub finds_same : (entity : Entity) → finds new entity ≡ finds old entity
   pub walks_same : walks_members new ≡ walks_members old
   pub called_once_same : is_called_once new ≡ is_called_once old
+  pub lent_same : lent_with new ≡ lent_with old
 
 abbrev pub IsKept : Entities → (keeps : ℕ → Bool) → Entity → Type 0
 IsKept entities keeps entity = (is_alive entities entity ≡ true) × (keeps entity.index ≡ true)

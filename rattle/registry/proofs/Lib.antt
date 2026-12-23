@@ -24,6 +24,7 @@ pub mod Frames
 pub mod Runs
 pub mod Walks
 pub mod Iterating
+pub mod LinedUp
 pub mod Viewing
 pub mod Tagging
 pub from Component use *

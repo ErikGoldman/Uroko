@@ -1,7 +1,7 @@
 -- What running a job for the entities of its query does.
 
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, ⊤, ℕ, ◌&&◌, ◌≡◌
-from Rattle.registry.specs use AreCalled, Calls, Entity, IsKept, chosen, is_alive, is_walk, nobody
+from Rattle.registry.specs use AreCalled, Calls, Entity, IsKept, chosen, is_alive, is_walk, nobody, walked_of
 from Rattle.registry.specs.Worlds use KeyValue, World, value_of
 from Rattle.storage.specs.Handles use Entities
 from RattleOwnership.Ends use Ends
@@ -17,10 +17,11 @@ RanFor {Query = Query} gives Settled query body IsCalled =
 
 -- Which entities it is called for: those that the query keeps, or that are listed, if there is a list.
 abbrev pub IsCalledFor : {Query : Type 0} (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool)
-    (walks_members is_called_once : Query → Bool) → Entities → Query → Option (List Entity) → List Entity → Type 0
-IsCalledFor keeps finds walks_members is_called_once entities query None called =
-    AreCalled (is_walk (walks_members query) (is_called_once query)) (IsKept entities (keeps query)) (finds query nobody) called
-IsCalledFor keeps finds walks_members is_called_once entities query (Some listed) called =
+    (walks_members is_called_once : Query → Bool) (lent_with : Query → Option Entities) → Entities → Query → Option (List Entity) → List Entity → Type 0
+IsCalledFor keeps finds walks_members is_called_once lent_with entities query None called =
+    AreCalled (is_walk (walks_members query) (is_called_once query)) (IsKept (walked_of (lent_with query) entities) (keeps query))
+      (finds query nobody) called
+IsCalledFor keeps finds walks_members is_called_once lent_with entities query (Some listed) called =
     called ≡ chosen (λ entity. is_alive entities entity && finds query entity) listed
 
 -- Each of the items has one of the others, wherever it is.

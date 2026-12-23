@@ -155,10 +155,6 @@ pub struct Ran {
     pub stages: Vec<Stage>,
 }
 
-/// How many values a stage's jobs have to be lent for `Jobs::new` to share them with the pool. Waking the pool's
-/// threads takes about as long as the simplest jobs take for this many.
-pub const MIN_SHARED_VALUES: usize = 65536;
-
 /// Jobs, each declared by what it may reach, run by stage in the order that the schedule gives. Each is an
 /// entity of the registry that it was added for, as in C++, whose record has its position as `order`. Dropping
 /// one drops its bodies, which may not end.
@@ -174,7 +170,8 @@ pub struct Jobs {
     /// What the scheduler is told of each job, and the stages that it gave, which `push` keeps up to date.
     scheduled: Vec<JobAccess>,
     stages: Vec<Vec<usize>>,
-    min_shared_values: usize,
+    /// How many values a stage's jobs have to be lent to run on the pool, or None if they never do.
+    shares_from: Option<usize>,
     ghost aligned: {
         (length entities ≡ length accesses) × (length bodies ≡ length accesses) × (length orders ≡ length accesses)
     },
@@ -190,16 +187,23 @@ impl Model for Jobs {
 }
 
 impl Jobs {
-    /// A stage runs on the pool only if its jobs are lent `MIN_SHARED_VALUES`. For jobs that do much with few values,
-    /// use `sharing_from`.
+    /// Every job runs on the calling thread, whatever pool `run_jobs` is given. To use the pool, start from
+    /// `sharing_from`.
     pub fn new() -> Jobs
         ensures { result ≡ record { jobs = []; entities = [] } }
     {
-        Jobs::sharing_from(MIN_SHARED_VALUES)
+        Jobs::shared(None)
     }
 
-    /// A stage runs on the pool if its jobs are lent at least this many values, so with 0 each stage does.
+    /// A stage runs on the pool if its jobs are lent at least this many values, so with 0 each stage does. Waking the pool's
+    /// threads takes about as long as the simplest jobs take for 200,000 values, so measure with your own.
     pub fn sharing_from(min_shared_values: usize) -> Jobs
+        ensures { result ≡ record { jobs = []; entities = [] } }
+    {
+        Jobs::shared(Some(min_shared_values))
+    }
+
+    fn shared(shares_from: Option<usize>) -> Jobs
         ensures { result ≡ record { jobs = []; entities = [] } }
     {
         Jobs {
@@ -209,7 +213,7 @@ impl Jobs {
             orders: Vec::new(),
             scheduled: Vec::new(),
             stages: Vec::new(),
-            min_shared_values,
+            shares_from,
         }
     }
 
@@ -385,7 +389,7 @@ impl Jobs {
     }
 
     /// Runs the jobs stage by stage. A stage's jobs run at once, one on this thread and the others on the pool's, if
-    /// they have enough values to be worth it. First, and after each stage that has a structural
+    /// `sharing_from` made these and the stage is lent enough values. First, and after each stage that has a structural
     /// job, `dispatch` gives the handlers what has happened: C++ would have called its hooks at each change.
     /// Nothing runs beside a handler, since none runs inside a stage. Returns what it did.
     #[partial]
@@ -452,7 +456,7 @@ impl Jobs {
                 &skipped,
                 listed.as_deref(),
                 pool,
-                self.min_shared_values,
+                self.shares_from,
             );
             let handled = if has_structural(&self.scheduled, jobs) { Some(dispatch(registry, handlers)) } else { None };
             ran.push(Stage { jobs: receipts, handled });

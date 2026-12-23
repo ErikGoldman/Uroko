@@ -9,10 +9,10 @@ from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, has, hidden_items, is_singleton, typed_items
 from Rattle.registry.specs.Groups use Regrouped, Row, row_at, row_of
 from Rattle.registry.specs.Lemmas.Worlds use found_at
-from Rattle.registry.specs.Lending use Lent
+from Rattle.registry.specs.Lending use IfSome, Lent
 from Rattle.registry.specs.Queries use
     GivesAll, GivesAt, GivesIfAny, GivesValue, LeavesValues, HoldsValues, ThereIs, AllAnswer, AreHeld, HoldsPart, HoldsSingle, HoldsTag, IsAsAsked, KeepsAsAsked, Part, has_any, has_member, part_any,
-    part_finds, part_has, tag_has, tag_walks
+    first_some, part_alive, tag_alive, part_finds, part_has, tag_has, tag_walks
 from Rattle.registry.specs.Worlds use KeyValue, Kind, World, component_at, kind_at, value_at_index, values_if_some
 from Rattle.registry.types use ask-Tagged as Tagged
 from Rattle.storage.specs.Columns use value_at, value_in
@@ -104,6 +104,18 @@ part_asked index (Some part) world (alive, (component, there, same)) _ = record 
     has_it : (member : ℕ) → has_member world index member ≡ is_some (place_of part.members member)
     has_it member = has_there world index component there member ∙ ap (λ them. is_some (place_of them member)) (sym same)
 
+-- ---- The entities that a query was lent with
+
+pub part_lent_as_asked : (index : ℕ) (part : Option Part) (world : World) → HoldsPart index part world
+    → IfSome (λ entities. entities ≡ world.entities.entities) (part_alive part)
+part_lent_as_asked index None world _ = tt
+part_lent_as_asked index (Some part) world (alive, _) = alive
+
+pub first_as_asked : {A : Type 0} {Holds : A → Type 0} (first second : Option A) → IfSome Holds first → IfSome Holds second
+    → IfSome Holds (first_some first second)
+first_as_asked None second _ holds = holds
+first_as_asked (Some first) second holds _ = holds
+
 -- A singleton's component has its holder.
 pub single_has_value : (index : ℕ) (part : Option Part) (world : World)
     → HoldsSingle index part world → AreHeld world → is_some part ≡ true → part_any part ≡ true
@@ -120,14 +132,14 @@ pub tag_asked : (index : ℕ) (keeps_members : Bool) (tagged : Option Tagged) (w
     → IsAsAsked (cond keeps_members [ index ] []) (cond keeps_members [] [ index ]) [] (tag_has tagged)
         (λ entity. tag_has tagged entity.index) (tag_walks tagged) (not (is_some tagged)) world
 tag_asked index keeps_members None world _ ready = absurd (grind only ready)
-tag_asked index keeps_members (Some tagged) world (is_has, (component, there, same)) _ = go keeps_members is_has
+tag_asked index keeps_members (Some tagged) world (is_has, _, (component, there, same)) _ = go keeps_members is_has
   where
     has_it : (member : ℕ) → has_member world index member ≡ is_some (place_of tagged.members.now.members member)
     has_it member = has_there world index component there member
         ∙ ap (λ set. is_some (place_of set.members member)) (sym same)
-    go : (keeps_members : Bool) → tagged.has ≡ keeps_members
+    go : (keeps_members : Bool) → is_some tagged.lent_with ≡ keeps_members
         → IsAsAsked (cond keeps_members [ index ] []) (cond keeps_members [] [ index ]) [] (tag_has (Some tagged))
-            (λ entity. tag_has (Some tagged) entity.index) tagged.has false world
+            (λ entity. tag_has (Some tagged) entity.index) (is_some tagged.lent_with) false world
     go true is = record {
       walks = is;
       called_once = refl;
@@ -142,6 +154,11 @@ tag_asked index keeps_members (Some tagged) world (is_has, (component, there, sa
       all_kept = λ member _ all. (let it = all 0 index refl in grind only (it, has_it member, is));
       finds_same = λ _ _. refl;
     }
+
+pub tag_lent_as_asked : (index : ℕ) (keeps_members : Bool) (tagged : Option Tagged) (world : World)
+    → HoldsTag index keeps_members tagged world → IfSome (λ entities. entities ≡ world.entities.entities) (tag_alive tagged)
+tag_lent_as_asked index _ None world _ = tt
+tag_lent_as_asked index _ (Some tagged) world (_, alive, _) = alive
 
 both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
 both true _ it = (refl, it)

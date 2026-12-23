@@ -21,7 +21,7 @@ pub together-run_together-returns-clause-ran {𝓁} : ⦃string_read : string-St
 together-run_together-returns-clause-ran generics known done =
     let view = known.in-Some.field-0 in
     let (ready, packed, regrouped, filled) = known.view-view.ensures.holds view known.in-Some.is in
-    let (entities, _, _) = known.view-view.ensures.keeps view known.in-Some.is in
+    let (entities, _, _, _) = known.view-view.ensures.keeps view known.in-Some.is in
     let (lent, queries) = known.into_parts-entities.ensures.value in
     let same : known.into_parts-entities.result.0.now.entities ≡ known.args.registry.old.entities.entities = ap (λ it. it.now.entities) lent ∙ entities in
     ( packed, regrouped, view.query, filled, ready,

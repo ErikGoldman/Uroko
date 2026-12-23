@@ -8,9 +8,9 @@ from RattleGenerated.Prelude use
 from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
 from Rattle.registry.specs use
-    Component, Entity, IsEach, IsRegistry, Keeps, Matches, NoneTwice, WalksAll, FindsAt, HasPositions, World, alive, entity_of, walk_at, component_at, contains, indices_of, kind_if_some,
+    Component, Entity, IsEach, IsRegistry, Keeps, Matches, NoneTwice, WalksAll, FindsAt, HasPositions, World, alive, walk_at, component_at, contains, indices_of, kind_if_some,
     members_at
-from Rattle.registry.specs.Lemmas.Worlds use found_at, is_live_of, one_alive
+from Rattle.registry.specs.Lemmas.Worlds use found_at, is_live_of, member_is_live, one_alive
 from Rattle.storage.specs.Sets use Set
 from Rattle.registry.crate.proofs.Visits use InPrefix, Visited, at_is_alive, at_is_dead, both, kept, matches_alive, no_earlier, skipped
 from Rattle.registry.crate.proofs.Walks use AreApart, finished
@@ -75,45 +75,42 @@ registry-views-impl-Registry-matching-loop-which-preserved known =
     let at_member = known.element-members.is in
     let entities_are : world.entities.entities ≡ known.fields_of-self.entities.entities =
       ap (λ it. it.entities.entities) known.fields_of-self.is in
-    let at_world : known.at.result ≡ entity_at world.entities.entities member =
-      known.at.ensures.value ∙ ap (λ it. entity_at it member) (sym entities_are) in
-    let some = known.requires.some in
-    let skip : ((entity : Entity) → Matches world ids entity → entity.index ≡ member → ⊥)
-        → Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1) known.loop-which.found =
-      λ none. skipped (Matches world ids) (get_elem? members) known.loop-which.which known.loop-which.found visited
-        (λ entity matches at. none entity matches (grind only (at, at_member))) in
-    let result : Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1) known.after-match-at.found =
-      elim known.after-match-at.branch [
-      | inl way ↦
-          let entity = way.in-Some.field-0 in
-          let (live, index_is) = at_is_alive world.entities.entities member entity (sym at_world ∙ way.in-Some.is) in
-          let at_entity = subst (λ it. get_elem? members known.loop-which.which ≡ Some it) (sym index_is) at_member in
-          let only : (other : Entity) → Matches world ids other → other.index ≡ member → other ≡ entity =
-            λ other matches same.
-              one_alive world.entities.entities other entity (same ∙ sym index_is)
-                (matches_alive world ids other some matches) live in
-          elim way.if-has_all.branch [
-            | inl pushed ↦
-                subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1))
-                  (sym (way.found-is ∙ pushed.found-is ∙ pushed.push.ensures.value))
-                  (kept (Matches world ids) (get_elem? members) known.loop-which.which known.loop-which.found entity visited
-                    (no_earlier members known.loop-which.which entity.index known.members-members.ensures.distinct at_entity) at_entity
-                    ((way.has_all.ensures.value).0 pushed.if-has_all.is)
-                    (λ other matches same. only other matches (same ∙ index_is)))
-            | inr not ↦
-                subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1)) (sym (way.found-is ∙ not.found-is))
-                  (skip λ other matches same.
-                    let is_it = only other matches same in
-                    absurd (grind only (not.if-has_all.is,
-                      (way.has_all.ensures.value).1 (subst (Matches world ids) is_it matches))))
-          ]
-      | inr way ↦
-          subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1)) (sym way.found-is)
-            (skip λ other matches same.
-              absurd (grind only (matches_alive world ids other some matches,
-                at_is_dead world.entities.entities member other (sym at_world ∙ way.in-None.is) same)))
+    let entity = known.live_at-entity.result in
+    let at_world : entity_at world.entities.entities member ≡ Some entity =
+      ap (λ it. entity_at it member) entities_are ∙ known.live_at-entity.ensures.value in
+    let (live, index_is) = at_is_alive world.entities.entities member entity at_world in
+    let at_entity = subst (λ it. get_elem? members known.loop-which.which ≡ Some it) (sym index_is) at_member in
+    let only : (other : Entity) → Matches world ids other → other.index ≡ member → other ≡ entity =
+      λ other matches same.
+        one_alive world.entities.entities other entity (same ∙ sym index_is)
+          (matches_alive world ids other known.requires.some matches) live in
+    let result : Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1) known.if-has_all.found =
+      elim known.if-has_all.branch [
+      | inl pushed ↦
+          subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1))
+            (sym (pushed.found-is ∙ pushed.push.ensures.value))
+            (kept (Matches world ids) (get_elem? members) known.loop-which.which known.loop-which.found entity visited
+              (no_earlier members known.loop-which.which entity.index known.members-members.ensures.distinct at_entity) at_entity
+              ((known.has_all.ensures.value).0 pushed.if-has_all.is)
+              (λ other matches same. only other matches (same ∙ index_is)))
+      | inr not ↦
+          subst (Visited (Matches world ids) (get_elem? members) (known.loop-which.which + 1)) (sym not.found-is)
+            (skipped (Matches world ids) (get_elem? members) known.loop-which.which known.loop-which.found visited λ other matches at.
+              let is_it = only other matches (grind only (at, at_member)) in
+              absurd (grind only (not.if-has_all.is, (known.has_all.ensures.value).1 (subst (Matches world ids) is_it matches))))
     ] in
-    subst (λ which. Visited (Matches world ids) (get_elem? members) which known.after-match-at.found) (sym known.which.is) result
+    subst (λ which. Visited (Matches world ids) (get_elem? members) which known.if-has_all.found) (sym known.which.is) result
+
+pub registry-views-impl-Registry-matching-live_at-entity-requires {𝓁} : needs.registry-views-impl-Registry-matching-live_at-entity-requires-goal {𝓁}
+registry-views-impl-Registry-matching-live_at-entity-requires known =
+    let world = known.args.self.now in
+    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+    let set = known.entities_with.result.now in
+    let member = known.element-members.value in
+    let is_member = is_in_at set.members known.loop-which.which
+      (ap (λ it. get_elem? it known.loop-which.which) (sym known.members-members.ensures.value) ∙ known.element-members.is) in
+    subst (λ (it : World). (it.entities.entities member).is_live ≡ true) known.fields_of-self.is
+      (member_is_live world valid known.element-ids.value set (sym known.entities_with.ensures.value) member is_member)
 
 pub registry-views-impl-Registry-matching-returns-clause-all {𝓁} :
     needs.registry-views-impl-Registry-matching-returns-clause-all-goal {𝓁}
@@ -133,30 +130,14 @@ registry-views-impl-Registry-matching-returns-clause-all known entity matches =
 
 -- ---- `member_entity`
 
-pub registry-impl-Registry-2-member_entity-unreachable!abort-allowed {𝓁} :
-    needs.registry-impl-Registry-2-member_entity-unreachable!abort-allowed-goal {𝓁}
-registry-impl-Registry-2-member_entity-unreachable!abort-allowed known _ =
+pub registry-impl-Registry-2-member_entity-live_at-requires {𝓁} : needs.registry-impl-Registry-2-member_entity-live_at-requires-goal {𝓁}
+registry-impl-Registry-2-member_entity-live_at-requires known =
     let world = known.args.self.now in
-    let id = known.args.id in
-    let member = known.element-value.value in
-    absurd (go (component_at world id) refl)
-  where
-    go : (at : Option Component) → component_at known.args.self.now known.args.id ≡ at → ⊥
-    go None is = known.requires.component (ap kind_if_some is)
-    go (Some component) is =
-        let world = known.args.self.now in
-        let (stored, _) = found_at world known.args.id component is in
-        let set_is : known.entities_with.result.now ≡ component.entities =
-          grind only (known.entities_with.ensures.value, is) in
-        let is_member : IsIn known.element-value.value component.entities.members =
-          is_in_at component.entities.members known.args.position
-            (ap (λ it. get_elem? it known.args.position) (ap (λ it. it.members) (sym set_is) ∙ sym known.members-index.ensures.value)
-              ∙ known.element-value.is) in
-        let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
-        let live = valid.members_live known.args.id.index known.element-value.value component stored is_member in
-        let entities_are : world.entities.entities ≡ known.fields_of-self.entities.entities =
-          ap (λ it. it.entities.entities) known.fields_of-self.is in
-        grind only (known.at.ensures.value, known.in-None.is, entities_are, live)
+    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+    let set = known.entities_with.result.now in
+    let is_member = is_in_at set.members known.args.position (sym (ap (λ it. get_elem? it known.args.position) known.members.ensures.value) ∙ known.element-value.is) in
+    subst (λ (it : World). (it.entities.entities known.element-value.value).is_live ≡ true) known.fields_of-self.is
+      (member_is_live world valid known.args.id set (sym known.entities_with.ensures.value) known.element-value.value is_member)
 
 -- ---- `Read`
 
@@ -193,6 +174,20 @@ view-impl-Write-a-T-position_walked-returns-clause-inside generics known place i
     let members = known.fields_of-self.changes.members in
     let placed = at_place_of members known.index.result place (grind only (known.position_hinted.ensures.value, is)) in
     grind only (at_bound members place placed, known.fields_of-self.is)
+
+-- A component's members are alive, as `IsRegistry` says.
+pub registry-views-impl-Registry-2-read-new-requires-clause-alive {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
+    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.registry-views-impl-Registry-2-read-new-requires-clause-alive-goal {𝓁}
+registry-views-impl-Registry-2-read-new-requires-clause-alive generics known member is_in =
+    let component = known.in-Some.field-0.now in
+    let there : component_at known.args.self.now known.fields_of-key.id ≡ Some component = grind only (sym known.component_at-component.ensures.value, known.in-Some.is) in
+    let (stored, _) = found_at known.args.self.now known.fields_of-key.id component there in
+    known.invariant_of-self.valid.members_live known.fields_of-key.id.index member component
+      (ap (λ (it : World). it.components known.fields_of-key.id.index) (sym known.fields_of-self.is) ∙ stored)
+      (subst (IsIn member) (ap (λ (it : Set). it.members) known.values-values.ensures.members) is_in)
 
 -- A walked entity's place is one of the positions, and each position has a value.
 pub view-impl-Read-a-T-get_walked-in_bounds-self-values {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
@@ -258,19 +253,19 @@ registry-views-impl-Registry-kept_by-loop-position-preserved known =
     let visited = known.loop-position.invariant in
     let count = known.in-Some.field-0 in
     let apart = walk_apart Wanted walk count known.walk_of-walk.ensures.value in
-    let finds : FindsAt entities (walk_at walk which) (entity_of known.at.result) =
-      subst (λ (it : World). FindsAt it.entities.entities (walk_at walk which) (entity_of known.at.result)) (sym known.fields_of-self.is) known.at.ensures.value in
+    let finds : FindsAt entities (walk_at walk which) known.at.result =
+      subst (λ (it : World). FindsAt it.entities.entities (walk_at walk which) known.at.result) (sym known.fields_of-self.is) known.at.ensures.value in
     let Next : List Entity → Type 0 = Visited Wanted (walk_at walk) (which + 1) in
     let result : Next known.after-match-at.found = elim known.after-match-at.branch [
       | inl way ↦
-          let entity = way.in-Some-at.field-0.entity in
-          let (here, live) = subst (λ found. FindsAt entities (walk_at walk which) (entity_of found)) way.in-Some-at.is finds in
-          let (keeps_if, if_keeps) = subst (λ entity. (way.keeps.result ≡ true) ↔ Wanted entity) way.entity.ensures.value way.keeps.ensures.value in
+          let entity = way.in-Some-at.field-0 in
+          let (here, live) = subst (λ found. FindsAt entities (walk_at walk which) found) way.in-Some-at.is finds in
+          let (keeps_if, if_keeps) = way.keeps.ensures.value in
           let only : (other : Entity) → Wanted other → other.index ≡ entity.index → other ≡ entity =
             λ other wanted same. one_alive entities other entity same wanted.alive live in
           elim way.if-keeps.branch [
             | inl pushed ↦
-                subst Next (sym (way.found-is ∙ pushed.found-is ∙ pushed.push.ensures.value ∙ ap (λ it. found ++ [ it ]) pushed.entity-then-keeps.ensures.value))
+                subst Next (sym (way.found-is ∙ pushed.found-is ∙ pushed.push.ensures.value))
                   (kept Wanted (walk_at walk) which found entity visited
                     (λ place before there.
                       let same = apart place which entity.index (omega only (before, known.loop-position-test.is)) known.loop-position-test.is there here in
@@ -282,7 +277,7 @@ registry-views-impl-Registry-kept_by-loop-position-preserved known =
                   absurd (grind only (not.if-keeps.is, if_keeps (subst Wanted (only other wanted (grind only same)) wanted))))
           ]
       | inr way ↦
-          let none = subst (λ found. FindsAt entities (walk_at walk which) (entity_of found)) way.in-None-at.is finds in
+          let none = subst (λ found. FindsAt entities (walk_at walk which) found) way.in-None-at.is finds in
           subst Next (sym way.found-is) (skipped Wanted (walk_at walk) which found visited λ other wanted here.
             absurd (grind only (wanted.alive, at_is_dead entities other.index other (none other.index here) refl)))
     ] in

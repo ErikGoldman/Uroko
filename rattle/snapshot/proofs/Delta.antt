@@ -4,14 +4,14 @@ from Rattle.registry.specs use is_internal
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Delta ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Option, Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
+from RattleGenerated.Prelude use Option, Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
 from Rattle.snapshot.crate.needs use
     slot_bits-loop-index-preserved-goal, slot_bits-returns-goal, are_bits_of-loop-index-preserved-goal, are_bits_of-returns-goal,
     capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
 from Rattle.snapshot.specs.Lemmas.Pairs use paired_all
 from Rattle.snapshot.specs use selects, HasSent, IsDeltaOf, SendsEntities
 from Rattle.persist.specs use Body
-from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped, below_count, no_component, own_component, paired_taken, some_component
+from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped, below_count, below_past_the_last, no_component, own_component, paired_taken, some_component
 from Rattle.snapshot.specs use IsSlot, component_at, components_below, Entry, listed
 from Rattle.registry.specs use id_if_some
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
@@ -172,9 +172,14 @@ capture_delta-returns generics known body is_ok =
     let so_far = known.loop-index.invariant in
     let sent = known.sent_entities-has_entities.result in
     let (bits, all_slots, sends) = known.sent_entities-has_entities.ensures.value in
-    let every_slot : known.loop-index.index ≡ length slots =
-        grind only (known.loop-index.is-between, known.loop-index-test.is, known.len.ensures.value) in
-    let counted : known.loop-index.index ≡ length bits = every_slot ∙ sym all_slots.count in
+    let end = known.component_index_end.result in
+    let at_end : known.loop-index.index ≡ end = grind only (known.loop-index.is-between, known.loop-index-test.is) in
+    let used : length bits ≡ world.entities.used = all_slots.count ∙ known.entity_slots-slots.ensures.used in
+    let every_component : components_below selected world known.loop-index.index ≡ components_below selected world (length bits) =
+        ap (components_below selected world) at_end
+        ∙ sym (below_past_the_last selected world end (length bits - end) (length bits)
+            (omega only (used, known.component_index_end.ensures.bounded))
+            (λ index after before. known.component_index_end.ensures.passes_none index after (omega only (before, used)))) in
     let literal : Body = record {
       state_token = known.args.state_token;
       baseline_token = last.state_token;
@@ -194,9 +199,9 @@ capture_delta-returns generics known body is_ok =
       store = known.entity_slots-slots.ensures.image;
       image = known.entity_slots-slots.ensures.valid;
       entities = subst (λ head. SendsEntities last bits head sent.0 sent.2 sent.1) known.first_free.ensures.value sends;
-      changes = subst (λ k. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
-          (generics.T-Serializers.entries known.args.serializers.now) (components_below selected world k) known.loop-index.names known.loop-index.storages)
-        counted so_far.1;
+      changes = subst (λ them. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
+          (generics.T-Serializers.entries known.args.serializers.now) them known.loop-index.names known.loop-index.storages)
+        every_component so_far.1;
     } in
     subst (λ it. IsDeltaOf (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
         (generics.T-Serializers.entries known.args.serializers.now) selected last known.args.state_token it) (grind only is_ok) built
@@ -217,7 +222,7 @@ capture_delta-loop-index-preserved generics known =
     let after = known.after-match-component_at_index in
     let below = components_below selected world index in
     let SoFar = IsDeltaSoFar baseline ends world Saves serializers in
-    let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
+    let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.component_index_end.range) in
     let one_more : index + 1 ≡ suc index = omega in
     let next_below : components_below selected world (index + 1) ≡ below ++ listed selected (world.components index) =
         ap (λ k. components_below selected world k) one_more in
@@ -250,7 +255,7 @@ capture_delta-loop-index-preserved generics known =
                                   grind only (inner.from.ensures.value, inner.name_of.ensures.value, own) in
                               let pushed = so_far_changed baseline ends world Saves serializers below known.loop-index.names
                                   known.loop-index.storages component storage inner.from.result so_far.1 stored changed
-                                  (kept.1 ∙ kept_one.len-then-is_saved.ensures.value) named in
+                                  (kept.1 ∙ kept_one.len.ensures.value) named in
                               subst (λ names. SoFar (below ++ [ component ]) names after.storages)
                                 (sym (way.names-is ∙ kept_one.names-is ∙ inner.names-is ∙ inner.push.ensures.value))
                                 (subst (λ storages. SoFar (below ++ [ component ]) (known.loop-index.names ++ [ inner.from.result ]) storages)

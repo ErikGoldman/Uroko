@@ -8,14 +8,16 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.specs use AreCutFrom, Lent, dirty_at, joined
+from Rattle.registry.specs.Lemmas.Lists use in_first, in_second
 from Rattle.storage.specs.Handles use Entities
+from Rattle.storage.specs.Lists use IsIn
 from Rattle.storage.types use sparse_set-Changes as Changes
 from RattleOwnership.References use MutValue
-from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden
-from Rattle.storage.specs.Lemmas.Lists use at_pushed, changed_at_is, past_end
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, changed_at_is, is_in_at, past_end
 from RattleLanguage.Target use address_space
 from native.Nat use mod-eq_of_lt
-from native.List use drop, get_elem?, length-append, set, take, take-append-drop
+from native.List use drop, get_elem?, length-append, length-drop, length-take, set, take, take-append-drop
 from std.List use append-nil
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -174,3 +176,59 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
       let same : shortest ≡ length known.args.self.members / max known.args.count 1 =
         λ i. (known.len.ensures.value ∙ ap (λ (it : Lent T). length it.members) known.into_run-rest.ensures.value) i / known.max-count.ensures.value i in
       subst (λ shortest. (shortest ≤ length run.members) × (length run.members ≤ shortest + 1)) same share
+
+-- ---- Each member of a run, and of a lent component, is alive
+
+taken_alike : {A B : Type 0} (middle : ℕ) (one : List A) (other : List B) → length one ≡ length other
+    → length (take middle one) ≡ length (take middle other)
+taken_alike middle one other same = grind only (length-take middle one, length-take middle other, same)
+
+dropped_alike : {A B : Type 0} (middle : ℕ) (one : List A) (other : List B) → length one ≡ length other
+    → length (drop middle one) ≡ length (drop middle other)
+dropped_alike middle one other same = grind only (length-drop middle one, length-drop middle other, same)
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
+  pub view-impl-Run-a-T-split-invariant_of-result : needs.view-impl-Run-a-T-split-invariant_of-result-goal {𝓁}
+  view-impl-Run-a-T-split-invariant_of-result generics known =
+      let members = known.split_at-front_members in
+      let middle = known.args.middle in
+      let whole = halves known.fields_of-self.members.now members.result.0.now members.result.1.now middle members.ensures.front members.ensures.rest in
+      record {
+        paired =
+          (ap length known.split_at_mut-front_values.ensures.front ∙ taken_alike middle known.fields_of-self.values.old known.fields_of-self.members.now known.invariant_of-self.paired.0
+            ∙ sym (ap length members.ensures.front),
+            ap length known.split_at_mut-front_changes.ensures.front ∙ taken_alike middle known.fields_of-self.changes.old known.fields_of-self.members.now known.invariant_of-self.paired.1
+            ∙ sym (ap length members.ensures.front));
+        fits = omega only (known.invariant_of-self.fits, ap length members.ensures.front, length-take middle known.fields_of-self.members.now, known.requires);
+        alive = λ member is_in. known.invariant_of-self.alive member
+          (subst (IsIn member) whole (in_first member members.result.0.now _ is_in));
+      }
+
+  pub view-impl-Run-a-T-split-invariant_of-result-2 : needs.view-impl-Run-a-T-split-invariant_of-result-2-goal {𝓁}
+  view-impl-Run-a-T-split-invariant_of-result-2 generics known =
+      let members = known.split_at-front_members in
+      let middle = known.args.middle in
+      let whole = halves known.fields_of-self.members.now members.result.0.now members.result.1.now middle members.ensures.front members.ensures.rest in
+      record {
+        paired =
+          (ap length known.split_at_mut-front_values.ensures.rest ∙ dropped_alike middle known.fields_of-self.values.old known.fields_of-self.members.now known.invariant_of-self.paired.0
+            ∙ sym (ap length members.ensures.rest),
+            ap length known.split_at_mut-front_changes.ensures.rest ∙ dropped_alike middle known.fields_of-self.changes.old known.fields_of-self.members.now known.invariant_of-self.paired.1
+            ∙ sym (ap length members.ensures.rest));
+        fits = omega only (known.invariant_of-self.fits, known.back_start.is, ap length members.ensures.rest, length-drop middle known.fields_of-self.members.now, known.requires, ap (λ (it : Lent generics.T.Value). length it.members) known.fields_of-self.is);
+        alive = λ member is_in. known.invariant_of-self.alive member
+          (subst (IsIn member) whole (in_second member members.result.0.now _ (in_first member members.result.1.now [] is_in)));
+      }
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
+  pub view-impl-Run-a-T-walked-live_at-entity-requires : needs.view-impl-Run-a-T-walked-live_at-entity-requires-goal {𝓁}
+  view-impl-Run-a-T-walked-live_at-entity-requires generics known =
+      known.invariant_of-self.alive known.element-self-members.value
+        (is_in_at known.fields_of-self.members.now known.args.position known.element-self-members.is)
+
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub view-impl-Read-a-T-entity_at-live_at-requires : needs.view-impl-Read-a-T-entity_at-live_at-requires-goal {𝓁}
+  view-impl-Read-a-T-entity_at-live_at-requires generics known =
+      known.invariant_of-self.alive known.element-value.value
+        (is_in_at known.fields_of-self.members.now.members known.args.position
+          (ap (λ it. get_elem? it known.args.position) (sym known.members.ensures.value) ∙ known.element-value.is))

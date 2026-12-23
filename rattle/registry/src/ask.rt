@@ -2,11 +2,12 @@
 
 ghost {
     from Rattle.registry.specs.Lemmas.Queries use
-        all_leaves_on, leaves_if_any, nothing_asked, pair_asked, part_asked, single_leaves_on, value_leaves_on, single_has_value, singleton_asked, tag_asked
+        all_leaves_on, first_as_asked, leaves_if_any, nothing_asked, pair_asked, part_asked, part_lent_as_asked, tag_lent_as_asked, single_leaves_on, value_leaves_on, single_has_value, singleton_asked, tag_asked
 };
+ghost { from native.List use get_elem? };
 ghost { from Rattle.registry.specs.Lemmas.Marks use maybe_marks, nothing_marked, pair_marks, single_marks, value_marks };
 
-use storage::{Entity, SparseSet};
+use storage::{Entity, EntityStore, SparseSet};
 
 use crate::query::{Ask, Walk};
 use crate::{Filter, Key, Lent, Read, Shared, SingletonKey, Walked, Write};
@@ -37,6 +38,7 @@ impl Ask for () {
     ghost walks_members = { λ _. false };
     ghost is_called_once = { λ _. false };
     ghost as_asked = { λ _ _ _ world _ _ _. nothing_asked world (λ _. refl) (λ _. refl) };
+    ghost lent_as_asked = { λ _ _ _ _ _. record {} };
 
     fn declare(&self, _: &mut Vec<u32>, _: &mut Vec<u32>) {}
 
@@ -66,6 +68,14 @@ impl Ask for () {
 
     fn find_walked<'a>(_: &(), _: Walked) -> Option<()> {
         Some(())
+    }
+
+    fn entities_lent_with<'a>(_: &()) -> Option<&'a EntityStore> {
+        None
+    }
+
+    fn lines_up<'a>(_: &(), _: &[u32], _: usize, _: usize) -> bool {
+        true
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut (), _: ()) {}
@@ -110,6 +120,15 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         pair_asked A-Ask.required A-Ask.excluded A-Ask.singletons A-Ask.Filled A-Ask.ready A-Ask.keeps A-Ask.finds
           A-Ask.walks_members A-Ask.is_called_once B-Ask.required B-Ask.excluded B-Ask.singletons B-Ask.Filled B-Ask.ready
           B-Ask.keeps B-Ask.finds B-Ask.walks_members B-Ask.is_called_once A-Ask.as_asked B-Ask.as_asked
+    };
+    ghost lent_with = { λ query. specs.first_some (A-Ask.lent_with query.0) (B-Ask.lent_with query.1) };
+    ghost lent_as_asked = {
+        λ pair query ends world filled.
+          first_as_asked (A-Ask.lent_with query.0) (B-Ask.lent_with query.1)
+            (A-Ask.lent_as_asked pair.0 query.0 ends world filled.0) (B-Ask.lent_as_asked pair.1 query.1 ends world filled.1)
+    };
+    ghost LinesUp = {
+        λ query index position. A-Ask.LinesUp query.0 index position × B-Ask.LinesUp query.1 index position
     };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
@@ -165,6 +184,21 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
 
     fn find_walked<'a>(query: &(A::Query<'a>, B::Query<'a>), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
         Some((A::find_walked(&query.0, walked)?, B::find_walked(&query.1, walked)?))
+    }
+
+    fn entities_lent_with<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Option<&'a EntityStore> {
+        match A::entities_lent_with(&query.0) {
+            Some(entities) => Some(entities),
+            None => B::entities_lent_with(&query.1),
+        }
+    }
+
+    fn lines_up<'a>(query: &(A::Query<'a>, B::Query<'a>), members: &[u32], start: usize, end: usize) -> bool {
+        A::lines_up(&query.0, members, start, end) && B::lines_up(&query.1, members, start, end)
+    }
+
+    fn find_lined_up<'a>(query: &(A::Query<'a>, B::Query<'a>), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
+        Some((A::find_lined_up(&query.0, walked)?, B::find_lined_up(&query.1, walked)?))
     }
 
     fn take<'a: 'r, 'r>(
@@ -225,6 +259,9 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
     ghost walks_members = { λ query. specs.is_some (specs.part_shown query) };
     ghost is_called_once = { λ query. not (specs.is_some (specs.part_shown query)) };
     ghost as_asked = { λ term query _ world filled _. part_asked term.field-0.id.index (specs.part_shown query) world filled.0 };
+    ghost lent_with = { λ query. specs.part_alive (specs.part_shown query) };
+    ghost lent_as_asked = { λ term query _ world filled. part_lent_as_asked term.field-0.id.index (specs.part_shown query) world filled.0 };
+    ghost LinesUp = { λ query. specs.part_lines_up (specs.part_shown query) };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -269,6 +306,21 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         query.as_ref()?.get_walked(walked)
     }
 
+    fn entities_lent_with<'a>(query: &Option<Read<'a, T>>) -> Option<&'a EntityStore> {
+        Some(query.as_ref()?.entities())
+    }
+
+    fn lines_up<'a>(query: &Option<Read<'a, T>>, members: &[u32], start: usize, end: usize) -> bool {
+        match query {
+            Some(column) => have_same(column.indices(), members, start, end),
+            None => false,
+        }
+    }
+
+    fn find_lined_up<'a>(query: &Option<Read<'a, T>>, walked: Walked) -> Option<&'a T> {
+        Some(query.as_ref()?.get_lined_up(walked))
+    }
+
     fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, value: &'a T) -> &'r T {
         value
     }
@@ -301,6 +353,9 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
     ghost walks_members = { λ query. specs.is_some (specs.part_lent query) };
     ghost is_called_once = { λ query. not (specs.is_some (specs.part_lent query)) };
     ghost as_asked = { λ term query _ world filled _. part_asked term.field-0.id.index (specs.part_lent query) world filled.0 };
+    ghost lent_with = { λ query. specs.part_alive (specs.part_lent query) };
+    ghost lent_as_asked = { λ term query _ world filled. part_lent_as_asked term.field-0.id.index (specs.part_lent query) world filled.0 };
+    ghost LinesUp = { λ query. specs.part_lines_up (specs.part_lent query) };
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
@@ -349,10 +404,36 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         query.as_ref()?.position_walked(walked)
     }
 
+    fn entities_lent_with<'a>(query: &Option<Write<'a, T>>) -> Option<&'a EntityStore> {
+        Some(query.as_ref()?.entities())
+    }
+
+    fn lines_up<'a>(query: &Option<Write<'a, T>>, members: &[u32], start: usize, end: usize) -> bool {
+        match query {
+            Some(column) => have_same(column.indices(), members, start, end),
+            None => false,
+        }
+    }
+
+    fn find_lined_up<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<usize> {
+        Some(query.as_ref()?.position_lined_up(walked))
+    }
+
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, position: usize) -> &'r mut T {
         let Some(column) = query else { unreachable!() };
         column.write_at(position)
     }
+}
+
+/// Whether a component has the same members as a walk from one position to another.
+fn have_same(own: &[u32], members: &[u32], start: usize, end: usize) -> bool
+    requires { (start ≤ end) × (end ≤ length members.now) }
+    ensures {
+        result ≡ true → (position index : ℕ) → start ≤ position → position < end
+        → get_elem? members.now position ≡ Some index → get_elem? own.now position ≡ Some index
+    }
+{
+    end <= own.len() && own[start..end] == members[start..end]
 }
 
 // ---- Tags and singletons
@@ -376,11 +457,32 @@ pub fn without(tag: Entity) -> Tag
     Tag { id: tag, has: false }
 }
 
-/// A tag's members, and whether the request keeps those that have it.
+/// A tag's members, as a request's query holds them.
 #[derive(Clone, Copy, Drop)]
 pub struct Tagged<'a> {
     members: &'a SparseSet,
-    has: bool,
+    /// The entities that it was lent with, in which each member is alive, if the request keeps those that have the tag. None
+    /// if it keeps those that lack it, which aren't known to be alive. With a `bool` for that beside the entities, a query
+    /// is a word larger, and `BM_RuntimeTagFilteredView` was a quarter slower.
+    lent_with: Option<&'a EntityStore>,
+    ghost alive: { specs.IfSome (λ entities. specs.AreLive entities members.now.members) (specs.entities_if_some lent_with) },
+}
+
+impl<'a> Tagged<'a> {
+    /// Whether the request keeps the entities that have the tag, rather than those that lack it.
+    fn keeps_members(&self) -> bool
+        ensures { result ≡ specs.is_some self.now.lent_with }
+    {
+        self.lent_with.is_some()
+    }
+
+    fn lent_with(&self) -> Option<&'a EntityStore>
+        ensures { result ≡ self.now.lent_with }
+        ensures alive { specs.IfSome (λ entities. specs.AreLive entities self.now.members.now.members) (specs.entities_if_some result) }
+    {
+        let _ = self.members;
+        self.lent_with
+    }
 }
 
 impl Ask for Tag {
@@ -407,6 +509,8 @@ impl Ask for Tag {
     ghost walks_members = { specs.tag_walks };
     ghost is_called_once = { λ query. not (specs.is_some query) };
     ghost as_asked = { λ tag query _ world filled _. tag_asked tag.id.index tag.has query world filled };
+    ghost lent_with = { specs.tag_alive };
+    ghost lent_as_asked = { λ tag query _ world filled. tag_lent_as_asked tag.id.index tag.has query world filled };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.id.index());
@@ -432,7 +536,8 @@ impl Ask for Tag {
 
     fn show<'a>(&self, query: &mut Option<Tagged<'a>>, shared: Shared<'a>) {
         if query.is_none() && shared.id() == self.id {
-            *query = Some(Tagged { members: shared.members(), has: self.has });
+            let lent_with = if self.has { Some(shared.entities()) } else { None };
+            *query = Some(Tagged { members: shared.members(), lent_with });
         }
     }
 
@@ -442,7 +547,7 @@ impl Ask for Tag {
 
     fn driver<'a>(query: &Option<Tagged<'a>>) -> Walk<'a> {
         match *query {
-            Some(tagged) if tagged.has => Walk::Members(tagged.members.members()),
+            Some(tagged) if tagged.keeps_members() => Walk::Members(tagged.members.members()),
             Some(_) => Walk::Every,
             None => Walk::Once,
         }
@@ -450,11 +555,20 @@ impl Ask for Tag {
 
     fn find<'a>(query: &Option<Tagged<'a>>, entity: Entity) -> Option<()> {
         let tagged = (*query)?;
-        if tagged.members.contains(entity.index()) == tagged.has { Some(()) } else { None }
+        if tagged.members.contains(entity.index()) == tagged.keeps_members() { Some(()) } else { None }
     }
 
     fn find_walked<'a>(query: &Option<Tagged<'a>>, walked: Walked) -> Option<()> {
-        Self::find(query, walked.entity())
+        let tagged = (*query)?;
+        if tagged.members.contains(walked.index()) == tagged.keeps_members() { Some(()) } else { None }
+    }
+
+    fn entities_lent_with<'a>(query: &Option<Tagged<'a>>) -> Option<&'a EntityStore> {
+        (*query)?.lent_with()
+    }
+
+    fn lines_up<'a>(_: &Option<Tagged<'a>>, _: &[u32], _: usize, _: usize) -> bool {
+        true
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut Option<Tagged<'a>>, _: ()) {}
@@ -494,6 +608,7 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
     ghost walks_members = { λ _. false };
     ghost is_called_once = { λ _. true };
     ghost as_asked = { λ term _ _ world _ _ ready. singleton_asked term.field-0.id.index world (λ _. ready) (λ _. ready) };
+    ghost lent_as_asked = { λ _ _ _ _ _. record {} };
 
     fn declare(&self, reads: &mut Vec<u32>, _: &mut Vec<u32>) {
         reads.push(self.0.id().index());
@@ -533,6 +648,14 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
 
     fn find_walked<'a>(query: &Option<&'a T>, _: Walked) -> Option<&'a T> {
         *query
+    }
+
+    fn entities_lent_with<'a>(_: &Option<&'a T>) -> Option<&'a EntityStore> {
+        None
+    }
+
+    fn lines_up<'a>(_: &Option<&'a T>, _: &[u32], _: usize, _: usize) -> bool {
+        true
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut Option<&'a T>, value: &'a T) -> &'r T {
@@ -582,6 +705,7 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
           let has_value = single_has_value term.field-0.id.index (specs.part_lent query) world filled.0 held ready in
           singleton_asked term.field-0.id.index world (λ _. has_value) (λ _. has_value)
     };
+    ghost lent_as_asked = { λ _ _ _ _ _. record {} };
 
     fn declare(&self, _: &mut Vec<u32>, writes: &mut Vec<u32>) {
         writes.push(self.0.id().index());
@@ -623,8 +747,16 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
         if query.as_ref()?.len() > 0 { Some(()) } else { None }
     }
 
-    fn find_walked<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<()> {
-        Self::find(query, walked.entity())
+    fn find_walked<'a>(query: &Option<Write<'a, T>>, _: Walked) -> Option<()> {
+        if query.as_ref()?.len() > 0 { Some(()) } else { None }
+    }
+
+    fn entities_lent_with<'a>(_: &Option<Write<'a, T>>) -> Option<&'a EntityStore> {
+        None
+    }
+
+    fn lines_up<'a>(_: &Option<Write<'a, T>>, _: &[u32], _: usize, _: usize) -> bool {
+        true
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> &'r mut T {
@@ -669,6 +801,7 @@ impl<A: Ask> Ask for Maybe<A> {
     ghost walks_members = { λ _. false };
     ghost is_called_once = { λ _. false };
     ghost as_asked = { λ _ _ _ world _ _ _. nothing_asked world (λ _. refl) (λ _. refl) };
+    ghost lent_as_asked = { λ _ _ _ _ _. record {} };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -706,6 +839,14 @@ impl<A: Ask> Ask for Maybe<A> {
 
     fn find_walked<'a>(query: &A::Query<'a>, walked: Walked) -> Option<Option<A::Place<'a>>> {
         Some(A::find_walked(query, walked))
+    }
+
+    fn entities_lent_with<'a>(_: &A::Query<'a>) -> Option<&'a EntityStore> {
+        None
+    }
+
+    fn lines_up<'a>(_: &A::Query<'a>, _: &[u32], _: usize, _: usize) -> bool {
+        true
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut A::Query<'a>, place: Option<A::Place<'a>>) -> Option<A::Item<'r>> {
@@ -754,6 +895,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
     ghost walks_members = { λ _. false };
     ghost is_called_once = { λ _. false };
     ghost as_asked = { λ _ _ _ world _ _ ready. nothing_asked world (λ _. ready) (λ _. ready) };
+    ghost lent_as_asked = { λ _ _ _ _ _. record {} };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -791,6 +933,14 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         *query
     }
 
+    fn entities_lent_with<'a>(_: &Option<Read<'a, T>>) -> Option<&'a EntityStore> {
+        None
+    }
+
+    fn lines_up<'a>(_: &Option<Read<'a, T>>, _: &[u32], _: usize, _: usize) -> bool {
+        true
+    }
+
     fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, column: Read<'a, T>) -> Read<'r, T> {
         column
     }
@@ -823,6 +973,7 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
     ghost walks_members = { λ _. false };
     ghost is_called_once = { λ _. false };
     ghost as_asked = { λ _ _ _ world _ _ ready. nothing_asked world (λ _. ready) (λ _. ready) };
+    ghost lent_as_asked = { λ _ _ _ _ _. record {} };
 
     fn declare(&self, reads: &mut Vec<u32>, writes: &mut Vec<u32>) {
         self.0.declare(reads, writes);
@@ -858,8 +1009,16 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         if query.is_some() { Some(()) } else { None }
     }
 
-    fn find_walked<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<()> {
-        Self::find(query, walked.entity())
+    fn find_walked<'a>(query: &Option<Write<'a, T>>, _: Walked) -> Option<()> {
+        if query.is_some() { Some(()) } else { None }
+    }
+
+    fn entities_lent_with<'a>(_: &Option<Write<'a, T>>) -> Option<&'a EntityStore> {
+        None
+    }
+
+    fn lines_up<'a>(_: &Option<Write<'a, T>>, _: &[u32], _: usize, _: usize) -> bool {
+        true
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> Write<'r, T> {

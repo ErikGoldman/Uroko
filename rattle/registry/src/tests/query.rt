@@ -281,3 +281,111 @@ fn a_view_writes_a_singleton_and_marks_it_dirty_only_when_a_body_is_given_it() {
     assert!(registry.owns_singleton(&clock) && registry.singleton(&clock) == &Velocity { dx: 7 });
     assert!(registry.view(&(write_singleton(&clock), (singleton(&clock), ()))).is_none());
 }
+
+/// Gives each of the entities a position, and in the order that `order` says, a velocity, so that some rows of the two
+/// components may line up and others not. Then a view and a view backwards have to give each entity its own values.
+#[partial]
+fn gives_each_its_own_values(order: &[usize])
+    panics_only_if { ⊤ }
+{
+    let mut registry = Registry::new();
+    let position = registered::<Position>(&mut registry, "position");
+    let velocity = registered::<Velocity>(&mut registry, "velocity");
+    let frozen = registered::<Velocity>(&mut registry, "frozen");
+    // So that an index is used again, with a later version.
+    let gone = registry.create();
+    registry.destroy(gone);
+    let mut entities = Vec::new();
+    for which in 0..COUNT {
+        let entity = registry.create();
+        entities.push(entity);
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x: which as i32 }).is_ok());
+        if which % 7 == 0 {
+            assert!(registry.owns(&frozen) && registry.add(&frozen, entity, Velocity { dx: 0 }).is_ok());
+        }
+    }
+    for which in order {
+        let Some(entity) = entities.get(*which) else { panic!() };
+        assert!(registry.owns(&position));
+        let Some(&Position { x }) = registry.get(&position, *entity) else { panic!() };
+        assert!(registry.owns(&velocity) && registry.add(&velocity, *entity, Velocity { dx: x }).is_ok());
+    }
+    assert!(registry.is_component(position.id()));
+    registry.clear_all_dirty(position.id());
+
+    let ask = (write(&position), (read(&velocity), (without(frozen.id()), ())));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    let mut seen = Vec::new();
+    view.each(|entity, Entry((position, (velocity, ((), ()))))| {
+        assert!(position.x == velocity.dx);
+        position.x = position.x.wrapping_neg();
+        seen.push(entity);
+    });
+    let mut backwards = Vec::new();
+    view.each_reverse(|entity, Entry((position, (velocity, ((), ()))))| {
+        assert!(position.x == velocity.dx.wrapping_neg());
+        backwards.push(entity);
+    });
+    drop(view);
+    backwards.reverse();
+    assert!(seen == backwards);
+    let mut expected = Vec::new();
+    for (which, entity) in entities.iter().enumerate() {
+        let is_seen = order.contains(&which) && which % 7 != 0;
+        if is_seen {
+            expected.push(*entity);
+        }
+        assert!(seen.contains(entity) == is_seen);
+        assert!(registry.is_dirty(position.id(), *entity) == is_seen);
+    }
+    assert!(seen.len() == expected.len());
+
+    // Few entities are frozen, so the walk is of those, whose positions the first view left as they were.
+    let ask = (read(&position), (read(&velocity), (with(frozen.id()), ())));
+    let Some(mut view) = registry.view(&ask) else { panic!() };
+    let mut seen = Vec::new();
+    view.each(|entity, Entry((position, (velocity, ((), ()))))| {
+        assert!(position.x == velocity.dx);
+        seen.push(entity);
+    });
+    drop(view);
+    let mut expected = Vec::new();
+    for (which, entity) in entities.iter().enumerate() {
+        if order.contains(&which) && which % 7 == 0 {
+            expected.push(*entity);
+        }
+    }
+    assert!(seen == expected);
+}
+
+/// More than two of the blocks that a view compares at a time.
+const COUNT: usize = 600;
+
+#[test]
+#[partial]
+fn a_view_gives_each_entity_its_own_values_when_all_rows_line_up() {
+    let order: Vec<usize> = (0..COUNT).collect();
+    gives_each_its_own_values(order.as_slice());
+}
+
+#[test]
+#[partial]
+fn a_view_gives_each_entity_its_own_values_when_no_row_lines_up() {
+    let order: Vec<usize> = (0..COUNT).rev().collect();
+    gives_each_its_own_values(order.as_slice());
+}
+
+#[test]
+#[partial]
+fn a_view_gives_each_entity_its_own_values_when_only_the_first_rows_line_up() {
+    let order: Vec<usize> = (0..300).chain((320..COUNT).rev()).collect();
+    gives_each_its_own_values(order.as_slice());
+}
+
+#[test]
+#[partial]
+fn a_view_gives_each_entity_its_own_values_when_one_row_in_a_block_doesnt_line_up() {
+    let mut order: Vec<usize> = (0..COUNT).collect();
+    order.swap(300, 301);
+    gives_each_its_own_values(order.as_slice());
+}

@@ -1,8 +1,9 @@
 //! That a stage's jobs really run at once, and give what they give one at a time.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use parallel::{CallingThread, Pool, Workers};
+use parallel::{CallingThread, Deferred, Pool, Workers};
 use registry::{ComponentEvent, Entry, Key, Registry, write};
 use storage::Entity;
 
@@ -129,6 +130,46 @@ fn a_stage_runs_its_jobs_at_once() {
     let mut handlers: Handlers<Ignore> = Handlers::new();
     let ran = jobs.run_jobs(&mut registry, &mut handlers, &Workers::new(3));
     assert!(ran.stages.len() == 1);
+}
+
+/// A pool that counts the tasks it is given.
+#[derive(Drop)]
+struct Counting {
+    spawned: AtomicUsize,
+}
+
+impl Pool for Counting {
+    #[partial]
+    fn spawn(&self, task: Deferred)
+        panics_only_if { ⊤ }
+    {
+        let _ = self.spawned.fetch_add(1, Ordering::Relaxed);
+        task.run()
+    }
+}
+
+/// How many tasks the pool is given by a stage of four jobs, each lent `ENTITIES` values.
+#[partial]
+fn spawned_by(mut jobs: Jobs) -> usize
+    panics_only_if { ⊤ }
+{
+    let (mut registry, keys, _) = four_counts();
+    for key in &keys {
+        add_steps(&mut jobs, &mut registry, key, 1);
+    }
+    let pool = Counting { spawned: AtomicUsize::new(0) };
+    let mut handlers: Handlers<Ignore> = Handlers::new();
+    let _ = jobs.run_jobs(&mut registry, &mut handlers, &pool);
+    pool.spawned.load(Ordering::Relaxed)
+}
+
+#[test]
+#[partial]
+fn jobs_use_the_pool_only_when_asked() {
+    let lent = 4 * ENTITIES as usize;
+    assert!(spawned_by(Jobs::new()) == 0);
+    assert!(spawned_by(Jobs::sharing_from(lent + 1)) == 0);
+    assert!(spawned_by(Jobs::sharing_from(lent)) == 3);
 }
 
 #[test]

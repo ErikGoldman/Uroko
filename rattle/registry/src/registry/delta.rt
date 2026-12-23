@@ -216,7 +216,7 @@ fn insert_values<T: Drop>(component: &mut Component, key: &TypeKey<T>, entities:
     let mut which = 0;
     while which < rows.len() {
         let Some(value) = values.next() else { unreachable!() };
-        let Some(entity) = entities.at(rows[which].index) else { unreachable!() };
+        let entity = entities.live_at(rows[which].index);
         drop(component.insert(key, entity, value));
         which += 1;
     }
@@ -255,7 +255,7 @@ fn insert_tags(component: &mut Component, entities: &EntityStore, rows: &[Row])
 {
     let mut which = 0;
     while which < rows.len() {
-        let Some(entity) = entities.at(rows[which].index) else { unreachable!() };
+        let entity = entities.live_at(rows[which].index);
         component.insert_tag(entity);
         which += 1;
     }

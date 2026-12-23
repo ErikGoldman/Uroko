@@ -13,12 +13,13 @@ from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.storage.specs.Columns use AreValuesOf
+from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
-  mod _ {generics : _} (known : needs.registry-loans-impl-Registry-lend_each-known-0 {𝓁} generics) where
+  mod _ {generics : _} (known : needs.registry-loans-impl-Registry-lend_each-known-1 {𝓁} generics) where
     abbrev Leaves : (old new : Component) → Type 0
     Leaves = generics.B-Borrower.leaves known.args.borrower.old
 
@@ -48,6 +49,12 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
         (subst (λ old. LentEach (Leaves before) old (lent (Leaves before) (world before) before.borrow-values_mut.new.value (changed before))) (sym known.fields_of-self.is)
           (lent_each (Leaves before) (world before) before.borrow-values_mut.new.value (changed before)))
 
+  -- Its members are alive, as the registry's are.
+  pub registry-loans-impl-Registry-lend_each-offer_all-requires-clause-alive : needs.registry-loans-impl-Registry-lend_each-offer_all-requires-clause-alive-goal {𝓁}
+  registry-loans-impl-Registry-lend_each-offer_all-requires-clause-alive _ known place component at member is_in =
+      let (index, is) = value_at_place known.fields_of-self.components known.values_mut.result.old known.values_mut.ensures.lends place component at in
+      known.invariant_of-self.valid.members_live index member component is is_in
+
   -- Each component that is lent is the registry's.
   pub registry-loans-impl-Registry-lend_each-returns-clause-held : needs.registry-loans-impl-Registry-lend_each-returns-clause-held-goal {𝓁}
   registry-loans-impl-Registry-lend_each-returns-clause-held generics known =
@@ -69,6 +76,20 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  mod _ {generics : _} (known : needs.registry-loans-offer_all-known-3 {𝓁} generics) where
+    is_first_and_rest : known.args.components.old ≡ known.in-Some.field-0.0.old ∷ known.in-Some.field-0.1.old
+    is_first_and_rest = (subst (GetsOr (0 < length known.args.components.old)
+        (λ it. LendsFirst (record { old = known.args.components.old; new = known.borrow-split_first_mut.new }) it.0 it.1)
+        (IsKept (record { old = known.args.components.old; new = known.borrow-split_first_mut.new }))) known.in-Some.is known.split_first_mut.ensures.value).1.0
+
+  pub registry-loans-offer_all-invariant_of : needs.registry-loans-offer_all-invariant_of-goal {𝓁}
+  registry-loans-offer_all-invariant_of _ known =
+      record { alive = known.requires.alive 0 known.in-Some.field-0.0.old (ap (λ all. get_elem? all 0) (is_first_and_rest known)) }
+
+  pub registry-loans-offer_all-offer_all-requires-clause-alive : needs.registry-loans-offer_all-offer_all-requires-clause-alive-goal {𝓁}
+  registry-loans-offer_all-offer_all-requires-clause-alive _ known place component at =
+      known.requires.alive (suc place) component (ap (λ all. get_elem? all (suc place)) (is_first_and_rest known.at-invariant_of) ∙ at)
+
   pub registry-loans-offer_all-returns-clause-held : needs.registry-loans-offer_all-returns-clause-held-goal {𝓁}
   registry-loans-offer_all-returns-clause-held generics known first old new were_of are_of holds = elim known.after-match-split_first_mut.branch [
     | inl way ↦

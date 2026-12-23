@@ -20,5 +20,5 @@ pub use job::{Job, MIN_ENTITIES_PER_THREAD};
 pub use receipt::Receipt;
 pub use registry::Reach;
 pub use structural::Edits;
-pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_SHARED_VALUES, Ran, RunOptions, Stage, dispatch};
+pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, Ran, RunOptions, Stage, dispatch};
 pub use together::{Bodies, map_both, run_together};

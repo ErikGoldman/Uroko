@@ -125,8 +125,8 @@ members_drive : (members : List ℕ) (shown : RefValue (List ℕ)) → shown.now
 members_drive members shown same distinct =
     (refl, distinct, λ member kept. is_in_if_placed shown.now member (ap (λ them. is_some (place_of them member)) same ∙ kept))
 
-tag_members_drive : (tagged : Tagged) (shown : RefValue (List ℕ)) → tagged.has ≡ true → shown.now ≡ tagged.members.now.members → NoneTwice shown.now
-    → Drives tagged.has false (tag_has (Some tagged)) (Members shown)
+tag_members_drive : (tagged : Tagged) (shown : RefValue (List ℕ)) → is_some tagged.lent_with ≡ true → shown.now ≡ tagged.members.now.members → NoneTwice shown.now
+    → Drives (is_some tagged.lent_with) false (tag_has (Some tagged)) (Members shown)
 tag_members_drive tagged shown has same distinct =
     (has, distinct, λ member kept. is_in_if_placed shown.now member
       (ap (λ them. is_some (place_of them member)) same
@@ -136,8 +136,8 @@ tag_members_drive tagged shown has same distinct =
 pub ask-impl-Ask-for-Tag-driver-returns {𝓁} : needs.ask-impl-Ask-for-Tag-driver-returns-goal {𝓁}
 ask-impl-Ask-for-Tag-driver-returns known = elim known.after-match-query.branch [
     | inl way ↦ is_so (Some way.in-Some.field-0) (Members way.members.result) way.in-Some.is way.value-is
-        (tag_members_drive way.in-Some.field-0 way.members.result way.if-has.is way.members.ensures.value way.members.ensures.distinct)
-    | inr (inl way) ↦ is_so (Some way.in-Some.field-0) Every way.in-Some.is way.value-is (way.if-has.is, refl)
+        (tag_members_drive way.in-Some.field-0 way.members.result (sym way.keeps_members.ensures.value ∙ way.if-keeps_members.is) way.members.ensures.value way.members.ensures.distinct)
+    | inr (inl way) ↦ is_so (Some way.in-Some.field-0) Every way.in-Some.is way.value-is (sym way.keeps_members.ensures.value ∙ way.if-keeps_members.is, refl)
     | inr (inr way) ↦ is_so None Once way.in-None.is way.value-is (refl, refl)
   ]
   where

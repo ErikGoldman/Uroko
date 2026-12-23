@@ -13,6 +13,7 @@ from Rattle.persist.types use rows-Row as Row
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lemmas.Lists use at_pushed
 from native.List use get_elem?, length-append
+from std.List use append-nil
 from std.Path use ap, subst, sym, ◌∙◌
 from RattleOwnership.References use RefValue
 
@@ -156,6 +157,20 @@ below_count selected world zero = omega
 below_count selected world (suc count) =
     omega only (length-append (components_below selected world count) (listed selected (world.components count)),
       below_count selected world count, listed_count selected (world.components count))
+
+-- Indices past the last component's add no components.
+pub below_past_the_last : (selected : Entity → Bool) (world : World) (last more count : ℕ) → count ≡ last + more
+    → ((index : ℕ) → last ≤ index → index < count → id_if_some (world.components index) ≡ None)
+    → components_below selected world count ≡ components_below selected world last
+below_past_the_last selected world last zero count is _ =
+    let same : count ≡ last = omega only is in
+    ap (components_below selected world) same
+below_past_the_last selected world last (suc more) zero is _ = absurd (omega only is)
+below_past_the_last selected world last (suc more) (suc count) is none =
+    let here = no_component (world.components count) (none count (omega only is) omega) in
+    ap (λ it. components_below selected world count ++ listed selected it) here
+    ∙ append-nil (components_below selected world count)
+    ∙ below_past_the_last selected world last more count (omega only is) (λ index after before. none index after (omega only before))
 
 -- Keeping rows a row at a time: the next row is kept after the others if `keeps` wants it.
 pub kept_pushed : (keeps : Bool → Bool) (every : List Row) (row : Row)

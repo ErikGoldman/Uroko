@@ -67,6 +67,13 @@ sparse_set-impl-SparseSet-position-returns known =
     ∙ inverse_is_place_of self.members self.positions known.invariant_of-self.placed known.args.index
     ∙ ap (λ it. place_of it.members known.args.index) (sym self.is)
 
+pub sparse_set-impl-SparseSet-index_end-returns {𝓁} : needs.sparse_set-impl-SparseSet-index_end-returns-goal {𝓁}
+sparse_set-impl-SparseSet-index_end-returns known index past =
+    let self = known.fields_of-self in
+    ap (λ it. place_of it.members index) self.is
+    ∙ sym (inverse_is_place_of self.members self.positions known.invariant_of-self.placed index)
+    ∙ known.end.ensures.value index past
+
 pub sparse_set-impl-SparseSet-position-returns-clause-tracked {𝓁} : needs.sparse_set-impl-SparseSet-position-returns-clause-tracked-goal {𝓁}
 sparse_set-impl-SparseSet-position-returns-clause-tracked known =
     let self = known.fields_of-self in

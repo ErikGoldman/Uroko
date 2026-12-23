@@ -7,7 +7,9 @@ from RattleGenerated.Prelude use Some, [], false, inl, inr, true, ℕ, ◌%◌, 
 from Prim.Native.Nat use suc
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.crate.proofs.Events use append_nothing
-from Rattle.registry.specs use changed_at, changed_upto, test_of
+from Rattle.registry.specs use IsRegistry, World, changed_at, changed_upto, test_of
+from Rattle.registry.specs.Lemmas.Worlds use member_is_live
+from Rattle.storage.specs.Lemmas.Lists use is_in_at
 from native.Nat use mod-eq_of_lt
 from native.List use get_elem?
 from RattleLanguage.Target use address_space
@@ -37,18 +39,22 @@ registry-listing-impl-Registry-changed_entities-loop-position-preserved known =
             let member : get_elem? set.members here ≡ Some way.element-members.value =
               grind only (way.element-members.is, known.members-members.ensures.value) in
             let alive_is : alive ≡ known.fields_of-self.entities.entities = grind only (known.fields_of-self.is) in
-            elim way.after-match-at.branch [
-              | inl some ↦
-                  way.found-is ∙ some.found-is ∙ some.push.ensures.value
-                  ∙ ap (λ it. known.loop-position.found ++ it)
-                      (grind only (tested, way.if-changed.is, member, alive_is, way.at.ensures.value, some.in-Some.is))
-              | inr none ↦
-                  way.found-is ∙ none.found-is ∙ sym (append_nothing known.loop-position.found)
-                  ∙ ap (λ it. known.loop-position.found ++ it)
-                      (grind only (tested, way.if-changed.is, member, alive_is, way.at.ensures.value, none.in-None.is))
-            ]
+            way.found-is ∙ way.push.ensures.value
+              ∙ ap (λ it. known.loop-position.found ++ it)
+                  (grind only (tested, way.if-changed.is, member, alive_is, way.live_at.ensures.value))
         | inr way ↦
             way.found-is ∙ sym (append_nothing known.loop-position.found)
             ∙ ap (λ it. known.loop-position.found ++ it) (grind only (tested, way.if-changed.is))
       ] in
     added ∙ ap (λ it. it ++ changed_at test alive set here) known.loop-position.invariant ∙ sym upto
+
+pub registry-listing-impl-Registry-changed_entities-live_at-requires {𝓁} : needs.registry-listing-impl-Registry-changed_entities-live_at-requires-goal {𝓁}
+registry-listing-impl-Registry-changed_entities-live_at-requires known =
+    let world = known.args.self.now in
+    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+    let set = known.entities_with-set.result.now in
+    let at : get_elem? set.members known.loop-position.position ≡ Some known.element-members.value =
+      grind only (known.element-members.is, known.members-members.ensures.value) in
+    subst (λ (it : World). (it.entities.entities known.element-members.value).is_live ≡ true) known.fields_of-self.is
+      (member_is_live world valid known.args.id set (sym known.entities_with-set.ensures.value) known.element-members.value
+        (is_in_at set.members known.loop-position.position at))

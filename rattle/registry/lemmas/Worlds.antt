@@ -7,12 +7,13 @@ from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, inl
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.registry.specs.Components use Component, IsSame, typed
 from Rattle.registry.specs.Worlds use
-    Changes, ChangedAt, IsKeyOf, IsRegistry, KeyValue, Kind, LeftBy, LentEach, StaysLent, World, alive, component_at, if_is, is_entity, kind_at, value_of,
+    Changes, ChangedAt, IsKeyOf, IsRegistry, KeyValue, Kind, LeftBy, LentEach, StaysLent, World, alive, component_at, if_is, is_entity, kind_at, members_at, members_if_some, value_of,
     values_if_some, with_component
 from Rattle.storage.specs.Columns use Values, Writes, with_value, without_value
 from Rattle.storage.specs.Handles use Entities, is_alive
 from Rattle.storage.specs.Lemmas.Lists use eqb_itself, updated_other, updated_same
 from Rattle.storage.specs.Lists use updated
+from Rattle.storage.specs.Sets use Set
 from Rattle.storage.types use entity-Entity as Entity
 from RattleOwnership.Ends use Ends
 from RattleOwnership.References use MutValue
@@ -255,3 +256,15 @@ lent_twice First Second Both both old between new first second = record {
 -- So a singleton is on the holder.
 pub is_on_holder : (holder : Entity) (component : Component) → IsHeldBy holder component → IsIn holder.index component.entities.members
 is_on_holder holder component held = subst (IsIn holder.index) (sym held.0) (inl refl)
+
+-- A member of a registry's component is alive.
+pub member_is_live : (world : World) → IsRegistry world → (id : Entity) (set : Set) → members_at world id ≡ Some set
+    → (member : ℕ) → IsIn member set.members → (world.entities.entities member).is_live ≡ true
+member_is_live world valid id set of_id member is_in = go (component_at world id) refl
+  where
+    go : (at : Option Component) → component_at world id ≡ at → (world.entities.entities member).is_live ≡ true
+    go None is = absurd (grind only (sym of_id ∙ ap members_if_some is))
+    go (Some component) is =
+        let (stored, _) = found_at world id component is in
+        let same : component.entities ≡ set = grind only (sym (ap members_if_some is) ∙ of_id) in
+        valid.members_live id.index member component stored (subst (λ (it : Set). IsIn member it.members) (sym same) is_in)

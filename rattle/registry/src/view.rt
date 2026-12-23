@@ -14,6 +14,7 @@ pub struct Write<'a, T> {
     values: &'a mut [T],
     changes: Changing<'a>,
     ghost paired: { length values.old ≡ length changes.members },
+    ghost alive: { specs.AreLive entities.now.entities changes.members },
 }
 
 impl<'a, T> Model for Write<'a, T> {
@@ -30,7 +31,8 @@ impl<'a, T> Model for Write<'a, T> {
 
 impl<'a, T> Write<'a, T> {
     pub(crate) fn new(entities: &'a EntityStore, values: &'a mut [T], changes: Changing<'a>) -> Write<'a, T>
-        requires { length values.old ≡ length changes.members }
+        requires paired { length values.old ≡ length changes.members }
+        requires alive { specs.AreLive entities.now.entities changes.members }
         ensures {
             result ≡ record {
               alive = entities.now.entities;
@@ -139,12 +141,30 @@ impl<'a, T> Write<'a, T> {
         self.changes.position(entity.index())
     }
 
-    /// `position_of_live`, for an entity that a walk found alive: it looks first at the walk's position.
+    /// `position_of`, for an index that a walk is at: it looks first at the walk's position.
     pub fn position_walked(&self, walked: Walked) -> Option<usize>
-        ensures { result ≡ specs.place_of self.now.members walked.entity.index }
+        ensures { result ≡ specs.place_of self.now.members walked.index }
         ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
     {
-        self.changes.position_hinted(walked.entity().index(), walked.position())
+        self.changes.position_hinted(walked.index(), walked.position())
+    }
+
+    /// `position_walked`, for a member that lines up with the walk.
+    pub fn position_lined_up(&self, walked: Walked) -> usize
+        requires { specs.place_of self.now.members walked.index ≡ Some walked.position }
+        ensures { specs.place_of self.now.members walked.index ≡ Some result }
+        ensures inside { result < length self.now.members }
+    {
+        walked.position()
+    }
+
+    /// The entities that it was lent with, in which each member is alive.
+    pub fn entities(&self) -> &'a EntityStore
+        ensures { result.now.entities ≡ self.now.alive }
+        ensures alive { specs.AreLive result.now.entities self.now.members }
+    {
+        let _ = &self.changes;
+        self.entities
     }
 }
 
@@ -194,6 +214,7 @@ pub struct Run<'a, T> {
     changes: &'a mut [Changes],
     ghost paired: { (length values.old ≡ length members.now) × (length changes.old ≡ length members.now) },
     ghost fits: { start + length members.now < 2 ^ usize_bits },
+    ghost alive: { specs.AreLive entities.now.entities members.now },
 }
 
 impl<'a, T> Model for Run<'a, T> {
@@ -215,15 +236,15 @@ impl<'a, T> Run<'a, T> {
         self.members.len()
     }
 
-    /// The live entity at the position, as a walk of the component's members finds it.
-    pub fn walked(&self, position: usize) -> Option<Walked>
+    /// The live entity at the position, and where a walk of all of the component's members is there.
+    pub fn walked(&self, position: usize) -> Option<(Entity, Walked)>
         ensures { specs.FindsAt self.now.alive (get_elem? self.now.members position) (specs.entity_of result) }
     {
         if position >= self.members.len() {
             return None;
         }
-        let entity = self.entities.at(self.members[position])?;
-        Some(Walked::new(entity, self.start + position))
+        let entity = self.entities.live_at(self.members[position]);
+        Some((entity, Walked::new(entity.index(), self.start + position)))
     }
 
     /// The value at the position, which is marked dirty.
@@ -262,6 +283,7 @@ pub struct Read<'a, T> {
     values: &'a [T],
     members: &'a SparseSet,
     ghost paired: { length values.now ≡ length members.now.members },
+    ghost alive: { specs.AreLive entities.now.entities members.now.members },
 }
 
 impl<'a, T> Model for Read<'a, T> {
@@ -274,6 +296,7 @@ impl<'a, T> Model for Read<'a, T> {
 impl<'a, T> Read<'a, T> {
     pub(crate) fn new(entities: &'a EntityStore, values: &'a [T], members: &'a SparseSet) -> Read<'a, T>
         requires paired { length values.now ≡ length members.now.members }
+        requires alive { specs.AreLive entities.now.entities members.now.members }
         ensures {
             result ≡ record { alive = entities.now.entities; members = members.now.members; values = values.now }
         }
@@ -315,13 +338,31 @@ impl<'a, T> Read<'a, T> {
         Some(&self.values[position])
     }
 
-    /// `get`, for an entity that a walk found alive: it looks first at the walk's position.
+    /// The value of the index that a walk is at, if it is a member: it looks first at the walk's position.
     pub fn get_walked(&self, walked: Walked) -> Option<&'a T>
-        ensures { specs.is_some result ≡ specs.is_some (specs.place_of self.now.members walked.entity.index) }
-        ensures gives { specs.now_of result ≡ specs.value_in self.now.members self.now.values walked.entity.index }
+        ensures { specs.is_some result ≡ specs.is_some (specs.place_of self.now.members walked.index) }
+        ensures gives { specs.now_of result ≡ specs.value_in self.now.members self.now.values walked.index }
     {
-        let position = self.members.position_hinted(walked.entity().index(), walked.position())?;
+        let position = self.members.position_hinted(walked.index(), walked.position())?;
         Some(&self.values[position])
+    }
+
+    /// `get_walked`, for a member that lines up with the walk.
+    pub fn get_lined_up(&self, walked: Walked) -> &'a T
+        requires { specs.place_of self.now.members walked.index ≡ Some walked.position }
+        ensures { specs.value_in self.now.members self.now.values walked.index ≡ Some result.now }
+        ensures member { specs.is_some (specs.place_of self.now.members walked.index) ≡ true }
+    {
+        &self.values[walked.position()]
+    }
+
+    /// The entities that it was lent with, in which each member is alive.
+    pub fn entities(&self) -> &'a EntityStore
+        ensures { result.now.entities ≡ self.now.alive }
+        ensures alive { specs.AreLive result.now.entities self.now.members }
+    {
+        let _ = &self.members;
+        self.entities
     }
 
     pub fn contains(&self, entity: Entity) -> bool
@@ -353,13 +394,13 @@ impl<'a, T> Read<'a, T> {
         self.members.position(index)
     }
 
-    /// The member at this position, as a live entity. Every member of a registered component is alive.
-    pub fn entity_at(&self, position: usize) -> Option<Entity>
+    /// The member at this position, which is alive, as every member is.
+    pub fn entity_at(&self, position: usize) -> Entity
         requires { position < length self.now.members }
         ensures {
-            (index : ℕ) → get_elem? self.now.members position ≡ Some index → result ≡ specs.entity_at self.now.alive index
+            (index : ℕ) → get_elem? self.now.members position ≡ Some index → specs.entity_at self.now.alive index ≡ Some result
         }
     {
-        self.entities.at(self.members.members()[position])
+        self.entities.live_at(self.members.members()[position])
     }
 }

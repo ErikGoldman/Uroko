@@ -165,6 +165,15 @@ impl EntityStore {
         }
         None
     }
+
+    /// `at`, for an index that is known to be a live entity's.
+    pub fn live_at(&self, index: u32) -> Entity
+        requires { (self.now.entities index).is_live ≡ true }
+        ensures { specs.entity_at self.now.entities index ≡ Some result }
+        ensures in_range { result.index < types.NO_INDEX }
+    {
+        self.slots[index as usize]
+    }
 }
 
 fn next_version(version: u32) -> u32

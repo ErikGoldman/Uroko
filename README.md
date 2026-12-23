@@ -68,10 +68,10 @@ let _ = jobs.each(&mut world, "integrate", moving, |_, Entry((position, (velocit
 let mut handlers = Handlers::new();
 let _ = handlers.add(health.id(), Mourner { dead });
 
-// An engine implements `Pool` to lend its own threads. `Workers` is a pool for programs without one.
-let pool = Workers::new(3);
+// Jobs run on the calling thread. To use more, start from `Jobs::sharing_from` and give `run_jobs` a pool: the
+// engine's own threads, if it implements `Pool`, or else `Workers`.
 for _tick in 0..3 {
-    let _ = jobs.run_jobs(&mut world, &mut handlers, &pool);
+    let _ = jobs.run_jobs(&mut world, &mut handlers, &CallingThread);
 }
 ```
 
@@ -172,9 +172,10 @@ Some design choices:
   [`uroko_pool.h`](rattle/c_pool/uroko_pool.h) and links your game's Rattle code as a library.
   [`c_pool/example`](rattle/c_pool/example) is a small one with its own threads. Components and jobs are still written
   in Rattle: there is no C++ API to the registry. The library builds for x86-64 Linux only.
-- **Small stages skip the pool.** Waking threads takes longer than a small stage's work, so `Jobs::new` runs a stage
-  on the calling thread if its jobs are lent fewer than 65,536 values. If your jobs do much with few values, use
-  `Jobs::sharing_from` with a lower number, or with 0 to use the pool always.
+- **Threads are opt-in.** `Jobs::new` runs every job on the calling thread, whatever pool `run_jobs` is given.
+  `Jobs::sharing_from(n)` runs a stage on the pool if its jobs are lent at least `n` values, so with 0 it always does.
+  Waking threads takes longer than a small stage's work: for the simplest jobs, a pool of 7 threads paid off between
+  131,072 and 262,144 values on WSL2. Jobs that do more with each value gain sooner, so measure yours.
 - **A job is split between threads only if it writes what it walks.** `each_split` cuts the written component's values
   into runs, one per thread, as C++'s `max_threads` does; its other terms may only read. A structural job and the event
   handlers get the whole registry and run alone.

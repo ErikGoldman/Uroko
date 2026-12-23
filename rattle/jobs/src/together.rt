@@ -51,13 +51,13 @@ where
     ghost Ran = {
         λ bodies entities query.
           specs.RanFor (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) A-Ask.Settled query.0 bodies.0
-              (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once entities query.0 None)
+              (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once A-Ask.lent_with entities query.0 None)
           × G-Bodies.Ran bodies.1 entities query.1
     };
     ghost marked = {
         λ bodies entities query ran.
           let one = ran_marked A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post A-Ask.Settled A-Ask.Wrote A-Ask.marks.starts A-Ask.marks.gives
-                query.0 bodies.0 (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once entities query.0 None) ran.0 in
+                query.0 bodies.0 (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once A-Ask.lent_with entities query.0 None) ran.0 in
           let others = G-Bodies.marked bodies.1 entities query.1 ran.1 in
           ((one.0, others.0), (one.1, others.1), (one.2, others.2))
     };

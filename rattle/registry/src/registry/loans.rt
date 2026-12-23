@@ -14,6 +14,7 @@ use crate::{Key, Read, SingletonKey, Write};
 pub struct Lent<'a> {
     entities: &'a EntityStore,
     component: &'a mut Component,
+    ghost alive: { specs.AreLive entities.now.entities component.old.entities.members },
 }
 
 impl<'a> Model for Lent<'a> {
@@ -96,6 +97,7 @@ impl<'a> Lent<'a> {
 pub struct Shared<'a> {
     entities: &'a EntityStore,
     component: &'a Component,
+    ghost alive: { specs.AreLive entities.now.entities component.now.entities.members },
 }
 
 impl<'a> Model for Shared<'a> {
@@ -123,6 +125,15 @@ impl<'a> Shared<'a> {
         }
         let (values, members) = self.component.values(&key.type_key);
         Some(Read::new(self.entities, values, members))
+    }
+
+    /// The entities that it was lent with, in which each member is alive.
+    pub fn entities(&self) -> &'a EntityStore
+        ensures { result.now.entities ≡ self.now.alive }
+        ensures alive { specs.AreLive result.now.entities self.now.component.entities.members }
+    {
+        let _ = self.component;
+        self.entities
     }
 
     /// Which entities have it.
@@ -187,6 +198,10 @@ impl Registry {
 
 #[partial]
 fn offer_all<'a, B: Borrower<'a>>(entities: &'a EntityStore, components: &'a mut [Component], borrower: &mut B)
+    requires alive {
+        (place : ℕ) (component : specs.Component) → get_elem? components.old place ≡ Some component
+          → specs.AreLive entities.now.entities component.entities.members
+    }
     ensures { specs.AreChanged (specs.LeftBy (B-Borrower.leaves borrower.old)) components.old components.new }
     ensures held {
         (first : B) (old new : specs.World)

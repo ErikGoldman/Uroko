@@ -29,10 +29,9 @@ mod _ (entities : Entities) (keeps : ℕ → Bool) (at : ℕ → Option ℕ) (wh
   past_nobody none = skipped (IsKept entities keeps) at which found visited
       (λ entity (live, _) here. absurd (grind only (live, at_is_dead entities entity.index entity (none entity.index here) refl)))
 
-  pub past_left_out : (entity : Entity) → FindsAt entities (at which) (Some entity) → keeps entity.index ≡ false
-      → Visited (IsKept entities keeps) at (which + 1) found
-  past_left_out entity (here, _) out = skipped (IsKept entities keeps) at which found visited
-      (λ other (_, keep) there. (let same : Some entity.index ≡ Some other.index = sym here ∙ there in absurd (grind only (same, keep, out))))
+  pub past_left_out : (index : ℕ) → at which ≡ Some index → keeps index ≡ false → Visited (IsKept entities keeps) at (which + 1) found
+  past_left_out index here out = skipped (IsKept entities keeps) at which found visited
+      (λ other (_, keep) there. (let same : Some index ≡ Some other.index = sym here ∙ there in absurd (grind only (same, keep, out))))
 
   pub past_kept : (count : ℕ) (entity : Entity) → which < count → AreApart at count → FindsAt entities (at which) (Some entity)
       → keeps entity.index ≡ true → Visited (IsKept entities keeps) at (which + 1) (found ++ [ entity ])
@@ -98,19 +97,20 @@ called_too gives state now next (first ∷ rest) entity item (its, then, gave, l
     (its, then, gave, called_too gives then now next rest entity item later call)
 
 mod _ {𝓁} {Body Item Query : Type 0} (gives : Query × Body → Entity × Item → ⊤ → Query × Body → Type 𝓁)
-    (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool) (walks once : Query → Bool) where
+    (keeps : Query → ℕ → Bool) (finds : Query → Entity → Bool) (walks once : Query → Bool) (lent_with : Query → Option Entities) where
   -- What the body has been called for, part way through a walk, by a query that still keeps what it did.
   abbrev pub Called : (body now : Body) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ) → Type 𝓁
-  Called body now query query' entities at which = KeepsSame keeps finds walks once query query'
+  Called body now query query' entities at which = KeepsSame keeps finds walks once lent_with query query'
       × (called : List Entity) × Calls gives (query, body) called (query', now) × Visited (IsKept entities (keeps query)) at which called
 
-  pub still_same : (first then last : Query) → KeepsSame keeps finds walks once first then → KeepsSame keeps finds walks once then last
-      → KeepsSame keeps finds walks once first last
+  pub still_same : (first then last : Query) → KeepsSame keeps finds walks once lent_with first then → KeepsSame keeps finds walks once lent_with then last
+      → KeepsSame keeps finds walks once lent_with first last
   still_same first then last one two = record {
     keeps_same = λ member. two.keeps_same member ∙ one.keeps_same member;
     finds_same = λ entity. two.finds_same entity ∙ one.finds_same entity;
     walks_same = two.walks_same ∙ one.walks_same;
     called_once_same = two.called_once_same ∙ one.called_once_same;
+    lent_same = two.lent_same ∙ one.lent_same;
   }
 
   mod _ (body now : Body) (query query' : Query) (entities : Entities) (at : ℕ → Option ℕ) (which : ℕ)
@@ -120,16 +120,16 @@ mod _ {𝓁} {Body Item Query : Type 0} (gives : Query × Body → Entity × Ite
         let (same, list, calls, visited) = called in
         (same, list, calls, past_nobody entities (keeps query) at which list visited none)
 
-    pub on_past_left_out : (entity : Entity) (query'' : Query) → FindsAt entities (at which) (Some entity)
-        → keeps query' entity.index ≡ false → query'' ≡ query'
+    pub on_past_left_out : (index : ℕ) (query'' : Query) → at which ≡ Some index
+        → keeps query' index ≡ false → query'' ≡ query'
         → Called body now query query'' entities at (which + 1)
-    on_past_left_out entity query'' here out unused =
+    on_past_left_out index query'' here out unused =
         let (same, list, calls, visited) = called in
         subst (λ query''. Called body now query query'' entities at (which + 1)) (sym unused)
-          (same, list, calls, past_left_out entities (keeps query) at which list visited entity here (sym (same.keeps_same entity.index) ∙ out))
+          (same, list, calls, past_left_out entities (keeps query) at which list visited index here (sym (same.keeps_same index) ∙ out))
 
     pub on_past_kept : (count : ℕ) (entity : Entity) (item : Item) (query'' : Query) (next : Body) → which < count → AreApart at count
-        → FindsAt entities (at which) (Some entity) → keeps query' entity.index ≡ true → KeepsSame keeps finds walks once query' query''
+        → FindsAt entities (at which) (Some entity) → keeps query' entity.index ≡ true → KeepsSame keeps finds walks once lent_with query' query''
         → gives (query', now) (entity, item) tt (query'', next) → Called body next query query'' entities at (which + 1)
     on_past_kept count entity item query'' next inside apart here keep then call =
         let (same, list, calls, visited) = called in

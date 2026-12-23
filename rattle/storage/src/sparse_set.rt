@@ -224,6 +224,13 @@ impl SparseSet {
         self.positions.get(index)
     }
 
+    /// No index from this one on is a member.
+    pub fn index_end(&self) -> usize
+        ensures { (index : ℕ) → result ≤ index → specs.place_of self.now.members index ≡ None }
+    {
+        self.positions.end()
+    }
+
     /// `position`, looking first at `hint`, as a walk of the members gives it, which saves a lookup.
     pub fn position_hinted(&self, index: u32, hint: usize) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members index }

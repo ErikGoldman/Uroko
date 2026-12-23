@@ -180,7 +180,7 @@ where
 {
     ghost Did = {
         λ turn. specs.RanFor (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) A-Ask.Settled turn.query turn.body
-          λ called. specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once
+          λ called. specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once A-Ask.lent_with
             turn.entities.now.entities turn.query (specs.now_of turn.listed) called
     };
 
@@ -235,7 +235,8 @@ impl Turn for SkippedTurn {
 struct Takers<'a> {
     /// Each with its job's position and access.
     takers: Vec<(usize, &'a Access, Box<dyn Taker<'a> + Drop + 'a>)>,
-    /// How many values they were lent, which is how much work the stage is taken to have.
+    /// How many values they were lent, counting those that several jobs read once for each, which is how much work the
+    /// stage is taken to have.
     values: usize,
 }
 
@@ -247,10 +248,11 @@ impl<'a> Borrower<'a> for Takers<'a> {
         panics_only_if { ⊤ }
     {
         let component = lent.id().index();
-        self.values = self.values.saturating_add(lent.len());
+        let count = lent.len();
         for which in 0..self.takers.len() {
             let (_, access, taker) = &mut self.takers[which];
             if access.has_write(component) {
+                self.values = self.values.saturating_add(count);
                 taker.offer(lent);
                 return;
             }
@@ -259,6 +261,7 @@ impl<'a> Borrower<'a> for Takers<'a> {
         for which in 0..self.takers.len() {
             let (_, access, taker) = &mut self.takers[which];
             if access.has_read(component) {
+                self.values = self.values.saturating_add(count);
                 taker.show(shared);
             }
         }
@@ -266,7 +269,7 @@ impl<'a> Borrower<'a> for Takers<'a> {
 }
 
 /// Runs these jobs, for the listed entities only if there is a list, the typed ones at once on the pool if there is
-/// one and they are lent at least `min_shared_values`. A job that `skipped` marks has its turn, which calls nothing. A
+/// one and they are lent at least `shares_from` values. A job that `skipped` marks has its turn, which calls nothing. A
 /// job changes only the components that its access writes, unless it is given the whole registry. A structural job
 /// has to be alone in its stage. Returns a receipt for each job, in order, and panics if any is missing.
 #[partial]
@@ -278,7 +281,7 @@ pub(crate) fn run_stage<P: Pool>(
     skipped: &[bool],
     listed: Option<&[Entity]>,
     pool: Option<&P>,
-    min_shared_values: usize,
+    shares_from: Option<usize>,
 ) -> Vec<Receipt>
     requires fits { length bodies.old ≡ length accesses.now }
     requires skips { length skipped.now ≡ length accesses.now }
@@ -344,8 +347,8 @@ pub(crate) fn run_stage<P: Pool>(
             receipt
         });
     }
-    let pieces = match pool {
-        Some(pool) if values >= min_shared_values => run_all(pool, tasks),
+    let pieces = match (pool, shares_from) {
+        (Some(pool), Some(least)) if values >= least => run_all(pool, tasks),
         _ => run_in_order(tasks),
     };
     receipts.extend(one_per_job(pieces));

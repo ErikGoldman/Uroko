@@ -45,6 +45,12 @@ index_map-impl-IndexMap-get-returns known =
             ap position_in (sym found ∙ way.element-value.is ∙ ap Some way.if-deref-ne4294967295.is)
       ])
 
+pub index_map-impl-IndexMap-end-returns {𝓁} : needs.index_map-impl-IndexMap-end-returns-goal {𝓁}
+index_map-impl-IndexMap-end-returns known index past =
+    let list = known.fields_of-self.positions in
+    ap (λ it. it index) known.fields_of-self.is
+    ∙ ap position_in (past_the_end list index (omega only (known.len.ensures.value, past)))
+
 pub index_map-impl-IndexMap-set-returns {𝓁} : needs.index_map-impl-IndexMap-set-returns-goal {𝓁}
 index_map-impl-IndexMap-set-returns known =
     let list = known.fields_of-self.positions in

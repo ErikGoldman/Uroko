@@ -440,6 +440,17 @@ impl Registry {
         Some(self.components.get(index)?.id())
     }
 
+    /// No component has an index from this one on, so a search for components can stop here. They are usually registered
+    /// before most entities are created, so this is often far less than `entity_slots().len()`, and never more.
+    pub fn component_index_end(&self) -> usize
+        ensures bounded { result ≤ self.now.entities.used }
+        ensures passes_none {
+            (index : ℕ) → result ≤ index → index < self.now.entities.used → specs.id_at self.now index ≡ None
+        }
+    {
+        self.components.index_end().min(self.entity_slots().len())
+    }
+
     /// The live entity whose index is the component's member at this position.
     pub fn member_entity(&self, id: Entity, position: usize) -> Entity
         requires component { specs.IsComponent self.now id }
@@ -447,11 +458,7 @@ impl Registry {
         ensures alive { specs.alive self.now result ≡ true }
         ensures member { specs.IsMemberAt self.now id position result.index }
     {
-        let index = self.entities_with(id).members()[position];
-        match self.entities.at(index) {
-            Some(entity) => entity,
-            None => unreachable!(),
-        }
+        self.entities.live_at(self.entities_with(id).members()[position])
     }
 
     /// Each entity index's slot: a live entity's own handle, or what `EntityStore` keeps in a free one.

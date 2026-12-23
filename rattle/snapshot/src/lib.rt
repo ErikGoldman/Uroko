@@ -607,7 +607,7 @@ pub fn capture_delta<T: Serializers>(
     let slots = registry.entity_slots();
     let mut names: Vec<String> = Vec::new();
     let mut storages: Vec<Storage> = Vec::new();
-    for index in 0..slots.len() {
+    for index in 0..registry.component_index_end() {
         if let Some(id) = registry.component_at_index(index as u32) {
             if is_saved(registry, selection, id) {
                 let storage = capture_component(registry, Some(baseline), serializers, &DirtyRows, id, names.len() as u32)?;

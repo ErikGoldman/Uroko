@@ -64,6 +64,9 @@ tag_removed component removal is = ap (λ b. cond b component (without_row compo
 tag_kept : (component : Component) (removal : _) → removal.entity_destroyed ≡ true → tag_removal component removal ≡ component
 tag_kept component removal is = ap (λ b. cond b component (without_row component removal.entity false)) is
 
+live_if_at : (entities : Entities) (index : ℕ) → is_some (entity_at entities index) ≡ true → (entities index).is_live ≡ true
+live_if_at entities index found = grind only found
+
 -- ---- `check`
 
 pub registry-delta-check-loop-which-preserved {𝓁} : needs.registry-delta-check-loop-which-preserved-goal {𝓁}
@@ -223,9 +226,9 @@ registry-delta-insert_tags-loop-which-preserved known =
     let rows = known.args.rows.now in
     let here = known.loop-which.which in
     let row = known.element-rows.value in
-    let entity = known.in-Some.field-0 in
+    let entity = known.live_at-entity.result in
     let current = known.loop-which.component in
-    let at : entity_at entities row.index ≡ Some entity = sym known.at-entity.ensures.value ∙ known.in-Some.is in
+    let at : entity_at entities row.index ≡ Some entity = known.live_at-entity.ensures.value in
     let after : known.borrow-insert_tag.new ≡ with_tagged current entity = known.insert_tag.ensures.value in
     (after ∙ ap (λ it. with_tagged it entity) so_far
         ∙ sym (with_tag_row_is entities (with_tag_rows entities start (take here rows)) row.index entity at)
@@ -238,6 +241,11 @@ registry-delta-insert_tags-loop-which-preserved known =
             ∙ (live_at entities row.index entity at).1)
       ],
       same_trans same (subst (IsSame current) (sym after) (tagged_same current entity)))
+
+pub registry-delta-insert_tags-live_at-entity-requires {𝓁} : needs.registry-delta-insert_tags-live_at-entity-requires-goal {𝓁}
+registry-delta-insert_tags-live_at-entity-requires known =
+    live_if_at known.args.entities.now.entities known.element-rows.value.index
+      (known.requires.alive known.loop-which.which known.element-rows.value known.element-rows.is)
 
 pub registry-delta-insert_tags-insert_tag-requires {𝓁} : needs.registry-delta-insert_tags-insert_tag-requires-goal {𝓁}
 registry-delta-insert_tags-insert_tag-requires known = known.loop-which.invariant.1
@@ -307,12 +315,12 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let here = known.loop-which.which in
       let row = known.element-rows.value in
       let value = known.in-Some.field-0 in
-      let entity = known.in-Some-at.field-0 in
+      let entity = known.live_at-entity.result in
       let current = known.loop-which.component in
       let stepped : known.loop-which.values ≡ value ∷ known.borrow-next.new =
         grind only (known.next-value.ensures.value, known.in-Some.is) in
       let (at_value, rest) = drop_cons values here value known.borrow-next.new (sym left ∙ stepped) in
-      let at : entity_at entities row.index ≡ Some entity = sym known.at-entity.ensures.value ∙ known.in-Some-at.is in
+      let at : entity_at entities row.index ≡ Some entity = known.live_at-entity.ensures.value in
       let inserts = known.insert.ensures.inserts in
       let next = next_is known.which.result here known.which.is in
       (rest ∙ ap (λ n. drop n values) next,
@@ -326,6 +334,11 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           | inr is ↦ inr (ap (λ i. (entities i).is_live) (is ∙ (live_at entities row.index entity at).0)
               ∙ (live_at entities row.index entity at).1)
         ])
+
+  pub registry-delta-insert_values-live_at-entity-requires : needs.registry-delta-insert_values-live_at-entity-requires-goal {𝓁}
+  registry-delta-insert_values-live_at-entity-requires _ known =
+      live_if_at known.args.entities.now.entities known.element-rows.value.index
+        (known.requires.alive known.loop-which.which known.element-rows.value known.element-rows.is)
 
   pub registry-delta-insert_values-returns-clause-inserts : needs.registry-delta-insert_values-returns-clause-inserts-goal {𝓁}
   registry-delta-insert_values-returns-clause-inserts _ known =

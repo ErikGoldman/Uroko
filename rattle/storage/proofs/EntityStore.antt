@@ -3,7 +3,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod EntityStore ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use
-    List, None, Some, [], cond, eqb, false, inl, inr, length, refl, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌
+    List, None, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌
 
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
 from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_apart, eqb_itself, past_the_end
@@ -328,3 +328,44 @@ entity-impl-EntityStore-slots-returns-clause-image known =
     ap (λ it. store_in it (first_or NO_INDEX known.args.self.now.free)) known.deref.ensures.value
       ∙ ap (λ it. store_in self.slots it) (sym (head ∙ ap (λ store. first_or NO_INDEX store.free) (sym self.is)))
       ∙ sym self.is
+
+-- ---- `live_at`
+
+live_slot : (slots : List Entity) (index : ℕ) → (entities_in slots index).is_live ≡ true
+    → (slot : Entity) × (get_elem? slots index ≡ Some slot) × (slot.index ≡ index)
+live_slot slots index live = go (get_elem? slots index) refl
+  where
+    go : (at : _) → get_elem? slots index ≡ at → (slot : Entity) × (get_elem? slots index ≡ Some slot) × (slot.index ≡ index)
+    go None is = absurd (grind only (live, ap (λ it. (index_in it index).is_live) is))
+    go (Some slot) is = (slot, is, (eqb-eq-true_iff slot.index index).0 (sym (ap (λ it. (index_in it index).is_live) is) ∙ live))
+
+pub entity-impl-EntityStore-live_at-in_bounds-value {𝓁} : needs.entity-impl-EntityStore-live_at-in_bounds-value-goal {𝓁}
+entity-impl-EntityStore-live_at-in_bounds-value known =
+    let self = known.fields_of-self in
+    let live = subst (λ (it : Store). (it.entities known.args.index).is_live ≡ true) self.is known.requires in
+    let (_, at, _) = live_slot self.slots known.args.index live in
+    subst (λ slots. known.args.index < length slots) (sym known.deref.ensures.value) (at_bound self.slots known.args.index at)
+
+pub entity-impl-EntityStore-live_at-returns {𝓁} : needs.entity-impl-EntityStore-live_at-returns-goal {𝓁}
+entity-impl-EntityStore-live_at-returns known =
+    let self = known.fields_of-self in
+    let index = known.args.index in
+    let live = subst (λ (it : Store). (it.entities index).is_live ≡ true) self.is known.requires in
+    let (slot, at, own) = live_slot self.slots index live in
+    let same : Some slot ≡ Some known.element-value.value =
+      sym at ∙ ap (λ slots. get_elem? slots index) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    ap (λ (it : Store). entity_at it.entities index) self.is
+    ∙ ap (λ it. entity_at (λ _. index_in it index) index) at
+    ∙ ap (λ is. cond is (Some (record { version = slot.version; index = index })) None) (ap (λ it. eqb it index) own ∙ eqb_itself index)
+    ∙ ap (λ index. Some (record { version = slot.version; index = index })) (sym own)
+    ∙ same
+
+pub entity-impl-EntityStore-live_at-returns-clause-in_range {𝓁} : needs.entity-impl-EntityStore-live_at-returns-clause-in_range-goal {𝓁}
+entity-impl-EntityStore-live_at-returns-clause-in_range known =
+    let self = known.fields_of-self in
+    let live = subst (λ (it : Store). (it.entities known.args.index).is_live ≡ true) self.is known.requires in
+    let (slot, at, own) = live_slot self.slots known.args.index live in
+    let same : slot ≡ known.element-value.value =
+      grind only (at, ap (λ slots. get_elem? slots known.args.index) known.deref.ensures.value, known.element-value.is) in
+    subst (λ (it : Entity). it.index < NO_INDEX) same
+      (subst (λ index. index < NO_INDEX) (sym own) (omega only (at_bound self.slots known.args.index at, known.invariant_of-self.fits)))

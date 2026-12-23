@@ -9,8 +9,8 @@ use Rattle.registry.crate.needs as needs
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Rattle.registry.crate.proofs.Groups use member_of_same
 from Rattle.registry.specs use
-    AreHeld, Component, Entity, IsAsAsked, IsIn, IsKept, IsRegistry, Keeps, World, alive, component_at, has, has_any, has_at, has_member, if_is, is_alive, is_some,
-    is_walk, no_filter, place_of, with_terms
+    AreHeld, Component, Entity, IfSome, IsAsAsked, IsIn, IsKept, IsRegistry, Keeps, World, alive, component_at, has, has_any, has_at, has_member, if_is, is_alive, is_some,
+    is_walk, no_filter, place_of, walked_of, with_terms
 from Rattle.registry.specs.Groups use ChangesOnly, Regrouped, SameRows
 from Rattle.registry.specs.Worlds use LentEach
 from Rattle.registry.specs.Lemmas.Framing use only_lent, only_regrouped, only_then
@@ -127,6 +127,10 @@ only_packed_and_lent allowed old packed new regrouped valid lent =
 
 -- ---- `view`
 
+walks_own : (lent_with : Option Entities) (entities : Entities) → IfSome (λ lent_with. lent_with ≡ entities) lent_with → walked_of lent_with entities ≡ entities
+walks_own None entities _ = refl
+walks_own (Some _) entities same = same
+
 pub registry-views-impl-Registry-3-view-returns-clause-keeps {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
     ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
@@ -147,11 +151,15 @@ registry-views-impl-Registry-3-view-returns-clause-keeps generics known view is 
     let same_entities : packed.entities.entities ≡ old.entities.entities = ap (λ (it : Store). it.entities) regrouped.entities in
     let is_view : known.new.result ≡ view = grind only is in
     let Answers = λ (entities : Entities) (query : generics.A-Query.Value). (entities ≡ old.entities.entities)
+          × (walked_of (generics.A-Ask.lent_with query) entities ≡ old.entities.entities)
           × ((entity : Entity) → ((is_walk (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) ≡ true)
                 × IsKept entities (generics.A-Ask.keeps query) entity) ↔ Keeps old (with_terms no_filter required excluded singletons) entity)
           × ((entity : Entity) → is_alive entities entity ≡ true → generics.A-Ask.finds query entity ≡ generics.A-Ask.keeps query entity.index) in
     let answer : Answers old.entities.entities query =
       (refl,
+        walks_own (generics.A-Ask.lent_with query) old.entities.entities
+          (subst (λ entities. IfSome (λ lent_with. lent_with ≡ entities) (generics.A-Ask.lent_with query)) same_entities
+            (generics.A-Ask.lent_as_asked ask query known.this-call.ends packed filled)),
         kept_as_asked old packed regrouped valid required excluded singletons (generics.A-Ask.keeps query) (generics.A-Ask.finds query)
           (generics.A-Ask.walks_members query) (generics.A-Ask.is_called_once query) asked,
         λ entity live. asked.finds_same entity (ap (λ them. is_alive them entity) same_entities ∙ live)) in

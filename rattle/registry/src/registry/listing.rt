@@ -103,9 +103,7 @@ impl Registry {
                 Change::Added => set.is_added_at(position),
             };
             if changed {
-                if let Some(entity) = self.entities.at(members[position]) {
-                    found.push(entity);
-                }
+                found.push(self.entities.live_at(members[position]));
             }
         }
         found

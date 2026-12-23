@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, length, not, true, ⊤, ℕ, ◌&&◌, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌
 from Rattle.erased.specs.Raw use Reading
 from Rattle.registry.specs.Components use Component, has, is_singleton, typed_items
-from Rattle.registry.specs.Lending use IsFinished, Lent, LendsOn, LentWritesAt, Shown, left_by
+from Rattle.registry.specs.Lending use IfSome, IsFinished, Lent, LendsOn, LentWritesAt, Shown, left_by
+from Rattle.registry.specs.Walks use entities_if_some
 from Rattle.registry.specs.Worlds use World
 from Rattle.registry.types use registry-jobs-Filter as Filter, ask-Tagged as Tagged
 from Rattle.storage.specs.Columns use value_in
@@ -92,6 +93,19 @@ abbrev pub part_finds : Option Part → Entity → Bool
 part_finds None _ = false
 part_finds (Some part) entity = is_alive part.alive entity && is_some (place_of part.members entity.index)
 
+-- The entities that the part was lent with.
+abbrev pub part_alive : Option Part → Option Entities
+part_alive None = None
+part_alive (Some part) = Some part.alive
+
+abbrev pub part_lines_up : Option Part → (index position : ℕ) → Type 0
+part_lines_up None _ _ = ⊥
+part_lines_up (Some part) index position = place_of part.members index ≡ Some position
+
+abbrev pub first_some : {A : Type 0} → Option A → Option A → Option A
+first_some None second = second
+first_some (Some first) _ = Some first
+
 abbrev pub part_any : Option Part → Bool
 part_any None = false
 part_any (Some part) = has_any part.members
@@ -108,17 +122,23 @@ HoldsSingle index (Some part) world =
 
 abbrev pub tag_has : Option Tagged → (member : ℕ) → Bool
 tag_has None _ = false
-tag_has (Some tagged) member = cond tagged.has (is_some (place_of tagged.members.now.members member))
+tag_has (Some tagged) member = cond (is_some tagged.lent_with) (is_some (place_of tagged.members.now.members member))
     (not (is_some (place_of tagged.members.now.members member)))
 
 abbrev pub tag_walks : Option Tagged → Bool
 tag_walks None = false
-tag_walks (Some tagged) = tagged.has
+tag_walks (Some tagged) = is_some tagged.lent_with
+
+-- The entities that the tag was lent with, if the query keeps those that have it: one that lacks it may not be alive.
+abbrev pub tag_alive : Option Tagged → Option Entities
+tag_alive None = None
+tag_alive (Some tagged) = entities_if_some tagged.lent_with
 
 abbrev pub HoldsTag : (index : ℕ) (keeps_members : Bool) → Option Tagged → World → Type 0
 HoldsTag _ _ None _ = ⊤
 HoldsTag index keeps_members (Some tagged) world =
-    (tagged.has ≡ keeps_members) × ThereIs world index (λ component. tagged.members.now ≡ component.entities)
+    (is_some tagged.lent_with ≡ keeps_members) × IfSome (λ entities. entities ≡ world.entities.entities) (entities_if_some tagged.lent_with)
+      × ThereIs world index (λ component. tagged.members.now ≡ component.entities)
 
 -- The values that a query holds are the component's, as code of their type sees them, and so are the changes of what it lends.
 abbrev pub HoldsValues : {T : Type 0} → Reading T → Ends → (index : ℕ) → List T → World → Type 0

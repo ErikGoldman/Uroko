@@ -16,7 +16,7 @@ from Rattle.alloc.specs.Vec use Drains
 from Rattle.registry.types use Current
 from RattleOwnership.References use MutValue
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
-from Rattle.registry.specs use World, no_filter, with_terms
+from Rattle.registry.specs use Visits, World, no_filter, with_terms
 from Rattle.registry.specs.Lemmas.Framing use only_for_live, only_itself, only_then, only_these, touches_if_only, touches_nothing, touches_then, touches_these
 from Rattle.registry.specs.Lemmas.Lists use in_first, in_second, indices_pushed
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
@@ -332,8 +332,12 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
                 (entity, is, place, subst (λ list. get_elem? list place ≡ Some entity)
                   (way.targets-is ∙ all_equal same way.in-Some.field-0.now way.to_vec-targets.result way.to_vec-targets.ensures.value) at)
             | inr way ↦ subst (λ listed. RunsFor before filter listed member) (sym way.in-None.is)
-                (entity, is, ((way.view.ensures.keeps way.in-Some-view.field-0 way.in-Some-view.is).1 entity).0
-                  (way.entities-targets.ensures.value.found place entity (subst (λ list. get_elem? list place ≡ Some entity) way.targets-is at)))
+                (let view = way.in-Some-view.field-0 in
+                  let (view_own, walked_own, are_kept, _) = way.view.ensures.keeps view way.in-Some-view.is in
+                  let visited = way.entities-targets.ensures.value.found place entity (subst (λ list. get_elem? list place ≡ Some entity) way.targets-is at) in
+                  (entity, is, (are_kept entity).0
+                    (subst (λ entities. Visits generics.A-Ask.keeps generics.A-Ask.walks_members generics.A-Ask.is_called_once entities view.query entity)
+                      (walked_own ∙ sym view_own) visited)))
           ] in
       let writes_all : (index : ℕ) → IsIn index written → IsIn index allowed = λ index is_in.
             known.assert!has_writes.ensures.value known.assert!if-has_writes.is index

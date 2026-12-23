@@ -25,10 +25,9 @@ impl Registry {
         let mut found = Vec::new();
         let mut which = 0;
         while which < members.len() {
-            if let Some(entity) = self.entities.at(members[which]) {
-                if self.has_all(ids, entity) {
-                    found.push(entity);
-                }
+            let entity = self.entities.live_at(members[which]);
+            if self.has_all(ids, entity) {
+                found.push(entity);
             }
             which += 1;
         }
@@ -69,9 +68,9 @@ impl Registry {
         let walk = self.walk_of(filter);
         let Some(positions) = walk.positions(&self.entities) else { return found };
         for position in 0..positions {
-            if let Some(walked) = walk.at(&self.entities, position) {
-                if self.keeps(filter, walked.entity()) {
-                    found.push(walked.entity());
+            if let Some(entity) = walk.at(&self.entities, position) {
+                if self.keeps(filter, entity) {
+                    found.push(entity);
                 }
             }
         }
@@ -243,6 +242,7 @@ impl Registry {
         ensures keeps {
             (view : _) → result ≡ Some view
             → (view.entities.now.entities ≡ self.old.entities.entities)
+              × (specs.walked_of (A-Ask.lent_with view.query) view.entities.now.entities ≡ self.old.entities.entities)
               × ((entity : specs.Entity)
                   → specs.Visits A-Ask.keeps A-Ask.walks_members A-Ask.is_called_once view.entities.now.entities view.query entity
                     ↔ specs.Keeps self.old
