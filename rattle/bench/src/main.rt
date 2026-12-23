@@ -298,14 +298,23 @@ fn iterate_view(n: usize, count: usize, grouped: bool) {
     if grouped && registry.declare_owned_group(&all[..count]).is_err() {
         panic!("a group of fresh components");
     }
-    let counted = if count == 2 { "Two" } else { "Eight" };
+    let counted = match count {
+        1 => "Single",
+        2 => "Two",
+        _ => "Eight",
+    };
+    let plural = if count == 1 { "" } else { "s" };
     let kind = if grouped { "OwnedGroupView" } else { "View" };
+    let one = (read(&keys.c0), ());
     let two = (read(&keys.c0), (read(&keys.c1), ()));
     let eight = (read(&keys.c0), (read(&keys.c1), (read(&keys.c2), (read(&keys.c3),
         (read(&keys.c4), (read(&keys.c5), (read(&keys.c6), (read(&keys.c7), ()))))))));
-    measure(&format!("BM_Iterate{counted}Components{kind}/{n}"), n as u64, || {
+    measure(&format!("BM_Iterate{counted}Component{plural}{kind}/{n}"), n as u64, || {
         let mut total: i64 = 0;
-        if count == 2 {
+        if count == 1 {
+            let Some(mut view) = registry.view(&one) else { panic!("missing") };
+            view.each(|_, Entry((c0, ()))| total = total.wrapping_add(c0.value));
+        } else if count == 2 {
             let Some(mut view) = registry.view(&two) else { panic!("missing") };
             view.each(|_, Entry((c0, (c1, ())))| {
                 total = total.wrapping_add(c0.value).wrapping_add(c1.value);
@@ -335,10 +344,11 @@ fn iterate_sparse_two_component_view(n: usize, stride: usize) {
         }
         i += 1;
     }
+    let both = (read(&keys.c0), (read(&keys.c1), ()));
     measure(&format!("BM_IterateSparseTwoComponentView/{n}/{stride}"), ((n + stride - 1) / stride) as u64, || {
-        let first = registry.read(&keys.c0);
-        let second = registry.read(&keys.c1);
-        let total = if first.len() <= second.len() { sum_both(&first, &second) } else { sum_both_swapped(&second, &first) };
+        let mut total: i64 = 0;
+        let Some(mut view) = registry.view(&both) else { panic!("missing") };
+        view.each(|_, Entry((c0, (c1, ())))| total = total.wrapping_add(c0.value).wrapping_add(c1.value));
         black_box(total);
     });
 }
@@ -524,6 +534,7 @@ fn main() {
         if wants(&format!("BM_IterateTwoComponentsUngroupedView/{n}")) { iterate_ungrouped_view(n, 2); }
         if wants(&format!("BM_IterateTwoComponentsOwnedGroupView/{n}")) { iterate_view(n, 2, true); }
         if wants(&format!("BM_IterateEightComponentsOwnedGroupView/{n}")) { iterate_view(n, 8, true); }
+        if wants(&format!("BM_IterateSingleComponentView/{n}")) { iterate_view(n, 1, false); }
         if wants(&format!("BM_IterateTwoComponentsView/{n}")) { iterate_view(n, 2, false); }
         if wants(&format!("BM_IterateEightComponentsView/{n}")) { iterate_view(n, 8, false); }
         if wants(&format!("BM_AccessViewReadWrite/{n}")) { access_view_read_write(n); }
