@@ -239,19 +239,22 @@ ns for each entity, with 65,536 entities and components of one `i64`. Lower is b
 
 | Benchmark | Uroko | [EnTT](https://github.com/skypjack/entt) 4.0.0 | [Flecs](https://github.com/SanderMertens/flecs) 4.2.0 | [Bevy ECS](https://github.com/bevyengine/bevy/tree/main/crates/bevy_ecs) 0.20.1 | [hecs](https://github.com/Ralith/hecs) 0.11.4 |
 |---|---|---|---|---|---|
-| Create and destroy an entity | **4.91** | 8.76 | 15.59 | 18.32 | 9.08 |
-| Add and remove a component | **10.43** | 13.37 | 41.31 | 41.82 | 19.23 |
-| Read one component | 0.21 | 0.24 | 0.10 | **0.03** | **0.03** |
-| Read two components | 0.40 | 0.92 | 0.10 | **0.08** | **0.08** |
-| Read eight components | 2.17 | 13.95 | **0.48** | 0.81 | 0.78 |
-| Read two, where a tenth have both | 1.26 | 0.97 | 0.10 | **0.07** | **0.07** |
-| Write one component | 0.34 | 0.25 | 0.06 | 0.08 | **0.05** |
+| Create and destroy an entity | **4.67** | 8.42 | 15.13 | 17.38 | 8.83 |
+| Add and remove a component | **10.29** | 12.90 | 40.28 | 41.21 | 19.26 |
+| Read one component | **0.03** | 0.22 | 0.09 | **0.03** | **0.03** |
+| Read two components | 0.58 | 0.89 | 0.10 | **0.08** | **0.08** |
+| Read eight components | 3.62 | 13.13 | **0.45** | 0.79 | 0.75 |
+| Read two, where a tenth have both | 0.69 | 0.96 | 0.10 | **0.06** | **0.06** |
+| Write one component | 0.19 | 0.24 | 0.06 | 0.07 | **0.05** |
 
 Uroko and EnTT keep each component in a sparse set, so changing what an entity has is cheap. The others keep entities with the same
 components together, so walking them is cheaper. Uroko's and Bevy's writes also mark each value as changed.
 
+Components that are declared an owned group (`declare_owned_group`) are read at the walk's position, with no lookup. Reading two then
+takes 0.09, and eight 1.22. The table's components are in no group.
+
 These are the best of 12 runs, taken in turns, on one core of a Ryzen 9 9950X under WSL2, while other programs used some of the other
-cores. The medians were at most a sixth higher. Each library walks with its own call for each entity, EnTT without its groups, and all
+cores. The medians were at most a fifth higher. Each library walks with its own call for each entity, EnTT without its groups, and all
 are built with full optimization for AVX2. [`rattle/bench/compare`](rattle/bench/compare) has the programs, and `compare.py`
 there says how to build and run them.
 
