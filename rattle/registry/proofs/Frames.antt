@@ -3,13 +3,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Frames ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, None, Option, Some, length, refl, ℕ, [], ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, eqb, false, inl, inr, length, refl, true, ℕ, [], ◌∷◌, ◌≡◌, ◌≤◌, ◌+◌, ◌<◌, ◌%◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_set_other
 from Prim.Native.Nat use suc, zero
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.types use frames-DirtyFrames as DirtyFrames
-from native.List use get_elem?, get_or, set
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, get_or, length-set, set
 from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from RattleOwnership.References use RefValue
+from Rattle.storage.specs.Columns use now_of
+from Rattle.registry.specs.Frames use EachSaw, EachSawBefore, SawAt
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 
 none_past : {A : Type 0} (list : List (Option A)) (place : ℕ) → length list ≤ place → get_or list place None ≡ None
 none_past [] _ _ = refl
@@ -26,39 +34,121 @@ emptied [] _ = refl
 emptied (_ ∷ _) zero = refl
 emptied (_ ∷ rest) (suc place) = emptied rest place
 
-pub frames-impl-DirtyFrames-subscribe-returns-clause-names {𝓁} : needs.frames-impl-DirtyFrames-subscribe-returns-clause-names-goal {𝓁}
-frames-impl-DirtyFrames-subscribe-returns-clause-names known =
+pub frames-impl-DirtyFrames-L-subscribe-returns-clause-names {𝓁} : needs.frames-impl-DirtyFrames-L-subscribe-returns-clause-names-goal {𝓁}
+frames-impl-DirtyFrames-L-subscribe-returns-clause-names generics known =
     let old = known.args.self.old.listeners in
     ap (λ place. get_elem? known.args.self.new.listeners place) known.len-place.ensures.value
-    ∙ ap (λ list. get_elem? list (length old)) (ap (λ (self : DirtyFrames). self.listeners) known.end-self ∙ known.push.ensures.value) ∙ at_end old (Some known.args.listener)
+    ∙ ap (λ list. get_elem? list (length old)) (ap (λ (self : DirtyFrames generics.L.Value). self.listeners) known.end-self ∙ known.push.ensures.value) ∙ at_end old (Some known.args.listener)
 
-pub frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-gives {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-gives-goal {𝓁}
-frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-gives known =
+pub frames-impl-DirtyFrames-L-unsubscribe-returns-then-subscription-len-clause-gives {𝓁} : needs.frames-impl-DirtyFrames-L-unsubscribe-returns-then-subscription-len-clause-gives-goal {𝓁}
+frames-impl-DirtyFrames-L-unsubscribe-returns-then-subscription-len-clause-gives generics known =
     sym (none_past known.args.self.old.listeners known.args.subscription.field-0 (grind only (known.len.ensures.value, known.if-subscription-len.is)))
 
-pub frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-ends {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-ends-goal {𝓁}
-frames-impl-DirtyFrames-unsubscribe-returns-then-subscription-len-clause-ends known =
-    ap (λ (self : DirtyFrames). get_or self.listeners known.args.subscription.field-0 None) known.end-self
+pub frames-impl-DirtyFrames-L-unsubscribe-returns-then-subscription-len-clause-ends {𝓁} : needs.frames-impl-DirtyFrames-L-unsubscribe-returns-then-subscription-len-clause-ends-goal {𝓁}
+frames-impl-DirtyFrames-L-unsubscribe-returns-then-subscription-len-clause-ends generics known =
+    ap (λ (self : DirtyFrames generics.L.Value). get_or self.listeners known.args.subscription.field-0 None) known.end-self
     ∙ none_past known.args.self.old.listeners known.args.subscription.field-0 (grind only (known.len.ensures.value, known.if-subscription-len.is))
 
-pub frames-impl-DirtyFrames-unsubscribe-returns-clause-gives {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-clause-gives-goal {𝓁}
-frames-impl-DirtyFrames-unsubscribe-returns-clause-gives known =
+pub frames-impl-DirtyFrames-L-unsubscribe-returns-clause-gives {𝓁} : needs.frames-impl-DirtyFrames-L-unsubscribe-returns-clause-gives-goal {𝓁}
+frames-impl-DirtyFrames-L-unsubscribe-returns-clause-gives generics known =
     known.take.ensures.value ∙ sym (there known.args.self.old.listeners known.args.subscription.field-0 known.element-value.value
       (subst (λ list. get_elem? list known.args.subscription.field-0 ≡ Some known.element-value.value) known.deref_mut.ensures.before known.element-value.is))
+
+pub frames-impl-DirtyFrames-L-listener-returns-then-subscription-len {𝓁} : needs.frames-impl-DirtyFrames-L-listener-returns-then-subscription-len-goal {𝓁}
+frames-impl-DirtyFrames-L-listener-returns-then-subscription-len generics known =
+    sym (none_past known.args.self.now.listeners known.args.subscription.field-0 (grind only (known.if-subscription-len.is, known.len.ensures.value)))
+
+as_now : {A : Type 0} (it : Option A) (lent : Option (RefValue A)) → it ≡ elim lent [ Some value ↦ Some value.now | None ↦ None ] → now_of lent ≡ it
+as_now it None is = sym is
+as_now it (Some _) is = sym is
+
+pub frames-impl-DirtyFrames-L-listener-returns {𝓁} : needs.frames-impl-DirtyFrames-L-listener-returns-goal {𝓁}
+frames-impl-DirtyFrames-L-listener-returns generics known =
+    as_now known.element-value.value known.as_ref.result known.as_ref.ensures.value
+    ∙ sym (there known.args.self.now.listeners known.args.subscription.field-0 known.element-value.value
+      (subst (λ list. get_elem? list known.args.subscription.field-0 ≡ Some known.element-value.value) known.deref.ensures.value known.element-value.is))
 
 -- What is left is the old listeners with nothing at the place.
 left : {A : Type 0} {now taken was : List A} {place : ℕ} {new none : A} → now ≡ taken → taken ≡ set was place new → new ≡ none
     → now ≡ set was place none
 left {was = was} {place = place} is ends emptied_is = is ∙ ends ∙ ap (λ it. set was place it) emptied_is
 
-pub frames-impl-DirtyFrames-unsubscribe-returns-clause-others {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-clause-others-goal {𝓁}
-frames-impl-DirtyFrames-unsubscribe-returns-clause-others known place apart =
-    ap (λ list. get_elem? list place) (left (ap (λ (self : DirtyFrames). self.listeners) known.end-self ∙ sym known.deref_mut.ensures.after)
+pub frames-impl-DirtyFrames-L-unsubscribe-returns-clause-others {𝓁} : needs.frames-impl-DirtyFrames-L-unsubscribe-returns-clause-others-goal {𝓁}
+frames-impl-DirtyFrames-L-unsubscribe-returns-clause-others generics known place apart =
+    ap (λ list. get_elem? list place) (left (ap (λ (self : DirtyFrames generics.L.Value). self.listeners) known.end-self ∙ sym known.deref_mut.ensures.after)
       (known.end-value ∙ ap (λ list. set list known.args.subscription.field-0 known.borrow-take.new) known.deref_mut.ensures.before) known.take.ensures.unnamed-2)
     ∙ at_set_other known.args.self.old.listeners known.args.subscription.field-0 place None apart
 
-pub frames-impl-DirtyFrames-unsubscribe-returns-clause-ends {𝓁} : needs.frames-impl-DirtyFrames-unsubscribe-returns-clause-ends-goal {𝓁}
-frames-impl-DirtyFrames-unsubscribe-returns-clause-ends known =
-    ap (λ list. get_or list known.args.subscription.field-0 None) (left (ap (λ (self : DirtyFrames). self.listeners) known.end-self ∙ sym known.deref_mut.ensures.after)
+pub frames-impl-DirtyFrames-L-unsubscribe-returns-clause-ends {𝓁} : needs.frames-impl-DirtyFrames-L-unsubscribe-returns-clause-ends-goal {𝓁}
+frames-impl-DirtyFrames-L-unsubscribe-returns-clause-ends generics known =
+    ap (λ list. get_or list known.args.subscription.field-0 None) (left (ap (λ (self : DirtyFrames generics.L.Value). self.listeners) known.end-self ∙ sym known.deref_mut.ensures.after)
       (known.end-value ∙ ap (λ list. set list known.args.subscription.field-0 known.borrow-take.new) known.deref_mut.ensures.before) known.take.ensures.unnamed-2)
     ∙ emptied known.args.self.old.listeners known.args.subscription.field-0
+
+-- ---- Broadcasting
+
+set_here : {A : Type 0} (list : List A) (place : ℕ) {was : A} (is : A) → get_elem? list place ≡ Some was → get_elem? (set list place is) place ≡ Some is
+set_here [] _ _ never = absurd (grind only never)
+set_here (_ ∷ _) zero _ _ = refl
+set_here (_ ∷ rest) (suc place) is at = set_here rest place is at
+
+mod _ {𝓁} {L : Type 0} (Saw : (old new : L) → Type 𝓁) where
+  -- One more listener has seen the frame.
+  saw_next : (old now : List (Option L)) (place : ℕ) (was is : Option L) → EachSawBefore Saw old now place → get_elem? now place ≡ Some was
+      → SawAt Saw was is → EachSawBefore Saw old (set now place is) (place + 1)
+  saw_next old now place was is so_far at saw = record {
+    count_is = length-set now place is ∙ so_far.count_is;
+    before = λ other first below found. at_place other first below found (eqb other place) refl;
+    after = λ other past. at_set_other now place other is (grind only past) ∙ so_far.after other (omega only past);
+  }
+    where
+      at_place : (other : ℕ) (first : Option L) → other < place + 1 → get_elem? old other ≡ Some first → (same : Bool) → eqb other place ≡ same
+          → (new : Option L) × (get_elem? (set now place is) other ≡ Some new) × SawAt Saw first new
+      at_place other first below found true same =
+          let is_place : other ≡ place = grind only same in
+          let was_first : was ≡ first = grind only (at, found, is_place, so_far.after place (omega only)) in
+          (is, ap (get_elem? (set now place is)) is_place ∙ set_here now place is at, subst (λ it. SawAt Saw it is) was_first saw)
+      at_place other first below found false apart =
+          let (new, found', saw') = so_far.before other first (grind only (below, apart)) found in
+          (new, at_set_other now place other is (grind only apart) ∙ found', saw')
+
+  saw_all : (old now : List (Option L)) (count : ℕ) → EachSawBefore Saw old now count → length old ≤ count → EachSaw Saw old now
+  saw_all old now count so_far all = record {
+    count = so_far.count_is;
+    each = λ place was found. so_far.before place was (grind only (within old place was found, all)) found;
+  }
+    where
+      within : {A : Type 0} (list : List A) (place : ℕ) (it : A) → get_elem? list place ≡ Some it → place < length list
+      within [] _ _ never = absurd (grind only never)
+      within (_ ∷ _) zero _ _ = grind
+      within (_ ∷ rest) (suc place) it at = let below = within rest place it at in grind only below
+
+mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub frames-impl-DirtyFrames-L-2-broadcast-loop-place-preserved : needs.frames-impl-DirtyFrames-L-2-broadcast-loop-place-preserved-goal {𝓁}
+  frames-impl-DirtyFrames-L-2-broadcast-loop-place-preserved generics known =
+      let Saw = λ (old : generics.L.Value) (new : generics.L.Value). generics.L-DirtyFrameListener.Saw old known.this-call.ends known.args.registry.old new in
+      let old = known.args.self.old.listeners in
+      let now = known.loop-place.self-listeners in
+      let place = known.loop-place.place in
+      let value = known.element-value.value in
+      let at : get_elem? now place ≡ Some value = ap (λ list. get_elem? list place) (sym known.deref_mut.ensures.before) ∙ known.element-value.is in
+      let step : (is : Option generics.L.Value) → known.deref_mut.result.new ≡ set known.deref_mut.result.old place is → SawAt Saw value is
+            → EachSawBefore Saw old known.borrow-deref_mut.new ((place + 1) % address_space known.target) =
+        λ is ends saw.
+          subst (λ count. EachSawBefore Saw old known.borrow-deref_mut.new count) (sym (mod-eq_of_lt (omega only (known.loop-place-test.is, known.len.range))))
+            (subst (λ list. EachSawBefore Saw old list (place + 1))
+              (ap (λ list. set list place is) (sym known.deref_mut.ensures.before) ∙ sym ends ∙ known.deref_mut.ensures.after)
+              (saw_next Saw old now place value is known.loop-place.invariant at saw)) in
+      elim known.after-match-deref_mut.branch [
+        | inl way ↦ step known.borrow-deref_mut-2.new way.end-value-2
+            (subst (λ value. SawAt Saw value known.borrow-deref_mut-2.new) (sym way.in-Some.is) (way.borrow-listener.new, way.end-value, way.on_dirty_frame.ensures.saw))
+        | inr way ↦ step known.borrow-deref_mut-2.new way.end-value-2
+            (subst (λ value. SawAt Saw value known.borrow-deref_mut-2.new) (sym way.in-None.is) (record { lower = way.end-value ∙ way.in-None.is }))
+      ]
+
+  pub frames-impl-DirtyFrames-L-2-broadcast-returns-clause-shown : needs.frames-impl-DirtyFrames-L-2-broadcast-returns-clause-shown-goal {𝓁}
+  frames-impl-DirtyFrames-L-2-broadcast-returns-clause-shown generics known =
+      subst (EachSaw _ known.args.self.old.listeners) (sym (ap (λ it. it.listeners) known.end-self))
+        (saw_all _ _ _ _ known.loop-place.invariant (grind only (known.len.ensures.value, known.loop-place-test.is)))

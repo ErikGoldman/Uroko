@@ -73,6 +73,35 @@ pub fn run_in_order<T: Drop, F: FnOnce() -> T + Unconditional + Drop>(tasks: Vec
     results
 }
 
+/// Runs one task on the pool's threads and `own` on this one, and returns what each gave, when both have run. `own` never leaves this
+/// thread, so it may hold what can't.
+#[partial]
+pub fn run_beside<'a, P: Pool, T, U, F, G>(pool: &P, task: F, own: G) -> (T, U)
+where
+    T: Send + Drop + 'a,
+    F: FnOnce() -> T + Unconditional + Send + Drop + 'a,
+    G: FnOnce() -> U + Unconditional,
+    ensures task { F-FnOnce.post task tt result.0 }
+    ensures own { G-FnOnce.post own tt result.1 }
+    panics_only_if { ⊤ }
+{
+    let tasks = vec![task];
+    let slots = slots_for(&tasks);
+    let unfinished = AtomicUsize::new(1);
+    let given = thread::scope(|scope|
+        requires { specs.AreEach specs.IsFor tasks slots.now }
+        ensures { G-FnOnce.post own tt result }
+        panics_only_if { ⊤ }
+    {
+        spawn_each(scope, pool, tasks, &slots, &unfinished);
+        let given = own();
+        while unfinished.load(Ordering::Acquire) > 0 && pool.run_one() {}
+        given
+    });
+    let Some(result) = results_of(&slots).pop() else { panic!("there is a slot for the task") };
+    (result, given)
+}
+
 /// Where a task's result goes. Whatever is found there, that task gave it.
 #[derive(Drop)]
 #[keyed_by(FnOnce)]

@@ -1,0 +1,240 @@
+-- What a codec saved of a component, its counterpart can load: every row has the bits of one of its values.
+
+mod Encoding where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.persist.types use rows-Row as Row
+from Rattle.registry.specs use
+    ArePairedAll, Component, IsKeyOf, IsRegistry, IsSingletonOf, KeyValue, World, alive, component_at, is_entity, is_singleton, singleton_at, typed, value_of
+from Rattle.registry.specs.Lemmas.Merging use member_has_value
+from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, one_alive
+from Rattle.snapshot.specs.Bodies use
+    AreEncoded, DeltaFits, Ends, Entity, Entry, IsEncoded, IsRow, IsRowOf, RestoreFits, Storage, every_row, Pairwise, Quantizes, Removal, baseline_singleton, baseline_value, dirty_only, entry_of, kept_rows, payload_of, quantized_if
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.registry.types use registry-restore-Row as MemberRow
+from Rattle.snapshot.specs.Copies use IsSentChanged, IsSentWhole
+from Rattle.snapshot.specs.Lemmas.Pairs use inside_of
+from Rattle.snapshot.specs.Lemmas.Copying use member_alive, member_value
+from Rattle.storage.specs.Handles use entity_at
+from Rattle.storage.specs.Lemmas.Lists use eqb_itself, is_in_at
+from Rattle.storage.specs.Sets use is_dirty_at, latest_in
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, refl, true, ⊤, ℕ, ◌&&◌, ◌≡◌, ◌≢◌, ◌∷◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A row that was kept is one of the rows, and is wanted.
+pub kept_from : (keeps : Bool → Bool) (every : List Row) (place : ℕ) (row : Row) → get_elem? (kept_rows keeps every) place ≡ Some row
+    → (place' : ℕ) × (get_elem? every place' ≡ Some row) × (keeps row.dirty ≡ true)
+kept_from keeps [] place row never = absurd (grind only never)
+kept_from keeps (first ∷ rest) place row at = by_kept (kept_from keeps rest) (keeps first.dirty) refl place at
+  where
+    by_kept : ((place : ℕ) (row : Row) → get_elem? (kept_rows keeps rest) place ≡ Some row
+          → (place' : ℕ) × (get_elem? rest place' ≡ Some row) × (keeps row.dirty ≡ true)) → (kept : Bool) → keeps first.dirty ≡ kept → (place : ℕ) → get_elem? (cond (keeps first.dirty) (first ∷ kept_rows keeps rest) (kept_rows keeps rest)) place ≡ Some row
+        → (place' : ℕ) × (get_elem? (first ∷ rest) place' ≡ Some row) × (keeps row.dirty ≡ true)
+    by_kept _ true kept zero at = (0, grind only (kept, at), grind only (kept, at))
+    by_kept later true kept (suc place) at = let (there, at', wanted) = later place row (grind only (kept, at)) in (suc there, at', wanted)
+    by_kept later false kept place at = let (there, at', wanted) = later place row (grind only (kept, at)) in (suc there, at', wanted)
+
+pub none_latest : (removals : List Removal) → latest_in removals ≡ (λ _. None) → removals ≡ []
+none_latest [] _ = refl
+none_latest (first ∷ rest) none =
+    absurd (grind only (ap (λ (it : ℕ → Option Removal). it first.entity.index) none, eqb_itself first.entity.index))
+
+mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool) (key : KeyValue T) (codec : C)
+    (sent : Ends) (world : World) (saved : Component) (valid : IsRegistry world) (pairs : ArePairedAll world) (found : component_at world key.id ≡ Some saved) where
+  -- The row of a member that was saved.
+  encoded_row : (Saves : (component member : Entity) → Type 0) (id : Entity) (payload : Ends → Option World → World → Entity → List Bool) (baseline : Option World)
+      (keeps : Bool → Bool) (previous : ℕ → Option Q) (place index : ℕ) (row : Row) → get_elem? saved.entities.members place ≡ Some index
+      → keeps row.dirty ≡ true
+      → ((entity : Entity) (value : T) → entity.index ≡ index → alive world entity ≡ true → value_of key sent world entity ≡ Some value → Saves id entity
+          → (payload sent baseline world entity ≡ encoded codec (previous index) (quantized codec value)) × Fits codec (quantized codec value))
+      → ((entity : Entity) → Saves id entity → saved.values ≢ None)
+      → IsRow baseline sent world Saves keeps (Some (record { id = id; payload = payload })) saved.entities place index row
+      → IsEncoded Fits encoded codec previous row
+  encoded_row Saves id payload baseline keeps previous place index row at kept gives valued (is, saves) =
+      let entity : Entity = record { version = (world.entities.entities index).version; index = index } in
+      let there = member_alive world key.id saved place index valid found at in
+      let live = valid.members_live key.id.index index saved (found_at world key.id saved found).0 (is_in_at saved.entities.members place at) in
+      let is_alive : alive world entity ≡ true = (λ i. live i && eqb_itself (world.entities.entities index).version i) in
+      let is_kept : keeps (is_dirty_at saved.entities place) ≡ true = ap (λ (it : Row). keeps it.dirty) (sym is) ∙ kept in
+      let saved_it : Saves id entity = subst (λ (it : Option Entity). elim it [ None ↦ ⊤ | Some member ↦ Saves id member ]) there (saves is_kept) in
+      let (value, has) = member_has_value key.reading sent saved place index (pairs key.id.index saved (found_at world key.id saved found).0)
+            (valued entity saved_it) at in
+      let (bits, fits) = gives entity value refl is_alive (member_value key sent world saved index found live ∙ has) saved_it in
+      let same_index : row.index ≡ index = ap (λ (it : Row). it.index) is in
+      ( quantized codec value, fits,
+        ap (λ (it : Row). it.payload) is
+        ∙ ap (λ (it : Option Entity). Some (record { bits = elim it [ None ↦ [] | Some member ↦ payload sent baseline world member ]; cursor = 0 })) there
+        ∙ ap (λ them. Some (record { bits = them; cursor = 0 })) (bits ∙ ap (λ index. encoded codec (previous index) (quantized codec value)) (sym same_index)) )
+
+  pub typed_encoded : (baseline : Option World) (keeps : Bool → Bool) (place index : ℕ) (row : Row) → get_elem? saved.entities.members place ≡ Some index
+      → keeps row.dirty ≡ true
+      → IsRow baseline sent world (λ _ entity. IsKeyOf world key × Quantizes quantized Fits codec (value_of key sent world entity)) keeps
+          (Some (entry_of key.id (λ ends baseline world entity.
+            payload_of quantized encoded codec (baseline_value key ends baseline entity.index) (value_of key ends world entity)))) saved.entities place index row
+      → IsEncoded Fits encoded codec (λ index. quantized_if quantized codec (baseline_value key sent baseline index)) row
+  typed_encoded baseline keeps place index row at kept is =
+      encoded_row (λ _ entity. IsKeyOf world key × Quantizes quantized Fits codec (value_of key sent world entity)) key.id
+        (λ ends baseline world entity. payload_of quantized encoded codec (baseline_value key ends baseline entity.index) (value_of key ends world entity))
+        baseline keeps (λ index. quantized_if quantized codec (baseline_value key sent baseline index)) place index row at kept
+        (λ entity value same _ has (_, fits).
+          (ap (payload_of quantized encoded codec (baseline_value key sent baseline entity.index)) has
+            ∙ ap (λ index. encoded codec (quantized_if quantized codec (baseline_value key sent baseline index)) (quantized codec value)) same,
+           subst (Quantizes quantized Fits codec) has fits))
+        (λ _ (is_key, _) none. grind only (is_key, found, none)) is
+
+  -- A singleton's one member is the holder.
+  pub holder_encoded : (single : is_singleton saved.role ≡ true) (baseline : Option World) (keeps : Bool → Bool) (row : Row)
+      → keeps row.dirty ≡ true
+      → IsRow baseline sent world (λ _ entity. IsSingletonOf world key
+            × Quantizes quantized Fits codec (cond (is_entity world.holder entity) (value_of key sent world world.holder) None)) keeps
+          (Some (entry_of key.id (λ ends baseline world entity.
+            payload_of quantized encoded codec (baseline_singleton key ends baseline entity.index)
+              (cond (is_entity world.holder entity) (value_of key ends world world.holder) None)))) saved.entities 0 world.holder.index row
+      → IsEncoded Fits encoded codec (λ index. quantized_if quantized codec (baseline_singleton key sent baseline index)) row
+  holder_encoded single baseline keeps row kept is =
+      let members = (valid.singletons_held key.id.index saved (found_at world key.id saved found).0 single).0 in
+      encoded_row (λ _ entity. IsSingletonOf world key × Quantizes quantized Fits codec (cond (is_entity world.holder entity) (value_of key sent world world.holder) None))
+        key.id
+        (λ ends baseline world entity. payload_of quantized encoded codec (baseline_singleton key ends baseline entity.index)
+          (cond (is_entity world.holder entity) (value_of key ends world world.holder) None))
+        baseline keeps (λ index. quantized_if quantized codec (baseline_singleton key sent baseline index)) 0 world.holder.index row
+        (ap (λ them. get_elem? them 0) members) kept
+        (λ entity value same live has (_, fits).
+          let is_holder : world.holder ≡ entity = one_alive world.entities.entities world.holder entity (sym same) valid.holder_alive live in
+          let chosen : cond (is_entity world.holder entity) (value_of key sent world world.holder) None ≡ Some value =
+            (λ i. cond (is_entity (is_holder i) entity) (value_of key sent world (is_holder i)) None)
+            ∙ ap (λ is. cond is (value_of key sent world entity) None) (is_itself entity) ∙ has in
+          (ap (payload_of quantized encoded codec (baseline_singleton key sent baseline entity.index)) chosen
+            ∙ ap (λ index. encoded codec (quantized_if quantized codec (baseline_singleton key sent baseline index)) (quantized codec value)) same,
+           subst (Quantizes quantized Fits codec) chosen fits))
+        (λ _ (is_key, _) none. grind only (is_key, found, none)) is
+
+-- What was encoded against one baseline is so against another that quantizes alike.
+pub encoded_alike : {C Q : Type 0} (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool) (codec codec' : C) (previous previous' : ℕ → Option Q)
+    (row : Row) → codec ≡ codec' → previous row.index ≡ previous' row.index → IsEncoded Fits encoded codec previous row
+    → IsEncoded Fits encoded codec' previous' row
+encoded_alike Fits encoded codec codec' previous previous' row same_codec same (quantized, fits, payload) =
+    ( quantized, subst (λ codec. Fits codec quantized) same_codec fits,
+      payload ∙ (λ i. Some (record { bits = encoded (same_codec i) (same i) quantized; cursor = 0 })) )
+
+-- ---- The two serializers' laws
+
+-- A row is of the member at its place.
+row_of_member : {Related : ℕ → ℕ → Row → Type 0} (members : List ℕ) (rows : List Row) → Pairwise Related members rows → (place : ℕ) (row : Row)
+    → get_elem? rows place ≡ Some row → (index : ℕ) × (get_elem? members place ≡ Some index) × Related place index row
+row_of_member {Related} members rows pairs place row at =
+    let (index, at_index) = has_some members place (omega only (inside_of rows place row at, pairs.count)) in
+    let (row', at', related) = pairs.each place index at_index in
+    (index, at_index, subst (Related place index) (grind only (at, at')) related)
+
+only_row : (rows : List Row) → length rows ≡ 1 → (row : Row) × (rows ≡ [ row ])
+only_row [] none = absurd (omega only none)
+only_row (row ∷ []) _ = (row, refl)
+only_row (_ ∷ _ ∷ _) more = absurd (omega only more)
+
+mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool) (key to : KeyValue T) (codec codec' : C)
+    (sent got : Ends) (world : World) (saved : Component) (now : World) (storage : Storage) (removals : List Removal) (same_codec : codec ≡ codec') where
+  abbrev TypedSaves : (component member : Entity) → Type 0
+  TypedSaves _ entity = IsKeyOf world key × Quantizes quantized Fits codec (value_of key sent world entity)
+
+  abbrev typed_entry : Entry
+  typed_entry = entry_of key.id (λ ends baseline world entity.
+      payload_of quantized encoded codec (baseline_value key ends baseline entity.index) (value_of key ends world entity))
+
+  pub typed_can_load : IsSentWhole TypedSaves (Some typed_entry) sent world key.id saved now storage removals
+      → AreEncoded Fits encoded codec' (λ index. quantized_if quantized codec' (baseline_value to got None index)) storage.rows
+        × ((rows : List MemberRow) → Pairwise IsRowOf storage.rows rows → RestoreFits now rows removals)
+  typed_can_load whole =
+      ( λ place row at.
+          let (index, at_member, is) = row_of_member {Related = IsRow None sent world TypedSaves every_row (Some typed_entry) saved.entities}
+                saved.entities.members storage.rows whole.saved_as.rows_of place row at in
+          encoded_alike Fits encoded codec codec' (λ _. None) (λ _. None) row same_codec refl
+            (typed_encoded quantized Fits encoded key codec sent world saved whole.saved_as.valid whole.saved_as.pairs whole.saved_as.found None every_row place index row
+              at_member refl is),
+        whole.fits )
+
+  pub typed_can_apply : (baseline baseline' : World)
+      → IsSentChanged TypedSaves (Some typed_entry)
+          (λ baseline baseline'. (index : ℕ) → quantized_if quantized codec (baseline_value key sent (Some baseline) index)
+            ≡ quantized_if quantized codec (baseline_value to got (Some baseline') index))
+          sent world key.id saved baseline baseline' now storage removals
+      → AreEncoded Fits encoded codec' (λ index. quantized_if quantized codec' (baseline_value to got (Some baseline') index)) storage.rows
+        × ((rows : List MemberRow) → Pairwise IsRowOf storage.rows rows → DeltaFits now rows removals)
+  typed_can_apply baseline baseline' changed =
+      ( λ place row at.
+          let (there, at_every, dirty) = kept_from dirty_only changed.every place row (ap (λ them. get_elem? them place) (sym changed.rows) ∙ at) in
+          let (index, at_member, is) = row_of_member {Related = IsRow (Some baseline) sent world TypedSaves dirty_only (Some typed_entry) saved.entities}
+                saved.entities.members changed.every changed.saved_as.rows_of there row at_every in
+          encoded_alike Fits encoded codec codec' (λ index. quantized_if quantized codec (baseline_value key sent (Some baseline) index))
+            (λ index. quantized_if quantized codec' (baseline_value to got (Some baseline') index)) row same_codec
+            (changed.shares row.index ∙ ap (λ codec. quantized_if quantized codec (baseline_value to got (Some baseline') row.index)) same_codec)
+            (typed_encoded quantized Fits encoded key codec sent world saved changed.saved_as.valid changed.saved_as.pairs changed.saved_as.found (Some baseline) dirty_only
+              there index row at_member dirty is),
+        changed.fits )
+
+  abbrev HolderSaves : (component member : Entity) → Type 0
+  HolderSaves _ entity = IsSingletonOf world key
+      × Quantizes quantized Fits codec (cond (is_entity world.holder entity) (value_of key sent world world.holder) None)
+
+  abbrev holder_entry : Entry
+  holder_entry = entry_of key.id (λ ends baseline world entity.
+      payload_of quantized encoded codec (baseline_singleton key ends baseline entity.index)
+        (cond (is_entity world.holder entity) (value_of key ends world world.holder) None))
+
+  abbrev HolderRow : (previous : ℕ → Option Q) → Type 0
+  HolderRow previous = (row : Row) × (storage.rows ≡ [ row ]) × (removals ≡ []) × (row.index ≡ now.holder.index) × IsEncoded Fits encoded codec' previous row
+
+  -- What the receiver's own check says of the component, the sender's is.
+  pub is_single_too : singleton_at now to.id ≡ Some (is_singleton saved.role) → IsSingletonOf now to → is_singleton saved.role ≡ true
+  is_single_too same is_key = go (component_at now to.id) refl
+    where
+      go : (at : Option Component) → component_at now to.id ≡ at → is_singleton saved.role ≡ true
+      go None none = absurd (grind only (none, is_key))
+      go (Some component) some = grind only (some, is_key, same)
+
+  pub singleton_can_load : is_singleton saved.role ≡ true → IsSentWhole HolderSaves (Some holder_entry) sent world key.id saved now storage removals
+      → HolderRow (λ index. quantized_if quantized codec' (baseline_singleton to got None index))
+  singleton_can_load single whole =
+      let valid = whole.saved_as.valid in
+      let found = whole.saved_as.found in
+      let (members, none) = valid.singletons_held key.id.index saved (found_at world key.id saved found).0 single in
+      let (row, only) = only_row storage.rows (whole.saved_as.rows_of.count ∙ ap length members) in
+      let (row', at', is') = whole.saved_as.rows_of.each 0 world.holder.index (ap (λ them. get_elem? them 0) members) in
+      let same : row' ≡ row = grind only (at', only) in
+      let is = subst (IsRow None sent world HolderSaves every_row (Some holder_entry) saved.entities 0 world.holder.index) same is' in
+      ( row, only, none_latest removals (whole.latest ∙ none), ap (λ (it : Row). it.index) is.0 ∙ ap (λ (it : Entity). it.index) (sym whole.holder),
+        encoded_alike Fits encoded codec codec' (λ _. None) (λ _. None) row same_codec refl
+          (holder_encoded quantized Fits encoded key codec sent world saved valid whole.saved_as.pairs found single None every_row row refl is) )
+
+  pub singleton_can_apply : is_singleton saved.role ≡ true → (baseline baseline' : World)
+      → IsSentChanged HolderSaves (Some holder_entry)
+          (λ baseline baseline'. quantized_if quantized codec (baseline_singleton key sent (Some baseline) world.holder.index)
+            ≡ quantized_if quantized codec (baseline_singleton to got (Some baseline') world.holder.index))
+          sent world key.id saved baseline baseline' now storage removals
+      → HolderRow (λ index. quantized_if quantized codec' (baseline_singleton to got (Some baseline') index))
+  singleton_can_apply single baseline baseline' changed =
+      let valid = changed.saved_as.valid in
+      let found = changed.saved_as.found in
+      let (members, none) = valid.singletons_held key.id.index saved (found_at world key.id saved found).0 single in
+      let (row, only) = only_row changed.every (changed.saved_as.rows_of.count ∙ ap length members) in
+      let (row', at', is') = changed.saved_as.rows_of.each 0 world.holder.index (ap (λ them. get_elem? them 0) members) in
+      let same : row' ≡ row = grind only (at', only) in
+      let is = subst (IsRow (Some baseline) sent world HolderSaves dirty_only (Some holder_entry) saved.entities 0 world.holder.index) same is' in
+      let no_removals = none_latest removals (changed.latest ∙ none) in
+      let rows = changed.rows ∙ ap (kept_rows dirty_only) only in
+      let row_index : row.index ≡ world.holder.index = ap (λ (it : Row). it.index) is.0 in
+      by_dirty (IsEncoded Fits encoded codec' (λ index. quantized_if quantized codec' (baseline_singleton to got (Some baseline') index))) row rows no_removals (row_index ∙ ap (λ (it : Entity). it.index) (sym changed.holder)) row.dirty refl
+        (λ dirty. encoded_alike Fits encoded codec codec' (λ index. quantized_if quantized codec (baseline_singleton key sent (Some baseline) index))
+          (λ index. quantized_if quantized codec' (baseline_singleton to got (Some baseline') index)) row same_codec
+          (ap (λ index. quantized_if quantized codec (baseline_singleton key sent (Some baseline) index)) row_index ∙ changed.shares
+            ∙ ap (λ codec. quantized_if quantized codec (baseline_singleton to got (Some baseline') world.holder.index)) same_codec
+            ∙ ap (λ index. quantized_if quantized codec' (baseline_singleton to got (Some baseline') index)) (sym row_index))
+          (holder_encoded quantized Fits encoded key codec sent world saved valid changed.saved_as.pairs found single (Some baseline) dirty_only row dirty is))
+        changed.changed
+    where
+      by_dirty : (Encoded : Row → Type 0) (row : Row) → storage.rows ≡ kept_rows dirty_only [ row ] → removals ≡ [] → row.index ≡ now.holder.index → (dirty : Bool)
+          → row.dirty ≡ dirty → (row.dirty ≡ true → Encoded row) → (storage.rows ≡ [] → removals ≡ [] → ⊥)
+          → (row : Row) × (storage.rows ≡ [ row ]) × (removals ≡ []) × (row.index ≡ now.holder.index) × Encoded row
+      by_dirty Encoded row rows none index true dirty encodes _ = (row, rows ∙ ap (λ is. cond is [ row ] []) dirty, none, index, encodes dirty)
+      by_dirty Encoded row rows none index false clean _ some = absurd (some (rows ∙ ap (λ is. cond is [ row ] []) clean) none)

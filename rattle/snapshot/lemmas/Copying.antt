@@ -2,6 +2,7 @@
 
 mod Copying where
 
+from Rattle.registry.specs.Lemmas.Worlds use is_on_holder
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, inl, inr, None, Option, Some, [], cond, eqb, false, length, refl, take, true, ⊤, ℕ, ◌&&◌, ◌+◌, ◌*◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌
@@ -257,7 +258,7 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
       → entity.index ≡ member → alive world entity ≡ true → world.holder ≡ entity
   held_by member only is_key entity same live =
       let single : is_singleton saved.role ≡ true = grind only (is_key, found) in
-      let held = valid.singletons_held key.id.index saved (found_at world key.id saved found).0 single in
+      let held = is_on_holder world.holder saved (valid.singletons_held key.id.index saved (found_at world key.id saved found).0 single) in
       let at_member : world.holder.index ≡ member = go member (subst (IsIn world.holder.index) only held) in
       one_alive world.entities.entities world.holder entity (at_member ∙ sym same) valid.holder_alive live
     where

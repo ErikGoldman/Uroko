@@ -1,9 +1,6 @@
 //! C++'s `DirtySnapshotTracker`: a dirty frame's listener that writes a full snapshot every so many frames and a
 //! delta in between.
 
-#[cfg(test)]
-pub(crate) mod tests;
-
 use core::marker::Unconditional;
 
 use persist::Body;
@@ -38,10 +35,10 @@ struct Tracked {
 #[partial]
 #[derive(Drop)]
 pub struct DirtySnapshotTracker<T, S, W> {
-    serializers: T,
-    selection: Selection,
+    pub(crate) serializers: T,
+    pub(crate) selection: Selection,
     schema: S,
-    write: W,
+    pub(crate) write: W,
     full_every: u64,
     frames: u64,
     /// None after a frame that failed. The changes are cleared whether or not they were sent, so a delta after one would lack
@@ -76,7 +73,7 @@ where
     fn write_full(&mut self, registry: &Registry)
         ensures count { self.new.frames ≡ self.old.frames }
         ensures writes {
-            specs.TracksFrame W-FnMut.post S-FnMut.post T-Serializers.entries T-Serializers.Saves T-Serializers.Installs this-call.ends
+            specs.TracksFrame W-FnMut.post S-FnMut.post T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad this-call.ends
               registry.now None self.old self.new
         }
         panics_only_if { ⊤ }
@@ -102,7 +99,7 @@ where
         requires taken { self.old.tracked ≡ None }
         ensures count { self.new.frames ≡ self.old.frames }
         ensures writes {
-            specs.TracksFrame W-FnMut.post S-FnMut.post T-Serializers.entries T-Serializers.Saves T-Serializers.Installs this-call.ends
+            specs.TracksFrame W-FnMut.post S-FnMut.post T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad this-call.ends
               registry.now (Some last) self.old self.new
         }
         panics_only_if { ⊤ }
@@ -117,23 +114,6 @@ where
             Err(error) => (self.write)(Err(TrackerError::Serializer(error))),
         }
     }
-
-    /// `on_dirty_frame`, which can't say this, as a trait's method.
-    #[partial]
-    pub(crate) fn write_frame(&mut self, registry: &Registry)
-        ensures writes {
-            specs.TracksFrame W-FnMut.post S-FnMut.post T-Serializers.entries T-Serializers.Saves T-Serializers.Installs this-call.ends
-              registry.now self.old.tracked self.old self.new
-        }
-        panics_only_if { ⊤ }
-    {
-        self.frames = self.frames.wrapping_add(1);
-        let is_full = self.is_full_frame();
-        match self.tracked.take() {
-            Some(last) if !is_full => self.write_delta(registry, last),
-            _ => self.write_full(registry),
-        }
-    }
 }
 
 impl<T, S, W> DirtyFrameListener for DirtySnapshotTracker<T, S, W>
@@ -142,10 +122,21 @@ where
     S: FnMut() -> Registry + Unconditional,
     W: FnMut(Result<(FrameKind, &Body), TrackerError>) + Unconditional,
 {
+    ghost Saw = {
+        λ old ends shown new.
+          specs.TracksFrame W-FnMut.post S-FnMut.post T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad ends shown old.tracked old new
+          × (new.frames ≡ (old.frames + 1) % 2 ^ 64)
+    };
+
     #[partial]
     fn on_dirty_frame(&mut self, registry: &Registry)
         panics_only_if { ⊤ }
     {
-        self.write_frame(registry)
+        self.frames = self.frames.wrapping_add(1);
+        let is_full = self.is_full_frame();
+        match self.tracked.take() {
+            Some(last) if !is_full => self.write_delta(registry, last),
+            _ => self.write_full(registry),
+        }
     }
 }

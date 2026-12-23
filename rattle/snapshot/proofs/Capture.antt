@@ -4,6 +4,7 @@ from Rattle.registry.specs use is_internal, is_singleton
 from RattleGenerated.Prelude use not, ◌&&◌, ThisTarget
 mod Capture ⦃this_target : ThisTarget⦄ where
 
+from Rattle.storage.specs.Handles use IsImage
 from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
@@ -181,10 +182,11 @@ full_storage baseline ends world Saves serializers component name storage kept n
   name_is = named;
   tag = kept.tag;
   singleton = kept.singleton;
+  serialized = kept.serialized;
   rows = subst (λ rows. Pairwise (IsRow baseline ends world Saves every_row (serializer_if storage.tag serializers component.id)
         component.entities) component.entities.members rows)
       (sym (kept.rows ∙ kept_every kept.every)) kept.rows_of;
-  removals = (kept.removals.0, kept.removals.1, kept.removals.3);
+  removals = kept.removals;
 }
 
 pub capture-loop-index-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
@@ -298,6 +300,7 @@ capture-returns generics known body is_ok =
         subst (λ head. store_in slots head ≡ world.entities) (sym known.first_free.ensures.value)
           known.entity_slots-slots.ensures.image,
         all_slots);
+      image = subst (IsImage slots) (sym known.first_free.ensures.value) known.entity_slots-slots.ensures.valid;
       names = subst (λ k. Pairwise IsNamed (components_below selected world k) known.loop-index.names) counted so_far.2;
       storages = subst (λ k. Pairwise (IsStored None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers)
           (components_below selected world k) known.loop-index.storages) counted so_far.3;
@@ -555,12 +558,19 @@ capture_component-returns generics known storage component is_ok found =
     let built : IsKeptStorageOf baseline ends world Saves keeps entries component literal = record {
       tag = subst (λ entity. known.is_tag-tag.result ≡ true ↔ IsTag world entity) (sym same_id) known.is_tag-tag.ensures.value;
       singleton = grind only (known.is_singleton.ensures.value, found);
+      serialized = λ untagged. elim known.if-tag.branch [
+        | inl way ↦ absurd (grind only (untagged, way.if-tag.is))
+        | inr way ↦
+            let (entry, is) = way.save_rows-rows.ensures.serialized way.in_ok-rows.field-0 way.in_ok-rows.is in
+            (entry, ap (first_serializer entries) same_id ∙ is)
+      ];
       every = rows_wanted.0;
       rows_of = rows_wanted.1;
       rows = rows_wanted.2;
       removals = (removed,
         sym (grind only (known.removals-removed.ensures.value, same_set)),
         known.removals-removed.ensures.distinct,
+        known.removals-removed.ensures.in_range,
         paired_all IsSaved removed known.loop-place.removals
           (subst (λ k. Pairwise IsSaved (take k removed) known.loop-place.removals) every_removal known.loop-place.invariant));
     } in

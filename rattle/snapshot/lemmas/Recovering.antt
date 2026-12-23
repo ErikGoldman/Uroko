@@ -1,0 +1,373 @@
+-- What a server captured, a client whose schema has the same components can restore: no check that it makes can fail.
+
+mod Recovering where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.persist.specs use AreNames, Body
+from Rattle.persist.types use rows-Row as Row
+from Rattle.registry.specs use
+    ArePairedAll, AreTrackedAll, RemovalsFit, HasName, IsImage, IsRegistry, IsTag, RemovalsFresh, RowsFresh, Survives, kind_at, name_at, removed_indices as indices_of, singleton_at
+from Rattle.registry.specs.Lemmas.Worlds use found_at
+from Rattle.registry.types use registry-restore-Row as MemberRow
+from Rattle.snapshot.specs.Accepting use AreRemovals, CanApplyDelta, CanHold, CanRestore, CanTake, IsLike
+from Rattle.snapshot.specs.Bodies use
+    Component, DeltaFits, Ends, Entity, Entry, HasEntitiesOf, HasSent, Sent, IsCaptureOf, IsDeltaOf, IsKeptStorageOf, IsLoaded, IsRow, IsRowOf, IsSaved, IsSlot, IsStorageOf, Pairwise, Removal,
+    RestoreFits, Storage, World, component_at, components_below, dirty_only, every_row, has_any, is_changed, first_serializer, is_internal, is_singleton, serializer_if
+from Rattle.snapshot.specs.Copies use AllApplySaved, AllLoadSaved, AllShare, Sides
+from Rattle.snapshot.specs.Lemmas.Accepting use like_kinds, like_names, like_singletons
+from Rattle.snapshot.specs.Lemmas.Copying use member_alive, same_removals
+from Rattle.snapshot.specs.Lemmas.Pairs use below_is, inside_of
+from Rattle.snapshot.specs.Lemmas.RoundTrip use same_slots
+from Rattle.snapshot.specs.Lemmas.Encoding use kept_from
+from Rattle.snapshot.specs.Lemmas.Syncing use changed_from
+from Rattle.persist.types use body-Removal as Saved
+from Rattle.snapshot.specs.Lemmas.Serializers use named, same_name
+from Rattle.snapshot.specs.Tracking use IsSchemaFor
+from Rattle.storage.specs.Handles use entities_in, entity_at, store_in
+from Rattle.storage.specs.Lemmas.Lists use is_in_at
+from Rattle.storage.specs.Lists use NoneTwice, is_some
+from Rattle.storage.specs.Sets use AreIndices, latest_in
+from Rattle.storage.types use NO_INDEX
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌||◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌↔◌, ◌∷◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+-- Pairs, the other way round.
+pub paired_back : {A B : Type 0} {Related : ℕ → A → B → Type 0} (from : List A) (to : List B) → Pairwise Related from to → (place : ℕ) (other : B)
+    → get_elem? to place ≡ Some other → (item : A) × (get_elem? from place ≡ Some item) × Related place item other
+paired_back {A} {B} {Related} from to pairs place other at =
+    let (item, at_item) = has_some from place (omega only (inside_of to place other at, pairs.count)) in
+    let (other', at', related) = pairs.each place item at_item in
+    (item, at_item, subst (Related place item) (grind only (at, at')) related)
+
+-- A list with nothing twice has different things at different places.
+pub apart_at : (list : List ℕ) → NoneTwice list → (one two n : ℕ) → one < two → get_elem? list one ≡ Some n → get_elem? list two ≡ Some n → ⊥
+apart_at [] _ _ _ _ _ never _ = absurd (grind only never)
+apart_at (_ ∷ _) _ _ zero _ never _ _ = absurd (omega only never)
+apart_at (first ∷ rest) (apart, _) zero (suc two) n _ at at' =
+    apart (is_in_at rest two (at' ∙ sym at))
+apart_at (_ ∷ rest) (_, distinct) (suc one) (suc two) n below at at' = apart_at rest distinct one two n (omega only below) at at'
+
+pub index_at : (removals : List Removal) (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
+    → get_elem? (indices_of removals) place ≡ Some removal.entity.index
+index_at [] _ _ never = absurd (grind only never)
+index_at (_ ∷ _) zero _ at = grind only at
+index_at (_ ∷ rest) (suc place) removal at = index_at rest place removal at
+
+-- That component of the schema is the only one of its name.
+mod _ {selected : Entity → Bool} {world schema : World} (holds : CanHold selected world schema) (valid : IsRegistry schema) (component : Component)
+    (found : component_at world component.id ≡ Some component) (external : is_internal component.role ≡ false) (selects : selected component.id ≡ true)
+    (is_named : component.name ≢ []) (now : World) (like : IsLike schema now) where
+  abbrev there : Entity
+  there = (holds.has component found external selects).0
+
+  pub found_there : HasName now there component.name
+  found_there =
+      let (part, at, name) = named (component_at now there) component.name
+            (like_names schema now like there ∙ (holds.has component found external selects).1) in
+      (part, at, name)
+
+  pub only_there : (id : Entity) → HasName now id component.name → id ≡ there
+  only_there id (part, at, name) =
+      let (one, at_one, name_one) = named (component_at schema id) component.name (sym (like_names schema now like id) ∙ name_at_of now id part component.name at name) in
+      let (other, at_other, name_other) = named (component_at schema there) component.name (holds.has component found external selects).1 in
+      same_name schema id there one other valid at_one at_other (λ none. is_named (sym name_one ∙ none)) (name_one ∙ sym name_other)
+    where
+      name_at_of : (world : World) (id : Entity) (part : Component) (name : List ℕ) → component_at world id ≡ Some part → part.name ≡ name → name_at world id ≡ Some name
+      name_at_of world id part name at is = ap Rattle.registry.specs.Worlds.name_if_some at ∙ ap Some is
+
+-- ---- Rows and removals
+
+mod _ (world now : World) (component : Component) (valid : IsRegistry world) (tracked : AreTrackedAll world) (found : component_at world component.id ≡ Some component)
+    (entities : now.entities.entities ≡ world.entities.entities) where
+  pub live_in : (place index : ℕ) → get_elem? component.entities.members place ≡ Some index → is_some (entity_at now.entities.entities index) ≡ true
+  live_in place index at =
+      ap (λ entities. is_some (entity_at entities index)) entities
+      ∙ ap is_some (member_alive world component.id component place index valid found at)
+
+  pub members_apart : NoneTwice component.entities.members
+  members_apart = (tracked component.id.index component (found_at world component.id component found).0).distinct
+
+pub removals_loaded : (kept removals : List Removal) (saved : List _) → Pairwise IsSaved kept saved → Pairwise IsLoaded saved removals → NoneTwice (indices_of kept)
+    → AreIndices (indices_of kept) → RemovalsFresh removals
+removals_loaded kept removals saved were loaded once in_range =
+    subst RemovalsFresh (sym (same_removals kept removals saved were loaded)) (λ place removal at.
+      ( λ last. omega only (in_range removal.entity.index (is_in_at (indices_of kept) place (index_at kept place removal at)), last),
+        λ earlier other before at' same.
+          apart_at (indices_of kept) once earlier place removal.entity.index before (index_at kept earlier other at' ∙ ap Some same) (index_at kept place removal at) ))
+
+pub are_removals : (kept : List Removal) (saved : List _) → Pairwise IsSaved kept saved → AreRemovals saved
+are_removals kept saved were place it at = let (removal, _, is) = paired_back kept saved were place it at in (removal, is)
+
+-- ---- A full snapshot
+
+mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    (CanLoad : S → Entity → Ends → Option World → World → Storage → List Removal → Type 0)
+    (Matches : (sender receiver : S) → (world restored : World) → Type 0) (load_saved : AllLoadSaved entries Saves CanLoad Matches)
+    (sides : Sides S) (world schema : World) (selected : Entity → Bool) (token : ℕ) (body : Body)
+    (captured : IsCaptureOf None sides.sent world (Saves sides.sender sides.sent world) (entries sides.sender) selected token body)
+    (are_names : AreNames body.names) (valid : IsRegistry world) (pairs : ArePairedAll world) (tracked : AreTrackedAll world)
+    (valid' : IsRegistry schema) (holds : CanHold selected world schema) (for : IsSchemaFor (Matches sides.sender sides.receiver) world schema) where
+  -- What the storage at a place is of.
+  record IsAt (place : ℕ) (storage : Storage) : Type 0 where
+    component : Component
+    found : component_at world component.id ≡ Some component
+    external : is_internal component.role ≡ false
+    selects : selected component.id ≡ true
+    stored : IsStorageOf None sides.sent world (Saves sides.sender sides.sent world) (entries sides.sender) component place storage
+    at_name : get_elem? body.names storage.name ≡ Some component.name
+    is_named : component.name ≢ []
+
+  is_at : (place : ℕ) (storage : Storage) → get_elem? body.storages place ≡ Some storage → IsAt place storage
+  is_at place storage at =
+      let (component, at_component, stored) = paired_back (components_below selected world (length body.entities)) body.storages captured.storages place storage at in
+      let (name, at_name, name_is) = captured.names.each place component at_component in
+      let (found, saved) = below_is selected world valid (length body.entities) place component at_component in
+      record {
+        component = component;
+        found = found;
+        external = grind only saved; selects = grind only saved; stored = stored;
+        at_name = ap (get_elem? body.names) stored.name_is ∙ at_name ∙ ap Some name_is;
+        is_named = λ none. omega only ((are_names.each place name at_name).0, ap length (name_is ∙ none));
+      }
+
+  pub captured_can_restore : CanRestore (λ id world storage removals. CanLoad sides.receiver id sides.got None world storage removals) schema body
+  captured_can_restore = record {
+    baseline_token = captured.baseline_token;
+    has_entities = captured.has_entities;
+    entities = λ slots bits.
+      let same = same_slots slots captured.slots.0 body.entities bits captured.slots.2 in
+      ( subst (λ slots. IsImage slots body.free_head) (sym same) captured.image,
+        subst (λ store. Survives store schema) (sym (ap (λ slots. store_in slots body.free_head) same ∙ captured.slots.1)) holds.survives );
+    storages = record {
+      are_names = are_names;
+      distinct = λ one two storage storage' at at' same.
+        sym (is_at one storage at).stored.name_is ∙ same ∙ (is_at two storage' at').stored.name_is;
+      found = λ now (like, _) place storage at.
+        let it = is_at place storage at in
+        (it.component.name, it.at_name, it.is_named, _, found_there holds valid' it.component it.found it.external it.selects it.is_named now like);
+      each = λ now (like, has) place storage at text id at_text has_name.
+        let it = is_at place storage at in
+        let is_text : text ≡ it.component.name = grind only (at_text, it.at_name) in
+        can_take now like has place storage it id
+          (only_there holds valid' it.component it.found it.external it.selects it.is_named now like id (subst (HasName now id) is_text has_name));
+    };
+  }
+    where
+      can_take : (now : World) → IsLike schema now → HasEntitiesOf body now → (place : ℕ) (storage : Storage) (it : IsAt place storage) (id : Entity)
+          → id ≡ (holds.has it.component it.found it.external it.selects).0
+          → CanTake RestoreFits (λ id world storage removals. CanLoad sides.receiver id sides.got None world storage removals) now id storage
+      can_take now like has place storage it id is_id =
+          let component = it.component in
+          let stored = it.stored in
+          let (kept, latest, once, in_range, were) = stored.removals in
+          let has_it = holds.has component it.found it.external it.selects in
+          let (named_it, tag, single) = subst (λ id. (name_at schema id ≡ Some component.name) × (IsTag world component.id ↔ IsTag schema id)
+                × (singleton_at schema id ≡ Some (is_singleton component.role))) (sym is_id)
+                (has_it.1, has_it.2, has_it.3) in
+          let kinds = like_kinds schema now like id in
+          let entities : now.entities.entities ≡ world.entities.entities =
+            ap (λ it. it.entities) (has.store ∙ ap (λ slots. store_in slots body.free_head) (same_slots has.slots captured.slots.0 body.entities has.bits captured.slots.2)
+              ∙ captured.slots.1) in
+          let single_now = like_singletons schema now like id ∙ single in
+          let rows_fit : (rows : List MemberRow) (removals : List Removal) → Pairwise IsRowOf storage.rows rows → Pairwise IsLoaded storage.removals removals
+                → RestoreFits now rows removals =
+            λ rows removals rows_are loaded.
+              ( rows_fresh now entities component it.found storage.rows rows
+                  (λ place row at. let (index, at_index, (is, _)) = paired_back component.entities.members storage.rows stored.rows place row at in
+                    (index, at_index, ap (λ (it : Row). it.index) is)) rows_are,
+                removals_loaded kept removals storage.removals were loaded once in_range ) in
+          record {
+            tag = (λ is. kinds ∙ tag.0 (stored.tag.0 is), λ is. stored.tag.1 (tag.1 (sym kinds ∙ is)));
+            singleton = single_now ∙ ap Some (sym stored.singleton);
+            flags = are_removals kept storage.removals were;
+            tag_rows = λ _ rows removals rows_are loaded. rows_fit rows removals rows_are loaded;
+            loads = λ untagged removals loaded.
+              let (part, at_part, name) = named (component_at schema id) component.name named_it in
+              load_saved sides world schema id component part now storage removals for.0
+                (record { valid = valid'; found = at_part; same_name = name; named = it.is_named }) single_now
+                (record {
+                  saved_as = record {
+                    valid = valid; pairs = pairs; found = it.found;
+                    rows_of = subst (λ is. Pairwise (IsRow None sides.sent world (Saves sides.sender sides.sent world) every_row
+                        (serializer_if is (entries sides.sender) component.id) component.entities) component.entities.members storage.rows) untagged stored.rows;
+                  };
+                  serialized = stored.serialized untagged;
+                  latest = ap latest_in (same_removals kept removals storage.removals were loaded) ∙ latest;
+                  holder = like.holder ∙ for.1;
+                  fits = λ rows rows_are. rows_fit rows removals rows_are loaded;
+                });
+          }
+        where
+          rows_fresh : (now : World) → now.entities.entities ≡ world.entities.entities → (component : Component) → component_at world component.id ≡ Some component
+              → (saved : List Row) (rows : List MemberRow)
+              → ((place : ℕ) (row : Row) → get_elem? saved place ≡ Some row
+                → (index : ℕ) × (get_elem? component.entities.members place ≡ Some index) × (row.index ≡ index))
+              → Pairwise IsRowOf saved rows → RowsFresh now.entities.entities rows
+          rows_fresh now entities component found saved rows member_of rows_are place row at =
+              let (index, at_index, is) = at_member place row at in
+              ( ap (λ index. is_some (entity_at now.entities.entities index)) is ∙ live_in world now component valid tracked found entities place index at_index,
+                λ earlier other before at' same.
+                  let (index', at_index', is') = at_member earlier other at' in
+                  apart_at component.entities.members (members_apart world now component valid tracked found entities) earlier place index before
+                    (at_index' ∙ ap Some (sym is' ∙ same ∙ is)) at_index )
+            where
+              at_member : (place : ℕ) (row : MemberRow) → get_elem? rows place ≡ Some row
+                  → (index : ℕ) × (get_elem? component.entities.members place ≡ Some index) × (row.index ≡ index)
+              at_member place row at =
+                  let (saved_row, at_saved, is_row) = paired_back saved rows rows_are place row at in
+                  let (index, at_index, is) = member_of place saved_row at_saved in
+                  (index, at_index, ap (λ (it : MemberRow). it.index) is_row ∙ is)
+
+-- ---- A delta
+
+mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    (CanApply : S → Entity → Ends → World → World → Storage → List Removal → Type 0)
+    (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    (SharesBaseline : Sides S → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0)
+    (apply_saved : AllApplySaved entries Saves CanApply Matches SharesBaseline)
+    (sides : Sides S) (world lagging baseline baseline' : World) (selected : Entity → Bool) (last : Sent) (token state : ℕ) (body : Body)
+    (delta : IsDeltaOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) (entries sides.sender) selected last token body)
+    (follows : last.state_token ≡ state) (took : HasSent last lagging)
+    (are_names : AreNames body.names) (valid : IsRegistry world) (pairs : ArePairedAll world) (tracked : AreTrackedAll world)
+    (valid' : IsRegistry lagging) (holds : CanHold selected world lagging) (matches : Matches sides.sender sides.receiver world lagging)
+    (holder : lagging.holder ≡ world.holder) (shares : AllShare (λ id holder. SharesBaseline sides id holder baseline baseline') selected world) where
+  abbrev IsDuring : World → Type 0
+  IsDuring now = IsLike lagging now × (body.has_entities ≡ true → HasEntitiesOf body now) × (body.has_entities ≡ false → now.entities ≡ lagging.entities)
+
+  -- What the storage at a place is of.
+  record IsChange (place : ℕ) (storage : Storage) : Type 0 where
+    component : Component
+    found : component_at world component.id ≡ Some component
+    external : is_internal component.role ≡ false
+    selects : selected component.id ≡ true
+    name_is : storage.name ≡ place
+    kept : IsKeptStorageOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only (entries sides.sender) component storage
+    changed : is_changed storage ≡ true
+    at_name : get_elem? body.names storage.name ≡ Some component.name
+    is_named : component.name ≢ []
+
+  is_change : (place : ℕ) (storage : Storage) → get_elem? body.storages place ≡ Some storage → IsChange place storage
+  is_change place storage at =
+      let below = components_below selected world (length delta.bits) in
+      let every = delta.changes.every in
+      let (place', component, one, at_component, at_one, changed, at_changed, same) = changed_from below every 0 place storage (sym delta.changes.each.count)
+            (ap (λ them. get_elem? them place) (sym delta.changes.storages_are) ∙ at) in
+      let (one', at_one', kept) = delta.changes.each.each place' component at_component in
+      let (name, at_name, name_is) = delta.changes.names_are.each place component at_changed in
+      let (found, saved) = below_is selected world valid (length delta.bits) place' component at_component in
+      let kept_one : IsKeptStorageOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only (entries sides.sender) component one =
+        subst (IsKeptStorageOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only (entries sides.sender) component)
+          (grind only (at_one, at_one')) kept in
+      let place_is : storage.name ≡ place = ap (λ (it : Storage). it.name) same ∙ omega in
+      record {
+        component = component; found = found; external = grind only saved; selects = grind only saved; name_is = place_is;
+        kept = subst (IsKeptStorageOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only (entries sides.sender) component) (sym same)
+          (record {
+            tag = kept_one.tag; singleton = kept_one.singleton; serialized = kept_one.serialized; every = kept_one.every; rows_of = kept_one.rows_of;
+            rows = kept_one.rows; removals = kept_one.removals;
+          });
+        changed = ap is_changed same ∙ changed;
+        at_name = ap (get_elem? body.names) place_is ∙ at_name ∙ ap Some name_is;
+        is_named = λ none. omega only ((are_names.each place name at_name).0, ap length (name_is ∙ none));
+      }
+
+  -- Whether or not the delta has them, the entities are the world's.
+  entities_during : (now : World) → IsDuring now → now.entities.entities ≡ world.entities.entities
+  entities_during now (_, has, lacks) = elim delta.entities [
+    | inl (some, bits_are, _, _) ↦
+        let mine = has some in
+        ap (λ it. it.entities) mine.store
+        ∙ ap entities_in (same_slots mine.slots delta.slots delta.bits (subst (Pairwise IsSlot mine.slots) bits_are mine.bits) delta.slot_bits)
+        ∙ ap (λ it. it.entities) delta.store
+    | inr (none, _, _, bits_are) ↦
+        ap (λ it. it.entities) (lacks none ∙ took.store)
+        ∙ ap entities_in (same_slots took.slots delta.slots delta.bits (subst (Pairwise IsSlot took.slots) bits_are took.bits) delta.slot_bits)
+        ∙ ap (λ it. it.entities) delta.store
+  ]
+
+  pub captured_can_apply : CanApplyDelta (λ id world storage removals. CanApply sides.receiver id sides.got baseline' world storage removals) lagging state body
+  captured_can_apply = record {
+    follows = delta.baseline_token ∙ follows;
+    entities = λ some slots bits. elim delta.entities [
+      | inl (_, bits_are, head_is, _) ↦
+          let same = same_slots slots delta.slots delta.bits (subst (Pairwise IsSlot slots) bits_are bits) delta.slot_bits in
+          ( subst (λ (it : List Entity × ℕ). IsImage it.0 it.1) (λ i. (sym same i, sym head_is i)) delta.image,
+            subst (λ store. Survives store lagging) (sym ((λ i. store_in (same i) (head_is i)) ∙ delta.store)) holds.survives )
+      | inr (none, _, _, _) ↦ absurd (grind only (some, none))
+    ];
+    storages = record {
+      are_names = are_names;
+      distinct = λ one two storage storage' at at' same. sym (is_change one storage at).name_is ∙ same ∙ (is_change two storage' at').name_is;
+      found = λ now during place storage at.
+        let it = is_change place storage at in
+        (it.component.name, it.at_name, it.is_named, _, found_there holds valid' it.component it.found it.external it.selects it.is_named now during.0);
+      each = λ now during place storage at text id at_text has_name.
+        let it = is_change place storage at in
+        let is_text : text ≡ it.component.name = grind only (at_text, it.at_name) in
+        can_take now during place storage it id
+          (only_there holds valid' it.component it.found it.external it.selects it.is_named now during.0 id (subst (HasName now id) is_text has_name));
+    };
+  }
+    where
+      can_take : (now : World) → IsDuring now → (place : ℕ) (storage : Storage) (it : IsChange place storage) (id : Entity)
+          → id ≡ (holds.has it.component it.found it.external it.selects).0
+          → CanTake DeltaFits (λ id world storage removals. CanApply sides.receiver id sides.got baseline' world storage removals) now id storage
+      can_take now during place storage it id is_id =
+          let component = it.component in
+          let like = during.0 in
+          let kept_as = it.kept in
+          let (kept, latest, once, in_range, were) = kept_as.removals in
+          let has_it = holds.has component it.found it.external it.selects in
+          let (named_it, tag, single) = subst (λ id. (name_at lagging id ≡ Some component.name) × (IsTag world component.id ↔ IsTag lagging id)
+                × (singleton_at lagging id ≡ Some (is_singleton component.role))) (sym is_id) (has_it.1, has_it.2, has_it.3) in
+          let kinds = like_kinds lagging now like id in
+          let single_now = like_singletons lagging now like id ∙ single in
+          let rows_fit : (rows : List MemberRow) (removals : List Removal) → Pairwise IsRowOf storage.rows rows → Pairwise IsLoaded storage.removals removals
+                → DeltaFits now rows removals =
+            λ rows removals rows_are loaded.
+              ( λ place row at.
+                  let (saved_row, at_saved, is_row) = paired_back storage.rows rows rows_are place row at in
+                  let (there, at_every, _) = kept_from dirty_only kept_as.every place saved_row (ap (λ them. get_elem? them place) (sym kept_as.rows) ∙ at_saved) in
+                  let (index, at_index, (is, _)) = paired_back component.entities.members kept_as.every kept_as.rows_of there saved_row at_every in
+                  ap (λ index. is_some (entity_at now.entities.entities index)) (ap (λ (it : MemberRow). it.index) is_row ∙ ap (λ (it : Row). it.index) is)
+                  ∙ live_in world now component valid tracked it.found (entities_during now during) there index at_index,
+                fresh_fit removals (removals_loaded kept removals storage.removals were loaded once in_range) ) in
+          record {
+            tag = (λ is. kinds ∙ tag.0 (kept_as.tag.0 is), λ is. kept_as.tag.1 (tag.1 (sym kinds ∙ is)));
+            singleton = single_now ∙ ap Some (sym kept_as.singleton);
+            flags = are_removals kept storage.removals were;
+            tag_rows = λ _ rows removals rows_are loaded. rows_fit rows removals rows_are loaded;
+            loads = λ untagged removals loaded.
+              let (part, at_part, name) = named (component_at lagging id) component.name named_it in
+              let same_removed = same_removals kept removals storage.removals were loaded in
+              apply_saved sides world lagging id component part baseline baseline' now storage removals matches
+                (record { valid = valid'; found = at_part; same_name = name; named = it.is_named }) single_now
+                (record {
+                  every = kept_as.every;
+                  saved_as = record {
+                    valid = valid; pairs = pairs; found = it.found;
+                    rows_of = subst (λ is. Pairwise (IsRow (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only
+                        (serializer_if is (entries sides.sender) component.id) component.entities) component.entities.members kept_as.every) untagged kept_as.rows_of;
+                  };
+                  serialized = kept_as.serialized untagged;
+                  rows = kept_as.rows;
+                  changed = λ no_rows none. unchanged storage.rows storage.removals no_rows (none_paired storage.removals removals loaded none) it.changed;
+                  latest = ap latest_in same_removed ∙ latest;
+                  shares = shares component it.found it.external it.selects (λ tagged. grind only (kept_as.tag.1 tagged, untagged));
+                  holder = like.holder ∙ holder;
+                  fits = λ rows rows_are. rows_fit rows removals rows_are loaded;
+                });
+          }
+        where
+          fresh_fit : (removals : List Removal) → RemovalsFresh removals → RemovalsFit removals
+          fresh_fit removals fresh place removal at _ =
+              let (in_range, apart) = fresh place removal at in (in_range, λ earlier other before at' _. apart earlier other before at')
+          none_paired : {A B : Type 0} {Related : ℕ → A → B → Type 0} (from : List A) (to : List B) → Pairwise Related from to → to ≡ [] → from ≡ []
+          none_paired [] _ _ _ = refl
+          none_paired (_ ∷ _) to pairs none = absurd (omega only (pairs.count, ap length none))
+          unchanged : (rows : List Row) (removals : List Saved) → rows ≡ [] → removals ≡ [] → (has_any rows || has_any removals) ≡ true → ⊥
+          unchanged rows removals none none' is = grind only (none, none', is)

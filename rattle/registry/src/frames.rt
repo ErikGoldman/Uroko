@@ -7,28 +7,33 @@ ghost { from native.List use get_elem?, get_or };
 
 /// Shown, once a frame, the registry, whose change state says what changed since the last frame: `dirty_entities`,
 /// `added_entities`, `removals` and `is_dirty`.
-pub trait DirtyFrameListener {
-    fn on_dirty_frame(&mut self, registry: &Registry);
+pub trait DirtyFrameListener<level l> logic l {
+    /// What being shown a registry does to the listener.
+    ghost Saw: { (old : Self) → specs.Ends → (shown : specs.World) → (new : Self) → Type l } = { λ _ _ _ _. Unit {l} };
+
+    fn on_dirty_frame(&mut self, registry: &Registry)
+        ensures saw { Saw self.old this-call.ends registry.now self.new };
 }
 
-/// The listeners that `broadcast` shows each frame to, in the order that they subscribed.
+/// The listeners that `broadcast` shows each frame to, in the order that they subscribed. For listeners of several types, `L`
+/// can be an enum of them, whose `Saw` says what each does.
 #[derive(Drop)]
-pub struct DirtyFrames {
-    listeners: Vec<Option<Box<dyn DirtyFrameListener + Drop>>>,
+pub struct DirtyFrames<L> {
+    listeners: Vec<Option<L>>,
 }
 
 /// Names a listener to `unsubscribe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub struct Subscription(usize);
 
-impl DirtyFrames {
-    pub fn new() -> DirtyFrames
+impl<L> DirtyFrames<L> {
+    pub fn new() -> DirtyFrames<L>
         ensures { result.listeners ≡ [] }
     {
         DirtyFrames { listeners: Vec::new() }
     }
 
-    pub fn subscribe(&mut self, listener: Box<dyn DirtyFrameListener + Drop>) -> Subscription
+    pub fn subscribe(&mut self, listener: L) -> Subscription
         ensures adds { self.new.listeners ≡ self.old.listeners ++ [ Some listener ] }
         ensures names { get_elem? self.new.listeners result.field-0 ≡ Some (Some listener) }
     {
@@ -37,8 +42,18 @@ impl DirtyFrames {
         Subscription(place)
     }
 
+    /// The listener, if it is still subscribed.
+    pub fn listener(&self, subscription: Subscription) -> Option<&L>
+        ensures { specs.now_of result ≡ get_or self.now.listeners subscription.field-0 None }
+    {
+        if subscription.0 >= self.listeners.len() {
+            return None;
+        }
+        self.listeners[subscription.0].as_ref()
+    }
+
     /// Gives the listener back, if it is still subscribed.
-    pub fn unsubscribe(&mut self, subscription: Subscription) -> Option<Box<dyn DirtyFrameListener + Drop>>
+    pub fn unsubscribe(&mut self, subscription: Subscription) -> Option<L>
         ensures gives { result ≡ get_or self.old.listeners subscription.field-0 None }
         ensures others {
             (place : ℕ) → place ≢ subscription.field-0 → get_elem? self.new.listeners place ≡ get_elem? self.old.listeners place
@@ -50,15 +65,21 @@ impl DirtyFrames {
         }
         self.listeners[subscription.0].take()
     }
+}
 
+impl<L: DirtyFrameListener> DirtyFrames<L> {
     /// Shows the frame to every listener, then clears what every component says has changed. A listener may panic.
     #[partial]
     pub fn broadcast(&mut self, registry: &mut Registry)
+        ensures shown { specs.EachSaw (λ old new. L-DirtyFrameListener.Saw old this-call.ends registry.old new) self.old.listeners self.new.listeners }
+        ensures clears { specs.ClearsChanges registry.old registry.new }
         ensures keys { specs.Kept registry.old registry.new }
         panics_only_if { ⊤ }
     {
-        for listener in self.listeners.iter_mut().flatten() {
-            listener.on_dirty_frame(registry);
+        for place in 0..self.listeners.len() {
+            if let Some(listener) = &mut self.listeners[place] {
+                listener.on_dirty_frame(registry);
+            }
         }
         registry.clear_every_change();
     }

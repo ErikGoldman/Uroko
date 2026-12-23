@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ℕ, ◌≤◌
 from Rattle.snapshot.crate.given use apply-apply_delta-given, restore-slots_of-given, capture_delta-given, are_bits_of-given, slot_bits-given, rows_saved_by-given, tag_rows-given, decoded_rows-given, restore-rows_of-given, restore-removals_of-given, restore-restore-given, capture-given, capture_component-given, lists-given
-from Rattle.snapshot.specs use entry_of, lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
+from Rattle.snapshot.specs use IsLike, entry_of, lists as lists_in, selects, IsApplied, TakesEntities, IsInstalled, IsInstalling, component_at, IsValueOf, IsLoaded, IsRowOf, HasEntitiesOf, IsNamed, IsRow, IsSaved, IsSlot, IsStored, Pairwise, components_below, first_serializer
 from Rattle.snapshot.specs.Lemmas.Pairs use serializer_of
 from native.List use drop, get_elem?, take
 from RattleGenerated.Prelude use Some, None, false, ⊤, ◌≡◌
@@ -45,7 +45,8 @@ restore-restore generics = record {
   loop-place = λ now. HasEntitiesOf now.args.body now.registry
       × IsInstalling
           (λ id storage. IsInstalled storage (generics.T-Serializers.Installs now.args.serializers.now id now.this-call.ends None storage))
-          now.args.body.names now.args.body.storages now.registry-initial now.registry now.place now.restored;
+          now.args.body.names now.args.body.storages now.registry-initial now.registry now.place now.restored
+      × IsLike now.args.registry now.registry;
 }
 
 
@@ -136,7 +137,8 @@ apply-apply_delta generics = record {
           (λ id storage. IsApplied storage
             (generics.T-Serializers.Applies now.args.serializers.now id now.this-call.ends now.args.baseline.now pruned.entities.entities storage)
             pruned.entities.entities)
-          now.args.body.names now.args.body.storages pruned now.registry now.place now.applied;
+          now.args.body.names now.args.body.storages pruned now.registry now.place now.applied
+      × IsLike now.args.registry now.registry;
 }
 
 -- No entity before `which` is the one looked for.

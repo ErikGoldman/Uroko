@@ -7,13 +7,13 @@ use core::marker::Unconditional;
 
 use codec::Codec;
 use codec_example::Steps;
-use jobs::run_both;
+use jobs::run_together;
 use parallel::{Pool, Workers};
 use registry::{Ask, Entry, Key, Registry, SingletonKey, Writes, WritesSingleton, write, write_singleton};
 use storage::{Entity, NO_INDEX};
 
 use crate::tests::sending::{Sides, are_named_alike, registered};
-use crate::tracker::tests::{Edits, kept_in_sync};
+use crate::tests::serving::{Edits, Network, connected};
 use crate::{Selection, Singleton, Typed};
 
 /// `V` is the body of a view that writes both components, and `F` and `G` those of two jobs that each write one.
@@ -103,7 +103,8 @@ where
             <(Writes<A>, WritesSingleton<B>)>::finish(query);
         }
         Command::Jobs(mut first, mut second) => {
-            let ran = run_both(registry, &(write(key), write_singleton(time)), &mut first, &mut second, pool);
+            let asks = (write(key), (write_singleton(time), ()));
+            let ran = run_together(registry, &asks, (&mut first, (&mut second, ())), pool);
             assert!(ran, "the registry has both components");
         }
     }
@@ -189,9 +190,21 @@ fn schema_like(model: &Registry, sides: &Sides) -> Registry
     registry
 }
 
+/// A network that delivers the frames at these places, in this order.
+#[derive(Drop)]
+struct Arrivals {
+    places: std::vec::IntoIter<usize>,
+}
+
+impl Network for Arrivals {
+    fn next(&mut self) -> Option<usize> {
+        self.places.next()
+    }
+}
+
 #[test]
 #[partial]
-fn a_receiver_stays_in_sync_through_any_edits() {
+fn a_receiver_stays_in_sync_through_any_edits_and_any_network() {
     let (mut source, sender, frozen) = registered();
     let height = &sender.0.key;
     let first = source.create();
@@ -212,14 +225,17 @@ fn a_receiver_stays_in_sync_through_any_edits() {
         }
         panics_only_if { ⊤ }
     { schema_like(&senders_model, &same_keys) };
-    let mut receivers_schema = ||
+    let copied = receiver.0.key.clone();
+    let copied_time = receiver.1.0.key.clone();
+    let receivers_keys = alike(&receiver);
+    let receivers_schema = ||
         ensures {
-            (specs.name_at result receiver.now.0.key.id ≡ specs.name_at model.now receiver.now.0.key.id)
-              × (specs.name_at result receiver.now.1.0.key.id ≡ specs.name_at model.now receiver.now.1.0.key.id)
+            (specs.name_at result receivers_keys.now.0.key.id ≡ specs.name_at model.now receivers_keys.now.0.key.id)
+              × (specs.name_at result receivers_keys.now.1.0.key.id ≡ specs.name_at model.now receivers_keys.now.1.0.key.id)
               × (result.holder ≡ model.now.holder)
         }
         panics_only_if { ⊤ }
-    { schema_like(&model, &receiver) };
+    { schema_like(&model, &receivers_keys) };
     // The last list goes first, and each runs from its last command.
     let mut script = Script {
         pool: Some(Workers::new(2)),
@@ -234,8 +250,12 @@ fn a_receiver_stays_in_sync_through_any_edits() {
         ],
     };
 
-    // The fourth frame is a full snapshot again.
-    let received = kept_in_sync(
+    // The first and fourth frames are full snapshots, and what arrives is in this order. The receiver takes the marked ones: a
+    // delta has to be of the state that it has, and a full snapshot only later than that.
+    let mut network = Arrivals {
+        places: vec![1, 0 /* taken */, 0, 2, 1 /* taken */, 1, 4, 3 /* taken */, 2, 5, 0, 4 /* taken */, 5 /* taken */, 3].into_iter(),
+    };
+    let receiver = connected(
         &mut source,
         sender,
         Selection::every(),
@@ -243,17 +263,18 @@ fn a_receiver_stays_in_sync_through_any_edits() {
         4,
         &mut script,
         6,
-        &receiver,
-        &mut receivers_schema,
-    )
-    .unwrap();
+        &mut network,
+        14,
+        receiver,
+        receivers_schema,
+    );
+    let received = receiver.current().unwrap();
 
     let Some(&reused) = received.entity_slots().get(first.index() as usize) else { panic!("the snapshot has the slot") };
     assert!(reused != first && received.is_alive(reused) && !received.is_alive(first));
-    let copied = &receiver.0.key;
-    assert!(received.owns(copied) && received.owns_singleton(&receiver.1.0.key) && received.is_component(frozen));
-    assert!(received.get(copied, first).is_none() && received.get(copied, reused).is_none());
-    assert!(received.get(copied, second) == Some(&40));
+    assert!(received.owns(&copied) && received.owns_singleton(&copied_time) && received.is_component(frozen));
+    assert!(received.get(&copied, first).is_none() && received.get(&copied, reused).is_none());
+    assert!(received.get(&copied, second) == Some(&40));
     assert!(!received.contains(frozen, second) && !received.contains(frozen, reused));
-    assert!(received.singleton(&receiver.1.0.key) == &15);
+    assert!(received.singleton(&copied_time) == &15);
 }

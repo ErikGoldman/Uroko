@@ -6,11 +6,11 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ⊤, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
 from Rattle.persist.specs use Storage
 from Rattle.persist.types use rows-Row as Row
-from Rattle.registry.specs use Component, IsRegistry, World, component_at, is_entity, name_at, name_if_some
+from Rattle.registry.specs use Component, IsRegistry, World, component_at, is_entity, is_singleton, name_at, name_if_some, singleton_at
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, same_entity
 from Rattle.snapshot.specs.Bodies use Ends, Entity, Entry, IsRow, IsSavedAt, Pairwise, Removal, dirty_only, entry_of, every_row, first_serializer
 from Rattle.snapshot.specs.Copies use
-    AllClearedMark, AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, BringAllUpToDate, BringsUpToDate, ByFirst, ClearedMarks, CopiesAreCurrent,
+    AllApplySaved, AllClearedMark, AllCopiesAreCurrent, AllLoadSaved, AppliesSaved, IsSentChanged, IsSentWhole, LoadsSaved, AllCopiesShare, AllMarkedLag, BringAllUpToDate, BringsUpToDate, ByFirst, ClearedMarks, CopiesAreCurrent,
     CopiesShareBaseline, HasCopy, HasFollowed, HasLoaded, IsNamesake, IsSavedAs, LoadsCopies, LoadsCopy, MarkedLags, Sides, firsts, own_side, rests
 from Rattle.snapshot.specs.Lemmas.Pairs use weakened
 from Rattle.storage.specs.Handles use Entities, entity_at
@@ -25,6 +25,9 @@ first_is_for (first ∷ rest) id serializer found = decide (is_entity first.id i
         → (first_serializer rest id ≡ Some serializer → serializer.id ≡ id) → serializer.id ≡ id
     decide true is _ = grind only (found, is, same_entity first.id id is)
     decide false is later = later (grind only (found, is))
+
+pub no_serializer : (entry : Entry) × (None ≡ Some entry) → ⊥
+no_serializer (_, never) = grind only never
 
 mod _ (baseline : Option World) (ends : Ends) (world : World) where
   pub saved_as : (Saves Shows : (component member : Entity) → Type 0) (id : Entity) (serializer : Option Entry) (index : ℕ)
@@ -215,6 +218,112 @@ mod _ {S Rest : Type 0} (id : S → Entity) (payload : S → Ends → Option Wor
       alike : is_entity (id sides.receiver.0) there ≡ is_entity (id sides.sender.0) saved.id
       alike = chosen_alike world restored (id sides.sender.0) (id sides.receiver.0) there saved new loaded.saved_as.valid loaded.saved_as.found
           namesake names
+
+  -- What a pair is sent of a component goes to the one of its serializers that is for it.
+  mod _ (sides : Sides (S × Rest)) (world like : World) (there : Entity) (saved copy : Component) (now : World) (storage : Storage) (removals : List Removal)
+      (namesake : IsNamesake like there saved copy) (names : name_at world (id sides.sender.0) ≡ name_at like (id sides.receiver.0)) where
+    abbrev its_first : Entry
+    its_first = entry_of (id sides.sender.0) (payload sides.sender.0)
+
+    abbrev its_rest : List Entry
+    its_rest = entries sides.sender.1
+
+    abbrev is_for : Bool
+    is_for = is_entity (id sides.sender.0) saved.id
+
+    chosen : IsRegistry world → component_at world saved.id ≡ Some saved → is_entity (id sides.receiver.0) there ≡ is_for
+    chosen valid found = chosen_alike world like (id sides.sender.0) (id sides.receiver.0) there saved copy valid found namesake names
+
+    chosen_rest : is_for ≡ false → first_serializer (its_first ∷ its_rest) saved.id ≡ first_serializer its_rest saved.id
+    chosen_rest is = ap (λ it. cond it (Some its_first) (first_serializer its_rest saved.id)) is
+
+    whole_by_first : is_for ≡ true
+        → IsSentWhole (PairSaves sides.sender sides.sent world) (first_serializer (its_first ∷ its_rest) saved.id) sides.sent world saved.id saved now storage removals
+        → IsSentWhole (λ _. fits sides.sender.0 sides.sent world) (Some its_first) sides.sent world (id sides.sender.0) saved now storage removals
+    whole_by_first is whole = record {
+      saved_as = saved_by_first its_first its_rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world every_row saved
+          storage.rows is whole.saved_as;
+      serialized = (its_first, refl); latest = whole.latest; holder = whole.holder; fits = whole.fits;
+    }
+
+    whole_by_rest : is_for ≡ false
+        → IsSentWhole (PairSaves sides.sender sides.sent world) (first_serializer (its_first ∷ its_rest) saved.id) sides.sent world saved.id saved now storage removals
+        → IsSentWhole (Saves sides.sender.1 sides.sent world) (first_serializer its_rest saved.id) sides.sent world saved.id saved now storage removals
+    whole_by_rest is whole = record {
+      saved_as = saved_by_rest its_first its_rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) None sides.sent world every_row saved
+          storage.rows is whole.saved_as;
+      serialized = (whole.serialized.0, sym (chosen_rest is) ∙ whole.serialized.1); latest = whole.latest; holder = whole.holder; fits = whole.fits;
+    }
+
+    mod _ (Shares : (baseline baseline' : World) → Type 0) (SharesOne : (baseline baseline' : World) → Type 0) (baseline baseline' : World) where
+      changed_by_first : is_for ≡ true → (Shares baseline baseline' → SharesOne baseline baseline')
+          → IsSentChanged (PairSaves sides.sender sides.sent world) (first_serializer (its_first ∷ its_rest) saved.id) Shares sides.sent world saved.id saved
+              baseline baseline' now storage removals
+          → IsSentChanged (λ _. fits sides.sender.0 sides.sent world) (Some its_first) SharesOne sides.sent world (id sides.sender.0) saved baseline baseline' now
+              storage removals
+      changed_by_first is one changed = record {
+        every = changed.every;
+        saved_as = saved_by_first its_first its_rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) (Some baseline) sides.sent world
+            dirty_only saved changed.every is changed.saved_as;
+        serialized = (its_first, refl); rows = changed.rows; changed = changed.changed; latest = changed.latest; shares = one changed.shares;
+        holder = changed.holder; fits = changed.fits;
+      }
+
+      changed_by_rest : is_for ≡ false → (Shares baseline baseline' → SharesOne baseline baseline')
+          → IsSentChanged (PairSaves sides.sender sides.sent world) (first_serializer (its_first ∷ its_rest) saved.id) Shares sides.sent world saved.id saved
+              baseline baseline' now storage removals
+          → IsSentChanged (Saves sides.sender.1 sides.sent world) (first_serializer its_rest saved.id) SharesOne sides.sent world saved.id saved baseline baseline' now
+              storage removals
+      changed_by_rest is one changed = record {
+        every = changed.every;
+        saved_as = saved_by_rest its_first its_rest (fits sides.sender.0 sides.sent world) (Saves sides.sender.1 sides.sent world) (Some baseline) sides.sent world
+            dirty_only saved changed.every is changed.saved_as;
+        serialized = (changed.serialized.0, sym (chosen_rest is) ∙ changed.serialized.1); rows = changed.rows; changed = changed.changed; latest = changed.latest;
+        shares = one changed.shares; holder = changed.holder; fits = changed.fits;
+      }
+
+  pub pair_loads_saved : (CanLoad : S → Ends → Option World → World → Storage → List Removal → Type 0)
+      (CanLoadRest : Rest → Entity → Ends → Option World → World → Storage → List Removal → Type 0)
+      → LoadsSaved id payload fits CanLoad Matches → AllLoadSaved entries Saves CanLoadRest MatchesRest
+      → AllLoadSaved pair_entries PairSaves
+          (λ pair component ends baseline world storage removals. ByFirst (is_entity (id pair.0) component)
+            (CanLoad pair.0 ends baseline world storage removals) (CanLoadRest pair.1 component ends baseline world storage removals))
+          PairMatches
+  pair_loads_saved CanLoad CanLoadRest first rest sides world like there saved copy now storage removals (matches, names, matches_rest) namesake single whole =
+      let same = chosen sides world like there saved copy now storage removals namesake names whole.saved_as.valid whole.saved_as.found in
+      by_first (is_entity (id sides.receiver.0) there) (CanLoad sides.receiver.0 sides.got None now storage removals)
+        (CanLoadRest sides.receiver.1 there sides.got None now storage removals)
+        (λ is. first (firsts sides) world saved now storage removals matches
+          (subst (λ id. singleton_at now id ≡ Some (is_singleton saved.role)) (sym (same_entity (id sides.receiver.0) there is)) single)
+          (whole_by_first sides world like there saved copy now storage removals namesake names (sym same ∙ is) whole))
+        (λ is. rest (rests sides) world like there saved copy now storage removals matches_rest namesake single
+          (whole_by_rest sides world like there saved copy now storage removals namesake names (sym same ∙ is) whole))
+
+  pub pair_applies_saved : (CanApply : S → Ends → World → World → Storage → List Removal → Type 0)
+      (CanApplyRest : Rest → Entity → Ends → World → World → Storage → List Removal → Type 0)
+      (SharesBaseline : Sides S → (holder : Entity) → (baseline baseline' : World) → Type 0)
+      (SharesRest : Sides Rest → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0)
+      → AppliesSaved id payload fits CanApply Matches SharesBaseline → AllApplySaved entries Saves CanApplyRest MatchesRest SharesRest
+      → AllApplySaved pair_entries PairSaves
+          (λ pair component ends baseline world storage removals. ByFirst (is_entity (id pair.0) component)
+            (CanApply pair.0 ends baseline world storage removals) (CanApplyRest pair.1 component ends baseline world storage removals))
+          PairMatches
+          (λ sides component holder baseline baseline'. ByFirst (is_entity (id sides.sender.0) component)
+            (SharesBaseline (firsts sides) holder baseline baseline') (SharesRest (rests sides) component holder baseline baseline'))
+  pair_applies_saved CanApply CanApplyRest SharesBaseline SharesRest first rest sides world like there saved copy baseline baseline' now storage removals
+      (matches, names, matches_rest) namesake single changed =
+      let same = chosen sides world like there saved copy now storage removals namesake names changed.saved_as.valid changed.saved_as.found in
+      let Shares = λ (one : World) (other : World). ByFirst (is_entity (id sides.sender.0) saved.id)
+            (SharesBaseline (firsts sides) world.holder one other) (SharesRest (rests sides) saved.id world.holder one other) in
+      by_first (is_entity (id sides.receiver.0) there) (CanApply sides.receiver.0 sides.got baseline' now storage removals)
+        (CanApplyRest sides.receiver.1 there sides.got baseline' now storage removals)
+        (λ is. first (firsts sides) world saved baseline baseline' now storage removals matches
+          (subst (λ id. singleton_at now id ≡ Some (is_singleton saved.role)) (sym (same_entity (id sides.receiver.0) there is)) single)
+          (changed_by_first sides world like there saved copy now storage removals namesake names Shares (SharesBaseline (firsts sides) world.holder)
+            baseline baseline' (sym same ∙ is) (of_first (is_entity (id sides.sender.0) saved.id) (sym same ∙ is)) changed))
+        (λ is. rest (rests sides) world like there saved copy baseline baseline' now storage removals matches_rest namesake single
+          (changed_by_rest sides world like there saved copy now storage removals namesake names Shares (SharesRest (rests sides) saved.id world.holder)
+            baseline baseline' (sym same ∙ is) (of_rest (is_entity (id sides.sender.0) saved.id) (sym same ∙ is)) changed))
 
   mod _ (Applies : S → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
       (AppliesRest : Rest → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)

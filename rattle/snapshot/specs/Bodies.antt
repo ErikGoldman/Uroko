@@ -9,16 +9,18 @@ from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
 from Rattle.persist.specs use Body
 pub from Rattle.snapshot.types use sent-Sent as Sent
-from Rattle.storage.specs.Handles use entity_at, first_or, store_in
+from Rattle.snapshot.types use Serializer, WrongSerializer, restore-RestoreError as RestoreError
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.storage.specs.Handles use IsImage, entity_at, first_or, store_in
 pub from Rattle.storage.specs.Handles use Entities
 from Rattle.storage.specs.Lists use NoneTwice
-from Rattle.storage.specs.Sets use Set, indices_of, is_dirty_at, latest_in
+from Rattle.storage.specs.Sets use AreIndices, Set, indices_of, is_dirty_at, latest_in
 from Rattle.storage.types use NO_INDEX
 from Rattle.registry.specs.Worlds use KeyValue
 from native.List use get_elem?
 pub from Rattle.bit_buffer.specs use append, slice
 pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
-pub from Rattle.registry.specs use value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
+pub from Rattle.registry.specs use DeltaFits, RestoreFits, value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
     AllPruned, AllCleared, ClearsChanges, HasName, name_at, Changes, IsSame, Kept, Restored, RestoresMember, typed_items, component_at, IsComponent, IsKeyOf, IsSingletonOf, IsTag, World, internal_at, is_entity, value_of
 pub from Rattle.storage.types use entity-Entity as Entity, sparse_set-Removal as Removal
 pub from Rattle.persist.specs use AreNames, Storage
@@ -50,6 +52,19 @@ mod _ {T C Q : Type 0} where
   IsValueOf Fits encoded restored codec previous _ row value = (quantized : Q) → Fits codec quantized
       → row.payload ≡ Some (record { bits = encoded codec (previous row.index) quantized; cursor = 0 })
       → value ≡ restored codec quantized
+
+mod _ {C Q : Type 0} (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool) (codec : C) (previous : ℕ → Option Q) where
+  -- A row's payload is one that the codec makes, against the baseline's quantized value at its index.
+  abbrev pub IsEncoded : Row → Type 0
+  IsEncoded row = (quantized : Q) × Fits codec quantized × (row.payload ≡ Some (record { bits = encoded codec (previous row.index) quantized; cursor = 0 }))
+
+  abbrev pub AreEncoded : List Row → Type 0
+  AreEncoded rows = (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row → IsEncoded row
+
+-- That nothing was refused, unless a serializer's key isn't a clone of the registry's. A key's clones are recognized at run time by
+-- their address, which no contract speaks of.
+abbrev pub IsOkIfKeysAre : {A : Type 0} → Result A RestoreError → Type 0
+IsOkIfKeysAre {A} result = ((it : A) × (result ≡ Ok it)) ⊎ ((id : Entity) × (result ≡ Err (Serializer (WrongSerializer id))))
 
 abbrev pub bits_of : Entity → ℕ
 bits_of entity = entity.version * 2 ^ 32 + entity.index
@@ -198,6 +213,10 @@ abbrev pub serializer_if : (tag : Bool) → List Entry → Entity → Option Ent
 serializer_if true _ _ = None
 serializer_if false serializers id = first_serializer serializers id
 
+-- A component with values has a serializer, even if it has no members.
+abbrev pub HasSerializer : List Entry → Component → Storage → Type 0
+HasSerializer serializers component storage = storage.tag ≡ false → (entry : Entry) × (first_serializer serializers component.id ≡ Some entry)
+
 -- `Saves` is what is so of a component's member once its serializer has saved it.
 mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (component member : Entity) → Type 0) where
   -- What a row holds for the member at this index: nothing for a tag's, which has no serializer.
@@ -222,18 +241,21 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
     pub name_is : storage.name ≡ name
     pub tag : storage.tag ≡ true ↔ IsTag world component.id
     pub singleton : storage.singleton ≡ is_singleton component.role
+    pub serialized : HasSerializer serializers component storage
     pub rows : Pairwise (IsRow every_row (serializer_if storage.tag serializers component.id) component.entities) component.entities.members storage.rows
-    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × Pairwise IsSaved kept storage.removals
+    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × NoneTwice (indices_of kept) × AreIndices (indices_of kept)
+        × Pairwise IsSaved kept storage.removals
 
   -- A component's storage of the rows `keeps` wants by their dirty flag: every row for a full snapshot, the dirty ones
   -- for a delta. The name is the body's to give.
   pub record IsKeptStorageOf (keeps : Bool → Bool) (serializers : List Entry) (component : Component) (storage : Storage) : Type 0 where
     pub tag : storage.tag ≡ true ↔ IsTag world component.id
     pub singleton : storage.singleton ≡ is_singleton component.role
+    pub serialized : HasSerializer serializers component storage
     pub every : List Row
     pub rows_of : Pairwise (IsRow keeps (serializer_if storage.tag serializers component.id) component.entities) component.entities.members every
     pub rows : storage.rows ≡ kept_rows keeps every
-    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × NoneTwice (indices_of kept)
+    pub removals : (kept : List Removal) × (latest_in kept ≡ component.entities.removals) × NoneTwice (indices_of kept) × AreIndices (indices_of kept)
         × Pairwise IsSaved kept storage.removals
 
   abbrev pub IsDeltaStored : (serializers : List Entry) → ℕ → Component → Storage → Type 0
@@ -258,6 +280,7 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
     pub bits : List ℕ
     pub slot_bits : Pairwise IsSlot slots bits
     pub store : store_in slots (first_or NO_INDEX world.entities.free) ≡ world.entities
+    pub image : IsImage slots (first_or NO_INDEX world.entities.free)
     pub entities : SendsEntities last bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
     pub changes : IsDeltaSoFar serializers (components_below selected world (length bits)) body.names body.storages
 
@@ -272,6 +295,7 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
     pub free_head : body.free_head ≡ first_or NO_INDEX world.entities.free
     pub slots : (slots : List Entity) × (store_in slots body.free_head ≡ world.entities)
         × Pairwise IsSlot slots body.entities
+    pub image : IsImage slots.0 body.free_head
     pub names : Pairwise IsNamed (components_below selected world (length body.entities)) body.names
     pub storages : Pairwise (IsStored serializers) (components_below selected world (length body.entities)) body.storages
 

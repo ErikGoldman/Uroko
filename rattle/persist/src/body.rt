@@ -70,13 +70,21 @@ impl Wire for Removal {
 }
 
 /// One component: its name's place in the name table, its kind, its rows and its removals.
-#[derive(Clone, Drop)]
+#[derive(Drop)]
 pub struct Storage {
     pub name: u32,
     pub tag: bool,
     pub singleton: bool,
     pub rows: Rows,
     pub removals: Vec<Removal>,
+}
+
+impl Clone for Storage {
+    ghost is_clone = { λ it clone. clone ≡ it };
+
+    fn clone(&self) -> Storage {
+        Storage { name: self.name, tag: self.tag, singleton: self.singleton, rows: self.rows.clone(), removals: self.removals.clone() }
+    }
 }
 
 impl Wire for Storage {
@@ -116,7 +124,7 @@ impl Wire for Storage {
     }
 }
 
-#[derive(Clone, Drop)]
+#[derive(Drop)]
 pub struct Body {
     pub state_token: u64,
     pub baseline_token: u64,
@@ -125,6 +133,22 @@ pub struct Body {
     pub entities: Vec<u64>,
     pub names: Vec<String>,
     pub storages: Vec<Storage>,
+}
+
+impl Clone for Body {
+    ghost is_clone = { λ it clone. clone ≡ it };
+
+    fn clone(&self) -> Body {
+        Body {
+            state_token: self.state_token,
+            baseline_token: self.baseline_token,
+            has_entities: self.has_entities,
+            free_head: self.free_head,
+            entities: self.entities.clone(),
+            names: self.names.clone(),
+            storages: self.storages.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Drop)]

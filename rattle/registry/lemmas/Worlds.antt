@@ -1,5 +1,7 @@
 -- What follows from the contracts of the registry's methods, for code that calls them.
 
+from Rattle.registry.specs.Worlds use IsHeldBy
+from Rattle.storage.specs.Lists use IsIn
 from Rattle.registry.types use Ordinary
 from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -212,6 +214,7 @@ lent_nothing Leaves leaves world = record {
     unchanged (Some component) = (component, refl, (record {
       same = record { id = refl; name = refl; kind = refl; role = refl; watched = refl };
       members = refl;
+      removals = inl refl;
     }, leaves component))
 
 pub lent_twice : (First Second Both : (old new : Component) → Type 0)
@@ -236,6 +239,10 @@ lent_twice First Second Both both old between new first second = record {
         watched = two.same.watched ∙ one.same.watched;
       };
       members = two.members ∙ one.members;
+      removals = elim two.removals [
+        | inl same ↦ elim one.removals [ | inl before ↦ inl (same ∙ before) | inr none ↦ inr (same ∙ none) ]
+        | inr none ↦ inr none
+      ];
     }
 
     changed : (was mid is : Option Component) → ChangedAt (LeftBy First) was mid → ChangedAt (LeftBy Second) mid is
@@ -244,3 +251,7 @@ lent_twice First Second Both both old between new first second = record {
     changed (Some was) mid is (then, then_is, one) after =
         let (last, last_is, two) = subst (λ it. ChangedAt (LeftBy Second) it is) then_is after in
         (last, last_is, (stays was then last one.0 two.0, both was then last one.0.same.id one.1 two.1))
+
+-- So a singleton is on the holder.
+pub is_on_holder : (holder : Entity) (component : Component) → IsHeldBy holder component → IsIn holder.index component.entities.members
+is_on_holder holder component held = subst (IsIn holder.index) (sym held.0) (inl refl)

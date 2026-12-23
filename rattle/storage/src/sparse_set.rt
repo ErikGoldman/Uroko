@@ -414,6 +414,7 @@ impl SparseSet {
     pub fn removals(&self) -> &[Removal]
         ensures { self.now.removals ≡ specs.latest_in result.now }
         ensures distinct { specs.NoneTwice (specs.indices_of result.now) }
+        ensures in_range { specs.AreIndices (specs.indices_of result.now) }
     {
         let _ = &self.removal_positions;
         &self.removals

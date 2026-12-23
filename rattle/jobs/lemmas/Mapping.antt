@@ -169,3 +169,18 @@ mod _ {𝓁} {T Body Entry : Type 0} (entry : MutValue T → Entry) (post : Body
               (now, new_value entity ∙ ap (λ live. cond live (value_in lent.members last.values.old entity.index) None) live ∙ now_is, did),
             λ entity none. new_value entity ∙ still_none (alive old entity) (value_at_index asked ends old entity.index) (value_in lent.members last.values.old entity.index)
               (λ gone. mapped.absent entity.index (started entity.index ∙ gone)) none )
+
+-- So if there is one value that `Post` allows for each, two registries that had the same values, and whose components were each mapped so, have the
+-- same values again. However each was mapped doesn't matter: on which pool, or in which order.
+pub maps_alike {𝓁} : {T : Type 0} (Post : Entity → (was now : T) → Type 𝓁) (key key' : KeyValue T) (ends : Ends) (old new old' new' : World)
+    → ((entity : Entity) (was one other : T) → Post entity was one → Post entity was other → one ≡ other)
+    → ((entity : Entity) → value_of key ends old entity ≡ value_of key' ends old' entity)
+    → MapsEach Post key ends old new → MapsEach Post key' ends old' new' → (entity : Entity) → value_of key ends new entity ≡ value_of key' ends new' entity
+maps_alike {T = T} Post key key' ends old new old' new' only same (maps, none_from) (maps', none_from') entity = go (value_of key ends old entity) refl
+  where
+    go : (was : Option T) → value_of key ends old entity ≡ was → value_of key ends new entity ≡ value_of key' ends new' entity
+    go None none = none_from entity none ∙ sym (none_from' entity (sym (same entity) ∙ none))
+    go (Some was) is =
+        let (now, now_is, post) = maps entity was is in
+        let (now', now_is', post') = maps' entity was (sym (same entity) ∙ is) in
+        now_is ∙ ap Some (only entity was now now' post post') ∙ sym now_is'

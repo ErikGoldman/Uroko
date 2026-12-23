@@ -8,6 +8,8 @@ pub mod Queries
 pub from Queries use *
 pub mod Walks
 pub from Walks use *
+pub mod Frames
+pub from Frames use *
 pub mod Listing
 pub from Listing use *
 pub from Rattle.storage.specs.Sets use indices_of as removed_indices, latest_in
@@ -22,7 +24,7 @@ pub from Marks use *
 pub from Views use *
 pub from Rattle.storage.specs.Lists use IsIn, NoneTwice, is_some, place_of, updated
 pub from Rattle.storage.specs.Columns use AreTracked, OthersStay, Values, Writes, no_values, now_of, value_in, with_value, without_value
-pub from Rattle.storage.specs.Sets use empty_set, has_record, without_added, without_changes, without_dirty
+pub from Rattle.storage.specs.Sets use AreIndices, empty_set, has_record, without_added, without_changes, without_dirty
 pub from Rattle.storage.specs.Handles use Creates, Entities, IsFull, IsImage, empty_store, entities_in, first_or, is_alive, store_in
 pub from Rattle.storage.types use entity-Entity as Entity
 pub from Rattle.registry.types use Ordinary, Singleton, Internal

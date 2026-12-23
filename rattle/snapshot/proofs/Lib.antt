@@ -11,3 +11,4 @@ pub mod Apply
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 pub mod Tracking
+pub mod Receiving

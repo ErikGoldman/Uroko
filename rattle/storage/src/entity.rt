@@ -140,6 +140,7 @@ impl EntityStore {
         ensures used { length result.now ≡ self.now.used }
         ensures fits { length result.now ≤ types.NO_INDEX }
         ensures image { specs.store_in result.now (specs.first_or types.NO_INDEX self.now.free) ≡ self.now }
+        ensures valid { specs.IsImage result.now (specs.first_or types.NO_INDEX self.now.free) }
     {
         let _ = self.first_free;
         &self.slots

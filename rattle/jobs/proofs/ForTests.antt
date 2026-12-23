@@ -1,0 +1,73 @@
+-- That any number of jobs leave the same on every pool.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, false, inl, inr, refl, true, ◌&&◌, ◌≡◌
+use Rattle.jobs.crate.needs as needs
+from Rattle.jobs.specs.Lemmas.Mapping use maps_alike, maps_each
+from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
+from std.Path use ap, sym, ◌∙◌
+from Rattle.jobs.crate.closures use
+    tests-together-map_three-closure-1-FnMut-members, tests-together-map_three-closure-2-FnMut-members, tests-together-map_three-closure-3-FnMut-members
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ it = absurd (grind only it)
+
+mod _ {𝓁} ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub tests-together-map_three-returns-clause-first : needs.tests-together-map_three-returns-clause-first-goal {𝓁}
+  tests-together-map_three-returns-clause-first generics known done =
+      let (packed, regrouped, query, filled, ready, ran, leaves) = known.run_together.ensures.ran done in
+      maps_each (λ item. record { field-0 = item })
+        (tests-together-map_three-closure-1-FnMut-members generics.P.Value generics.F.Value generics.G.Value generics.H.Value generics.P-Pool generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.H-Fn generics.H-Drop generics.F-Clone generics.G-Clone generics.H-Clone (record {})).post
+        (λ entity was. generics.F-Fn.post known.args.first (entity, was))
+        known.args.keys.0.now known.write.result.field-0 known.this-call.ends known.args.registry.old packed known.args.registry.new
+        (record { old = record { first = known.args.first }; new = known.borrow-run_together.new })
+        (ap (λ it. it.field-0) known.write.ensures.value) known.requires.0 known.run_together.ensures.keys known.run_together.ensures.entities
+        regrouped (query.0, filled.0, (both _ _ ready).0, ran.0, leaves.0)
+        λ after entity item did. let (gives, same) = did.lower in ((λ i. record { first = same i }), gives)
+
+  pub tests-together-map_three-returns-clause-second : needs.tests-together-map_three-returns-clause-second-goal {𝓁}
+  tests-together-map_three-returns-clause-second generics known done =
+      let (packed, regrouped, query, filled, ready, ran, leaves) = known.run_together.ensures.ran done in
+      maps_each (λ item. record { field-0 = item })
+        (tests-together-map_three-closure-2-FnMut-members generics.P.Value generics.F.Value generics.G.Value generics.H.Value generics.P-Pool generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.H-Fn generics.H-Drop generics.F-Clone generics.G-Clone generics.H-Clone (record {})).post
+        (λ entity was. generics.G-Fn.post known.args.second (entity, was))
+        known.args.keys.1.now known.write-2.result.field-0 known.this-call.ends known.args.registry.old packed known.args.registry.new
+        (record { old = record { second = known.args.second }; new = known.borrow-run_together-2.new })
+        (ap (λ it. it.field-0) known.write-2.ensures.value) known.requires.1 known.run_together.ensures.keys known.run_together.ensures.entities
+        regrouped (query.1.0, filled.1.0, (both _ _ (both _ _ ready).1).0, ran.1.0, leaves.1.0)
+        λ after entity item did. let (gives, same) = did.lower in ((λ i. record { second = same i }), gives)
+
+  pub tests-together-map_three-returns-clause-third : needs.tests-together-map_three-returns-clause-third-goal {𝓁}
+  tests-together-map_three-returns-clause-third generics known done =
+      let (packed, regrouped, query, filled, ready, ran, leaves) = known.run_together.ensures.ran done in
+      maps_each (λ item. record { field-0 = item })
+        (tests-together-map_three-closure-3-FnMut-members generics.P.Value generics.F.Value generics.G.Value generics.H.Value generics.P-Pool generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.H-Fn generics.H-Drop generics.F-Clone generics.G-Clone generics.H-Clone (record {})).post
+        (λ entity was. generics.H-Fn.post known.args.third (entity, was))
+        known.args.keys.2.now known.write-3.result.field-0 known.this-call.ends known.args.registry.old packed known.args.registry.new
+        (record { old = record { third = known.args.third }; new = known.borrow-run_together-3.new })
+        (ap (λ it. it.field-0) known.write-3.ensures.value) known.requires.2 known.run_together.ensures.keys known.run_together.ensures.entities
+        regrouped (query.1.1.0, filled.1.1.0, (both _ _ (both _ _ (both _ _ ready).1).1).0, ran.1.1.0, leaves.1.1.0)
+        λ after entity item did. let (gives, same) = did.lower in ((λ i. record { third = same i }), gives)
+
+  pub tests-together-a_pool_changes_nothing-returns : needs.tests-together-a_pool_changes_nothing-returns-goal {𝓁}
+  tests-together-a_pool_changes_nothing-returns generics known done entity =
+      let (on_pool, on_none) : (known.map_three-on_pool.result ≡ true) × (known.map_three-on_none.result ≡ true) =
+        elim known.after-if-on_pool.branch [
+          | inl way ↦ (way.if-on_pool.is, way.if-on_none.is)
+          | inr way ↦ absurd (grind only (way.value-is, done))
+        ] in
+      let one = known.map_three-on_pool.ensures in
+      let other = known.map_three-on_none.ensures in
+      let ends = known.this-call.ends in
+      let a = known.args in
+      let same = known.requires.alike in
+      let only = known.requires.one_result in
+      ( maps_alike (λ entity was. generics.F-Fn.post a.first (entity, was)) a.keys.0.now a.others_keys.0.now ends a.one.old a.one.new a.other.old a.other.new only.0
+          (λ entity. (same entity).0) (one.first on_pool) (other.first on_none) entity,
+        maps_alike (λ entity was. generics.G-Fn.post a.second (entity, was)) a.keys.1.now a.others_keys.1.now ends a.one.old a.one.new a.other.old a.other.new only.1
+          (λ entity. (same entity).1) (one.second on_pool) (other.second on_none) entity,
+        maps_alike (λ entity was. generics.H-Fn.post a.third (entity, was)) a.keys.2.now a.others_keys.2.now ends a.one.old a.one.new a.other.old a.other.new only.2
+          (λ entity. (same entity).2) (one.third on_pool) (other.third on_none) entity )

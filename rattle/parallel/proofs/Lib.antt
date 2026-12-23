@@ -176,3 +176,21 @@ run_in_order-returns generics known =
     let none_left : known.loop-task.task-iterator ≡ [] = grind only (gives, known.in-None.is) in
     let Gives : generics.F.Value → generics.T.Value → Type 𝓁 = λ task result. generics.F-FnOnce.post task tt result in
     subst (λ it. AreEach Gives it known.loop-task.results) (sym (tasks ∙ ap (λ it. done ++ it) none_left ∙ append-nil done)) each
+
+-- The one slot has what the task gave.
+pub run_beside-returns-clause-task {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.run_beside-returns-clause-task-goal {𝓁}
+run_beside-returns-clause-task generics known =
+    let task = known.args.task in
+    let slots = known.slots_for-slots.result in
+    let results = known.results_of.result in
+    let one : known.deref.result.now ≡ task ∷ [] = known.deref.ensures.value ∙ known.vec!from_array-tasks.ensures.value in
+    let first : get_elem? known.deref.result.now 0 ≡ Some task = ap (λ it. get_elem? it 0) one in
+    let (as_many, for_each) = known.slots_for-slots.ensures.value in
+    let (as_many', given) = known.results_of.ensures.value in
+    let (slot, at_slot) = same_place known.deref.result.now slots 0 task as_many first in
+    let count : length results - 1 ≡ 0 = omega only (as_many', ap length known.deref-2.ensures.value, as_many, ap length one) in
+    let at_result : get_elem? results 0 ≡ Some known.in-Some.field-0 =
+      ap (get_elem? results) (sym count) ∙ sym known.pop-result.ensures.last ∙ known.in-Some.is in
+    subst (λ task. generics.F-FnOnce.post task tt known.in-Some.field-0) (for_each 0 task slot first at_slot)
+      (given 0 slot known.in-Some.field-0 (ap (λ it. get_elem? it 0) known.deref-2.ensures.value ∙ at_slot) at_result)

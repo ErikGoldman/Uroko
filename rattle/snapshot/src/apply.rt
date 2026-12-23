@@ -18,6 +18,11 @@ pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, 
         (applied : _) → result ≡ Ok applied
         → specs.IsDeltaApplyOf (T-Serializers.Applies serializers.now) this-call.ends baseline.now token registry body applied
     }
+    ensures like { (applied : _) → result ≡ Ok applied → specs.IsLike registry applied }
+    ensures accepts {
+        specs.CanApplyDelta (λ id. T-Serializers.CanApply serializers.now id this-call.ends baseline.now) registry token body
+        → specs.IsOkIfKeysAre result
+    }
     panics_only_if { ⊤ }
 {
     if body.baseline_token != token {
@@ -52,6 +57,10 @@ fn apply_storage<T: Serializers>(registry: &mut Registry, baseline: &Registry, s
               (specs.IsApplied storage.now
                 (T-Serializers.Applies serializers.now id this-call.ends baseline.now registry.old.entities.entities storage.now)
                 registry.old.entities.entities)
+    }
+    ensures accepts {
+        specs.CanTake specs.DeltaFits (λ id. T-Serializers.CanApply serializers.now id this-call.ends baseline.now) registry.old id storage.now
+        → specs.IsOkIfKeysAre result
     }
     panics_only_if { ⊤ }
 {

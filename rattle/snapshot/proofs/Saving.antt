@@ -20,7 +20,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 pub impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
     → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → needs.impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq-goal {𝓁}
-impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq generics known rows component is_ok found =
+impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq generics known =
     let world = known.args.registry.now in
     let ends = known.this-call.ends in
     let baseline = baseline_now known.args.baseline in
@@ -38,6 +38,9 @@ impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq generics known rows co
         ((is_entity (generics.S-Serializer.id first) component ≡ true) × generics.S-Serializer.fits first ends world member)
         ⊎ ((is_entity (generics.S-Serializer.id first) component ≡ false) × Saves component member) in
     let keeps = generics.K-RowFilter.keeps known.args.kept.now in
+    record {
+      serialized = λ rows is_ok. let (it, is) = known.save_rows.ensures.serialized rows is_ok in (it, same ∙ is);
+      value = λ rows component is_ok found.
     let saved = known.save_rows.ensures.value rows component is_ok found in
     (saved.0,
       subst (λ serializer. Pairwise (IsRow baseline ends world Shows keeps serializer component.entities) component.entities.members saved.0)
@@ -48,4 +51,5 @@ impl-Serializers-for-S-Rest-save_rows-returns-then-not-eq generics known rows co
             (is, λ kept. saved_as baseline ends world Saves Shows id (first_serializer entries id) index
               (first_is_for entries id) (λ member it. inr (differs, it)) (saves kept)))
           saved.1),
-      saved.2)
+      saved.2);
+    }

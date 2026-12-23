@@ -10,6 +10,7 @@ use crate::{
 
 mod editing;
 pub(crate) mod sending;
+mod serving;
 
 #[test]
 #[partial]
@@ -463,7 +464,7 @@ fn a_tracker_writes_a_full_snapshot_every_so_many_frames_and_deltas_between() {
         Err(error) => seen.lock().push(Err(error)),
     };
     let mut frames = DirtyFrames::new();
-    let _ = frames.subscribe(Box::new(DirtySnapshotTracker::new((heights, ()), Selection::every(), schema, 4, write)));
+    let _ = frames.subscribe(DirtySnapshotTracker::new((heights, ()), Selection::every(), schema, 4, write));
 
     frames.broadcast(&mut source);
     assert!(source.is_component(key.id()) && source.dirty_entities(key.id()).is_empty());
@@ -506,7 +507,7 @@ fn a_tracker_sends_a_full_snapshot_after_a_failed_delta() {
         Err(error) => seen.lock().push(Err(error)),
     };
     let mut frames = DirtyFrames::new();
-    let _ = frames.subscribe(Box::new(DirtySnapshotTracker::new((heights, ()), Selection::every(), schema, 100, write)));
+    let _ = frames.subscribe(DirtySnapshotTracker::new((heights, ()), Selection::every(), schema, 100, write));
 
     frames.broadcast(&mut source);
     let unserialized = source.register::<u32>("Width").unwrap();

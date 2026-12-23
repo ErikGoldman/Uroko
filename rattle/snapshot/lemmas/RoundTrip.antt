@@ -166,7 +166,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
       let some : component.name ≢ [] = λ none.
         omega only ((are_names.each place name at_name).0, ap length (name_is ∙ none)) in
       let (removals, loaded, contents) = inst.installed in
-      let (kept, latest, were) = stored.removals in
+      let (kept, latest, _, _, were) = stored.removals in
       let removed : latest_in removals ≡ component.entities.removals =
         ap latest_in (same_removals kept removals storage.removals were loaded) ∙ latest in
       record {

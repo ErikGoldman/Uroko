@@ -2,6 +2,7 @@
 
 mod Marking where
 
+from Rattle.registry.specs.Lemmas.Worlds use is_on_holder
 from RattleGenerated.Prelude use List, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌≡◌
 from Rattle.codec.specs use mapped
 from Rattle.registry.specs use
@@ -68,7 +69,7 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (restored_by : C → Q → T)
       → quantized_if quantized codec (baseline_singleton key sent (Some baseline) world.holder.index)
         ≡ quantized_if quantized codec (baseline_singleton to got (Some baseline') world.holder.index)
   singleton_shares valid valid_own valid_other holder holder' found_saved (single, _, copied, valued) (_, _, copied', _) =
-      let held = valid.singletons_held key.id.index saved (found_at world key.id saved found_saved).0 single in
+      let held = is_on_holder world.holder saved (valid.singletons_held key.id.index saved (found_at world key.id saved found_saved).0 single) in
       let (place, at) = place_of_in saved.entities.members world.holder.index held in
       let (value, has) = valued place world.holder.index at in
       ap (quantized_if quantized codec)

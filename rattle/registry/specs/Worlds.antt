@@ -1,5 +1,6 @@
 -- What a registry knows, and what each of its methods does to that.
 
+from RattleGenerated.Prelude use ◌⊎◌
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, not, true, ℕ, ◌++◌, ◌<◌, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
 from Rattle.erased.specs.Raw use Contents, Reading
@@ -100,6 +101,10 @@ IsFreeName world name = (index : ℕ) (component : Component)
 
 -- ---- What is always so
 
+-- A singleton is on the holder and nothing else, and never leaves it.
+abbrev pub IsHeldBy : Entity → Component → Type 0
+IsHeldBy holder component = (component.entities.members ≡ [ holder.index ]) × (component.entities.removals ≡ (λ _. None))
+
 pub record IsRegistry (world : World) : Type 0 where
   pub registered : (index : ℕ) (component : Component) → world.components index ≡ Some component
       → (component.id.index ≡ index) × (alive world component.id ≡ true)
@@ -110,7 +115,7 @@ pub record IsRegistry (world : World) : Type 0 where
   pub holder_in_range : world.holder.index < NO_INDEX
   pub holder_no_component : world.components world.holder.index ≡ None
   pub singletons_held : (index : ℕ) (component : Component) → world.components index ≡ Some component
-      → is_singleton component.role ≡ true → IsIn world.holder.index component.entities.members
+      → is_singleton component.role ≡ true → IsHeldBy world.holder component
   pub jobs_only : (index : ℕ) (component : Component) → world.components index ≡ Some component
       → is_internal component.role ≡ true → component.id ≡ world.jobs.id
   -- The registry's own key of it is one.
@@ -138,6 +143,8 @@ with_component world id component =
 pub record StaysLent (old new : Component) : Type 0 where
   pub same : IsSame old new
   pub members : new.entities.members ≡ old.entities.members
+  -- None is recorded: they are as they were, or cleared.
+  pub removals : (new.entities.removals ≡ old.entities.removals) ⊎ (new.entities.removals ≡ (λ _. None))
 
 -- And as `Leaves` says, which is what the borrower promised.
 abbrev pub LeftBy : (Leaves : (old new : Component) → Type 0) → (old new : Component) → Type 0

@@ -74,6 +74,7 @@ impl Registry {
             (set : _) → specs.members_at self.now id ≡ Some set → set.removals ≡ specs.latest_in result.now
         }
         ensures distinct { specs.NoneTwice (specs.removed_indices result.now) }
+        ensures in_range { specs.AreIndices (specs.removed_indices result.now) }
     {
         self.entities_with(id).removals()
     }

@@ -4,8 +4,9 @@ pub from Rattle.codec.specs use mapped
 pub from Rattle.core.specs.Traits.Calls use EachCall, Reaches
 from Rattle.persist.specs use AreNames, Body
 from Rattle.registry.specs use ArePairedAll, IsRegistry
+from Rattle.snapshot.specs.Accepting use CanRestore, IsLike
 from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasEntitiesOf, IsCaptureOf, IsDeltaApplyOf, IsDeltaOf, IsRestoreOf, Removal, Sent, Storage, World, advanced, name_at, selects
-from Rattle.snapshot.types use Delta, Full, Restore, tracker-DirtySnapshotTracker as DirtySnapshotTracker, tracker-FrameKind as FrameKind, tracker-Tracked as Tracked, tracker-TrackerError as TrackerError
+from Rattle.snapshot.types use SerializerError, Delta, Full, Restore, Serializer, WrongSerializer, tracker-DirtySnapshotTracker as DirtySnapshotTracker, tracker-FrameKind as FrameKind, tracker-Tracked as Tracked, tracker-TrackerError as TrackerError
 from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Err, Lift, List, None, Ok, Option, Result, Some, [], ⊤, ℕ, ◌++◌, ◌≡◌, ◌⊎◌, ◌∷◌
 from RattleOwnership.References use RefValue
@@ -39,11 +40,12 @@ pub record IsRestored (Installs : Entity → Ends → Storage → List Removal �
   pub installs : IsRestoreOf Installs ends schema body restored
   pub valid : IsRegistry restored
   pub paired : ArePairedAll restored
+  pub like : IsLike schema restored
 
 -- What one frame writes, and what the tracker then has for the next. Only after it wrote what it captured, and then has a
 -- baseline too, is there something for the next to be a delta of.
 mod _ {𝓁} (IsSchema : World → Type 𝓁) (IsFull : Body → Type 0) (IsDelta : Tracked → Body → Type 0)
-    (IsBaseline : (schema : World) → Body → World → Type 0) (was now : Option Tracked) (written : List Frame) where
+    (IsBaseline : (schema : World) → Body → World → Type 0) (CanBe : (schema : World) → Body → Type 0) (was now : Option Tracked) (written : List Frame) where
   abbrev pub WritesFull : Type 𝓁
   WritesFull = (body : Body) × (schema : World) × (next : Tracked) × (written ≡ [ Ok (Full, body) ]) × IsFull body × IsSchema schema
       × IsBaseline schema body next.baseline × (next.sent ≡ sent_by body) × (now ≡ Some next)
@@ -52,9 +54,12 @@ mod _ {𝓁} (IsSchema : World → Type 𝓁) (IsFull : Body → Type 0) (IsDelt
   WritesDelta = (body : Body) × (last : Tracked) × (written ≡ [ Ok (Delta, body) ]) × (was ≡ Some last) × IsDelta last body
       × (now ≡ Some (record last { sent = advanced last.sent body }))
 
-  -- The last that it wrote is an error.
-  abbrev pub WritesError : Type 0
-  WritesError = (before : List Frame) × (error : TrackerError) × (written ≡ before ++ [ Err error ]) × (now ≡ None)
+  -- It wrote an error, perhaps after a full snapshot that it then couldn't restore as its baseline.
+  abbrev pub WritesError : Type 𝓁
+  WritesError = (error : TrackerError) × (now ≡ None)
+      × (((written ≡ [ Err error ]) × (why : SerializerError) × (error ≡ Serializer why))
+        ⊎ ((body : Body) × (written ≡ Ok (Full, body) ∷ [ Err error ]) × IsFull body × (schema : World) × IsSchema schema
+          × (CanBe schema body → (id : Entity) × (error ≡ Restore (Serializer (WrongSerializer id))))))
 
   abbrev pub WritesFrame : Type 𝓁
   WritesFrame = WritesFull ⊎ (WritesDelta ⊎ WritesError)
@@ -62,7 +67,8 @@ mod _ {𝓁} (IsSchema : World → Type 𝓁) (IsFull : Body → Type 0) (IsDelt
 -- What a tracker does with a frame of this world, from when it had `was`. The frame's state token is the tracker's count.
 pub record TracksFrame {𝓁} {T S W : Type 0} (writes : W → Result (FrameKind × RefValue Body) TrackerError → ⊤ → W → Type 𝓁) (makes : S → ⊤ → World → S → Type 𝓁) (entries : T → List Entry)
     (Saves : T → Ends → World → (component member : Entity) → Type 0)
-    (Installs : T → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (world : World)
+    (Installs : T → Entity → Ends → Option World → Storage → List Removal → (old new : Component) → Type 0)
+    (CanLoad : T → Entity → Ends → Option World → World → Storage → List Removal → Type 0) (ends : Ends) (world : World)
     (was : Option Tracked) (old new : DirtySnapshotTracker T S W) : Type 𝓁 where
   pub serializers : new.serializers ≡ old.serializers
   pub selection : new.selection ≡ old.selection
@@ -74,7 +80,7 @@ pub record TracksFrame {𝓁} {T S W : Type 0} (writes : W → Result (FrameKind
         (selects old.selection.include old.selection.exclude) new.frames)
       (λ last. IsDeltaOf (Some last.baseline) ends world (Saves old.serializers ends world) (entries old.serializers)
         (selects old.selection.include old.selection.exclude) last.sent new.frames)
-      (IsRestored (λ id ends. Installs old.serializers id ends None) ends) was new.tracked written
+      (IsRestored (λ id ends. Installs old.serializers id ends None) ends) (CanRestore (λ id. CanLoad old.serializers id ends None)) was new.tracked written
 
 -- ---- Schemas
 
@@ -91,47 +97,3 @@ pub record SameSchema (start now : World) : Type 0 where
 -- That what makes the schemas, which has been called any number of times since `start`, makes only these.
 abbrev pub MakesOnly {𝓁} : {S : Type 0} → (makes : S → ⊤ → World → S → Type 𝓁) → (start : S) → (IsSchema : World → Type 0) → Type 𝓁
 MakesOnly makes start IsSchema = EachCall makes start (λ _. IsSchema)
-
--- ---- A receiver
-
--- What a receiver has: the last full snapshot restored as its baseline, and again as its copy, to which it applied the deltas since.
-pub record Follower : Type 0 where
-  pub baseline : World
-  pub copy : World
-  pub state_token : ℕ
-
--- What a delta makes of a receiver's copy.
-pub record AppliesFrame (Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (body : Body)
-    (old new : Follower) : Type 0 where
-  pub applies : IsDeltaApplyOf Applies ends old.baseline old.state_token old.copy body new.copy
-  pub valid : IsRegistry new.copy
-  pub paired : ArePairedAll new.copy
-  pub baseline : new.baseline ≡ old.baseline
-
--- What a receiver makes of a frame. It gives up what it has where it can't restore or apply one, and errors change nothing. Each full
--- snapshot takes two registries that are `IsSchema`.
-mod _ (Installs : Entity → Ends → Storage → List Removal → (old new : Component) → Type 0)
-    (Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (IsSchema : World → Type 0) where
-  abbrev pub Restores : Body → Follower → Type 0
-  Restores body new = AreNames body.names × (new.state_token ≡ body.state_token)
-      × ((schema : World) × IsSchema schema × IsRestored Installs ends schema body new.baseline)
-      × ((schema : World) × IsSchema schema × IsRestored Installs ends schema body new.copy)
-
-  abbrev pub Receives : Frame → (old new : Option Follower) → Type 0
-  Receives (Err _) old new = new ≡ old
-  Receives (Ok (Full, body)) old new = (now : Follower) → new ≡ Some now → Restores body now
-  Receives (Ok (Delta, body)) old new = (now : Follower) → new ≡ Some now
-      → (was : Follower) × (old ≡ Some was) × AreNames body.names × (now.state_token ≡ body.state_token) × AppliesFrame Applies ends body was now
-
-  -- And of all of these in turn, starting with nothing.
-  abbrev pub ReceivesAll : List Frame → Option Follower → Type 0
-  ReceivesAll frames new = Chain Receives None frames new
-
--- ---- Frames that arrived
-
-abbrev pub IsReadable : Frame → Type 0
-IsReadable (Ok (_, body)) = AreNames body.names
-IsReadable (Err _) = ⊤
-
-abbrev pub AreReadable : List Frame → Type 0
-AreReadable frames = (place : ℕ) (frame : Frame) → get_elem? frames place ≡ Some frame → IsReadable frame

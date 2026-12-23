@@ -2,6 +2,7 @@
 
 mod Worlds where
 
+from Rattle.registry.specs use IsHeldBy
 from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌-◌, ◌⊎◌, ◌++◌, ◌∷◌
@@ -15,7 +16,7 @@ from Rattle.registry.specs.Worlds use
 from Rattle.storage.specs.Columns use flags_of, AreValuesOf, Values, value_at, value_in, with_entity_at, without_value
 from Rattle.storage.specs.Handles use Entities, Index, Store, is_alive, next_version, without_entity, without_live
 from Rattle.storage.specs.Lemmas.Lists use
-    at_place_of, at_without, eqb_apart, eqb_itself, is_in_at, last_of, past_the_end, place_of_at, place_of_in,
+    at_place_of, at_without, eqb_apart, eqb_itself, is_in_at, last_of, no_place, past_the_end, place_of_at, place_of_in,
     updated_at, updated_other, updated_same, without_at_other, without_at_place
 from Rattle.storage.specs.Lists use IsIn, place_of, updated, without_place
 from Rattle.storage.specs.Sets use Set, without_member, without_place_in
@@ -85,7 +86,7 @@ pub changed_valid : (world : World) (id : Entity) (old new : Component)
     → IsSame old new
     → ((n : ℕ) → IsIn n new.entities.members
         → IsIn n old.entities.members ⊎ ((world.entities.entities n).is_live ≡ true))
-    → (is_singleton new.role ≡ true → IsIn world.holder.index new.entities.members)
+    → (is_singleton new.role ≡ true → IsHeldBy world.holder new)
     → IsRegistry (with_component world id new)
 changed_valid world id old new valid found same members held = record {
       jobs_kind = kind_with_same world id world.jobs.id old new found same ∙ valid.jobs_kind;
@@ -102,7 +103,7 @@ changed_valid world id old new valid found same members held = record {
           (λ same. absurd (grind only (sym valid.holder_no_component ∙ ap world.components same ∙ at_index)))
         ∙ valid.holder_no_component;
       singletons_held = λ index component at single. elim (was index component at) [
-        | inl (_, is) ↦ subst (λ it. IsIn world.holder.index it.entities.members) is (held (ap (λ it. is_singleton it.role) is ∙ single))
+        | inl (_, is) ↦ subst (IsHeldBy world.holder) is (held (ap (λ it. is_singleton it.role) is ∙ single))
         | inr before ↦ valid.singletons_held index component before single
       ];
       registered = λ index component at. elim (was index component at) [
@@ -235,8 +236,8 @@ mod _ (Leaves : (old new : Component) → Type 0) (old : World) (new : (index : 
       subst (λ it. ChangedAt (LeftBy Leaves) it (new old.holder.index)) valid.holder_no_component (changed old.holder.index);
     singletons_held = λ index component at single.
       let (was, old_at, (stays, _)) = was_of (LeftBy Leaves) old.components new index component changed at in
-      subst (IsIn old.holder.index) (sym stays.members)
-        (valid.singletons_held index was old_at (sym (ap is_singleton stays.same.role) ∙ single));
+      let (members, removals) = valid.singletons_held index was old_at (sym (ap is_singleton stays.same.role) ∙ single) in
+      (stays.members ∙ members, elim stays.removals [ | inl same ↦ same ∙ removals | inr none ↦ none ]);
     jobs_only = λ index component at internal.
       let (was, old_at, (stays, _)) = was_of (LeftBy Leaves) old.components new index component changed at in
       stays.same.id ∙ valid.jobs_only index was old_at (sym (ap is_internal stays.same.role) ∙ internal);
@@ -257,6 +258,26 @@ mod _ (Leaves : (old new : Component) → Type 0) (old : World) (new : (index : 
     jobs = refl;
     each = changed;
   }
+
+-- Destroying an entity that a component isn't on changes nothing of it.
+untouched : (component : Component) (entity : Entity) → ¬ IsIn entity.index component.entities.members → without_row component entity true ≡ component
+untouched component entity apart = go (no_place component.entities.members entity.index apart)
+  where
+    same_items : (values : Option Contents) → changed_items (without_item None) values ≡ values
+    same_items None = refl
+    same_items (Some _) = refl
+    go : place_of component.entities.members entity.index ≡ None → without_row component entity true ≡ component
+    go none = λ i. record component {
+      entities = without_place_in component.entities (none i) entity.index (record { entity = entity; entity_destroyed = true });
+      values = (ap (λ place. changed_items (without_item place) component.values) none ∙ same_items component.values) i;
+    }
+
+only_member : {members : List ℕ} {only n : ℕ} → members ≡ [ only ] → IsIn n members → only ≡ n
+only_member is is_in = go (subst (IsIn _) is is_in)
+  where
+    go : {only n : ℕ} → IsIn n [ only ] → only ≡ n
+    go (inl same) = sym same
+    go (inr never) = absurd never
 
 among_pushed : (list : List ℕ) (last n : ℕ) → IsIn n (list ++ [ last ]) → IsIn n list ⊎ (n ≡ last)
 among_pushed [] _ _ is_in = elim is_in [ | inl is ↦ inr is | inr never ↦ absurd never ]
@@ -461,9 +482,8 @@ mod _ {world : World} (entity : Entity) where
           ∙ ap (row_gone entity) valid.holder_no_component;
         singletons_held = λ index component at single.
           let (before, was, _, is) = kept index component at in
-          subst (λ it. IsIn world.holder.index it.entities.members) is
-            (kept_in before.entities entity true world.holder.index
-              (valid.singletons_held index before was (ap (λ it. is_singleton it.role) is ∙ single)) holder_apart);
+          let held = valid.singletons_held index before was (ap (λ it. is_singleton it.role) is ∙ single) in
+          subst (IsHeldBy world.holder) (sym (untouched before entity (λ is_in. holder_apart (only_member held.0 is_in))) ∙ is) held;
         registered = λ index component at.
           let (before, was, apart, is) = kept index component at in
           let (is_at, live) = valid.registered index before was in

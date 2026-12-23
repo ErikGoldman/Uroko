@@ -19,7 +19,7 @@ from Rattle.snapshot.specs.Bodies use
 from Rattle.snapshot.specs.Copies use AllShare, BringAllUpToDate, HasPart, HasParts, Sides, TagIsUpToDate, TagLags
 from Rattle.snapshot.specs.Lemmas.Applying use kept_is, kept_there, tag_follows
 from Rattle.snapshot.specs.Lemmas.Copying use same_removals
-from Rattle.snapshot.specs.Lemmas.Pairs use inside_of, same_entity as entity_is
+from Rattle.snapshot.specs.Lemmas.Pairs use below_is, inside_of, same_entity as entity_is
 from Rattle.snapshot.specs.Lemmas.RoundTrip use listed_at, same_slots, slot_of
 from Rattle.snapshot.specs.Lemmas.Serializers use named, same_name
 from Rattle.storage.specs.Handles use Entities, entities_in, store_in
@@ -101,30 +101,6 @@ unchanged_is storage is = go storage.rows storage.removals is
     go [] [] _ = (refl, refl)
     go [] (_ ∷ _) never = absurd (grind only never)
     go (_ ∷ _) _ never = absurd (grind only never)
-
--- A component that a snapshot goes through is the world's.
-pub below_is : (selected : Entity → Bool) (world : World) (count place : ℕ) (component : Component) → IsRegistry world
-    → get_elem? (components_below selected world count) place ≡ Some component → component_at world component.id ≡ Some component
-below_is selected world zero place component _ never = absurd (grind only never)
-below_is selected world (suc count) place component valid at =
-    go (components_below selected world count) (listed selected (world.components count)) place at
-      (λ place at. below_is selected world count place component valid at) (here (world.components count) refl)
-  where
-    Found : Type 0
-    Found = component_at world component.id ≡ Some component
-    here : (found : Option Component) → world.components count ≡ found → (place : ℕ) → get_elem? (listed selected found) place ≡ Some component → Found
-    here None _ place never = absurd (grind only never)
-    here (Some other) is place at = by_listed (not (is_internal other.role) && selected other.id) place at
-      where
-        by_listed : (kept : Bool) (place : ℕ) → get_elem? (cond kept [ other ] []) place ≡ Some component → Found
-        by_listed true zero at = at_itself world count component valid (is ∙ at)
-        by_listed true (suc _) never = absurd (grind only never)
-        by_listed false _ never = absurd (grind only never)
-    go : (front back : List Component) (place : ℕ) → get_elem? (front ++ back) place ≡ Some component
-        → ((place : ℕ) → get_elem? front place ≡ Some component → Found) → ((place : ℕ) → get_elem? back place ≡ Some component → Found) → Found
-    go [] back place at _ later = later place at
-    go (_ ∷ _) back zero at earlier _ = earlier 0 at
-    go (x ∷ front) back (suc place) at earlier later = go front back place at (λ place at. earlier (suc place) at) later
 
 -- ---- The registry's entities
 
@@ -288,8 +264,8 @@ mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (componen
           → one.rows ≡ [] → one.removals ≡ [] → is_changed other ≡ true → ⊥
       go (first ∷ rest) is _ _ none _ _ = no_dirty none first rest is
       go [] is_rows removals is_removals _ none changed =
-          let (removed, latest, _, were) = kept.removals in
-          let (removed', latest', _, were') = kept'.removals in
+          let (removed, latest, _, _, were) = kept.removals in
+          let (removed', latest', _, _, were') = kept'.removals in
           let nothing = empty_of removed one.removals were none in
           let nothing' = no_kept removed' (latest' ∙ sym latest ∙ ap latest_in nothing) in
           let no_removals = empty_to removed' other.removals were' nothing' in
@@ -465,7 +441,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
             some_same (sym (subst (λ e. component_at applies.pruned e ≡ Some inst.old) same_id inst.was)
               ∙ pruned_there sides.sent sides.got world baseline baseline' lagging applied SavesIt serializers selected last state token body delta applies took
                   has.id has.part has.found) in
-          let (removed, latest, once, were) = kept.removals in
+          let (removed, latest, once, _, were) = kept.removals in
           let (removals, loaded, contents) = inst.installed in
           let same_removed = same_removals removed removals storage.removals were loaded in
           finish component found shares has storage kept removals (ap latest_in same_removed ∙ latest)
@@ -485,7 +461,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
           some_same is = grind only is
       by_change component found shares has place at storage at_storage kept false is =
           let (no_rows, no_removals) = unchanged_is storage is in
-          let (removed, latest, once, were) = kept.removals in
+          let (removed, latest, once, _, were) = kept.removals in
           let found_new = applies.others has.id untouched
                 ∙ pruned_there sides.sent sides.got world baseline baseline' lagging applied SavesIt serializers selected last state token body delta applies took
                     has.id has.part has.found in
@@ -512,7 +488,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
               let same_named : it.name ≡ has.part.name =
                 grind only (sym (ap name_if_some (subst (λ e. component_at applied e ≡ Some it) same_id at_named)) ∙ kept_name) in
               let names : component.name ≡ other.name = sym has.same_name ∙ sym same_named ∙ it_is ∙ same_text ∙ text_is in
-              let found_other = below_is selected world (length delta.bits) there other valid at_other in
+              let found_other = (below_is selected world valid (length delta.bits) there other at_other).0 in
               let same_component : component ≡ other =
                 let ids = same_name world component.id other.id component other valid found found_other has.named names in
                 grind only (sym found ∙ ap (component_at world) ids ∙ found_other) in

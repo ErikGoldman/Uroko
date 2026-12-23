@@ -1,0 +1,23 @@
+-- What showing a frame does to the listeners.
+
+from RattleGenerated.Prelude use Lift, List, None, Option, Some, length, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+mod _ {𝓁} {L : Type 0} (Saw : (old new : L) → Type 𝓁) where
+  -- An empty place stays empty, and a listener is what the frame made of it.
+  abbrev pub SawAt : (old new : Option L) → Type 𝓁
+  SawAt None new = Lift {0, 𝓁} (new ≡ None)
+  SawAt (Some old) new = (after : L) × (new ≡ Some after) × Saw old after
+
+  -- That each listener saw a frame, once, and no place moved.
+  pub record EachSaw (old new : List (Option L)) : Type 𝓁 where
+    pub count : length new ≡ length old
+    pub each : (place : ℕ) (was : Option L) → get_elem? old place ≡ Some was
+        → (now : Option L) × (get_elem? new place ≡ Some now) × SawAt was now
+
+  -- Partway through, those before this place have.
+  pub record EachSawBefore (old now : List (Option L)) (count : ℕ) : Type 𝓁 where
+    pub count_is : length now ≡ length old
+    pub before : (place : ℕ) (was : Option L) → place < count → get_elem? old place ≡ Some was
+        → (is : Option L) × (get_elem? now place ≡ Some is) × SawAt was is
+    pub after : (place : ℕ) → count ≤ place → get_elem? now place ≡ get_elem? old place

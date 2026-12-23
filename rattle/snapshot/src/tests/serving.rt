@@ -1,0 +1,210 @@
+//! That a client of a server has what the server had, whatever the network between them does.
+
+ghost { from native.List use get_elem? };
+
+use core::marker::Unconditional;
+
+use persist::Body;
+use registry::{DirtyFrames, Registry, Subscription};
+
+use crate::tests::sending::received;
+use crate::{DirtySnapshotTracker, FrameKind, ReceiveError, SnapshotReceiver, Selection, Serializers, TrackerError};
+
+/// What a server does to its registry between two frames.
+pub(crate) trait Edits<T: Serializers> {
+    /// Marks whatever it changes of the components that the snapshots save, and registers and unregisters none.
+    fn edit(&mut self, registry: &mut Registry, sender: &T, selection: &Selection)
+        requires cleared { (was : specs.World) × specs.ClearsChanges was registry.old }
+        ensures {
+            specs.MarksChanges (λ id. T-Serializers.Marks sender.now id this-call.ends)
+              (specs.selects selection.now.include selection.now.exclude) registry.old registry.new
+        };
+}
+
+/// Loses, repeats and reorders frames as it likes: it says which of the frames that were sent arrives next, or none.
+pub(crate) trait Network {
+    fn next(&mut self) -> Option<usize>;
+}
+
+/// Edits the registry and broadcasts a frame, so many times. `W` is anything that takes the frames.
+#[partial]
+fn serve<T, S, W, E>(
+    source: &mut Registry,
+    frames: &mut DirtyFrames<DirtySnapshotTracker<T, S, W>>,
+    subscription: Subscription,
+    edits: &mut E,
+    turns: u32,
+)
+where
+    T: Serializers,
+    S: FnMut() -> Registry + Unconditional,
+    W: FnMut(Result<(FrameKind, &Body), TrackerError>) + Unconditional,
+    E: Edits<T>,
+    requires subscribed { (tracker : _) × (frames.old.listeners ≡ [ Some tracker ]) × (tracker.tracked ≡ None) × (tracker.frames ≡ 0) }
+    requires schemas {
+        (tracker : _) → frames.old.listeners ≡ [ Some tracker ]
+        → specs.MakesOnly S-FnMut.post tracker.schema (specs.IsSchemaFor (T-Serializers.Matches tracker.serializers tracker.serializers) source.old)
+    }
+    ensures {
+        (first : _) → frames.old.listeners ≡ [ Some first ]
+        → (now : _) × (history : specs.History) × (frames.new.listeners ≡ [ Some now ]) × (length history ≡ turns)
+          × specs.HasServed T-Serializers.Matches T-Serializers.Marks T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad
+              first.serializers this-call.ends (specs.selects first.selection.include first.selection.exclude) source.old
+              W-FnMut.post S-FnMut.post first now history source.new
+    }
+    panics_only_if { ⊤ }
+{
+    source.clear_every_change();
+    for turn in 0..turns {
+        let Some(tracker) = frames.listener(subscription) else { panic!("the tracker is subscribed") };
+        edits.edit(source, &tracker.serializers, &tracker.selection);
+        source.show_valid();
+        frames.broadcast(source);
+    }
+}
+
+/// Gives the receiver one frame of a server's, whichever it is. The receiver then has what the server had at some turn, and it can't
+/// refuse a frame of a later turn that is a full snapshot, or a delta of just the state that it has, if its schemas have room for the
+/// server's registry and its serializers' keys are clones of theirs.
+#[partial]
+fn deliver<T, R>(body: &Body, receiver: &mut SnapshotReceiver<T, R>) -> Result<(), ReceiveError>
+where
+    T: Serializers,
+    R: FnMut() -> Registry + Unconditional,
+    ensures serializers { receiver.new.serializers ≡ receiver.old.serializers }
+    ensures schemas { specs.Reaches R-FnMut.post receiver.old.schema receiver.new.schema }
+    ensures links {
+        (sender : T) (sent : specs.Ends) (selected : specs.Entity → Bool) (start : specs.World) (history : specs.History)
+        → specs.Serves T-Serializers.Matches T-Serializers.Marks T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad sender sent selected start history
+        → specs.MakesOnly R-FnMut.post receiver.old.schema (specs.IsSchemaFor (T-Serializers.Matches sender receiver.old.serializers) start)
+        → specs.Arrives history body.now
+        → specs.IsLinked T-Serializers.Matches T-Serializers.SharesBaseline T-Serializers.IsUpToDate
+              (record { sender = sender; receiver = receiver.old.serializers; sent = sent; got = this-call.ends }) selected start history receiver.old.held
+        → specs.IsLinked T-Serializers.Matches T-Serializers.SharesBaseline T-Serializers.IsUpToDate
+              (record { sender = sender; receiver = receiver.old.serializers; sent = sent; got = this-call.ends }) selected start history receiver.new.held
+    }
+    ensures takes {
+        (sender : T) (sent : specs.Ends) (selected : specs.Entity → Bool) (start : specs.World) (history : specs.History)
+        → specs.Serves T-Serializers.Matches T-Serializers.Marks T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad sender sent selected start history
+        → specs.MakesOnly R-FnMut.post receiver.old.schema (specs.IsSchemaFor (T-Serializers.Matches sender receiver.old.serializers) start)
+        → ((schema : _) → specs.IsSchemaFor (T-Serializers.Matches sender receiver.old.serializers) start schema → specs.IsRoomFor selected history schema)
+        → specs.Arrives history body.now
+        → specs.IsLinked T-Serializers.Matches T-Serializers.SharesBaseline T-Serializers.IsUpToDate
+              (record { sender = sender; receiver = receiver.old.serializers; sent = sent; got = this-call.ends }) selected start history receiver.old.held
+        → specs.IsNews body.now receiver.old.held
+        → (body.now.baseline_token ≡ 0)
+          ⊎ ((has : _) × (receiver.old.held ≡ Some has) × (has.state_token ≡ body.now.baseline_token) × (body.now.baseline_token ≡ 0 → ⊥))
+        → specs.IsTakenIfKeysAre result
+    }
+    panics_only_if { ⊤ }
+{
+    receiver.receive(body.clone())
+}
+
+/// Gives the receiver the frames that the network lets through.
+#[partial]
+fn connect<T, R, N>(packets: &[Body], network: &mut N, arrivals: u32, receiver: &mut SnapshotReceiver<T, R>)
+where
+    T: Serializers,
+    R: FnMut() -> Registry + Unconditional,
+    N: Network,
+    ensures {
+        (sender : T) (sent : specs.Ends) (selected : specs.Entity → Bool) (start : specs.World) (history : specs.History)
+        → specs.Serves T-Serializers.Matches T-Serializers.Marks T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad sender sent selected start history
+        → specs.MakesOnly R-FnMut.post receiver.old.schema (specs.IsSchemaFor (T-Serializers.Matches sender receiver.old.serializers) start)
+        → ((place : ℕ) (body : _) → get_elem? packets.now place ≡ Some body → specs.Arrives history body)
+        → receiver.old.held ≡ None
+        → specs.IsLinked T-Serializers.Matches T-Serializers.SharesBaseline T-Serializers.IsUpToDate
+            (record { sender = sender; receiver = receiver.old.serializers; sent = sent; got = this-call.ends }) selected start history receiver.new.held
+    }
+    panics_only_if { ⊤ }
+{
+    for _ in 0..arrivals {
+        let Some(place) = network.next() else { continue };
+        if place < packets.len() {
+            let _ = deliver(&packets[place], receiver);
+        }
+    }
+}
+
+/// The bodies of the frames that a tracker sends, each as it reads from its bits, in order.
+#[partial]
+fn sent_frames<T, S, E>(source: &mut Registry, sender: T, selection: Selection, schema: S, full_every: u64, edits: &mut E, turns: u32) -> Vec<Body>
+where
+    T: Serializers + Drop,
+    S: FnMut() -> Registry + Unconditional + Drop,
+    E: Edits<T>,
+    requires own { specs.MakesOnly S-FnMut.post schema (specs.IsSchemaFor (T-Serializers.Matches sender sender) source.old) }
+    ensures {
+        (history : specs.History) × (length history ≡ turns)
+        × specs.Serves T-Serializers.Matches T-Serializers.Marks T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad sender this-call.ends
+            (specs.selects selection.include selection.exclude) source.old history
+        × specs.ClearsChanges (specs.last_world source.old history) source.new
+        × ((place : ℕ) (body : _) → get_elem? result place ≡ Some body → specs.Arrives history body)
+    }
+    panics_only_if { ⊤ }
+{
+    let mut packets: Vec<Body> = Vec::new();
+    {
+        let write = |frame: Result<(FrameKind, &Body), TrackerError>|
+            ensures sent {
+                elim frame [
+                  | Ok (_, body) ↦ (after.packets.old ≡ packets.old ++ [ body.now ]) × specs.AreNames body.now.names
+                  | Err _ ↦ after.packets.old ≡ packets.old
+                ]
+            }
+            ensures rest { after.packets.new ≡ packets.new }
+            panics_only_if { ⊤ }
+        {
+            if let Ok((_, body)) = frame {
+                packets.push(received(body).unwrap());
+            }
+        };
+        let mut frames = DirtyFrames::new();
+        let tracker = frames.subscribe(DirtySnapshotTracker::new(sender, selection, schema, full_every, write));
+        serve(source, &mut frames, tracker, edits, turns);
+        let Some(tracker) = frames.unsubscribe(tracker) else { panic!("the tracker is subscribed") };
+        let DirtySnapshotTracker { write: _finished, .. } = tracker;
+    }
+    packets
+}
+
+/// A receiver that a tracker's frames went to over a network. The two schemas make registries with the snapshots' components
+/// and nothing else.
+#[partial]
+pub(crate) fn connected<T, S, R, E, N>(
+    source: &mut Registry,
+    sender: T,
+    selection: Selection,
+    schema: S,
+    full_every: u64,
+    edits: &mut E,
+    turns: u32,
+    network: &mut N,
+    arrivals: u32,
+    receiver: T,
+    receivers_schema: R,
+) -> SnapshotReceiver<T, R>
+where
+    T: Serializers + Drop,
+    S: FnMut() -> Registry + Unconditional + Drop,
+    R: FnMut() -> Registry + Unconditional,
+    E: Edits<T>,
+    N: Network,
+    requires own { specs.MakesOnly S-FnMut.post schema (specs.IsSchemaFor (T-Serializers.Matches sender sender) source.old) }
+    requires receivers { specs.MakesOnly R-FnMut.post receivers_schema (specs.IsSchemaFor (T-Serializers.Matches sender receiver) source.old) }
+    ensures {
+        (history : specs.History) × (length history ≡ turns)
+        × specs.Serves T-Serializers.Matches T-Serializers.Marks T-Serializers.entries T-Serializers.Saves T-Serializers.Installs T-Serializers.CanLoad sender this-call.ends
+            (specs.selects selection.include selection.exclude) source.old history
+        × specs.ClearsChanges (specs.last_world source.old history) source.new
+        × specs.IsLinked T-Serializers.Matches T-Serializers.SharesBaseline T-Serializers.IsUpToDate (specs.sides_of sender receiver this-call.ends)
+            (specs.selects selection.include selection.exclude) source.old history result.held
+    }
+    panics_only_if { ⊤ }
+{
+    let packets = sent_frames(source, sender, selection, schema, full_every, edits, turns);
+    let mut receiver = SnapshotReceiver::new(receiver, receivers_schema);
+    connect(&packets, network, arrivals, &mut receiver);
+    receiver
+}

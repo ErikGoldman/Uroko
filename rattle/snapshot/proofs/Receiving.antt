@@ -1,0 +1,83 @@
+-- That a receiver makes of each frame what its contract says.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Receiving ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Err, None, Result, inl, inr, refl, ◌≡◌
+from Rattle.core.specs.Traits.Calls use Reaches, at_start, called
+from Rattle.persist.contracts use rows-Rows-read-Hidden
+from Rattle.persist.specs use Body
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+use Rattle.snapshot.crate.needs as needs
+from Rattle.snapshot.specs use CanRestore, IsOkIfKeysAre, IsRestored, IsTakenIfKeysAre
+from Rattle.snapshot.types use Refused, restore-RestoreError as RestoreError
+from Rattle.std.contracts use string-String-read-Hidden
+from std.Path use ap, subst, sym
+
+refused_by_key : {A : Type 0} {result : Result A RestoreError} {error : RestoreError} → IsOkIfKeysAre result → result ≡ Err error
+    → IsTakenIfKeysAre (Err (Refused error))
+refused_by_key (inl (_, ok)) failed = absurd (grind only (ok, failed))
+refused_by_key (inr (id, wrong)) failed = inr (id, grind only (wrong, failed))
+
+mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub receiver-impl-SnapshotReceiver-T-S-receive-returns-then-has_reached-clause-schemas :
+      needs.receiver-impl-SnapshotReceiver-T-S-receive-returns-then-has_reached-clause-schemas-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-receive-returns-then-has_reached-clause-schemas generics known =
+      subst (Reaches _ known.args.self.old.schema) (sym (ap (λ it. it.schema) known.end-self)) at_start
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-clause-schemas : needs.receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-clause-schemas-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-clause-schemas generics known =
+      subst (Reaches _ known.args.self.old.schema) (sym (ap (λ it. it.schema) known.end-self)) (called _ _ _ _ at_start known.restored.ensures.restores.1)
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-2-clause-schemas : needs.receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-2-clause-schemas-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-2-clause-schemas generics known =
+      subst (Reaches _ known.args.self.old.schema) (sym (ap (λ it. it.schema) known.end-self))
+        (called _ _ _ _ (called _ _ _ _ at_start known.restored.ensures.restores.1) known.restored-2.ensures.restores.1)
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_full-returns-clause-schemas : needs.receiver-impl-SnapshotReceiver-T-S-take_full-returns-clause-schemas-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_full-returns-clause-schemas generics known =
+      subst (Reaches _ known.args.self.old.schema) (sym (ap (λ it. it.schema) known.end-self))
+        (called _ _ _ _ (called _ _ _ _ at_start known.restored.ensures.restores.1) known.restored-2.ensures.restores.1)
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_full-returns-clause-takes : needs.receiver-impl-SnapshotReceiver-T-S-take_full-returns-clause-takes-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_full-returns-clause-takes generics known _ =
+      let body = known.args.body in
+      let (schema, makes, restores, _) = known.restored.ensures.restores in
+      let (schema', makes', restores', _) = known.restored-2.ensures.restores in
+      let ends = known.this-call.ends in
+      ( record { baseline = known.in-Ok.field-0; copy = known.in-Ok-restored.field-0; state_token = body.state_token },
+        ap (λ it. it.held) known.end-self,
+        known.requires.news,
+        inl (record {
+          is_full = known.requires.full;
+          token = refl;
+          baseline = (schema, (_, _, at_start, makes),
+            subst (λ (it : Body). IsRestored (λ id ends. generics.T-Serializers.Installs known.args.self.old.serializers id ends None) ends schema it known.in-Ok.field-0)
+              known.clone.ensures.value (restores known.in-Ok.field-0 known.in-Ok.is));
+          copy = (schema', (_, _, called _ _ _ _ at_start known.restored.ensures.restores.1, makes'),
+            subst (λ by. IsRestored (λ id ends. generics.T-Serializers.Installs by id ends None) ends schema' body known.in-Ok-restored.field-0)
+              known.restored.ensures.same.0 (restores' known.in-Ok-restored.field-0 known.in-Ok-restored.is));
+        }) )
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_delta-returns-in-Err-clause-schemas : needs.receiver-impl-SnapshotReceiver-T-S-take_delta-returns-in-Err-clause-schemas-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_delta-returns-in-Err-clause-schemas generics known =
+      subst (Reaches _ known.args.self.old.schema) (sym (ap (λ it. it.schema) known.end-self)) at_start
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_delta-returns-clause-schemas : needs.receiver-impl-SnapshotReceiver-T-S-take_delta-returns-clause-schemas-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_delta-returns-clause-schemas generics known =
+      subst (Reaches _ known.args.self.old.schema) (sym (ap (λ it. it.schema) known.end-self)) at_start
+
+  -- What restoring refused, only a wrong key can have made it.
+  pub receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-clause-accepts : needs.receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-clause-accepts-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-clause-accepts generics known can =
+      let (schema, makes, _, accepts) = known.restored.ensures.restores in
+      refused_by_key (accepts (subst (CanRestore _ schema) (sym known.clone.ensures.value) (can schema (_, _, at_start, makes)))) known.in-Err.is
+
+  pub receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-2-clause-accepts : needs.receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-2-clause-accepts-goal {𝓁}
+  receiver-impl-SnapshotReceiver-T-S-take_full-returns-in-Err-2-clause-accepts generics known can =
+      let (_, makes, _, _) = known.restored.ensures.restores in
+      let (schema, makes', _, accepts) = known.restored-2.ensures.restores in
+      refused_by_key
+        (accepts (subst (λ by. CanRestore (λ id. generics.T-Serializers.CanLoad by id known.this-call.ends None) schema known.args.body)
+          (sym known.restored.ensures.same.0) (can schema (_, _, called _ _ _ _ at_start makes, makes')))) known.in-Err-restored.is

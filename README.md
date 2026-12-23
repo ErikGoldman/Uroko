@@ -98,9 +98,17 @@ let _ = schema.register_like("Position", &position).unwrap();
 let copy = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
 ```
 
-For later updates, `capture_delta` writes only what changed since a baseline, and `apply_delta` brings the copy up
-to date. Clear the sender's dirty flags right after each snapshot and at no other time, since a delta holds
-everything that changed since they were last cleared.
+To keep a copy up to date over a network, subscribe a `DirtySnapshotTracker` to a `DirtyFrames` on the server and give what it
+writes to a `SnapshotReceiver` on the client. `frames.broadcast(&mut world)`, once a frame, writes a full snapshot every so
+many frames and deltas between, and clears the dirty flags. `receiver.receive(body)` takes each body as it arrives, and
+`receiver.current()` is the copy:
+
+- A frame that is late or arrives twice is refused as `Stale`, and a delta after a lost one as `Missed`. Neither changes the copy.
+- After a lost frame the client waits for the next full snapshot, or for the lost frame if it is only late.
+- A tracker counts its frames from 1, so a new tracker needs a new receiver.
+
+`capture_delta` and `apply_delta` are what these are made of. If you use them yourself, clear the sender's dirty flags right
+after each snapshot and at no other time, since a delta holds everything that changed since they were last cleared.
 
 ### Proving your own code
 
@@ -179,13 +187,13 @@ are `#![total]`, so each of their functions is also proved to end and never to p
 | `bit_buffer` | Reads give back the bits that were written. |
 | `codec` | Reading gives back each value as its quantizer rounds it, for any codec whose author proves the codec laws, whatever baseline each side has. |
 | `persist` | Reading gives back exactly what was written. It succeeds only on well-formed input: a frame of the expected kind, distinct non-empty names, and a body whose parts would be written as they are read. Writing refuses exactly the bodies that wouldn't read back. |
-| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. So a receiver that gets a full snapshot and then any number of deltas has what the sender has after each, if neither side refuses one, whatever the sender did in between with creates, destroys, adds, writes, removes, tags and singleton writes. |
+| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. Whatever the network loses, repeats or reorders, a client's copy has what the server had at the turn of the last frame that it took. It can't refuse a later turn's frame that is a full snapshot, or a delta of just the state that it has. See the limits below. |
 | `storage` | Handles live and die as they should, and the index freed last is reused first. A column maps each entity index to its value. |
 | `erased` | A typed handle reads and writes its column at the type it was made with, without copies. |
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
 | `registry` | Every member of a component is alive, names are unique, and a key reads its component at one type. Each operation changes only what its contract says, including which events it records, and an edit of one entity leaves which others have a component, and their change flags, as they were. A view gets to exactly the entities that its request keeps, each once, and changes only the components that its request writes. Jobs and the holder of singletons can't be destroyed. |
 | `schedule` | Conflicting jobs run in order, in different stages. |
-| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. A structural job changes only the components that its request writes and those that it declared, and with `Reach::Current` edits the declared ones only on the entities that it runs for. If no job is given the whole registry and no event reaches a handler, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. Whichever pool runs two jobs at once, or none, if their types are known, each body is called with what the registry had before and what the body's own calls left since, and the registry then has what both left. So if each sets a component's values by a function, every entity's new value is one that the function's contract allows for its old one (`map_both`); see the limits below. |
+| `jobs` | A typed job changes only the components that its keys name, and two jobs that don't conflict give the same registry in either order. A structural job changes only the components that its request writes and those that it declared, and with `Reach::Current` edits the declared ones only on the entities that it runs for. If no job is given the whole registry and no event reaches a handler, `run_jobs` changes no component that no job declared, whatever the pool. If it returns, it gives a receipt for each job, made where that job's body is called, and reports what it did: a dispatch, then each stage of a valid schedule, with a dispatch after each stage that had a structural job. Each dispatch gives every event, in rounds until none are left, to each handler for its component. Whichever pool runs jobs of known types at once, or none, each body is called with what the registry had before and what the body's own calls left since, and the registry then has what they all left. So if each sets a component's values by a function, every entity's new value is one that the function's contract allows for its old one (`run_together`, `map_both`); see the limits below. |
 | `parallel` | Tasks that borrow can be given to any `Pool`, even one that loses or delays them, with no undefined behaviour. `run_all` returns only if every task ran, with what each task gave, in the tasks' order: the same contract as `run_in_order`, which uses no pool. It panics if the pool loses a task's result, and hangs if the pool keeps a task forever. |
 | `debug_server` | A string that it writes reads back as the same bytes. A request is cut off when it would pass the size limit, and its body lies within what was read. Each entity, component, tag and singleton that it lists is alive and is what it is listed as. |
 
@@ -198,23 +206,30 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   system. Rattle's backend carries the proofs down to the executable. A proved program can still abort when it
   runs out of stack or heap.
 - **Not proved, only tested:**
-  - the benchmarks and the differential test driver;
+  - the benchmarks, the differential test driver and the random runs of `stress`, which cover much of what is left out below;
   - `c_pool`, which trusts the engine to run each task exactly once, and any program that a C++ engine hosts;
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
 - **Values that a codec rounds:** a restored registry's values are the captured ones as their codec rounds them, so
   they are the same only if the codec is exact.
-- **Chains of deltas:** the theorem that a receiver stays in sync is about `kept_in_sync`
-  (`snapshot/src/tests/sending.rt`), which sends as `DirtySnapshotTracker` does, not about the tracker itself. The
-  sender clears its changes right after each snapshot and at no other time, both sides restore their baselines from the
-  full snapshot, no component is registered or unregistered in between, and no entity index has its versions wrap
-  round, which takes 2^32 - 1 destroys of it. Writes through a view or a job aren't among the edits that it covers yet.
+- **A server and its clients:** the theorem is about `connected` (`snapshot/src/tests/serving.rt`), which runs
+  `DirtyFrames::broadcast`, `DirtySnapshotTracker` and `SnapshotReceiver` as a game does. Between two frames the server may
+  create, destroy, add, write, remove, tag, set singletons, and write through a view or `run_together`. It leaves out writes
+  through `lookup(write(..))`, and those of the jobs in a `Jobs`. It assumes that:
+  - no component is registered or unregistered in between, and no entity index has its versions wrap round, which takes
+    2^32 - 1 destroys of it;
+  - the client has one tracker's frames, fewer than 2^64 of them.
+- **What a client must take:** that is proved if each schema has a component of the same name and kind for each that is saved,
+  has no jobs, and has no entity of its own that is dead on the server. A frame can still be refused with `WrongSerializer`,
+  if a serializer's key isn't a clone of its registry's: keys are recognized by address, which no contract speaks of. Like
+  any call, `receive` may also panic if memory runs out.
 - **The call of a job's body:** in `run_jobs`, a receipt proves that the function it was made with was called. That
   this function is the job's body is proved of each typed job's turn, but not that the turn is the job's.
 - **What jobs added to `Jobs` compute:** `Jobs` holds each job behind a `dyn`, which can't say what the job's body
-  promises, so `run_jobs` promises which components a stage may change and not the values that its jobs leave there.
-  The proof about values is of two jobs whose types are known, which `run_both` and `map_both` run together outside of
-  a `Jobs`. They run by the same turns and the same `run_all` as `run_jobs` does. A body that
+  promises, so `run_jobs` promises which components a stage may change and not the values that its jobs leave there. So that
+  a pool changes nothing isn't proved of `run_jobs`. It is of `run_together`, which runs any number of jobs whose types are
+  known as one stage: its contract is the same for every pool and for none, so jobs that each have one result for an entity
+  and a value leave the same values on all of them (`a_pool_changes_nothing`, `jobs/src/tests/together.rt`). A body that
   shares state with others, such as an atomic counter, may leave what its contract allows, which can differ from run
   to run. Bodies split by `each_split` are outside this proof.
 - **Termination:** functions marked `#[partial]` may panic or fail to end. Event handlers that keep causing events

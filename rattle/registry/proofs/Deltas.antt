@@ -3,6 +3,7 @@ from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use ThisTarget
 mod Deltas ⦃this_target : ThisTarget⦄ where
 
+from Rattle.registry.specs use IsHeldBy
 from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
     ◌++◌, Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
@@ -551,6 +552,17 @@ kind_pruned old new before after changed id = by_change (old id.index) refl
         ∙ kinds_alike id was (pruned before.entities after.entities was) (pruned_same before.entities after.entities was was.entities.members)
         ∙ ap (λ it. kind_if_some (if_is id it)) (sym some)
 
+-- A component on just one entity, which stays alive, is as it was.
+all_stay : (old new : Entities) (component : Component) (n : ℕ) → component.entities.members ≡ [ n ] → Stays old new n → pruned old new component ≡ component
+all_stay old new component n only stays = ap (pruned_by old new component) only ∙ by_entity (entity_at old n) refl
+  where
+    prune_with : Option Entity → Component
+    prune_with at = elim at [ None ↦ component | Some entity ↦ cond (is_alive new entity) component (without_row component entity true) ]
+    by_entity : (at : Option Entity) → entity_at old n ≡ at → pruned_at old new component n ≡ component
+    by_entity None none = ap prune_with none
+    by_entity (Some entity) some =
+        ap prune_with some ∙ ap (λ alive. cond alive component (without_row component entity true)) (stays entity some)
+
 pub pruned_valid : (old : World) (column : Values Component) (store : Store) (new : ℕ → Option Component)
     (list : List Component) → IsRegistry old → old.components ≡ column.value → AreValuesOf column list
     → Survive old.entities store old.holder list
@@ -586,8 +598,8 @@ pruned_valid old column store new list valid is_column are survive changed = rec
           let (index_is, _) = live_at old.entities.entities old.holder.index entity at_holder in
           let same_holder : entity ≡ old.holder = grind only (at_holder, valid.holder_alive, index_is) in
           subst (λ it. is_alive store.entities it ≡ true) (sym same_holder) survive.0 in
-    subst (λ it. IsIn old.holder.index it.entities.members) (sym is)
-      (kept_through _ _ was was.entities.members old.holder.index held stays);
+    subst (IsHeldBy old.holder) (sym is)
+      (subst (IsHeldBy old.holder) (sym (all_stay _ _ was old.holder.index held.0 stays)) held);
   names_differ = λ index index' component component' at at' named same_name.
     let (was, old_at, (is, _)) = was_of _ old.components new index component changed at in
     let (was', old_at', (is', _)) = was_of _ old.components new index' component' changed at' in

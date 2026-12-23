@@ -5,13 +5,14 @@ from Rattle.registry.specs.Lemmas.Merging use members_of
 pub from Rattle.registry.specs.Lemmas.Merging use IsDead, contents_of
 from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
-from Rattle.registry.specs use ArePairedAll, IsPaired, NoneTwice, pruned, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsSame, IsTag, World, is_internal, component_at, name_at, typed, unmarked
+from Rattle.registry.specs use ArePairedAll, IsPaired, NoneTwice, pruned, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsSame, IsTag, World, is_internal, is_singleton, component_at, name_at, singleton_at, typed, unmarked
 from Rattle.snapshot.specs.Bodies use
-    Ends, Entry, HasSent, IsRow, Pairwise, Sent, Removal, Storage, dirty_only, entry_of, every_row, first_serializer, kept_rows
+    DeltaFits, Ends, Entry, HasSent, IsRow, IsRowOf, RestoreFits, Pairwise, Sent, Removal, Storage, dirty_only, entry_of, every_row, first_serializer, kept_rows
 from Rattle.storage.specs.Lists use place_of
 pub from Rattle.storage.specs.Sets use is_dirty
 from Rattle.storage.specs.Sets use Set, is_dirty_at, latest_in
 from Rattle.persist.types use rows-Row as Row
+from Rattle.registry.types use registry-restore-Row as MemberRow
 from native.List use get_elem?
 
 -- The same members in the same order, each as dirty as it was, and the same removals. Loading marks none as added.
@@ -345,3 +346,69 @@ abbrev pub MatchesByName : {S : Type 0} → (Matches : (sender receiver : S) →
 MatchesByName {S} Matches = (sender receiver : S) (world world' schema restored : World)
     → ((id : Entity) → name_at world' id ≡ name_at world id) → ((id : Entity) → name_at restored id ≡ name_at schema id)
     → Matches sender receiver world schema → Matches sender receiver world' restored
+
+-- ---- What a receiver can't refuse
+
+-- That a storage and its removals are of a component that was saved whole, and that a registry like `now` has the entities for them.
+pub record IsSentWhole (Saves : (component member : Entity) → Type 0) (serializer : Option Entry) (sent : Ends) (world : World) (id : Entity)
+    (saved : Component) (now : World) (storage : Storage) (removals : List Removal) : Type 0 where
+  pub saved_as : IsSavedAs None sent world Saves every_row serializer id saved storage.rows
+  pub serialized : (entry : Entry) × (serializer ≡ Some entry)
+  pub latest : latest_in removals ≡ saved.entities.removals
+  pub holder : now.holder ≡ world.holder
+  pub fits : (rows : List MemberRow) → Pairwise IsRowOf storage.rows rows → RestoreFits now rows removals
+
+-- The same of just its changes since a baseline, of which there are some.
+pub record IsSentChanged (Saves : (component member : Entity) → Type 0) (serializer : Option Entry) (Shares : (baseline baseline' : World) → Type 0)
+    (sent : Ends) (world : World) (id : Entity) (saved : Component) (baseline baseline' now : World) (storage : Storage) (removals : List Removal)
+    : Type 0 where
+  pub every : List Row
+  pub saved_as : IsSavedAs (Some baseline) sent world Saves dirty_only serializer id saved every
+  pub serialized : (entry : Entry) × (serializer ≡ Some entry)
+  pub rows : storage.rows ≡ kept_rows dirty_only every
+  pub changed : storage.rows ≡ [] → removals ≡ [] → ⊥
+  pub latest : latest_in removals ≡ saved.entities.removals
+  pub shares : Shares baseline baseline'
+  pub holder : now.holder ≡ world.holder
+  pub fits : (rows : List MemberRow) → Pairwise IsRowOf storage.rows rows → DeltaFits now rows removals
+
+-- What one saved, the other can load, if they match.
+abbrev pub LoadsSaved : {S : Type 0} → (id : S → Entity) → (payload : S → Ends → Option World → World → Entity → List Bool)
+    → (fits : S → Ends → World → Entity → Type 0) → (CanLoad : S → Ends → Option World → World → Storage → List Removal → Type 0)
+    → (Matches : (sender receiver : S) → Type 0) → Type 0
+LoadsSaved {S} id payload fits CanLoad Matches = (sides : Sides S) (world : World) (saved : Component) (now : World) (storage : Storage) (removals : List Removal)
+    → Matches sides.sender sides.receiver → singleton_at now (id sides.receiver) ≡ Some (is_singleton saved.role)
+    → IsSentWhole (λ _. fits sides.sender sides.sent world) (Some (entry_of (id sides.sender) (payload sides.sender))) sides.sent world (id sides.sender)
+        saved now storage removals
+    → CanLoad sides.receiver sides.got None now storage removals
+
+abbrev pub AppliesSaved : {S : Type 0} → (id : S → Entity) → (payload : S → Ends → Option World → World → Entity → List Bool)
+    → (fits : S → Ends → World → Entity → Type 0) → (CanApply : S → Ends → World → World → Storage → List Removal → Type 0)
+    → (Matches : (sender receiver : S) → Type 0) → (SharesBaseline : Sides S → (holder : Entity) → (baseline baseline' : World) → Type 0) → Type 0
+AppliesSaved {S} id payload fits CanApply Matches SharesBaseline = (sides : Sides S) (world : World) (saved : Component) (baseline baseline' now : World)
+    (storage : Storage) (removals : List Removal)
+    → Matches sides.sender sides.receiver → singleton_at now (id sides.receiver) ≡ Some (is_singleton saved.role)
+    → IsSentChanged (λ _. fits sides.sender sides.sent world) (Some (entry_of (id sides.sender) (payload sides.sender))) (SharesBaseline sides world.holder)
+        sides.sent world (id sides.sender) saved baseline baseline' now storage removals
+    → CanApply sides.receiver sides.got baseline' now storage removals
+
+-- The same of several serializers. The receiver's component is found by its name in `like`, a registry with the names that its own has.
+abbrev pub AllLoadSaved : {S : Type 0} → (entries : S → List Entry) → (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    → (CanLoad : S → Entity → Ends → Option World → World → Storage → List Removal → Type 0)
+    → (Matches : (sender receiver : S) → (world restored : World) → Type 0) → Type 0
+AllLoadSaved {S} entries Saves CanLoad Matches = (sides : Sides S) (world like : World) (id : Entity) (saved copy : Component) (now : World)
+    (storage : Storage) (removals : List Removal)
+    → Matches sides.sender sides.receiver world like → IsNamesake like id saved copy → singleton_at now id ≡ Some (is_singleton saved.role)
+    → IsSentWhole (Saves sides.sender sides.sent world) (first_serializer (entries sides.sender) saved.id) sides.sent world saved.id saved now storage removals
+    → CanLoad sides.receiver id sides.got None now storage removals
+
+abbrev pub AllApplySaved : {S : Type 0} → (entries : S → List Entry) → (Saves : S → Ends → World → (component member : Entity) → Type 0)
+    → (CanApply : S → Entity → Ends → World → World → Storage → List Removal → Type 0)
+    → (Matches : (sender receiver : S) → (world restored : World) → Type 0)
+    → (SharesBaseline : Sides S → Entity → (holder : Entity) → (baseline baseline' : World) → Type 0) → Type 0
+AllApplySaved {S} entries Saves CanApply Matches SharesBaseline = (sides : Sides S) (world like : World) (id : Entity) (saved copy : Component)
+    (baseline baseline' now : World) (storage : Storage) (removals : List Removal)
+    → Matches sides.sender sides.receiver world like → IsNamesake like id saved copy → singleton_at now id ≡ Some (is_singleton saved.role)
+    → IsSentChanged (Saves sides.sender sides.sent world) (first_serializer (entries sides.sender) saved.id) (SharesBaseline sides saved.id world.holder)
+        sides.sent world saved.id saved baseline baseline' now storage removals
+    → CanApply sides.receiver id sides.got baseline' now storage removals

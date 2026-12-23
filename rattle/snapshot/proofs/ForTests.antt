@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod ForTests ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], false, inl, inr, refl, true, ⊤, ℕ, ◌++◌, ◌+◌, ◌≡◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], false, inl, inr, refl, true, ⊤, length, ◌⊎◌, ℕ, ◌%◌, ◌^◌, ◌++◌, ◌+◌, ◌≡◌, ◌∷◌
 from Rattle.bit_buffer.specs use Buffer, append
 from Rattle.codec.specs.Lemmas.Reading use same_ok
 from Rattle.core.specs.Traits.Calls use Reaches, at_start, called
@@ -16,18 +16,20 @@ from Rattle.registry.specs.Lemmas.Marks use calls_marked, gives_marked, wrote_no
 from Rattle.registry.specs.Lemmas.Worlds use found_at
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
 from Rattle.snapshot.specs use
-    HasEntitiesOf, HasParts, IsCaptureOf, IsCopyOf, IsDeltaOf, IsRestoreOf, IsRestored, IsSchemaFor, AppliesFrame, AreReadable, Follower, Frame, IsReadable, MarksChanges, Receives, ReceivesAll, Restores, SameSchema, TagIsUpToDate, TagLags,
+    HasEntitiesOf, HasParts, IsCaptureOf, IsCopyOf, IsDeltaOf, IsRestoreOf, IsRestored, IsSchemaFor, Arrives, Frame, HasServed, History, IsLinked, MakesOnly, MarksChanges, Serves, TakesBody, all_written, SameSchema, TagIsUpToDate, TagLags,
     Chain, WritesFrame, Written, lent, mapped, selects, sides_of
 from Rattle.snapshot.specs.Lemmas.Editing use
     IsEditedBoth, MarksBoth, both_kept, creates_edited, destroys_edited, edited_begins, fired_edited, key_edited, live_edited, request_edited, singleton_edited,
     tag_edited
 from Rattle.snapshot.specs.Lemmas.Keeping use adding_marks, removing_marks, tagging_lags, untagging_lags, writing_marks
 from Rattle.snapshot.specs.Lemmas.Chains use cleared_first
-from Rattle.snapshot.specs.Lemmas.Following use frame_kept, joined
-from native.List use get_elem?
+from Rattle.snapshot.specs.Lemmas.Linking use arrival_kept, must_take, joined, reaches_on, served_next, served_none, taken_into, written_at
+from RattleOwnership.References use RefValue
+from native.Nat use mod-eq_of_lt
+from native.List use get_elem?, get_or
 from Prim.Native.Nat use suc, zero
-from Rattle.snapshot.types use Selection, tracker-FrameKind as FrameKind, tracker-TrackerError as TrackerError, tracker-tests-Follower as Had
-from Rattle.snapshot.specs use Ends, Entities, Removal, Storage
+from Rattle.snapshot.types use Missed, Refused, Selection, Stale, receiver-Held as Held, receiver-ReceiveError as ReceiveError, receiver-SnapshotReceiver as SnapshotReceiver, restore-RestoreError as RestoreError, tracker-DirtySnapshotTracker as DirtySnapshotTracker, tracker-FrameKind as FrameKind, tracker-TrackerError as TrackerError
+from Rattle.snapshot.specs use CanReceive, Ends, Entities, Entry, MadeSince, Removal, Storage, now_of
 from Rattle.storage.types use entity-Entity as Entity
 from RattleOwnership.References use MutValue, RefValue
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden
@@ -87,247 +89,242 @@ tests-sending-sent-returns-clause-copy generics known received is =
         known.requires.captured (subst (λ (it : Body). AreNames it.names) same are_names) has restores known.show_valid.ensures.value
         known.show_valid-2.ensures.value known.show_valid.ensures.paired matches)
 
--- ---- Following a tracker
+own_token : {baseline : Option World} {ends : Ends} {world : World} {Saves : (component member : Entity) → Type 0} {serializers : List Entry}
+    {selected : Entity → Bool} {token : ℕ} {body : Body} → IsCaptureOf baseline ends world Saves serializers selected token body
+    → IsCaptureOf baseline ends world Saves serializers selected body.state_token body
+own_token {baseline} {ends} {world} {Saves} {serializers} {selected} {token} {body} captured =
+    subst (λ token. IsCaptureOf baseline ends world Saves serializers selected token body) (sym captured.state_token_is) captured
 
-reaches_on {𝓁} : {F Arguments R : Type 0} {post : F → Arguments → R → F → Type 𝓁} {start mid now : F} → Reaches post start mid → Reaches post mid now
-    → Reaches post start now
-reaches_on before at_start = before
-reaches_on before (called it arguments result now after call) = called it arguments result now (reaches_on before after) call
+pub tests-sending-a_sent_registry_is_a_copy-sent-requires-clause-captured {𝓁} : needs.tests-sending-a_sent_registry_is_a_copy-sent-requires-clause-captured-goal {𝓁}
+tests-sending-a_sent_registry_is_a_copy-sent-requires-clause-captured known =
+    own_token (known.capture.ensures.value known.unwrap-full.result (grind only known.unwrap-full.ensures))
 
--- What a `write` that pushes each frame to a list leaves there: the frames, all readable.
-collected {𝓁} : {W : Type 0} (Step : Frame → (old new : W) → Type 𝓁) (list : W → MutValue (List Frame))
+-- ---- A server and its client
+
+only_one : {A : Type 0} (list : List (Option A)) (one : A) (place : ℕ) (lent : Option (RefValue A)) (got : RefValue A) → list ≡ [ Some one ]
+    → lent ≡ Some got → now_of lent ≡ get_or list place None → got.now ≡ one
+only_one list one zero lent got is some gives = grind only (is, some, gives)
+only_one list one (suc place) lent got is some gives = absurd (grind only (is, some, gives))
+
+only_there : {A : Type 0} (list : List (Option A)) (one : A) (place : ℕ) (given : Option A) (got : A) → list ≡ [ Some one ]
+    → given ≡ Some got → given ≡ get_or list place None → got ≡ one
+only_there list one zero given got is some gives = grind only (is, some, gives)
+only_there list one (suc place) given got is some gives = absurd (grind only (is, some, gives))
+
+plus_one : (n : ℕ) → n + 1 ≡ suc n
+plus_one n = omega
+
+-- What a `write` that keeps the bodies of its frames has kept: each was written, and has names.
+gathered {𝓁} : {W : Type 0} (Step : Frame → (old new : W) → Type 𝓁) (list : W → MutValue (List Body))
     → ((frame : Frame) (old new : W) → Step frame old new
-        → ((packet : Frame) × ((list new).old ≡ (list old).old ++ [ packet ]) × (lent frame ≡ lent packet) × IsReadable packet)
-          × ((list new).new ≡ (list old).new))
+        → elim (lent frame) [
+            | Ok (_, body) ↦ ((list new).old ≡ (list old).old ++ [ body.now ]) × AreNames body.now.names
+            | Err _ ↦ (list new).old ≡ (list old).old
+          ] × ((list new).new ≡ (list old).new))
     → (old : W) (frames : List Frame) (new : W) → Chain Step old frames new
-    → ((list new).old ≡ (list old).old ++ frames) × ((list new).new ≡ (list old).new) × AreReadable frames
-collected Step list pushes old [] new same =
-    ( ap (λ it. (list it).old) same.lower ∙ sym (append-nil (list old).old), ap (λ it. (list it).new) same.lower, λ _ _ never. absurd (grind only never) )
-collected Step list pushes old (frame ∷ rest) new (next, call, calls) =
-    let ((packet, pushed, is_lent, readable), stays) = pushes frame old next call in
-    let (all, stays', readable') = collected Step list pushes next rest new calls in
-    let is_packet : packet ≡ frame = sym (same_lent frame packet is_lent) in
-    ( all ∙ ap (λ it. it ++ rest) (pushed ∙ ap (λ it. (list old).old ++ [ it ]) is_packet) ∙ append_assoc (list old).old [ frame ] rest,
-      stays' ∙ stays, each (subst IsReadable is_packet readable) readable' )
+    → ((list new).new ≡ (list old).new)
+      × ((place : ℕ) (body : Body) → get_elem? (list new).old place ≡ Some body
+        → (get_elem? (list old).old place ≡ Some body)
+          ⊎ (AreNames body.names × (at : ℕ) × (kind : FrameKind) × (get_elem? frames at ≡ Some (Ok (kind, body)))))
+gathered Step list pushes old [] new same =
+    (ap (λ it. (list it).new) same.lower, λ place body found. inl (ap (λ it. get_elem? (list it).old place) (sym same.lower) ∙ found))
+gathered Step list pushes old (frame ∷ rest) new (next, call, calls) =
+    let (stays, all) = gathered Step list pushes next rest new calls in
+    let (kept, stays') = pushes frame old next call in
+    ( stays ∙ stays',
+      λ place body found. elim (all place body found) [
+        | inl before ↦ from_first frame kept place body before
+        | inr (are_names, at, kind, is) ↦ inr (are_names, suc at, kind, is)
+      ] )
   where
-    owned : Result (FrameKind × RefValue Body) TrackerError → Frame
-    owned (Ok (kind, body)) = Ok (kind, body.now)
-    owned (Err error) = Err error
-    undone : (frame : Frame) → owned (lent frame) ≡ frame
-    undone (Ok _) = refl
-    undone (Err _) = refl
-    same_lent : (one two : Frame) → lent one ≡ lent two → one ≡ two
-    same_lent one two same = sym (undone one) ∙ ap owned same ∙ undone two
-    each : IsReadable frame → AreReadable rest → AreReadable (frame ∷ rest)
-    each here there zero it at = subst IsReadable (grind only at) here
-    each here there (suc place) it at = there place it at
-
--- So once the list is given back, it has all the frames that were written.
-given_back {𝓁} : {W : Type 0} (Step : Frame → (old new : W) → Type 𝓁) (list : W → MutValue (List Frame))
-    → (old : W) (frames : List Frame) (new : W) (packets : List Frame) → Chain Step old frames new
-    → ((frame : Frame) (old new : W) → Step frame old new
-        → ((packet : Frame) × ((list new).old ≡ (list old).old ++ [ packet ]) × (lent frame ≡ lent packet) × IsReadable packet)
-          × ((list new).new ≡ (list old).new))
-    → list old ≡ record { old = []; new = packets } → (list new).old ≡ (list new).new → (packets ≡ frames) × AreReadable frames
-given_back Step list old frames new packets calls pushes start ended =
-    let (all, stays, readable) = collected Step list pushes old frames new calls in
-    ( sym (ended ∙ stays ∙ ap (λ (it : MutValue (List Frame)). it.new) start) ∙ all ∙ ap (λ (it : MutValue (List Frame)). it.old ++ frames) start, readable )
-
--- Each frame of the loop is a frame of the induction.
-pub tracker-tests-track-loop-frame-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tracker-tests-track-loop-frame-preserved-goal {𝓁}
-tracker-tests-track-loop-frame-preserved generics known =
-    let start = known.args.source.old in
-    let sender = known.args.tracker.old.serializers in
-    let chosen = known.args.tracker.old.selection in
-    let selected = selects chosen.include chosen.exclude in
-    let ends = known.this-call.ends in
-    let before = known.loop-frame.source in
-    let cleared = known.borrow-clear_every_change.new in
-    let after = known.borrow-edit-2.new in
-    let tracker = known.loop-frame.tracker in
-    let next = known.borrow-write_frame.new in
-    let (same, same_sender, same_selection, made, frames, calls, synced) = known.loop-frame.invariant in
-    let writes = known.write_frame.ensures.writes in
-    let clears = known.clear_every_change.ensures.clears in
-    let marked = subst (λ (by : generics.T.Value × Selection). MarksChanges (λ id. generics.T-Serializers.Marks by.0 id ends) (selects by.1.include by.1.exclude) cleared after)
-          (λ i. (same_sender i, same_selection i)) known.edit.ensures.value in
-    let since = cleared_first before cleared clears (λ id. generics.T-Serializers.Marks sender id ends) selected after
-          (λ id. generics.T-Serializers.cleared_mark sender id ends) marked in
-    let same_now : SameSchema start after = record { names = λ id. since.names id ∙ same.names id; holder = since.holder ∙ same.holder } in
-    let frame = subst (λ (by : generics.T.Value × Selection). WritesFrame (λ schema. (was now : generics.S.Value) × Reaches generics.S-FnMut.post tracker.schema was × generics.S-FnMut.post was tt schema now)
-            (IsCaptureOf None ends after (generics.T-Serializers.Saves by.0 ends after) (generics.T-Serializers.entries by.0)
-              (selects by.1.include by.1.exclude) next.frames)
-            (λ last. IsDeltaOf (Some last.baseline) ends after (generics.T-Serializers.Saves by.0 ends after) (generics.T-Serializers.entries by.0)
-              (selects by.1.include by.1.exclude) last.sent next.frames)
-            (IsRestored (λ id ends. generics.T-Serializers.Installs by.0 id ends None) ends) tracker.tracked next.tracked writes.written)
-          (λ i. (same_sender i, same_selection i)) writes.frame in
-    ( same_now, writes.serializers ∙ same_sender, writes.selection ∙ same_selection, reaches_on made writes.schemas, frames ++ writes.written,
-      joined (λ frame old new. generics.W-FnMut.post old (lent frame) tt new) known.args.tracker.old.write frames tracker.write writes.written next.write
-        calls writes.calls,
-      frame_kept generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline generics.T-Serializers.Marks
-        generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate generics.T-Serializers.entries generics.T-Serializers.Saves
-        generics.T-Serializers.Installs generics.T-Serializers.Applies generics.T-Serializers.copies_are_current generics.T-Serializers.copies_share
-        generics.T-Serializers.bring_up_to_date generics.T-Serializers.marked_lag generics.T-Serializers.matches_by_name generics.T-Serializers.loads_copies
-        sender ends selected start after known.show_valid.ensures.value known.show_valid.ensures.paired same_now before tracker.tracked next.tracked
-        frames writes.written next.frames (λ schema (was, now, before, makes). known.requires.schemas was tt schema now (reaches_on made before) makes) since synced frame )
-
-pub tracker-tests-track-loop-frame-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.tracker-tests-track-loop-frame-init-goal {𝓁}
-tracker-tests-track-loop-frame-init generics known =
-    ( record { names = λ _. refl; holder = refl }, refl, refl, at_start, [], record { lower = refl },
-      λ last is_last. absurd (grind only (known.requires.new, is_last)) )
-
-pub tracker-tests-track-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tracker-tests-track-returns-goal {𝓁}
-tracker-tests-track-returns generics known =
-    let (_, _, _, _, frames, calls, synced) = known.loop-frame.invariant in
-    ( frames,
-      subst (Written generics.W-FnMut.post known.args.tracker.old.write frames) (sym (ap (λ it. it.write) known.end-tracker)) calls,
-      λ is_sent receiver got now receives.
-        let (last, has) = has_some known.loop-frame.tracker.tracked (sym known.is_some.ensures.value ∙ is_sent) in
-        let (in_sync, _) = synced last has receiver got now receives in
-        subst (λ source. (now.copy.entities.entities ≡ source.entities.entities) × HasParts TagIsUpToDate
-              (λ id. generics.T-Serializers.IsUpToDate
-                (record { sender = known.args.tracker.old.serializers; receiver = receiver; sent = known.this-call.ends; got = got }) id source)
-              (selects known.args.tracker.old.selection.include known.args.tracker.old.selection.exclude) source now.copy)
-          (sym known.end-source) (in_sync.entities, in_sync.parts) )
-  where
-    has_some : {A : Type 0} (it : Option A) → elim it [ Some _ ↦ true | None ↦ false ] ≡ true → (value : A) × (it ≡ Some value)
-    has_some None never = absurd (grind only never)
-    has_some (Some value) _ = (value, refl)
-
-some_mapped : {A B : Type 0} (f : A → B) (it : Option A) (value : B) → mapped f it ≡ Some value → (inner : A) × (it ≡ Some inner) × (f inner ≡ value)
-some_mapped f None value never = absurd (grind only never)
-some_mapped f (Some inner) value is = (inner, refl, grind only is)
-
-pub tracker-tests-next-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tracker-tests-next-returns-goal {𝓁}
-tracker-tests-next-returns generics known sender source for-baseline for-copy =
-    elim known.match-packet.branch [
-      | inl way ↦
-          let body = way.in-Ok.field-0.1 in
-          elim way.match-packet-in-Ok.branch [
-            | inl full ↦
-                subst (λ packet. receives packet known.args.now known.match-packet.value) (sym (way.in-Ok.is ∙ ap (λ kind. Ok (kind, body)) full.in-Full.is))
-                  (λ now is_now.
-                    let (made, is_made, same) = some_mapped as_follower known.match-packet.value now is_now in
-                    subst (Restores Installs Applies known.this-call.ends IsSchema body) same
-                      (full.restored.ensures.value sender source for-baseline for-copy made (sym (way.value-is ∙ full.value-is) ∙ is_made)))
-            | inr delta ↦
-                let is_packet = way.in-Ok.is ∙ ap (λ kind. Ok (kind, body)) delta.in-Delta.is in
-                subst (λ packet. receives packet known.args.now known.match-packet.value) (sym is_packet)
-                  (λ now is_now.
-                    let (made, is_made, same) = some_mapped as_follower known.match-packet.value now is_now in
-                    let (token, applies) = delta.applied.ensures.value made (sym (way.value-is ∙ delta.value-is) ∙ is_made) in
-                    subst (λ now. (was : Follower) × (mapped as_follower known.args.now ≡ Some was) × AreNames body.names × (now.state_token ≡ body.state_token)
-                          × AppliesFrame Applies known.this-call.ends body was now) same
-                      (as_follower delta.in-Some.field-0, ap (mapped as_follower) delta.in-Some.is, subst IsReadable is_packet known.requires, token, applies))
+    last_or_before : {A : Type 0} (list : List A) (last : A) (place : ℕ) (it : A) → get_elem? (list ++ [ last ]) place ≡ Some it
+        → (get_elem? list place ≡ Some it) ⊎ (last ≡ it)
+    last_or_before [] last zero it at = inr (grind only at)
+    last_or_before [] last (suc _) it at = absurd (grind only at)
+    last_or_before (_ ∷ _) last zero it at = inl at
+    last_or_before (_ ∷ list) last (suc place) it at = last_or_before list last place it at
+    from_first : (frame : Frame)
+        → elim (lent frame) [
+            | Ok (_, body) ↦ ((list next).old ≡ (list old).old ++ [ body.now ]) × AreNames body.now.names
+            | Err _ ↦ (list next).old ≡ (list old).old
           ]
-      | inr way ↦
-          subst (λ packet. receives packet known.args.now known.match-packet.value) (sym way.in-Err.is) (ap (mapped as_follower) way.value-is)
-    ]
-  where
-    as_follower : Had → Follower
-    as_follower = λ it. record { baseline = it.baseline; copy = it.copy; state_token = it.state_token }
-    IsSchema : World → Type 0
-    IsSchema = IsSchemaFor (generics.T-Serializers.Matches sender known.args.receiver.now) source
-    Installs : Entity → Ends → Storage → List Removal → (old new : Component) → Type 0
-    Installs = λ id ends. generics.T-Serializers.Installs known.args.receiver.now id ends None
-    Applies : Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0
-    Applies = generics.T-Serializers.Applies known.args.receiver.now
-    receives : Frame → (old new : Option Had) → Type 0
-    receives packet old new = Receives Installs Applies known.this-call.ends IsSchema packet (mapped as_follower old) (mapped as_follower new)
+        → (place : ℕ) (body : Body) → get_elem? (list next).old place ≡ Some body
+        → (get_elem? (list old).old place ≡ Some body)
+          ⊎ (AreNames body.names × (at : ℕ) × (kind : FrameKind) × (get_elem? (frame ∷ rest) at ≡ Some (Ok (kind, body))))
+    from_first (Err _) same place body found = inl (ap (λ it. get_elem? it place) (sym same) ∙ found)
+    from_first (Ok (kind, first)) (pushed, are_names) place body found =
+        elim (last_or_before (list old).old first place body (ap (λ it. get_elem? it place) (sym pushed) ∙ found)) [
+          | inl before ↦ inl before
+          | inr is ↦ inr (subst (λ (it : Body). AreNames it.names) is are_names, 0, kind, ap (λ body. Some (Ok (kind, body))) is)
+        ]
 
-pub tracker-tests-follow-next-now-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tracker-tests-follow-next-now-requires-goal {𝓁}
-tracker-tests-follow-next-now-requires generics known =
-    let gives = known.next.ensures.value in
-    let left : known.loop-packet.packet-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind only (gives, known.in-Some.is) in
-    known.loop-packet.invariant.0 0 known.in-Some.field-0 (ap (λ it. get_elem? it 0) left)
+mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub tests-serving-serve-loop-turn-init : needs.tests-serving-serve-loop-turn-init-goal {𝓁}
+  tests-serving-serve-loop-turn-init generics known =
+      let (tracker, is, none, count) = known.requires.subscribed in
+      ( tracker, tracker, [], is, is, refl,
+        served_none generics.W-FnMut.post generics.S-FnMut.post generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries
+          generics.T-Serializers.Saves generics.T-Serializers.Installs generics.T-Serializers.CanLoad generics.T-Serializers.cleared_mark known.this-call.ends known.args.source.old tracker
+          known.borrow-clear_every_change.new known.clear_every_change.ensures.clears none count )
 
-pub tracker-tests-follow-loop-packet-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tracker-tests-follow-loop-packet-preserved-goal {𝓁}
-tracker-tests-follow-loop-packet-preserved generics known =
-    let gives = known.next.ensures.value in
-    let packet = known.in-Some.field-0 in
-    let left : known.loop-packet.packet-iterator ≡ packet ∷ known.borrow-next.new = grind only (gives, known.in-Some.is) in
-    let (readable, made, done, all, received) = known.loop-packet.invariant in
-    ( λ place frame at. readable (suc place) frame (ap (λ it. get_elem? it (suc place)) left ∙ at),
-      called _ _ _ _ (called _ _ _ _ made known.schema.ensures.value) known.schema-2.ensures.value,
-      done ++ [ packet ],
-      all ∙ ap (λ it. done ++ it) left ∙ sym (append_assoc done [ packet ] known.borrow-next.new),
-      λ sender source makes.
-        joined _ None done _ [ packet ] _ (received sender source makes)
-          (_, known.next-now.ensures.value sender source (makes _ tt _ _ made known.schema.ensures.value)
-              (makes _ tt _ _ (called _ _ _ _ made known.schema.ensures.value) known.schema-2.ensures.value), record { lower = refl }) )
+  pub tests-serving-serve-edit-requires-clause-cleared : needs.tests-serving-serve-edit-requires-clause-cleared-goal {𝓁}
+  tests-serving-serve-edit-requires-clause-cleared generics known =
+      let (_, _, _, _, _, _, served) = known.loop-turn.invariant in (_, served.cleared)
 
-pub tracker-tests-follow-loop-packet-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.tracker-tests-follow-loop-packet-init-goal {𝓁}
-tracker-tests-follow-loop-packet-init generics known =
-    (subst AreReadable (sym known.into_iter.ensures.value) known.requires, at_start, [], refl, λ _ _ _. record { lower = refl })
+  pub tests-serving-serve-loop-turn-preserved : needs.tests-serving-serve-loop-turn-preserved-goal {𝓁}
+  tests-serving-serve-loop-turn-preserved generics known =
+      let (first, now, history, is_first, is_now, count, served) = known.loop-turn.invariant in
+      let got : known.in-Some.field-0.now ≡ now = only_one known.loop-turn.frames.listeners now known.args.subscription.field-0 known.listener-tracker.result
+            known.in-Some.field-0 is_now known.in-Some.is known.listener-tracker.ensures.value in
+      let shown = known.broadcast.ensures.shown in
+      let (seen, at_seen, (next, is_next, (saw, counts))) = shown.each 0 (Some now) (ap (λ list. get_elem? list 0) is_now) in
+      let marked = subst (λ (by : DirtySnapshotTracker generics.T.Value generics.S.Value generics.W.Value).
+              MarksChanges (λ id. generics.T-Serializers.Marks by.serializers id known.this-call.ends)
+                (selects by.selection.include by.selection.exclude) known.loop-turn.source known.borrow-edit-2.new) got known.edit.ensures.value in
+      let count' : next.frames ≡ suc (length history) =
+        counts ∙ ap (λ count. (count + 1) % 2 ^ 64) served.count ∙ ap (λ n. n % 2 ^ 64) (plus_one (length history)) ∙ mod-eq_of_lt (omega only (count, known.loop-turn-test.is, known.ranges.turns)) in
+      ( first, next, _, is_first,
+        one_left known.borrow-broadcast-2.new.listeners (Some next) (shown.count ∙ ap length is_now) (at_seen ∙ ap Some is_next),
+        ap suc count ∙ sym (ap (λ n. n % 2 ^ 32) (plus_one known.loop-turn.turn) ∙ mod-eq_of_lt (omega only (known.loop-turn-test.is, known.ranges.turns))),
+        served_next generics.W-FnMut.post generics.S-FnMut.post generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries
+          generics.T-Serializers.Saves generics.T-Serializers.Installs generics.T-Serializers.CanLoad generics.T-Serializers.cleared_mark known.this-call.ends known.args.source.old first
+          now next history known.loop-turn.source known.borrow-edit-2.new known.borrow-broadcast.new served marked
+          known.show_valid.ensures.value known.show_valid.ensures.paired known.show_valid.ensures.tracked (known.requires.schemas first is_first) saw count' known.broadcast.ensures.clears )
+    where
+      one_left : {A : Type 0} (list : List A) (one : A) → length list ≡ 1 → get_elem? list 0 ≡ Some one → list ≡ [ one ]
+      one_left [] one none _ = absurd (omega only none)
+      one_left (_ ∷ []) one _ at = grind only at
+      one_left (_ ∷ _ ∷ _) one more _ = absurd (omega only more)
 
-pub tracker-tests-follow-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.tracker-tests-follow-returns-goal {𝓁}
-tracker-tests-follow-returns generics known sender source makes =
-    let gives = known.next.ensures.value in
-    let none : known.loop-packet.packet-iterator ≡ [] = grind only (gives, known.in-None.is) in
-    let (_, _, done, all, received) = known.loop-packet.invariant in
-    let is_done : known.args.packets ≡ done = sym known.into_iter.ensures.value ∙ all ∙ ap (λ it. done ++ it) none ∙ append-nil done in
-    subst (λ packets. ReceivesAll (λ id ends. generics.T-Serializers.Installs known.args.receiver.now id ends None)
-          (generics.T-Serializers.Applies known.args.receiver.now) known.this-call.ends
-          (IsSchemaFor (generics.T-Serializers.Matches sender known.args.receiver.now) source) packets
-          (mapped (λ it. record { baseline = it.baseline; copy = it.copy; state_token = it.state_token }) known.loop-packet.now))
-      (sym is_done) (received sender source makes)
+  pub tests-serving-serve-returns : needs.tests-serving-serve-returns-goal {𝓁}
+  tests-serving-serve-returns generics known first is_first =
+      let (first', now, history, is_first', is_now, count, served) = known.loop-turn.invariant in
+      let same : first' ≡ first = grind only (is_first', is_first) in
+      let all' : length history ≡ known.args.turns = count ∙ omega only (known.loop-turn.is-between, known.loop-turn-test.is) in
+      ( now, history, ap (λ it. it.listeners) known.end-frames ∙ is_now, all',
+        subst (λ (by : DirtySnapshotTracker generics.T.Value generics.S.Value generics.W.Value).
+            HasServed generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries generics.T-Serializers.Saves
+              generics.T-Serializers.Installs generics.T-Serializers.CanLoad by.serializers known.this-call.ends (selects by.selection.include by.selection.exclude) known.args.source.old
+              generics.W-FnMut.post generics.S-FnMut.post by now history known.args.source.new) same
+          (subst (λ world. HasServed generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries generics.T-Serializers.Saves
+              generics.T-Serializers.Installs generics.T-Serializers.CanLoad first'.serializers known.this-call.ends (selects first'.selection.include first'.selection.exclude) known.args.source.old
+              generics.W-FnMut.post generics.S-FnMut.post first' now history world) (sym known.end-source) served) )
 
-pub tracker-tests-kept_in_sync-follow-kept-requires {𝓁} : ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.tracker-tests-kept_in_sync-follow-kept-requires-goal {𝓁}
-tracker-tests-kept_in_sync-follow-kept-requires generics known =
-    let (written, calls, _) = known.track-is_sent.ensures.value in
-    let (is_written, readable) = given_back _ (λ write. write.packets) known.new-tracker.result.write written
-          known.borrow-track.new.write known.borrow-packets.new calls (λ _ _ _ pushed. (pushed.lower.sent, pushed.lower.rest))
-          (ap (λ it. it.write.packets) known.new-tracker.ensures.value
-            ∙ ap (λ old. record { old = old; new = known.borrow-packets.new }) known.new-packets.ensures.value)
-          (grind only known.end-_finished.0) in
-    subst AreReadable (sym is_written) readable
+  pub tests-serving-connect-loop-network-init : needs.tests-serving-connect-loop-network-init-goal {𝓁}
+  tests-serving-connect-loop-network-init generics known =
+      (refl, at_start, λ _ _ _ _ _ _ _ _ none held is. absurd (grind only (none, is)))
 
-pub tracker-tests-kept_in_sync-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.tracker-tests-kept_in_sync-returns-goal {𝓁}
-tracker-tests-kept_in_sync-returns generics known kept is =
-    let sender = known.args.sender in
-    let receiver = known.args.receiver.now in
-    let source = known.args.source in
-    let ends = known.this-call.ends in
-    let tracker = known.new-tracker.result in
-    let is_new = known.new-tracker.ensures.value in
-    let has = known.in-Some.field-0 in
-    let follower : Follower = record { baseline = has.baseline; copy = has.copy; state_token = has.state_token } in
-    let (written, calls, in_sync) = known.track-is_sent.ensures.value in
-    let (is_written, _) = given_back _ (λ write. write.packets) tracker.write written
-          known.borrow-track.new.write known.borrow-packets.new calls (λ _ _ _ pushed. (pushed.lower.sent, pushed.lower.rest))
-          (ap (λ it. it.write.packets) is_new ∙ ap (λ old. record { old = old; new = known.borrow-packets.new }) known.new-packets.ensures.value)
-          (grind only known.end-_finished.0) in
-    let Received = λ (by : generics.T.Value) (packets : List Frame) (now : Option Follower).
-          ReceivesAll (λ id ends. generics.T-Serializers.Installs receiver id ends None) (generics.T-Serializers.Applies receiver) ends
-            (IsSchemaFor (generics.T-Serializers.Matches by receiver) source.old) packets now in
-    let received : Received tracker.serializers written (Some follower) =
-      subst (λ by. Received by written (Some follower)) (sym (ap (λ it. it.serializers) is_new))
-        (subst (λ packets. Received sender packets (Some follower)) is_written
-          (subst (Received sender known.borrow-packets.new) (ap (mapped _) known.in-Some.is)
-            (known.follow-kept.ensures.value sender source.old known.requires.receivers))) in
-    subst (λ (kept : World). (kept.entities.entities ≡ source.new.entities.entities) × HasParts TagIsUpToDate
-          (λ id. generics.T-Serializers.IsUpToDate (sides_of sender receiver ends) id source.new)
-          (selects known.args.selection.include known.args.selection.exclude) source.new kept) (grind only is)
-      (subst (λ (by : generics.T.Value × Selection). (has.copy.entities.entities ≡ source.new.entities.entities) × HasParts TagIsUpToDate
-            (λ id. generics.T-Serializers.IsUpToDate (sides_of by.0 receiver ends) id source.new) (selects by.1.include by.1.exclude) source.new has.copy)
-          (λ i. (ap (λ it. it.serializers) is_new i, ap (λ it. it.selection) is_new i))
-        (in_sync known.if-not-is_sent.is receiver ends follower received))
+  pub tests-serving-deliver-returns-clause-links : needs.tests-serving-deliver-returns-clause-links-goal {𝓁}
+  tests-serving-deliver-returns-clause-links generics known sender sent selected start history serves only arrives linked =
+      let receiver = known.args.receiver in
+      let IsClient = IsSchemaFor (generics.T-Serializers.Matches sender receiver.old.serializers) start in
+      let unchanged = λ (is : receiver.new.held ≡ receiver.old.held) (held : Held) (now : receiver.new.held ≡ Some held). linked held (sym is ∙ now) in
+      by_result known.receive.result
+        (λ took. arrival_kept generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline generics.T-Serializers.Marks
+          generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate generics.T-Serializers.entries generics.T-Serializers.Saves
+          generics.T-Serializers.Installs generics.T-Serializers.Applies generics.T-Serializers.copies_are_current generics.T-Serializers.copies_share
+          generics.T-Serializers.bring_up_to_date generics.T-Serializers.marked_lag generics.T-Serializers.matches_by_name generics.T-Serializers.loads_copies
+          generics.T-Serializers.CanLoad generics.T-Serializers.CanApply generics.T-Serializers.load_saved generics.T-Serializers.apply_saved
+          sender sent selected start receiver.old.serializers known.this-call.ends history serves receiver.old.held receiver.new.held known.clone.result linked
+          (subst (Arrives history) (sym known.clone.ensures.value) arrives)
+          (taken_into _ _ known.this-call.ends (λ schema (was, then, reached, made). only was tt schema then reached made) _ _ _ (known.receive.ensures.takes took)))
+        (λ stale. unchanged (ap (λ it. it.held) (known.receive.ensures.stale stale).0))
+        (λ missed. unchanged (ap (λ it. it.held) (known.receive.ensures.missed missed).0))
+        (λ error refused. elim (known.receive.ensures.refused error refused) [
+          | inl none ↦ λ held now. absurd (grind only (none, now))
+          | inr is ↦ unchanged is
+        ])
+    where
+      by_result : {Goal : Type 0} (result : Result ⊤ ReceiveError) → (result ≡ Ok tt → Goal) → (result ≡ Err Stale → Goal) → (result ≡ Err Missed → Goal)
+          → ((error : RestoreError) → result ≡ Err (Refused error) → Goal) → Goal
+      by_result (Ok tt) took _ _ _ = took refl
+      by_result (Err Stale) _ stale _ _ = stale refl
+      by_result (Err Missed) _ _ missed _ = missed refl
+      by_result (Err (Refused error)) _ _ _ refused = refused error refl
+
+  pub tests-serving-deliver-returns-clause-takes : needs.tests-serving-deliver-returns-clause-takes-goal {𝓁}
+  tests-serving-deliver-returns-clause-takes generics known sender sent selected start history serves only room arrives linked news next =
+      let receiver = known.args.receiver.old in
+      let same = sym known.clone.ensures.value in
+      known.receive.ensures.accepts
+        (subst (λ body. CanReceive (λ id. generics.T-Serializers.CanLoad receiver.serializers id known.this-call.ends None)
+            (λ baseline id. generics.T-Serializers.CanApply receiver.serializers id known.this-call.ends baseline) (MadeSince generics.R-FnMut.post receiver.schema) body
+            receiver.held) same
+          (must_take generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline generics.T-Serializers.Marks
+          generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate generics.T-Serializers.entries generics.T-Serializers.Saves
+          generics.T-Serializers.Installs generics.T-Serializers.Applies generics.T-Serializers.copies_are_current generics.T-Serializers.copies_share
+          generics.T-Serializers.bring_up_to_date generics.T-Serializers.marked_lag generics.T-Serializers.matches_by_name generics.T-Serializers.loads_copies
+          generics.T-Serializers.CanLoad generics.T-Serializers.CanApply generics.T-Serializers.load_saved generics.T-Serializers.apply_saved
+          sender sent selected start receiver.serializers known.this-call.ends (MadeSince generics.R-FnMut.post receiver.schema)
+            (λ schema (was, then, reached, made). only was tt schema then reached made) history room serves receiver.held known.args.body.now linked arrives news next))
+
+  pub tests-serving-connect-loop-network-preserved-2 : needs.tests-serving-connect-loop-network-preserved-2-goal {𝓁}
+  tests-serving-connect-loop-network-preserved-2 generics known =
+      let (same, reached, linked) = known.loop-network.invariant in
+      elim known.if-place-len.branch [
+        | inr way ↦ subst Kept (sym way.receiver-is) known.loop-network.invariant
+        | inl way ↦ subst Kept (sym way.receiver-is)
+            ( way.deliver.ensures.serializers ∙ same,
+              reaches_on reached way.deliver.ensures.schemas,
+              λ sender sent selected start history serves only arrives none.
+                subst (λ by. IsLinked generics.T-Serializers.Matches generics.T-Serializers.SharesBaseline generics.T-Serializers.IsUpToDate
+                    (record { sender = sender; receiver = by; sent = sent; got = known.this-call.ends }) selected start history way.borrow-deliver.new.held) same
+                  (way.deliver.ensures.links sender sent selected start history serves
+                    (subst (λ by. MakesOnly generics.R-FnMut.post known.loop-network.receiver.schema (IsSchemaFor (generics.T-Serializers.Matches sender by) start)) (sym same)
+                      (λ it arguments schema after reached' made. only it arguments schema after (reaches_on reached reached') made))
+                    (arrives known.in-Some.field-0 way.element-packets.value way.element-packets.is)
+                    (subst (λ by. IsLinked generics.T-Serializers.Matches generics.T-Serializers.SharesBaseline generics.T-Serializers.IsUpToDate
+                      (record { sender = sender; receiver = by; sent = sent; got = known.this-call.ends }) selected start history known.loop-network.receiver.held) (sym same)
+                      (linked sender sent selected start history serves only arrives none))) )
+      ]
+    where
+      Kept : SnapshotReceiver generics.T.Value generics.R.Value → Type 𝓁
+      Kept now = (now.serializers ≡ known.args.receiver.old.serializers) × Reaches generics.R-FnMut.post known.args.receiver.old.schema now.schema
+          × ((sender : generics.T.Value) (sent : Ends) (selected : Entity → Bool) (start : World) (history : History)
+            → Serves generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries generics.T-Serializers.Saves
+                generics.T-Serializers.Installs generics.T-Serializers.CanLoad sender sent selected start history
+            → MakesOnly generics.R-FnMut.post known.args.receiver.old.schema
+                (IsSchemaFor (generics.T-Serializers.Matches sender known.args.receiver.old.serializers) start)
+            → ((place : ℕ) (body : Body) → get_elem? known.args.packets.now place ≡ Some body → Arrives history body)
+            → known.args.receiver.old.held ≡ None
+            → IsLinked generics.T-Serializers.Matches generics.T-Serializers.SharesBaseline generics.T-Serializers.IsUpToDate
+                (record { sender = sender; receiver = known.args.receiver.old.serializers; sent = sent; got = known.this-call.ends }) selected start history now.held)
+
+  pub tests-serving-sent_frames-serve-requires-clause-subscribed : needs.tests-serving-sent_frames-serve-requires-clause-subscribed-goal {𝓁}
+  tests-serving-sent_frames-serve-requires-clause-subscribed generics known =
+      ( known.new.result, known.subscribe-tracker.ensures.adds ∙ ap (λ list. list ++ [ Some known.new.result ]) known.new-frames.ensures.value,
+        ap (λ it. it.tracked) known.new.ensures.value, ap (λ it. it.frames) known.new.ensures.value )
+
+  pub tests-serving-sent_frames-returns : needs.tests-serving-sent_frames-returns-goal {𝓁}
+  tests-serving-sent_frames-returns generics known =
+      let first = known.new.result in
+      let is_new = known.new.ensures.value in
+      let packets = known.borrow-packets.new in
+      let (now, history, is_now, count, served) = known.serve.ensures.value first
+            (known.subscribe-tracker.ensures.adds ∙ ap (λ list. list ++ [ Some first ]) known.new-frames.ensures.value) in
+      let same : known.in-Some.field-0 ≡ now = only_there known.borrow-serve.new.listeners now known.subscribe-tracker.result.field-0
+            known.unsubscribe-tracker.result known.in-Some.field-0 is_now known.in-Some.is known.unsubscribe-tracker.ensures.gives in
+      let (stays, kept) = gathered _ (λ write. write.packets) (λ frame _ _ pushed. (pushed.lower.sent, pushed.lower.rest)) first.write (all_written history) now.write
+            served.calls in
+      let is_first : first.write.packets ≡ record { old = []; new = packets } =
+        ap (λ it. it.write.packets) is_new ∙ ap (λ old. record { old = old; new = packets }) known.new-packets.ensures.value in
+      let ended : now.write.packets.old ≡ packets =
+        ap (λ it. it.write.packets.old) (sym same) ∙ sym known.end-_finished.0 ∙ ap (λ it. it.write.packets.new) same ∙ stays
+        ∙ ap (λ (it : MutValue (List Body)). it.new) is_first in
+      ( history, count,
+        subst (λ (by : generics.T.Value × Selection). Serves generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries
+              generics.T-Serializers.Saves generics.T-Serializers.Installs generics.T-Serializers.CanLoad by.0 known.this-call.ends (selects by.1.include by.1.exclude) known.args.source.old history)
+          (λ i. (ap (λ it. it.serializers) is_new i, ap (λ it. it.selection) is_new i)) served.serves,
+        served.cleared,
+        λ place body found. elim (kept place body (ap (λ it. get_elem? it place) ended ∙ found)) [
+          | inl before ↦ absurd (grind only (ap (λ (it : MutValue (List Body)). it.old) is_first, before))
+          | inr (are_names, at, kind, is) ↦
+              let (count, turn, is_turn, wrote) = written_at history at kind body is in (are_names, count, turn, is_turn, wrote)
+        ] )
+
+-- ---- Editing
+
 
 pub tests-sending-is_named_alike-returns {𝓁} : needs.tests-sending-is_named_alike-returns-goal {𝓁}
 tests-sending-is_named_alike-returns known alike =
@@ -434,7 +431,7 @@ tests-editing-run-returns-clause-edits generics known start edited =
       | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦
           requested way.write-in-Jobs.result.field-0 way.write_singleton-in-Jobs.result.field-0
             (ap (λ it. it.field-0) way.write-in-Jobs.ensures.value) (ap (λ it. it.field-0) way.write_singleton-in-Jobs.ensures.value)
-            way.run_both-ran.ensures.frames (way.run_both-ran.ensures.marks way.assert!if-ran.is)
+            way.run_together-ran.ensures.frames (let marks = way.run_together-ran.ensures.marks way.assert!if-ran.is in (marks.0, marks.1.0))
     ]
   where
     -- What a request for both components leaves.
@@ -467,16 +464,16 @@ captures_stay {𝓁} : {F Arguments R : Type 0} {post : F → Arguments → R �
 captures_stay stays at_start = refl
 captures_stay stays (called it arguments result after before call) = stays it after arguments result call ∙ captures_stay stays before
 
-pub tests-editing-a_receiver_stays_in_sync_through_any_edits-kept_in_sync-requires-clause-own {𝓁}
-    : needs.tests-editing-a_receiver_stays_in_sync_through_any_edits-kept_in_sync-requires-clause-own-goal {𝓁}
-tests-editing-a_receiver_stays_in_sync_through_any_edits-kept_in_sync-requires-clause-own known before _ schema after reached made =
+pub tests-editing-a_receiver_stays_in_sync_through_any_edits_and_any_network-connected-receiver-requires-clause-own {𝓁}
+    : needs.tests-editing-a_receiver_stays_in_sync_through_any_edits_and_any_network-connected-receiver-requires-clause-own-goal {𝓁}
+tests-editing-a_receiver_stays_in_sync_through_any_edits_and_any_network-connected-receiver-requires-clause-own known before _ schema after reached made =
     let is_start = captures_stay (λ old new _ _ call. grind only call.lower) reached in
     grind only (made.lower, is_start, known.schema_like-senders_model.ensures, known.alike-same_keys.ensures.value)
 
-pub tests-editing-a_receiver_stays_in_sync_through_any_edits-kept_in_sync-requires-clause-receivers {𝓁}
-    : needs.tests-editing-a_receiver_stays_in_sync_through_any_edits-kept_in_sync-requires-clause-receivers-goal {𝓁}
-tests-editing-a_receiver_stays_in_sync_through_any_edits-kept_in_sync-requires-clause-receivers known before _ schema after reached made =
+pub tests-editing-a_receiver_stays_in_sync_through_any_edits_and_any_network-connected-receiver-requires-clause-receivers {𝓁}
+    : needs.tests-editing-a_receiver_stays_in_sync_through_any_edits_and_any_network-connected-receiver-requires-clause-receivers-goal {𝓁}
+tests-editing-a_receiver_stays_in_sync_through_any_edits_and_any_network-connected-receiver-requires-clause-receivers known before _ schema after reached made =
     let is_start = captures_stay (λ old new _ _ call. grind only call.lower) reached in
-    grind only (made.lower, is_start, known.assert!are_named_alike, known.assert!if-are_named_alike, known.assert!eq-then-are_named_alike,
+    grind only (made.lower, is_start, known.alike-receivers_keys.ensures.value, known.assert!are_named_alike, known.assert!if-are_named_alike, known.assert!eq-then-are_named_alike,
       known.assert!holder-then-are_named_alike, known.assert!holder-then-are_named_alike-2, known.assert!if-eq-then-are_named_alike,
       known.registered-source.ensures.codecs, known.registered-model.ensures.codecs)

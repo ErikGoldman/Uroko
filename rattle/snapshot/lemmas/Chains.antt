@@ -43,7 +43,7 @@ mod _ (world cleared : World) (clears : ClearsChanges world cleared) where
           chosen : (it : Component) → it.id ≡ id → if_is id (Some it) ≡ Some it
           chosen it is = grind only (is, is_itself id)
 
-  names_cleared : (id : Entity) → name_at cleared id ≡ name_at world id
+  pub names_cleared : (id : Entity) → name_at cleared id ≡ name_at world id
   names_cleared id = go (world.components id.index) refl
     where
       go : (at : Option Component) → world.components id.index ≡ at → name_at cleared id ≡ name_at world id
@@ -100,6 +100,24 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
   Synced = InSync (Matches sides.sender sides.receiver) (λ id holder. SharesBaseline sides id holder baseline baseline')
       (λ id. IsUpToDate sides id) selected
 
+  -- A copy is up to date.
+  pub current_by_copy : AllCopiesAreCurrent Copies IsUpToDate → (world restored : World) → IsCopyOf (λ id. Copies sides id) selected world restored
+      → HasParts TagIsUpToDate (λ id. IsUpToDate sides id world) selected world restored
+  current_by_copy current world restored copy component found external selects =
+      let has = copy.each component found external selects in
+      record {
+        id = has.id; part = has.part; found = has.found; same_name = has.same_name; named = has.named;
+        holds = elim has.holds [
+          | inl (tagged, valueless, same) ↦ inl (tagged, valueless, λ index.
+              ap (λ members. Rattle.storage.specs.Columns.value_in members members index) same.members ∙ itself (members_of component index))
+          | inr (untagged, copied) ↦ inr (untagged, current sides component.id world component has.part copied)
+        ];
+      }
+    where
+      itself : (found : Option ℕ) → found ≡ mapped (λ it. it) found
+      itself None = refl
+      itself (Some _) = refl
+
   -- A sides.receiver that restores a full snapshot has what the sides.sender has, if both sides restore their baselines from that snapshot too.
   pub synced_by_full : AllCopiesAreCurrent Copies IsUpToDate → AllCopiesShare Matches Copies SharesBaseline
       → (world restored : World) (last : Sent) → IsRegistry world → IsRegistry baseline → IsRegistry baseline'
@@ -127,21 +145,8 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
                   namesake = record { valid = valid_other; found = theirs.found; same_name = theirs.same_name; named = theirs.named } })
           ]
       ];
-    parts = λ component found external selects.
-      let has = copy.each component found external selects in
-      record {
-        id = has.id; part = has.part; found = has.found; same_name = has.same_name; named = has.named;
-        holds = elim has.holds [
-          | inl (tagged, valueless, same) ↦ inl (tagged, valueless, λ index.
-              ap (λ members. Rattle.storage.specs.Columns.value_in members members index) same.members ∙ itself (members_of component index))
-          | inr (untagged, copied) ↦ inr (untagged, current sides component.id world component has.part copied)
-        ];
-      };
+    parts = current_by_copy current world restored copy;
   }
-    where
-      itself : (found : Option ℕ) → found ≡ mapped (λ it. it) found
-      itself None = refl
-      itself (Some _) = refl
 
   mod _ (entries : S → List Entry) (Saves : S → Ends → World → (component member : Entity) → Type 0)
       (Applies : S → Entity → Ends → World → Entities → Storage → List Removal → (old new : Component) → Type 0)
@@ -184,6 +189,18 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
           ];
         }
 
+    -- And the baselines still agree.
+    pub shares_since : Synced last before lagging → MarksChanges (λ id. Marks sides.sender id sides.sent) selected before after
+        → AllShare (λ id holder. SharesBaseline sides id holder baseline baseline') selected after
+    shares_since synced marked component found external selects untagged =
+        let has = marked.each component found external selects in
+        let is_id : has.old.id ≡ component.id = sym has.same.id in
+        let found_old = ap (component_at before) is_id ∙ has.found in
+        subst (λ holder. SharesBaseline sides component.id holder baseline baseline') (sym marked.holder)
+          (subst (λ id. SharesBaseline sides id before.holder baseline baseline') is_id
+            (synced.shares has.old found_old (sym (ap is_internal has.same.role) ∙ external) (ap selected is_id ∙ selects)
+              (λ tagged. untagged (grind only (found_old, tagged, found, has.same.kind, has.same.role)))))
+
     -- So the next delta puts them in sync again. By induction, any number of them does.
     pub synced_by_delta : Synced last before lagging → MarksChanges (λ id. Marks sides.sender id sides.sent) selected before after
         → IsDeltaOf (Some baseline) sides.sent after (Saves sides.sender sides.sent after) (entries sides.sender) selected last state body → AreNames body.names
@@ -193,15 +210,7 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
         let matches = matches_by_name sides.sender sides.receiver before after lagging applied marked.names
               (names_stay sides.sent sides.got after baseline baseline' lagging applied (Saves sides.sender sides.sent after) (entries sides.sender) selected last state token body
                 delta applies synced.took) synced.matches in
-        let shares : AllShare (λ id holder. SharesBaseline sides id holder baseline baseline') selected after =
-          λ component found external selects untagged.
-            let has = marked.each component found external selects in
-            let is_id : has.old.id ≡ component.id = sym has.same.id in
-            let found_old = ap (component_at before) is_id ∙ has.found in
-            subst (λ holder. SharesBaseline sides component.id holder baseline baseline') (sym marked.holder)
-              (subst (λ id. SharesBaseline sides id before.holder baseline baseline') is_id
-                (synced.shares has.old found_old (sym (ap is_internal has.same.role) ∙ external) (ap selected is_id ∙ selects)
-                  (λ tagged. untagged (grind only (found_old, tagged, found, has.same.kind, has.same.role))))) in
+        let shares = shares_since synced marked in
         let (entities, parts) = brought_up_to_date entries Saves Applies Matches SharesBaseline Lags IsUpToDate brings sides after
               baseline baseline' lagging applied selected last state token body delta are_names applies synced.took valid valid' pairs pairs' matches shares
               (lags_since synced marked) in

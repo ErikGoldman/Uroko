@@ -5,6 +5,8 @@ from Rattle.registry.types use Internal
 from RattleGenerated.Prelude use ThisTarget
 mod Groups ⦃this_target : ThisTarget⦄ where
 
+from RattleGenerated.Prelude use ◌∷◌
+from Rattle.registry.specs use IsHeldBy
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, true, length, refl, ℕ, ◌≡◌, ◌≢◌, ◌<◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
 from Rattle.erased.specs.Raw use Contents
@@ -166,6 +168,12 @@ regrouped_kept old new regrouped =
     , λ entity user. (ap (λ (it : Store). is_alive it.entities entity) regrouped.entities ∙ user.0,
                       same_kind_at old new regrouped entity ∙ user.1) )
 
+only_row : (members : List ℕ) (n : ℕ) → length members ≡ 1 → IsIn n members → members ≡ [ n ]
+only_row [] _ none _ = absurd (omega only none)
+only_row (first ∷ []) n _ (inl is) = grind only is
+only_row (_ ∷ []) _ _ (inr never) = absurd never
+only_row (_ ∷ _ ∷ _) _ more _ = absurd (omega only more)
+
 pub regrouped_registry : (old new : World) → Regrouped old new → IsRegistry old → IsRegistry new
 regrouped_registry old new regrouped valid = record {
     registered = λ index moved found.
@@ -186,8 +194,10 @@ regrouped_registry old new regrouped valid = record {
     singletons_held = λ index moved found single.
       let (component, at, same) = was old new regrouped index moved found in
       let held = valid.singletons_held index component at (sym (ap is_singleton same.same.role) ∙ single) in
-      subst (λ (it : Entity). IsIn it.index moved.entities.members) (sym regrouped.holder)
-        (member_of_same moved component old.holder.index (sym (same.rows old.holder.index)) held);
+      subst (λ (it : Entity). IsHeldBy it moved) (sym regrouped.holder)
+        ( only_row moved.entities.members old.holder.index (same.count ∙ ap length held.0)
+            (member_of_same moved component old.holder.index (sym (same.rows old.holder.index)) (subst (IsIn old.holder.index) (sym held.0) (inl refl))),
+          same.removals ∙ held.1 );
     jobs_only = λ index moved found internal.
       let (component, at, same) = was old new regrouped index moved found in
       same.same.id ∙ valid.jobs_only index component at (sym (ap is_internal same.same.role) ∙ internal)

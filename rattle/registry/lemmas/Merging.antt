@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ⊤, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌, ◌∷◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_not
 from Rattle.erased.specs.Raw use Contents, Reading
-from Rattle.registry.specs.Components use Component, IsPaired, changed_items, typed, typed_items, with_tagged, without_item, without_row
+from Rattle.registry.specs.Components use Component, IsPaired, IsSame, changed_items, kind_of, typed, typed_items, with_tagged, without_item, without_row
 from Rattle.registry.specs.Deltas use
     AllAlive, pruned_at, pruned_by, with_row, with_rows, with_tag_row, with_tag_rows, without_removals, without_tag_removals
 from Rattle.registry.types use registry-restore-Row as Row
@@ -503,22 +503,33 @@ rows_tag entities component (row ∷ rows) tag = rows_tag entities (with_tag_row
     go (Some _) = tag
 
 -- Pruning keeps which component it is.
-pub pruned_named : (was now : Entities) (component : Component) (members : List ℕ)
-    → ((pruned_by was now component members).id ≡ component.id) × ((pruned_by was now component members).name ≡ component.name)
-pruned_named was now component [] = (refl, refl)
-pruned_named was now component (index ∷ rest) =
-    let (id, name) = go (entity_at was index) in
-    let (id', name') = pruned_named was now (pruned_at was now component index) rest in
-    (id' ∙ id, name' ∙ name)
+pub pruned_same : (was now : Entities) (component : Component) (members : List ℕ) → IsSame component (pruned_by was now component members)
+pruned_same was now component [] = record { id = refl; name = refl; kind = refl; role = refl; watched = refl }
+pruned_same was now component (index ∷ rest) =
+    let first = go (entity_at was index) in
+    let then = pruned_same was now (pruned_at was now component index) rest in
+    record {
+      id = then.id ∙ first.id; name = then.name ∙ first.name; kind = then.kind ∙ first.kind; role = then.role ∙ first.role;
+      watched = then.watched ∙ first.watched;
+    }
   where
-    go : (at : Option Entity) → ((pruned_with now component at).id ≡ component.id) × ((pruned_with now component at).name ≡ component.name)
-    go None = (refl, refl)
+    still : (values : Option Contents) (change : List Model → List Model) → kind_of (changed_items change values) ≡ kind_of values
+    still None _ = refl
+    still (Some _) _ = refl
+    go : (at : Option Entity) → IsSame component (pruned_with now component at)
+    go None = record { id = refl; name = refl; kind = refl; role = refl; watched = refl }
     go (Some entity) = by_alive (is_alive now entity)
       where
-        by_alive : (alive : Bool) → ((cond alive component (without_row component entity true)).id ≡ component.id)
-            × ((cond alive component (without_row component entity true)).name ≡ component.name)
-        by_alive true = (refl, refl)
-        by_alive false = (refl, refl)
+        by_alive : (alive : Bool) → IsSame component (cond alive component (without_row component entity true))
+        by_alive true = record { id = refl; name = refl; kind = refl; role = refl; watched = refl }
+        by_alive false = record {
+          id = refl; name = refl; role = refl; watched = refl;
+          kind = still component.values (without_item (place_of component.entities.members entity.index));
+        }
+
+pub pruned_named : (was now : Entities) (component : Component) (members : List ℕ)
+    → ((pruned_by was now component members).id ≡ component.id) × ((pruned_by was now component members).name ≡ component.name)
+pruned_named was now component members = let same = pruned_same was now component members in (same.id, same.name)
 
 -- With the same entities there is nothing to prune.
 pub pruned_nothing : (entities : Entities) (component : Component) (members : List ℕ) → pruned_by entities entities component members ≡ component

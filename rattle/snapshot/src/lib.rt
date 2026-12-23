@@ -7,11 +7,13 @@
 mod tests;
 
 mod apply;
+mod receiver;
 mod restore;
 mod sent;
 mod tracker;
 
 pub use apply::apply_delta;
+pub use receiver::{ReceiveError, SnapshotReceiver};
 pub use restore::{RestoreError, restore};
 pub use sent::Sent;
 pub use tracker::{DirtySnapshotTracker, FrameKind, TrackerError};
@@ -28,7 +30,8 @@ ghost { from Rattle.snapshot.specs.Lemmas.Copying use singleton_loads, typed_loa
 ghost { from Rattle.snapshot.specs.Lemmas.Applying use singleton_follows, typed_follows };
 ghost { from Rattle.snapshot.specs.Lemmas.Lagging use lags_once_marked };
 ghost { from Rattle.snapshot.specs.Lemmas.Marking use singleton_marked, singleton_shares, typed_current, typed_shares };
-ghost { from Rattle.snapshot.specs.Lemmas.Serializers use pair_brings, pair_cleared, pair_current, pair_loads, pair_marked, pair_shares };
+ghost { from Rattle.snapshot.specs.Lemmas.Serializers use no_serializer, pair_applies_saved, pair_brings, pair_cleared, pair_current, pair_loads, pair_loads_saved, pair_marked, pair_shares };
+ghost { from Rattle.snapshot.specs.Lemmas.Encoding use is_single_too, singleton_can_apply, singleton_can_load, typed_can_apply, typed_can_load };
 ghost { from std.Path use sym, ◌∙◌ };
 
 /// Writes and reads one component's values.
@@ -64,6 +67,11 @@ pub trait Serializer {
         }
         ensures fits { fits self.now this-call.ends registry.now entity };
 
+    /// That `load` can't refuse this storage and these removals, in a registry like this one.
+    ghost CanLoad: { Self → specs.Ends → Option specs.World → specs.World → specs.Storage → List specs.Removal → Type 0 };
+    /// That `apply` can't.
+    ghost CanApply: { Self → specs.Ends → specs.World → specs.World → specs.Storage → List specs.Removal → Type 0 };
+
     /// Installs a storage's rows and values, and these removals, after `Registry::restore_entities`, with each
     /// value read against the baseline's if there is one.
     fn load(&self, registry: &mut Registry, baseline: Option<&Registry>, storage: &Storage, removals: &[storage::Removal])
@@ -74,6 +82,9 @@ pub trait Serializer {
         ensures installs {
             result ≡ Ok tt → specs.Kept registry.old registry.new
               × specs.Changes registry (id self.now) (Installs self.now this-call.ends (specs.now_of baseline) storage.now removals.now)
+        }
+        ensures accepts {
+            CanLoad self.now this-call.ends (specs.now_of baseline) registry.old storage.now removals.now → result ≡ Ok tt
         };
 
     /// What `apply` makes of its component from a delta's storage and its removals, against the baseline, in a
@@ -105,6 +116,8 @@ pub trait Serializer {
     ghost marked_lags: { specs.MarkedLags Marks Lags IsUpToDate };
     ghost cleared_marks: { specs.ClearedMarks Marks };
     ghost copies_share_baseline: { specs.CopiesShareBaseline id Copies SharesBaseline };
+    ghost loads_saved: { specs.LoadsSaved id payload fits CanLoad Matches };
+    ghost applies_saved: { specs.AppliesSaved id payload fits CanApply Matches SharesBaseline };
 
     /// Merges a delta's rows and values, and these removals, into the component after `Registry::apply_entities`,
     /// with each value read against the baseline's.
@@ -117,6 +130,9 @@ pub trait Serializer {
             result ≡ Ok tt → specs.Kept registry.old registry.new
               × specs.Changes registry (id self.now)
                   (Applies self.now this-call.ends baseline.now registry.old.entities.entities storage.now removals.now)
+        }
+        ensures accepts {
+            CanApply self.now this-call.ends baseline.now registry.old storage.now removals.now → result ≡ Ok tt
         };
 }
 
@@ -145,6 +161,28 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
               (specs.IsValueOf C-Codec.Fits C-Codec.encoded C-Codec.restored serializer.codec
                 (λ index. specs.quantized_if C-Codec.quantized serializer.codec (specs.baseline_value serializer.key ends baseline index)))
               storage.rows (specs.typed_items serializer.key.reading ends new.values)
+    };
+    ghost CanLoad = {
+        λ serializer ends baseline world storage removals.
+          specs.AreEncoded C-Codec.Fits C-Codec.encoded serializer.codec
+              (λ index. specs.quantized_if C-Codec.quantized serializer.codec (specs.baseline_value serializer.key ends baseline index)) storage.rows
+          × ((rows : _) → specs.Pairwise specs.IsRowOf storage.rows rows → specs.RestoreFits world rows removals)
+    };
+    ghost CanApply = {
+        λ serializer ends baseline world storage removals.
+          specs.AreEncoded C-Codec.Fits C-Codec.encoded serializer.codec
+              (λ index. specs.quantized_if C-Codec.quantized serializer.codec (specs.baseline_value serializer.key ends (Some baseline) index)) storage.rows
+          × ((rows : _) → specs.Pairwise specs.IsRowOf storage.rows rows → specs.DeltaFits world rows removals)
+    };
+    ghost loads_saved = {
+        λ sides world saved now storage removals matches _.
+          typed_can_load C-Codec.quantized C-Codec.Fits C-Codec.encoded sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
+            sides.sent sides.got world saved now storage removals matches
+    };
+    ghost applies_saved = {
+        λ sides world saved baseline baseline' now storage removals matches _.
+          typed_can_apply C-Codec.quantized C-Codec.Fits C-Codec.encoded sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
+            sides.sent sides.got world saved now storage removals matches baseline baseline'
     };
     ghost Matches = { λ sender receiver. sender.codec ≡ receiver.codec };
     ghost Copies = {
@@ -270,6 +308,12 @@ fn decoded_rows<T: Drop, C: Codec<Value = T>>(codec: &C, key: &Key<T>, baseline:
               (λ index. specs.quantized_if C-Codec.quantized codec.now (specs.baseline_value key.now this-call.ends (specs.now_of baseline) index)))
             storage.now.rows values
     }
+    ensures accepts {
+        specs.AreEncoded C-Codec.Fits C-Codec.encoded codec.now
+          (λ index. specs.quantized_if C-Codec.quantized codec.now (specs.baseline_value key.now this-call.ends (specs.now_of baseline) index))
+          storage.now.rows
+        → (values : _) × (result ≡ Ok values)
+    }
 {
     let id = key.id();
     let (heads, source) = storage.rows.parts();
@@ -309,6 +353,32 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
           × specs.IsValueOf C-Codec.Fits C-Codec.encoded C-Codec.restored saver.codec
               (λ index. specs.quantized_if C-Codec.quantized saver.codec (specs.baseline_singleton saver.key ends baseline index)) 0 row value
           × specs.RestoresMember (specs.typed_items saver.key.reading ends) old new row.index value row.dirty replaced
+    };
+    ghost CanLoad = {
+        λ saver ends baseline world storage removals. specs.IsSingletonOf world saver.key
+          → (row : _) × (storage.rows ≡ [ row ]) × (removals ≡ []) × (row.index ≡ world.holder.index)
+          × specs.IsEncoded C-Codec.Fits C-Codec.encoded saver.codec
+              (λ index. specs.quantized_if C-Codec.quantized saver.codec (specs.baseline_singleton saver.key ends baseline index)) row
+    };
+    ghost CanApply = {
+        λ saver ends baseline world storage removals. specs.IsSingletonOf world saver.key
+          → (row : _) × (storage.rows ≡ [ row ]) × (removals ≡ []) × (row.index ≡ world.holder.index)
+          × specs.IsEncoded C-Codec.Fits C-Codec.encoded saver.codec
+              (λ index. specs.quantized_if C-Codec.quantized saver.codec (specs.baseline_singleton saver.key ends (Some baseline) index)) row
+    };
+    ghost loads_saved = {
+        λ sides world saved now storage removals matches single whole is_key.
+          singleton_can_load C-Codec.quantized C-Codec.Fits C-Codec.encoded sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
+            sides.sent sides.got world saved now storage removals matches
+            (is_single_too C-Codec.quantized C-Codec.Fits C-Codec.encoded sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
+            sides.sent sides.got world saved now storage removals matches single is_key) whole
+    };
+    ghost applies_saved = {
+        λ sides world saved baseline baseline' now storage removals matches single changed is_key.
+          singleton_can_apply C-Codec.quantized C-Codec.Fits C-Codec.encoded sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
+            sides.sent sides.got world saved now storage removals matches
+            (is_single_too C-Codec.quantized C-Codec.Fits C-Codec.encoded sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
+            sides.sent sides.got world saved now storage removals matches single is_key) baseline baseline' changed
     };
     ghost Matches = { λ sender receiver. sender.codec ≡ receiver.codec };
     ghost Copies = {
@@ -830,7 +900,15 @@ pub trait Serializers {
                     component.entities)
                   component.entities.members every
               × (rows ≡ specs.kept_rows (K-RowFilter.keeps kept.now) every)
-        };
+        }
+        ensures serialized { (rows : _) → result ≡ Ok rows → (entry : _) × (specs.first_serializer (entries self.now) id ≡ Some entry) };
+
+    /// `CanLoad` and `CanApply` of the first serializer for the component. It may still refuse a registry whose key its own isn't
+    /// a clone of.
+    ghost CanLoad: {
+        Self → specs.Entity → specs.Ends → Option specs.World → specs.World → specs.Storage → List specs.Removal → Type 0
+    };
+    ghost CanApply: { Self → specs.Entity → specs.Ends → specs.World → specs.World → specs.Storage → List specs.Removal → Type 0 };
 
     fn load(
         &self,
@@ -845,6 +923,9 @@ pub trait Serializers {
         ensures installs {
             result ≡ Ok tt → specs.Kept registry.old registry.new
               × specs.Changes registry id (Installs self.now id this-call.ends (specs.now_of baseline) storage.now removals.now)
+        }
+        ensures accepts {
+            CanLoad self.now id this-call.ends (specs.now_of baseline) registry.old storage.now removals.now → specs.IsOkIfKeysAre result
         };
 
     /// What `apply` makes of the component, by the first serializer for it.
@@ -873,6 +954,8 @@ pub trait Serializers {
     ghost marked_lag: { specs.AllMarkedLag Marks Lags IsUpToDate };
     ghost cleared_mark: { specs.AllClearedMark Marks };
     ghost copies_share: { specs.AllCopiesShare Matches Copies SharesBaseline };
+    ghost load_saved: { specs.AllLoadSaved entries Saves CanLoad Matches };
+    ghost apply_saved: { specs.AllApplySaved entries Saves CanApply Matches SharesBaseline };
 
     fn apply(
         &self,
@@ -888,6 +971,9 @@ pub trait Serializers {
             result ≡ Ok tt → specs.Kept registry.old registry.new
               × specs.Changes registry id
                   (Applies self.now id this-call.ends baseline.now registry.old.entities.entities storage.now removals.now)
+        }
+        ensures accepts {
+            CanApply self.now id this-call.ends baseline.now registry.old storage.now removals.now → specs.IsOkIfKeysAre result
         };
 }
 
@@ -895,6 +981,10 @@ impl Serializers for () {
     ghost entries = { λ _. [] };
     ghost Saves = { λ _ _ _ _ _. ⊥ };
     ghost Installs = { λ _ _ _ _ _ _ _ _. ⊥ };
+    ghost CanLoad = { λ _ _ _ _ _ _ _. ⊥ };
+    ghost CanApply = { λ _ _ _ _ _ _ _. ⊥ };
+    ghost load_saved = { λ _ _ _ _ _ _ _ _ _ _ _ _ whole. no_serializer whole.serialized };
+    ghost apply_saved = { λ _ _ _ _ _ _ _ _ _ _ _ _ _ _ changed. no_serializer changed.serialized };
     ghost Matches = { λ _ _ _ _. ⊤ };
     ghost matches_by_name = { λ _ _ _ _ _ _ _ _ _. tt };
     ghost Copies = { λ _ _ _ _. ⊥ };
@@ -954,6 +1044,26 @@ impl<S: Serializer, Rest: Serializers> Serializers for (S, Rest) {
         λ pair component ends baseline storage removals old new. specs.ByFirst (specs.is_entity (S-Serializer.id pair.0) component)
           (S-Serializer.Installs pair.0 ends baseline storage removals old new)
           (Rest-Serializers.Installs pair.1 component ends baseline storage removals old new)
+    };
+    ghost CanLoad = {
+        λ pair component ends baseline world storage removals. specs.ByFirst (specs.is_entity (S-Serializer.id pair.0) component)
+          (S-Serializer.CanLoad pair.0 ends baseline world storage removals)
+          (Rest-Serializers.CanLoad pair.1 component ends baseline world storage removals)
+    };
+    ghost CanApply = {
+        λ pair component ends baseline world storage removals. specs.ByFirst (specs.is_entity (S-Serializer.id pair.0) component)
+          (S-Serializer.CanApply pair.0 ends baseline world storage removals)
+          (Rest-Serializers.CanApply pair.1 component ends baseline world storage removals)
+    };
+    ghost load_saved = {
+        pair_loads_saved S-Serializer.id S-Serializer.payload S-Serializer.fits S-Serializer.Matches Rest-Serializers.entries
+          Rest-Serializers.Saves Rest-Serializers.Matches S-Serializer.CanLoad Rest-Serializers.CanLoad S-Serializer.loads_saved
+          Rest-Serializers.load_saved
+    };
+    ghost apply_saved = {
+        pair_applies_saved S-Serializer.id S-Serializer.payload S-Serializer.fits S-Serializer.Matches Rest-Serializers.entries
+          Rest-Serializers.Saves Rest-Serializers.Matches S-Serializer.CanApply Rest-Serializers.CanApply S-Serializer.SharesBaseline
+          Rest-Serializers.SharesBaseline S-Serializer.applies_saved Rest-Serializers.apply_saved
     };
     ghost Matches = {
         λ sender receiver world restored. S-Serializer.Matches sender.0 receiver.0

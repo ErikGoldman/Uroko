@@ -5,6 +5,7 @@ from Rattle.registry.types use Singleton, component-Role as Role
 from RattleGenerated.Prelude use ThisTarget
 mod Registry ⦃this_target : ThisTarget⦄ where
 
+from Rattle.registry.specs.Lemmas.Worlds use is_on_holder
 from RattleGenerated.Prelude use
     ◌++◌, ◌∷◌, [], Bool, List, None, Option, Some, cond, false, not, ◌&&◌, inl, inr, refl, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌↔◌
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
@@ -468,7 +469,7 @@ holder_has : {world : World} {id : Entity} {component : Component} {kind : Optio
     → IsIn world.holder.index component.entities.members
 holder_has {world} {id} {component} valid found kind =
     let (at, _) = found_at world id component found in
-    valid.singletons_held id.index component at (grind only (sym (ap kind_if_some found) ∙ kind))
+    is_on_holder world.holder component (valid.singletons_held id.index component at (grind only (sym (ap kind_if_some found) ∙ kind)))
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄
     ⦃column_read : column-Column-read-Hidden {𝓁}⦄ ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄

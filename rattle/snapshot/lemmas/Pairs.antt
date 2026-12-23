@@ -5,8 +5,8 @@ mod Pairs where
 from Rattle.registry.specs use is_internal
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use not, ◌&&◌,
-    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
-from Rattle.registry.specs use World, alive, component_at, id_if_some, is_entity
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, length, refl, take, true, ⊤, ℕ, ◌⊎◌, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.registry.specs use IsRegistry, World, alive, component_at, id_if_some, is_entity
 from Rattle.registry.specs.Components use Component
 from Rattle.snapshot.specs use Entity, Pairwise, components_below, kept_rows, listed
 from Rattle.persist.types use rows-Row as Row
@@ -167,3 +167,36 @@ kept_pushed keeps (first ∷ rest) row = grind only (kept_pushed keeps rest row)
 pub kept_every : (every : List Row) → kept_rows (λ _. true) every ≡ every
 kept_every [] = refl
 kept_every (first ∷ rest) = ap (λ them. first ∷ them) (kept_every rest)
+
+-- An item of two lists together is of one or the other.
+pub in_either : {A : Type 0} (one two : List A) (place : ℕ) {it : A} → get_elem? (one ++ two) place ≡ Some it
+    → (get_elem? one place ≡ Some it) ⊎ ((place' : ℕ) × (get_elem? two place' ≡ Some it))
+in_either [] _ place at = inr (place, at)
+in_either (_ ∷ _) _ zero at = inl at
+in_either (_ ∷ one) two (suc place) at = in_either one two place at
+
+-- What is listed is a component that the world has, and is saved.
+abbrev pub IsListed : (Entity → Bool) → World → Component → Type 0
+IsListed selected world component = (component_at world component.id ≡ Some component)
+    × ((not (is_internal component.role) && selected component.id) ≡ true)
+
+pub below_is : (selected : Entity → Bool) (world : World) → IsRegistry world → (count place : ℕ) (component : Component)
+    → get_elem? (components_below selected world count) place ≡ Some component → IsListed selected world component
+below_is selected world valid zero place component never = absurd (grind only never)
+below_is selected world valid (suc count) place component at =
+    elim (in_either (components_below selected world count) (listed selected (world.components count)) place at) [
+      | inl before ↦ below_is selected world valid count place component before
+      | inr (place', here) ↦ by_component (world.components count) refl place' here
+    ]
+  where
+    by_component : (it : Option Component) → world.components count ≡ it → (place : ℕ) → get_elem? (listed selected it) place ≡ Some component
+        → IsListed selected world component
+    by_component None _ _ never = absurd (grind only never)
+    by_component (Some it) is place here = by_saved (not (is_internal it.role) && selected it.id) refl place here
+      where
+        by_saved : (saved : Bool) → (not (is_internal it.role) && selected it.id) ≡ saved → (place : ℕ)
+            → get_elem? (cond (not (is_internal it.role) && selected it.id) [ it ] []) place ≡ Some component → IsListed selected world component
+        by_saved true saved zero here =
+            subst (IsListed selected world) (grind only (saved, here)) (own_component world count it is (valid.registered count it is).0, saved)
+        by_saved true saved (suc _) here = absurd (grind only (saved, here))
+        by_saved false saved _ here = absurd (grind only (saved, here))

@@ -2,51 +2,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod ForTests ⦃this_target : ThisTarget⦄ where
 
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from native.List use get_elem?
+from Rattle.persist.specs use Body
 from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden
 from Rattle.snapshot.crate.given use
-    tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-V-F-G-P-edit-given, tracker-tests-follow-given,
-    tracker-tests-track-given
-from Rattle.snapshot.specs use AreReadable, Frame, IsKeyOf, IsSchemaFor, IsSingletonOf, MakesOnly, Reaches, ReceivesAll, SameSchema, World, Written, mapped, selects
+    tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-V-F-G-P-edit-given,
+    tests-serving-connect-given, tests-serving-serve-given
+from Rattle.snapshot.specs use Arrives, Ends, Entity, HasServed, History, IsKeyOf, IsLinked, IsSchemaFor, IsSingletonOf, MakesOnly, Reaches, Serves, World, selects
 from Rattle.snapshot.specs.Lemmas.Editing use IsEditedBoth
-from Rattle.snapshot.specs.Lemmas.Following use KeepsInSync
 from Rattle.std.contracts use string-String-read-Hidden
-from RattleGenerated.Prelude use List, None, ◌++◌, ◌≡◌
-
--- Whoever received every frame so far is in sync, if the last was sent, and no component was registered or unregistered.
-abbrev pub tracker-tests-track {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → tracker-tests-track-given {𝓁, _} generics
-tracker-tests-track generics = record {
-  loop-frame = λ now.
-      let start = now.args.tracker.old in
-      let sender = start.serializers in
-      let ends = now.this-call.ends in
-      SameSchema now.args.source.old now.source.old
-      × (now.tracker.old.serializers ≡ sender) × (now.tracker.old.selection ≡ start.selection)
-      × Reaches generics.S-FnMut.post start.schema now.tracker.old.schema
-      × (frames : List Frame) × Written generics.W-FnMut.post start.write frames now.tracker.old.write
-          × KeepsInSync generics.T-Serializers.Matches generics.T-Serializers.Copies generics.T-Serializers.SharesBaseline generics.T-Serializers.Marks
-              generics.T-Serializers.Lags generics.T-Serializers.IsUpToDate
-              generics.T-Serializers.entries generics.T-Serializers.Saves generics.T-Serializers.Installs generics.T-Serializers.Applies
-              generics.T-Serializers.copies_are_current generics.T-Serializers.copies_share generics.T-Serializers.bring_up_to_date
-              generics.T-Serializers.marked_lag generics.T-Serializers.matches_by_name generics.T-Serializers.loads_copies sender ends
-              (selects start.selection.include start.selection.exclude) now.args.source.old now.tracker.old.tracked frames now.source.old;
-}
-
--- What the receiver has is what the packets so far made.
-abbrev pub tracker-tests-follow {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
-    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → tracker-tests-follow-given {𝓁, _} generics
-tracker-tests-follow generics = record {
-  loop-packet = λ now. AreReadable now.packet-iterator × Reaches generics.R-FnMut.post now.args.schema.old now.schema.old
-      × (done : List Frame) × (now.packet-iterator-initial ≡ done ++ now.packet-iterator)
-          × ((sender : generics.T.Value) (source : World)
-              → let IsSchema = IsSchemaFor (generics.T-Serializers.Matches sender now.receiver.now) source in
-                MakesOnly generics.R-FnMut.post now.args.schema.old IsSchema
-              → ReceivesAll (λ id ends. generics.T-Serializers.Installs now.receiver.now id ends None) (generics.T-Serializers.Applies now.receiver.now)
-                  now.this-call.ends IsSchema done
-                  (mapped (λ it. record { baseline = it.baseline; copy = it.copy; state_token = it.state_token }) now.now));
-}
+from RattleGenerated.Prelude use Bool, None, Some, [], length, ℕ, ◌∷◌, ◌≡◌
 
 -- Whatever has changed is marked before each command.
 abbrev pub tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-V-F-G-P-edit {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
@@ -60,4 +27,34 @@ tests-editing-impl-Edits-Typed-A-C-Singleton-B-D-for-Script-A-B-V-F-G-P-edit gen
       let time = now.sender.now.1.0.key in
       IsKeyOf now.registry.old key × IsSingletonOf now.registry.old time
       × IsEditedBoth key time now.this-call.ends (selects now.selection.now.include now.selection.now.exclude) now.args.registry.old now.registry.old;
+}
+
+-- The one listener is what the tracker became by a broadcast for each turn so far.
+abbrev pub tests-serving-serve {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → tests-serving-serve-given {𝓁, _} generics
+tests-serving-serve generics = record {
+  loop-turn = λ now. (first : _) × (is : _) × (history : History) × (now.args.frames.old.listeners ≡ [ Some first ])
+      × (now.frames.old.listeners ≡ [ Some is ]) × (length history ≡ now.turn)
+      × HasServed generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries generics.T-Serializers.Saves
+              generics.T-Serializers.Installs generics.T-Serializers.CanLoad
+          first.serializers now.this-call.ends (selects first.selection.include first.selection.exclude) now.args.source.old
+          generics.W-FnMut.post generics.S-FnMut.post first is history now.source.old;
+}
+
+-- Whatever arrived so far, the receiver has what the server had at some turn.
+abbrev pub tests-serving-connect {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _) → tests-serving-connect-given {𝓁, _} generics
+tests-serving-connect generics = record {
+  loop-network = λ now. (now.receiver.old.serializers ≡ now.args.receiver.old.serializers)
+      × Reaches generics.R-FnMut.post now.args.receiver.old.schema now.receiver.old.schema
+      × ((sender : generics.T.Value) (sent : Ends) (selected : Entity → Bool) (start : World) (history : History)
+        → Serves generics.T-Serializers.Matches generics.T-Serializers.Marks generics.T-Serializers.entries generics.T-Serializers.Saves
+              generics.T-Serializers.Installs generics.T-Serializers.CanLoad sender sent selected start history
+        → MakesOnly generics.R-FnMut.post now.args.receiver.old.schema
+            (IsSchemaFor (generics.T-Serializers.Matches sender now.args.receiver.old.serializers) start)
+        → ((place : ℕ) (body : Body) → get_elem? now.args.packets.now place ≡ Some body → Arrives history body)
+        → now.args.receiver.old.held ≡ None
+        → IsLinked generics.T-Serializers.Matches generics.T-Serializers.SharesBaseline generics.T-Serializers.IsUpToDate
+            (record { sender = sender; receiver = now.args.receiver.old.serializers; sent = sent; got = now.this-call.ends }) selected start history
+            now.receiver.old.held);
 }

@@ -4,6 +4,7 @@ from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use ◌||◌, ThisTarget
 mod Restore ⦃this_target : ThisTarget⦄ where
 
+from Rattle.registry.specs use IsHeldBy
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, inl, inr, length, refl, true, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
 from Rattle.storage.specs.Lemmas.Lists use is_in_at, is_in_if_placed, place_of_at, place_of_in
@@ -228,7 +229,7 @@ restored_valid old column store new list valid is_column are survive cleared = r
   singletons_held = λ index component at single.
     let (was, old_at, kept) = old_of old.components new index component cleared at in
     let same = kept_whole was component kept (grind only single) in
-    subst (λ it. IsIn old.holder.index it.entities.members) (sym same)
+    subst (IsHeldBy old.holder) (sym same)
       (valid.singletons_held index was old_at (sym (ap (λ it. is_singleton it.role) same) ∙ single));
   names_differ = λ index index' component component' at at' named same_name.
     let (was, old_at, kept) = old_of old.components new index component cleared at in

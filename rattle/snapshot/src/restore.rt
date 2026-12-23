@@ -46,6 +46,10 @@ pub fn restore<T: Serializers>(mut registry: Registry, body: Body, serializers: 
         (restored : _) → result ≡ Ok restored
         → specs.IsRestoreOf (λ id ends. T-Serializers.Installs serializers.now id ends None) this-call.ends registry body restored
     }
+    ensures like { (restored : _) → result ≡ Ok restored → specs.IsLike registry restored }
+    ensures accepts {
+        specs.CanRestore (λ id. T-Serializers.CanLoad serializers.now id this-call.ends None) registry body → specs.IsOkIfKeysAre result
+    }
     panics_only_if { ⊤ }
 {
     if body.baseline_token != 0 || !body.has_entities {
@@ -83,6 +87,7 @@ pub(crate) fn component_named(registry: &Registry, names: &[String], name: u32) 
     ensures named {
         (id : _) → result ≡ Ok id → (text : _) × (get_elem? names.now name ≡ Some text) × specs.HasName registry.now id text
     }
+    ensures accepts { specs.IsFound registry.now names.now name → (id : _) × (result ≡ Ok id) }
 {
     let Some(text) = names.get(name as usize) else { return Err(RestoreError::UnknownName(name)) };
     match registry.find(text) {
@@ -104,6 +109,10 @@ fn restore_storage<T: Serializers>(
         result ≡ Ok tt → specs.Kept registry.old registry.new
           × specs.Changes registry id
               (specs.IsInstalled storage.now (T-Serializers.Installs serializers.now id this-call.ends (specs.now_of baseline) storage.now))
+    }
+    ensures accepts {
+        specs.CanTake specs.RestoreFits (λ id. T-Serializers.CanLoad serializers.now id this-call.ends (specs.now_of baseline)) registry.old id storage.now
+        → specs.IsOkIfKeysAre result
     }
 {
     let tag = registry.is_tag(id);
@@ -133,6 +142,7 @@ pub(crate) fn rows_of(storage: &Storage) -> Vec<Row>
 
 pub(crate) fn removals_of(id: Entity, storage: &Storage) -> Result<Vec<Removal>, RestoreError>
     ensures { (removals : _) → result ≡ Ok removals → specs.Pairwise specs.IsLoaded storage.now.removals removals }
+    ensures accepts { specs.AreRemovals storage.now.removals → (removals : _) × (result ≡ Ok removals) }
 {
     let mut removals: Vec<Removal> = Vec::new();
     for place in 0..storage.removals.len() {

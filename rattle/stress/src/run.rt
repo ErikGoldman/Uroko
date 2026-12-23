@@ -1,10 +1,13 @@
+use bit_buffer::BitBuffer;
+use persist::read_body;
 use registry::DirtyFrames;
-use snapshot::{DirtySnapshotTracker, FrameKind, Selection, SerializerError, TrackerError};
+use snapshot::{DirtySnapshotTracker, FrameKind, ReceiveError, Selection, SerializerError, SnapshotReceiver, TrackerError};
 
 use crate::chores::Chores;
 use crate::link::{Link, Packet};
+use crate::model::Model;
 use crate::random::Random;
-use crate::receiver::{Receiver, serializers};
+use crate::serializers::serializers;
 use crate::world::World;
 
 const MOST_EDITS: usize = 40;
@@ -16,6 +19,8 @@ pub struct Tally {
     pub deltas: u64,
     pub failed: u64,
     pub lost: u64,
+    /// Frames that arrived again, or late, and were refused.
+    pub stale: u64,
     pub job_runs: u64,
     /// Frames after which the receiver had what the sender has.
     pub in_sync: u64,
@@ -27,6 +32,7 @@ impl Tally {
         self.deltas += other.deltas;
         self.failed += other.failed;
         self.lost += other.lost;
+        self.stale += other.stale;
         self.job_runs += other.job_runs;
         self.in_sync += other.in_sync;
     }
@@ -41,7 +47,8 @@ pub fn run(seed: u64, frames: u64) -> Tally {
         world.registry.declare_owned_group(&owned).unwrap();
     }
     let mut chores = Chores::new(&mut world, random.below(5));
-    let mut receiver = Receiver::new(&world.keys);
+    let receivers_keys = world.keys.clone();
+    let mut receiver = SnapshotReceiver::new(serializers(&world.keys), move || receivers_keys.schema());
     let link = Link::new();
     let mut dirty_frames = DirtyFrames::new();
     let (keys, sending) = (world.keys.clone(), link.clone());
@@ -49,13 +56,14 @@ pub fn run(seed: u64, frames: u64) -> Tally {
     let tracker = DirtySnapshotTracker::new(serializers(&keys), Selection::every(), move || keys.schema(), full_every, move |frame| {
         sending.send(frame)
     });
-    let _ = dirty_frames.subscribe(Box::new(tracker));
+    let _ = dirty_frames.subscribe(tracker);
 
     let mut tally = Tally::default();
-    // Whether each frame since the last full snapshot arrived, and that did too.
-    let mut has_all = false;
+    // The model at the last frame that the receiver took, and that frame's count.
+    let mut taken: Option<(Model, u64)> = None;
+    let mut arrived: Vec<BitBuffer> = Vec::new();
     let mut last_failed = false;
-    for _ in 0..frames {
+    for count in 1..=frames {
         for _ in 0..random.below(MOST_EDITS) {
             world.edit(&mut random);
         }
@@ -71,7 +79,6 @@ pub fn run(seed: u64, frames: u64) -> Tally {
             Packet::Failed(error) => {
                 assert!(Some(error) == unsaved.map(|id| TrackerError::Serializer(SerializerError::NoSerializer(id))));
                 tally.failed += 1;
-                has_all = false;
                 last_failed = true;
             }
             Packet::Sent(kind, bits) => {
@@ -84,18 +91,30 @@ pub fn run(seed: u64, frames: u64) -> Tally {
                 }
                 if random.one_in(10) {
                     tally.lost += 1;
-                    has_all = false;
                 } else {
-                    has_all = has_all || kind == FrameKind::Full;
-                    receiver.receive(kind, bits);
-                    assert!(receiver.current().is_some() == has_all, "the receiver knows whether it lacks a frame");
+                    let follows = matches!(&taken, Some((_, last)) if last + 1 == count);
+                    let result = receiver.receive(read_body(&mut bits.clone()).unwrap());
+                    if kind == FrameKind::Full || follows {
+                        assert!(result.is_ok(), "a frame that the receiver can take was refused: {result:?}");
+                        taken = Some((world.model.rounded(), count));
+                        tally.in_sync += 1;
+                    } else {
+                        assert!(result == Err(ReceiveError::Missed));
+                    }
+                    arrived.push(bits);
                 }
             }
         }
-        if has_all {
-            let Some(current) = receiver.current() else { panic!("the receiver has a copy") };
-            world.model.rounded().check(current, &world.keys, "receiver");
-            tally.in_sync += 1;
+        if taken.is_some() && !arrived.is_empty() && random.one_in(4) {
+            // At most the frame that the receiver has, or one that it couldn't take and still can't.
+            let mut again = arrived[random.below(arrived.len())].clone();
+            assert!(receiver.receive(read_body(&mut again).unwrap()).is_err());
+            tally.stale += 1;
+        }
+        match (&taken, receiver.current()) {
+            (Some((model, _)), Some(current)) => model.check(current, &world.keys, "receiver"),
+            (None, None) => {}
+            _ => panic!("the receiver has a copy once it took a frame"),
         }
         if let Some(unsaved) = unsaved {
             assert!(world.registry.destroy_component(unsaved));

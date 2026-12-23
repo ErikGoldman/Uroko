@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Restore ⦃this_target : ThisTarget⦄ where
 
+
 from Rattle.snapshot.specs.Lemmas.Pairs use
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
@@ -74,6 +75,9 @@ from Rattle.snapshot.specs use payload_of
 from Rattle.storage.specs.Columns use now_of
 from RattleGenerated.Prelude use None, Option, inl, inr
 from std.List use append-nil
+from Rattle.snapshot.specs.Lemmas.Accepting use like_changed, like_cleared, like_through, taken_once
+from Rattle.snapshot.specs.Accepting use IsFound
+from Rattle.snapshot.specs.Lemmas.Pairs use inside_of
 from std.Path use ap, subst, sym, ◌∙◌
 
 
@@ -258,6 +262,40 @@ decoded_rows-returns-clause-values generics known values is_ok =
       (paired_all Reads rows known.loop-place.values
         (subst (λ k. Pairwise Reads (take k rows) known.loop-place.values) every known.loop-place.invariant.1))
 
+-- A row that its codec encoded has bits, which decode.
+pub decoded_rows-returns-else-value-clause-accepts {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.decoded_rows-returns-else-value-clause-accepts-goal {𝓁}
+decoded_rows-returns-else-value-clause-accepts generics known encoded =
+    let bits = known.parts-heads.result.1.now.bits in
+    let head = known.element-heads.value in
+    let found : get_elem? known.args.storage.now.rows known.loop-place.place ≡ Some (row_in bits head) =
+      ap (λ them. get_elem? them known.loop-place.place) known.parts-heads.ensures.rows
+      ∙ row_at bits known.parts-heads.result.0.now known.loop-place.place head known.element-heads.is in
+    let (_, _, payload) = encoded known.loop-place.place (row_in bits head) found in
+    absurd (grind only (sym (ap (value_in bits) known.in-None.is) ∙ payload))
+
+pub decoded_rows-returns-in_err-decoded-clause-accepts {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.decoded_rows-returns-in_err-decoded-clause-accepts-goal {𝓁}
+decoded_rows-returns-in_err-decoded-clause-accepts generics known encoded =
+    let bits = known.parts-heads.result.1.now.bits in
+    let codec = known.args.codec.now in
+    let head = known.element-heads.value in
+    let span = known.in-Some.field-0 in
+    let found : get_elem? known.args.storage.now.rows known.loop-place.place ≡ Some (row_in bits head) =
+      ap (λ them. get_elem? them known.loop-place.place) known.parts-heads.ensures.rows
+      ∙ row_at bits known.parts-heads.result.0.now known.loop-place.place head known.element-heads.is in
+    let (quantized, fits, payload) = encoded known.loop-place.place (row_in bits head) found in
+    let is_encoding : slice span.start span.end known.loop-place.bits.bits ≡ generics.C-Codec.encoded codec known.quantized_at.result quantized =
+      ap (slice span.start span.end) known.loop-place.invariant.0 ∙ ap bits_in (sym (ap (value_in bits) known.in-Some.is) ∙ payload)
+      ∙ ap (λ p. generics.C-Codec.encoded codec p quantized) (sym known.quantized_at.ensures.value) in
+    absurd (grind only (known.decoded.ensures.reads_back quantized fits is_encoding, known.in_err-decoded.is))
+  where
+    bits_in : Option Buffer → List Bool
+    bits_in None = []
+    bits_in (Some it) = it.bits
+
 only_one : {A : Type 0} (items : List A) → length items ≡ 1 → (item : A) × (items ≡ [ item ])
 only_one [] one = absurd (grind only one)
 only_one (item ∷ []) _ = (item, refl)
@@ -266,6 +304,29 @@ only_one (_ ∷ _ ∷ _) one = absurd (omega only one)
 none_of : {A : Type 0} (items : List A) → eqb (length items) 0 ≡ true → items ≡ []
 none_of [] _ = refl
 none_of (_ ∷ _) none = absurd (grind only none)
+
+-- The holder's row, encoded, always decodes.
+pub impl-Serializer-for-Singleton-T-C-load-returns-in_err-value {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.impl-Serializer-for-Singleton-T-C-load-returns-in_err-value-goal {𝓁}
+impl-Serializer-for-Singleton-T-C-load-returns-in_err-value generics known = record {
+  entities = λ never. absurd (grind only never);
+  installs = λ never. absurd (grind only never);
+  accepts = λ can.
+    let (row, only, _, _, (quantized, fits, payload)) = can known.requires.unnamed-1 in
+    let codec = known.args.self.now.codec in
+    let key = known.args.self.now.key in
+    let found : get_elem? known.args.storage.now.rows 0 ≡ Some row = ap (λ them. get_elem? them 0) only in
+    let index_is : known.member_at-index.result.0 ≡ row.index = λ i. (known.member_at-index.ensures.value row found i).0 in
+    let previous = known.singleton_quantized_at-previous.ensures.value
+          ∙ ap (λ index. quantized_if generics.C-Codec.quantized codec (baseline_singleton key known.this-call.ends (baseline_now known.args.baseline) index)) index_is in
+    let encoding = subst (λ p. row.payload ≡ Some (record { bits = generics.C-Codec.encoded codec p quantized; cursor = 0 })) (sym previous) payload in
+    let (_, copy) = subst (λ it. CopiesValue it known.copy_value.result known.borrow-copy_value.new) encoding (known.copy_value.ensures.value row found) in
+    let copied = known.borrow-copy_value.new.bits in
+    let whole : known.bit_size.result - 0 ≡ length copied = omega only known.bit_size.ensures.value in
+    let is_whole = ap (λ count. take count copied) whole ∙ take_all copied ∙ ap (λ (it : Buffer). it.bits) copy in
+    absurd (grind only (known.decoded-value.ensures.reads_back quantized fits is_whole, known.in_err-value.is));
+}
 
 pub impl-Serializer-for-Singleton-T-C-load-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
     ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ ⦃the-key-SingletonKey-read : key-SingletonKey-read-Hidden {𝓁}⦄
@@ -299,6 +360,7 @@ impl-Serializer-for-Singleton-T-C-load-returns generics known =
         grind only (known.decoded-value.ensures.reads_back quantized fits is_whole, known.in_ok-value.is) in
     let changes = known.restore_singleton-_replaced.ensures.restores in
     record {
+      accepts = λ _. refl;
       entities = λ _. ap (λ (it : World). it.entities) changes.world_is;
       installs = λ _. (known.restore_singleton-_replaced.ensures.keys, record {
         old = changes.old; new = changes.new; found = changes.found; same = changes.same; world_is = changes.world_is;
@@ -330,7 +392,7 @@ restore-restore-loop-place-init generics known =
       others = λ _ _. refl;
       entities = refl;
       holder = refl;
-    })
+    }, like_cleared known.args.registry cleared restored.1 restored.2)
 
 pub restore-restore-loop-place-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
     → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
@@ -365,7 +427,9 @@ restore-restore-loop-place-preserved generics known =
     (record { slots = entities_of.slots; bits = entities_of.bits; store = entities_kept ∙ entities_of.store },
      subst (λ n. Progress after n known.borrow-push.new) (sym wraps)
        (subst (λ world. Progress world (place + 1) known.borrow-push.new) (sym changes.world_is)
-         (subst (λ ids. Progress (with_component before id changes.new) (place + 1) ids) (sym known.push.ensures.value) next)))
+         (subst (λ ids. Progress (with_component before id changes.new) (place + 1) ids) (sym known.push.ensures.value) next)),
+     like_through known.args.registry before after known.loop-place.invariant.2
+       (like_changed (record { old = before; new = after }) id _ changes))
 
 -- Once every storage is installed, the loop's registry is the restore of the body.
 pub restore-restore-returns-clause-installs {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
@@ -396,3 +460,50 @@ restore-restore-returns-clause-installs generics known restored is_ok =
     } in
     subst (λ it. IsRestoreOf Installs known.this-call.ends known.args.registry
         known.args.body it) (sym is_final) built
+
+-- ---- That nothing that can be restored is refused
+
+mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
+    ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ where
+  pub restore-restore-returns-in_err-id-clause-accepts : needs.restore-restore-returns-in_err-id-clause-accepts-goal {𝓁}
+  restore-restore-returns-in_err-id-clause-accepts generics known can =
+      let storage = known.element-value.value in
+      let at = ap (λ list. get_elem? list known.loop-place.place) (sym known.deref-name.ensures.value) ∙ known.element-value.is in
+      let found = can.storages.found known.loop-place.registry ((known.loop-place.invariant.2, known.loop-place.invariant.0)) known.loop-place.place storage (grind only (known.deref-name.ensures.value, known.element-value.is)) in
+      let (id, is_ok) = known.component_named-id.ensures.accepts
+            (subst (λ names. IsFound known.loop-place.registry names storage.name) (grind only known.deref.ensures.value) found) in
+      absurd (grind only (is_ok, known.in_err-id.is))
+
+  pub restore-restore-returns-then-contains-clause-accepts : needs.restore-restore-returns-then-contains-clause-accepts-goal {𝓁}
+  restore-restore-returns-then-contains-clause-accepts generics known can =
+      let storage = known.element-value.value in
+      let id = known.in_ok-id.field-0 in
+      let at : get_elem? known.args.body.storages known.loop-place.place ≡ Some storage = grind only (known.deref-name.ensures.value, known.element-value.is) in
+      let (_, named, has) = known.component_named-id.ensures.named id known.in_ok-id.is in
+      let (before, other, at_before, same) = known.contains.ensures.value.0 known.if-contains.is in
+      let is_id : other ≡ id = same_entity_of other id (grind only same) in
+      absurd (taken_once known.args.body.names known.args.body.storages _ _ _ known.loop-place.place known.loop-place.restored can.storages.are_names can.storages.distinct
+        known.loop-place.invariant.1.installed storage at _ id (grind only (named, known.deref.ensures.value)) has before
+        (grind only (at_before, is_id, known.deref-2.ensures.value)))
+
+  pub restore-restore-returns-in_err-restore_storage-clause-accepts : needs.restore-restore-returns-in_err-restore_storage-clause-accepts-goal {𝓁}
+  restore-restore-returns-in_err-restore_storage-clause-accepts generics known can =
+      let storage = known.element-value-2.value in
+      let at : get_elem? known.args.body.storages known.loop-place.place ≡ Some storage = grind only (known.deref-3.ensures.value, known.element-value-2.is) in
+      let same_storage : known.element-value.value ≡ storage = grind only (known.deref-name.ensures.value, known.element-value.is, at) in
+      let (text, named, has) = known.component_named-id.ensures.named known.in_ok-id.field-0 known.in_ok-id.is in
+      let can_take = can.storages.each known.loop-place.registry ((known.loop-place.invariant.2, known.loop-place.invariant.0)) known.loop-place.place storage at text known.in_ok-id.field-0
+            (grind only (named, known.deref.ensures.value, same_storage)) has in
+      elim (known.restore_storage.ensures.accepts can_take) [
+        | inl (_, ok) ↦ absurd (grind only (ok, known.in_err-restore_storage.is))
+        | inr (id, wrong) ↦ inr (id, grind only (wrong, known.in_err-restore_storage.is))
+      ]
+
+nothing_got : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (got : Option A) → got ≡ None → Rattle.core.specs.Sequences.Slice.Gets Fits Picks got → Fits → ⊥
+nothing_got None _ misses = misses
+nothing_got (Some _) never _ = absurd (grind only never)
+
+pub restore-component_named-returns-else-get-clause-accepts {𝓁} : needs.restore-component_named-returns-else-get-clause-accepts-goal {𝓁}
+restore-component_named-returns-else-get-clause-accepts known (text, named, _, _, _) =
+    absurd (nothing_got known.get-text.result known.in-None.is known.get-text.ensures.value
+      (inside_of known.args.names.now known.args.name text named))

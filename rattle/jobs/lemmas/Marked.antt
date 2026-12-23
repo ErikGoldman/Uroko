@@ -1,0 +1,19 @@
+-- That whatever a job's calls wrote is marked.
+
+mod Marked where
+
+from RattleGenerated.Prelude use List, ⊤, ℕ
+from RattleOwnership.References use MutValue
+from Rattle.jobs.specs.Turns use RanFor
+from Rattle.registry.specs use Entity, Uses
+from Rattle.registry.specs.Lemmas.Marks use calls_marked
+
+-- Each job's calls marked what they wrote, whichever ran first.
+pub ran_marked {𝓁} : {Query Body Item Entry : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0) (entry : Item → Entry)
+    (post : Body → Entity × Entry → ⊤ → Body → Type 𝓁) (Settled : Query → Type 0) (Wrote : (first now : Query) → Type 0)
+    → ((query : Query) → Wrote query query)
+    → ((first old new : Query) (index : ℕ) (item : Item) → Gives old index item new → Wrote first old → Wrote first new)
+    → (query : Query) (body : MutValue Body) (Called : List Entity → Type 0) → RanFor (Uses Gives entry post) Settled query body Called
+    → (last : Query) × Wrote query last × Settled last
+ran_marked Gives entry post Settled Wrote starts gives query body Called (called, last, calls, settled, _) =
+    (last, calls_marked Gives entry post Wrote gives query called (query, body.old) (last, body.new) calls (starts query), settled)

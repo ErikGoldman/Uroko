@@ -21,4 +21,4 @@ pub use receipt::Receipt;
 pub use registry::Reach;
 pub use structural::Edits;
 pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, MIN_SHARED_VALUES, Ran, RunOptions, Stage, dispatch};
-pub use together::{map_both, run_both};
+pub use together::{Bodies, map_both, run_together};

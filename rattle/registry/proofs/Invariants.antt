@@ -3,7 +3,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use None, Some, [], true, length, min, ⊤, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
-from Rattle.registry.crate.given use registry-impl-Registry-show_valid-given
+from Rattle.registry.crate.given use frames-impl-DirtyFrames-L-2-broadcast-given, registry-impl-Registry-show_valid-given
+from Rattle.registry.specs.Frames use EachSawBefore
+from Rattle.storage.contracts use column-Column-read-Hidden
 from Rattle.registry.crate.given use
     registry-impl-Registry-2-find-given, registry-views-impl-Registry-has_all-given,
     registry-views-impl-Registry-has_each-given, registry-views-impl-Registry-has_none-given,
@@ -327,4 +329,14 @@ query-each_listed generics = record {
   loop-which = λ now. KeepsSame generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once now.args.query.old now.query.old
       × Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (now.args.query.old, now.args.body.old)
           (chosen (λ entity. is_alive now.args.entities.now.entities entity && generics.A-Ask.finds now.args.query.old entity) (take now.which now.args.listed.now)) (now.query.old, now.body.old);
+}
+
+-- The listeners before this place have seen the frame.
+abbrev pub frames-impl-DirtyFrames-L-2-broadcast {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄
+    ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → (generics : _) → frames-impl-DirtyFrames-L-2-broadcast-given {𝓁, _} generics
+frames-impl-DirtyFrames-L-2-broadcast generics = record {
+  loop-place = λ now. EachSawBefore (λ old new. generics.L-DirtyFrameListener.Saw old now.this-call.ends now.registry.old new)
+      now.args.self.old.listeners now.self.old.listeners now.place;
 }

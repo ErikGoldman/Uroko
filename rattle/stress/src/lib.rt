@@ -1,11 +1,10 @@
 //! Random runs of a registry, its jobs and its snapshots together. Each seed makes one run: a `World` is edited at
 //! random, directly and by jobs on a pool, next to a plain model of what it should hold, and `DirtyFrames` sends each
-//! frame through a `DirtySnapshotTracker` to a `Receiver` on a `Link` that loses some. The registry has to hold what the
-//! model does after each frame, and so does the receiver, unless a frame since the last full snapshot was lost or
-//! failed: then it has to know that it lacks one.
+//! frame through a `DirtySnapshotTracker` to a `SnapshotReceiver` on a `Link` that loses some, and repeats or delays others.
+//! The registry has to hold what the model does after each frame, and the receiver what the model did at the last frame that
+//! it took. It has to take each frame that it can, and refuse any other for the right reason.
 //!
-//! The crates below prove most of this, but not what `run_jobs` computes, what a write through `lookup` marks, or that
-//! `DirtyFrames` calls a tracker as the proof of the tracker's frames assumes.
+//! The crates below prove most of this, but not what `run_jobs` computes, or what a write through `lookup` marks.
 
 #![targets("x86_64-linux")]
 // So that a failed assertion says what differed.
@@ -15,8 +14,8 @@ mod chores;
 mod link;
 mod model;
 mod random;
-mod receiver;
 mod run;
+mod serializers;
 #[cfg(test)]
 mod tests;
 mod world;

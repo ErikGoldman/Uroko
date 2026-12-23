@@ -192,6 +192,7 @@ capture_delta-returns generics known body is_ok =
       bits = bits;
       slot_bits = all_slots;
       store = known.entity_slots-slots.ensures.image;
+      image = known.entity_slots-slots.ensures.valid;
       entities = subst (λ head. SendsEntities last bits head sent.0 sent.2 sent.1) known.first_free.ensures.value sends;
       changes = subst (λ k. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
           (generics.T-Serializers.entries known.args.serializers.now) (components_below selected world k) known.loop-index.names known.loop-index.storages)

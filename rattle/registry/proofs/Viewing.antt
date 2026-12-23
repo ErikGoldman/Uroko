@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Viewing ⦃this_target : ThisTarget⦄ where
 
+from Rattle.registry.specs.Lemmas.Worlds use is_on_holder
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, not, refl, true, ℕ, ◌&&◌, ◌||◌, ◌<◌, ◌≡◌, ◌∷◌, ◌↔◌
 use Rattle.registry.crate.needs as needs
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
@@ -79,7 +80,7 @@ walks_same (_ ∷ _) _ = grind
 
 mod _ (old packed : World) (regrouped : Regrouped old packed) (valid : IsRegistry packed) where
   held : AreHeld packed
-  held index component found single = some component.entities.members (valid.singletons_held index component found single)
+  held index component found single = some component.entities.members (is_on_holder packed.holder component (valid.singletons_held index component found single))
     where
       some : (members : List ℕ) → IsIn packed.holder.index members → 0 < length members
       some [] never = absurd never

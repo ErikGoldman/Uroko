@@ -1,0 +1,91 @@
+-- What a body has to be so that a registry can't refuse to restore or apply it.
+
+from Rattle.persist.specs use AreNames, Body
+from Rattle.persist.types use body-Removal as Saved
+from Rattle.registry.specs use DeltaFits, HasName, IsTag, name_at, is_internal, is_singleton, RestoreFits, Survives, singleton_at
+from Rattle.registry.types use registry-restore-Row as MemberRow
+from Rattle.snapshot.types use receiver-Held as Held
+from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, HasEntitiesOf, IsLoaded, IsRowOf, IsSame, IsSlot, Pairwise, Removal, Storage, World, component_at, persisted
+from Rattle.storage.specs.Handles use IsImage, store_in
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], true, false, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌↔◌
+from native.List use get_elem?
+
+-- Every removal is one that a sender wrote.
+abbrev pub AreRemovals : List Saved → Type 0
+AreRemovals saved = (place : ℕ) (it : Saved) → get_elem? saved place ≡ Some it → (removal : Removal) × IsLoaded place it removal
+
+-- The registry has a component of the name that this one of the body's names is.
+abbrev pub IsFound : World → List (List ℕ) → ℕ → Type 0
+IsFound world names name = (text : List ℕ) × (get_elem? names name ≡ Some text) × (text ≢ []) × (id : Entity) × HasName world id text
+
+mod _ (Fits : World → List MemberRow → List Removal → Type 0) (CanLoad : Entity → World → Storage → List Removal → Type 0) where
+  -- That nothing of a storage can be refused by the component with this id: it is of the storage's kind, and each removal and row is one
+  -- that it can have.
+  pub record CanTake (world : World) (id : Entity) (storage : Storage) : Type 0 where
+    pub tag : storage.tag ≡ true ↔ IsTag world id
+    pub singleton : singleton_at world id ≡ Some storage.singleton
+    pub flags : AreRemovals storage.removals
+    pub tag_rows : storage.tag ≡ true → (rows : List MemberRow) (removals : List Removal) → Pairwise IsRowOf storage.rows rows
+        → Pairwise IsLoaded storage.removals removals → Fits world rows removals
+    pub loads : storage.tag ≡ false → (removals : List Removal) → Pairwise IsLoaded storage.removals removals → CanLoad id world storage removals
+
+  -- The same of every storage, each for a component of its own, once the body's entities were taken and whatever others were installed.
+  -- `IsDuring` is what is so of the registry in between.
+  pub record CanTakeAll (IsDuring : World → Type 0) (body : Body) : Type 0 where
+    pub are_names : AreNames body.names
+    pub distinct : (one two : ℕ) (storage storage' : Storage) → get_elem? body.storages one ≡ Some storage → get_elem? body.storages two ≡ Some storage'
+        → storage.name ≡ storage'.name → one ≡ two
+    pub found : (now : World) → IsDuring now → (place : ℕ) (storage : Storage) → get_elem? body.storages place ≡ Some storage
+        → IsFound now body.names storage.name
+    pub each : (now : World) → IsDuring now → (place : ℕ) (storage : Storage) → get_elem? body.storages place ≡ Some storage
+        → (text : List ℕ) (id : Entity) → get_elem? body.names storage.name ≡ Some text → HasName now id text → CanTake now id storage
+
+-- A registry with the names, kinds and holder of this one, whatever its members.
+abbrev pub IsLikeAt : (old new : Option Component) → Type 0
+IsLikeAt None new = new ≡ None
+IsLikeAt (Some old) new = (component : Component) × (new ≡ Some component) × IsSame old component
+
+pub record IsLike (world now : World) : Type 0 where
+  pub each : (index : ℕ) → IsLikeAt (world.components index) (now.components index)
+  pub holder : now.holder ≡ world.holder
+
+-- The body's entities are a store's, in which everything that the registry has to keep is alive.
+abbrev pub CanTakeEntities : World → Body → Type 0
+CanTakeEntities world body = (slots : List Entity) → Pairwise IsSlot slots body.entities
+    → IsImage slots body.free_head × Survives (store_in slots body.free_head) world
+
+pub record CanRestore (CanLoad : Entity → World → Storage → List Removal → Type 0) (world : World) (body : Body) : Type 0 where
+  pub baseline_token : body.baseline_token ≡ 0
+  pub has_entities : body.has_entities ≡ true
+  pub entities : CanTakeEntities world body
+  pub storages : CanTakeAll RestoreFits CanLoad (λ now. IsLike world now × HasEntitiesOf body now) body
+
+pub record CanApplyDelta (CanApply : Entity → World → Storage → List Removal → Type 0) (world : World) (token : ℕ) (body : Body) : Type 0 where
+  pub follows : body.baseline_token ≡ token
+  pub entities : body.has_entities ≡ true → CanTakeEntities world body
+  pub storages : CanTakeAll DeltaFits CanApply (λ now. IsLike world now × (body.has_entities ≡ true → HasEntitiesOf body now)
+      × (body.has_entities ≡ false → now.entities ≡ world.entities)) body
+
+-- ---- What a schema has to have
+
+-- That a registry can hold what a snapshot of the world has: a component for each that is saved, of the same name and kind, and none of its own
+-- entities dead in the world.
+pub record CanHold (selected : Entity → Bool) (world schema : World) : Type 0 where
+  pub survives : Survives world.entities schema
+  pub has : (component : Component) → component_at world component.id ≡ Some component → is_internal component.role ≡ false → selected component.id ≡ true
+      → (id : Entity) × (name_at schema id ≡ Some component.name) × (IsTag world component.id ↔ IsTag schema id)
+        × (singleton_at schema id ≡ Some (is_singleton component.role))
+
+-- The registry's own components have no name, and none has a member: no job was added.
+abbrev pub IsBare : World → Type 0
+IsBare world = (index : ℕ) (component : Component) → world.components index ≡ Some component → is_internal component.role ≡ true
+    → (component.name ≡ []) × (component.entities.members ≡ [])
+
+-- What a receiver has to have of a body so that it has to take it: it is news, and is a full snapshot that any schema of its can take, or a
+-- delta of just the state that it has, which its copy can take.
+pub data CanReceive {𝓁} (CanLoad : Entity → World → Storage → List Removal → Type 0) (CanApply : (baseline : World) → Entity → World → Storage → List Removal → Type 0)
+    (IsSchema : World → Type 𝓁) (body : Body) (held : Option Held) : Type 𝓁 where
+  take_full : (body.baseline_token ≡ 0) → ((has : Held) → held ≡ Some has → has.state_token < body.state_token) → ((schema : World) → IsSchema schema → CanRestore CanLoad schema body)
+      → CanReceive CanLoad CanApply IsSchema body held
+  take_delta : (has : Held) → held ≡ Some has → has.state_token < body.state_token → (body.baseline_token ≡ 0 → ⊥)
+      → CanApplyDelta (CanApply has.baseline) has.copy has.state_token body → CanReceive CanLoad CanApply IsSchema body held

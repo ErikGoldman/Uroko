@@ -7,7 +7,10 @@ pub mod Syncing
 pub mod Lagging
 pub mod Marking
 pub mod Chains
-pub mod Following
+pub mod Encoding
+pub mod Recovering
+pub mod Linking
+pub mod Accepting
 pub mod Keeping
 pub mod Advancing
 pub mod Editing

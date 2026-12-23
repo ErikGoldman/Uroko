@@ -1,10 +1,11 @@
 //! That two jobs leave the same values run at once as run one after another.
 
 use parallel::{CallingThread, Pool, Workers};
-use registry::{Key, Registry};
+use core::marker::Unconditional;
+use registry::{Entry, Key, Registry, Writes, write};
 use storage::Entity;
 
-use crate::map_both;
+use crate::{map_both, run_together};
 
 /// `map_both` with two functions that have one result each, so every pool is proved to leave the same values.
 #[partial]
@@ -23,6 +24,84 @@ fn step_both<P: Pool>(registry: &mut Registry, counts: &Key<u32>, bits: &Key<u32
     let one_more = |_: Entity, n: u32| -> u32 ensures { result ≡ (n + 1) % 2 ^ 32 } { n.wrapping_add(1) };
     let tripled = |_: Entity, n: u32| -> u32 ensures { result ≡ (n * 3) % 2 ^ 32 } { n.wrapping_mul(3) };
     map_both(registry, (counts, one_more), (bits, tripled), pool)
+}
+
+/// Three jobs, each of which sets a component's values by a function of what was there.
+#[partial]
+#[must_use]
+fn map_three<P, F, G, H>(registry: &mut Registry, keys: (&Key<u32>, &Key<u32>, &Key<u32>), first: F, second: G, third: H, pool: Option<&P>) -> bool
+where
+    P: Pool,
+    F: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    G: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    H: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    requires { specs.IsKeyOf registry.old keys.0.now × specs.IsKeyOf registry.old keys.1.now × specs.IsKeyOf registry.old keys.2.now }
+    ensures first { result ≡ true → specs.MapsEach (λ entity was. F-Fn.post first (entity, was)) keys.0.now this-call.ends registry.old registry.new }
+    ensures second { result ≡ true → specs.MapsEach (λ entity was. G-Fn.post second (entity, was)) keys.1.now this-call.ends registry.old registry.new }
+    ensures third { result ≡ true → specs.MapsEach (λ entity was. H-Fn.post third (entity, was)) keys.2.now this-call.ends registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    let mut one = move |entity: Entity, entry: Entry<Writes<u32>>| ensures { F-Fn.post first (entity, entry.field-0.old) entry.field-0.new } {
+        let Entry(value) = entry;
+        *value = first(entity, *value);
+    };
+    let mut two = move |entity: Entity, entry: Entry<Writes<u32>>| ensures { G-Fn.post second (entity, entry.field-0.old) entry.field-0.new } {
+        let Entry(value) = entry;
+        *value = second(entity, *value);
+    };
+    let mut three = move |entity: Entity, entry: Entry<Writes<u32>>| ensures { H-Fn.post third (entity, entry.field-0.old) entry.field-0.new } {
+        let Entry(value) = entry;
+        *value = third(entity, *value);
+    };
+    let asks = (write(keys.0), (write(keys.1), (write(keys.2), ())));
+    run_together(registry, &asks, (&mut one, (&mut two, (&mut three, ()))), pool)
+}
+
+/// Runs the same three jobs in two registries that have the same values, in one on the pool and in the other on none. If each function
+/// has one result for an entity and a value, both registries have the same values after, whatever the pool does.
+#[partial]
+#[must_use]
+fn a_pool_changes_nothing<P, F, G, H>(
+    one: &mut Registry,
+    other: &mut Registry,
+    keys: (&Key<u32>, &Key<u32>, &Key<u32>),
+    others_keys: (&Key<u32>, &Key<u32>, &Key<u32>),
+    first: F,
+    second: G,
+    third: H,
+    pool: &P,
+) -> bool
+where
+    P: Pool,
+    F: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    G: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    H: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    requires keys { specs.IsKeyOf one.old keys.0.now × specs.IsKeyOf one.old keys.1.now × specs.IsKeyOf one.old keys.2.now }
+    requires others_keys {
+        specs.IsKeyOf other.old others_keys.0.now × specs.IsKeyOf other.old others_keys.1.now × specs.IsKeyOf other.old others_keys.2.now
+    }
+    requires one_result {
+        ((entity : _) (was x y : ℕ) → F-Fn.post first (entity, was) x → F-Fn.post first (entity, was) y → x ≡ y)
+        × ((entity : _) (was x y : ℕ) → G-Fn.post second (entity, was) x → G-Fn.post second (entity, was) y → x ≡ y)
+        × ((entity : _) (was x y : ℕ) → H-Fn.post third (entity, was) x → H-Fn.post third (entity, was) y → x ≡ y)
+    }
+    requires alike {
+        (entity : _)
+        → (specs.value_of keys.0.now this-call.ends one.old entity ≡ specs.value_of others_keys.0.now this-call.ends other.old entity)
+          × (specs.value_of keys.1.now this-call.ends one.old entity ≡ specs.value_of others_keys.1.now this-call.ends other.old entity)
+          × (specs.value_of keys.2.now this-call.ends one.old entity ≡ specs.value_of others_keys.2.now this-call.ends other.old entity)
+    }
+    ensures {
+        result ≡ true → (entity : _)
+        → (specs.value_of keys.0.now this-call.ends one.new entity ≡ specs.value_of others_keys.0.now this-call.ends other.new entity)
+          × (specs.value_of keys.1.now this-call.ends one.new entity ≡ specs.value_of others_keys.1.now this-call.ends other.new entity)
+          × (specs.value_of keys.2.now this-call.ends one.new entity ≡ specs.value_of others_keys.2.now this-call.ends other.new entity)
+    }
+    panics_only_if { ⊤ }
+{
+    let on_pool = map_three(one, keys, first, second, third, Some(pool));
+    let on_none = map_three::<CallingThread, F, G, H>(other, others_keys, first, second, third, None);
+    on_pool && on_none
 }
 
 const ENTITIES: u32 = 100;
@@ -75,4 +154,41 @@ fn two_jobs_that_write_one_component_are_refused()
     let Ok(counts) = registry.register::<u32>("counts") else { panic!() };
     assert!(registry.owns(&counts));
     assert!(!step_both::<CallingThread>(&mut registry, &counts, &counts, None));
+}
+
+#[test]
+#[partial]
+fn three_jobs_leave_the_same_on_a_pool_as_on_none() {
+    let filled = || {
+        let mut registry = Registry::new();
+        let keys = (registry.register::<u32>("a").unwrap(), registry.register::<u32>("b").unwrap(), registry.register::<u32>("c").unwrap());
+        let mut entities = Vec::new();
+        for n in 0..ENTITIES {
+            let entity = registry.create();
+            for key in [&keys.0, &keys.1, &keys.2] {
+                assert!(registry.owns(key) && registry.add(key, entity, n).is_ok());
+            }
+            entities.push(entity);
+        }
+        (registry, keys, entities)
+    };
+    let one_more = |_: Entity, n: u32| -> u32 { n.wrapping_add(1) };
+    let tripled = |_: Entity, n: u32| -> u32 { n.wrapping_mul(3) };
+    let by_entity = |entity: Entity, n: u32| -> u32 { n ^ entity.index() };
+    for threads in 1..5 {
+        let (mut one, keys, entities) = filled();
+        let (mut other, others_keys, _) = filled();
+        assert!(one.owns(&keys.0) && one.owns(&keys.1) && one.owns(&keys.2));
+        assert!(other.owns(&others_keys.0) && other.owns(&others_keys.1) && other.owns(&others_keys.2));
+        let workers = Workers::new(threads);
+        assert!(map_three(&mut one, (&keys.0, &keys.1, &keys.2), one_more, tripled, by_entity, Some(&workers)));
+        assert!(map_three::<CallingThread, _, _, _>(&mut other, (&others_keys.0, &others_keys.1, &others_keys.2), one_more, tripled, by_entity, None));
+        assert!(one.owns(&keys.0) && one.owns(&keys.1) && one.owns(&keys.2));
+        assert!(other.owns(&others_keys.0) && other.owns(&others_keys.1) && other.owns(&others_keys.2));
+        for entity in entities {
+            assert!(one.get(&keys.0, entity).is_some() && one.get(&keys.0, entity) == other.get(&others_keys.0, entity));
+            assert!(one.get(&keys.1, entity).is_some() && one.get(&keys.1, entity) == other.get(&others_keys.1, entity));
+            assert!(one.get(&keys.2, entity).is_some() && one.get(&keys.2, entity) == other.get(&others_keys.2, entity));
+        }
+    }
 }

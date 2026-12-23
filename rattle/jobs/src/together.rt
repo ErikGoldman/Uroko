@@ -1,65 +1,131 @@
-//! Runs two jobs of known types at once, and so says what they leave in the registry, which `Jobs::run_jobs` can't: it
+//! Runs jobs of known types at once, and so says what they leave in the registry, which `Jobs::run_jobs` can't: it
 //! holds its jobs behind a `dyn`, which can't carry a body's contract.
 
 use core::marker::Unconditional;
 
-use parallel::{Pool, run_all, run_in_order};
+use parallel::{Pool, run_beside};
 use registry::{Ask, Entry, Key, Registry, Writes, write};
-use storage::Entity;
+use storage::{Entity, EntityStore};
 
-use crate::receipt::Receipt;
 use crate::stage::{EachTurn, Turn};
 
-ghost { from Rattle.jobs.types use First, Second };
-ghost { from native.List use get_elem? };
+ghost { from Rattle.jobs.specs.Lemmas.Marked use ran_marked };
 
-/// Runs two jobs of one stage, each on its own part of the registry. False if the requests don't name the registry's
-/// components, or one of them writes what the other uses.
-///
-/// Each body was called with what the registry had, whatever the other job did meanwhile, and the registry has what
-/// both left, marked as dirty where it was written. There is one contract for no pool and for every pool, so two bodies whose own contracts leave one
-/// outcome leave it whichever pool runs them.
-#[partial]
-#[must_use]
-pub fn run_both<P, A, F, B, G>(
-    registry: &mut Registry,
-    asks: &(A, B),
-    first: &mut F,
-    second: &mut G,
-    pool: Option<&P>,
-) -> bool
+/// The bodies of a stage's jobs, lent as nested pairs ending in `()`: `(&mut f, (&mut g, ()))`. Each is for the request at its place in
+/// requests that are nested alike.
+pub trait Bodies<'a, level l, A: Ask>: Send logic l {
+    /// That each body was called for the entities that its request keeps, with what its part of the query gave of each, and that its loans
+    /// ended with what the last call left.
+    ghost Ran: { Self → specs.Entities → A-Query → Type l };
+    /// So everything that they wrote is marked.
+    ghost marked: {
+        (bodies : Self) (entities : specs.Entities) (query : A-Query) → Ran bodies entities query
+        → (last : A-Query) × A-Ask.Wrote query last × A-Ask.Settled last
+    };
+
+    fn is_empty(&self) -> bool;
+
+    /// Runs the jobs, the first of which has this position: at once, on the pool's threads and this one, if there is a pool.
+    fn run<P: Pool>(self, job: usize, entities: &'a EntityStore, query: A::Query<'a>, pool: Option<&P>)
+        ensures { Ran self entities.now.entities query };
+}
+
+impl<'a> Bodies<'a, ()> for () {
+    ghost Ran = { λ _ _ _. Unit };
+    ghost marked = { λ _ _ query _. (query, tt, tt) };
+
+    fn is_empty(&self) -> bool {
+        true
+    }
+
+    fn run<P: Pool>(self, _: usize, _: &'a EntityStore, _: (), _: Option<&P>) {}
+}
+
+impl<'a, A, F, B, G> Bodies<'a, (A, B)> for (&'a mut F, G)
 where
-    P: Pool,
     A: Ask + 'static,
     F: for<'r> FnMut(Entity, Entry<'r, A>) + Unconditional + Drop + Send + 'static,
     B: Ask + 'static,
-    G: for<'r> FnMut(Entity, Entry<'r, B>) + Unconditional + Drop + Send + 'static,
+    G: Bodies<'a, B> + Drop,
+{
+    ghost Ran = {
+        λ bodies entities query.
+          specs.RanFor (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) A-Ask.Settled query.0 bodies.0
+              (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once entities query.0 None)
+          × G-Bodies.Ran bodies.1 entities query.1
+    };
+    ghost marked = {
+        λ bodies entities query ran.
+          let one = ran_marked A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post A-Ask.Settled A-Ask.Wrote A-Ask.marks.starts A-Ask.marks.gives
+                query.0 bodies.0 (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once entities query.0 None) ran.0 in
+          let others = G-Bodies.marked bodies.1 entities query.1 ran.1 in
+          ((one.0, others.0), (one.1, others.1), (one.2, others.2))
+    };
+
+    fn is_empty(&self) -> bool {
+        false
+    }
+
+    #[partial]
+    fn run<P: Pool>(self, job: usize, entities: &'a EntityStore, query: (A::Query<'a>, B::Query<'a>), pool: Option<&P>) {
+        let (body, rest) = self;
+        let (own, others) = query;
+        let turn = EachTurn::<A, F> { job, entities, listed: None, query: own, body };
+        // The last job stays on this thread, which would only wait otherwise.
+        let beside = if rest.is_empty() { None } else { pool };
+        run_two(turn, move || ensures { G-Bodies.Ran rest entities.now.entities others } panics_only_if { ⊤ } {
+            rest.run(job.saturating_add(1), entities, others, pool)
+        }, beside);
+    }
+}
+
+/// Runs the turn on the pool's threads and the rest on this one, or the one after the other if there is no pool. Its contract is the
+/// same either way.
+#[partial]
+fn run_two<P: Pool, X: Turn + Drop, R: FnOnce() + Unconditional>(turn: X, rest: R, pool: Option<&P>)
+    ensures turn { X-Turn.Did turn }
+    ensures rest { R-FnOnce.post rest tt tt }
+    panics_only_if { ⊤ }
+{
+    let turn = move || ensures { X-Turn.Did turn } panics_only_if { ⊤ } { turn.run() };
+    match pool {
+        Some(pool) => {
+            let _ = run_beside(pool, turn, rest);
+        }
+        None => {
+            let _ = turn();
+            rest();
+        }
+    }
+}
+
+/// Runs the jobs of one stage, however many there are, each on its own part of the registry. The requests are nested pairs ending in
+/// `()`, and so are the bodies. False if the requests don't name the registry's components, or one of them writes what another uses.
+///
+/// Each body was called with what the registry had, whatever the other jobs did meanwhile, and the registry has what each of them left,
+/// marked as dirty where it was written. There is one contract for no pool and for every pool, so bodies whose own contracts leave one
+/// outcome leave it whichever pool runs them.
+#[partial]
+#[must_use]
+pub fn run_together<'a, P, A, F>(registry: &'a mut Registry, asks: &A, bodies: F, pool: Option<&P>) -> bool
+where
+    P: Pool,
+    A: Ask + 'static,
+    F: Bodies<'a, A> + Drop,
     ensures ran {
         result ≡ true → (packed : specs.World) × specs.Regrouped registry.old packed
-          × ((query : A-Query) × A-Ask.Filled asks.now.0 query this-call.ends packed × (A-Ask.ready query ≡ true)
-              × specs.RanFor (specs.Uses A-Ask.Gives (λ item. record { field-0 = item }) F-FnMut.post) A-Ask.Settled query first
-                  (specs.IsCalledFor A-Ask.keeps A-Ask.finds A-Ask.walks_members A-Ask.is_called_once registry.old.entities.entities query None)
-              × A-Ask.Leaves asks.now.0 query this-call.ends registry.new)
-          × ((query : B-Query) × B-Ask.Filled asks.now.1 query this-call.ends packed × (B-Ask.ready query ≡ true)
-              × specs.RanFor (specs.Uses B-Ask.Gives (λ item. record { field-0 = item }) G-FnMut.post) B-Ask.Settled query second
-                  (specs.IsCalledFor B-Ask.keeps B-Ask.finds B-Ask.walks_members B-Ask.is_called_once registry.old.entities.entities query None)
-              × B-Ask.Leaves asks.now.1 query this-call.ends registry.new)
+          × (query : A-Query) × A-Ask.Filled asks.now query this-call.ends packed × (A-Ask.ready query ≡ true)
+          × F-Bodies.Ran bodies registry.old.entities.entities query × A-Ask.Leaves asks.now query this-call.ends registry.new
     }
-    ensures frames { specs.ChangesOnly (A-Ask.written asks.now.0 ++ B-Ask.written asks.now.1) registry.old registry.new }
-    ensures marks {
-        result ≡ true
-        → A-Ask.Marks asks.now.0 this-call.ends registry.old registry.new × B-Ask.Marks asks.now.1 this-call.ends registry.old registry.new
-    }
+    ensures frames { specs.ChangesOnly (A-Ask.written asks.now) registry.old registry.new }
+    ensures marks { result ≡ true → A-Ask.Marks asks.now this-call.ends registry.old registry.new }
     ensures keys { specs.Kept registry.old registry.new }
     ensures entities { registry.new.entities ≡ registry.old.entities }
     panics_only_if { ⊤ }
 {
     let Some(view) = registry.view(asks) else { return false };
-    let (entities, (one, two)) = view.into_parts();
-    run_turns(vec![
-        OneOf::First(EachTurn::<A, F> { job: 0, entities, listed: None, query: one, body: first }),
-        OneOf::Second(EachTurn::<B, G> { job: 1, entities, listed: None, query: two, body: second }),
-    ], pool);
+    let (entities, query) = view.into_parts();
+    bodies.run(0, entities, query, pool);
     true
 }
 
@@ -109,44 +175,5 @@ where
         let Entry(value) = entry;
         *value = second(entity, *value);
     };
-    run_both(registry, &(write(first_key), write(second_key)), &mut one, &mut two, pool)
-}
-
-/// A turn of either job, so that one list can hold both.
-#[derive(Drop)]
-enum OneOf<X, Y> {
-    First(X),
-    Second(Y),
-}
-
-impl<X: Turn, Y: Turn> Turn for OneOf<X, Y> {
-    ghost Did = { λ turn. elim turn [ First turn ↦ X-Turn.Did turn | Second turn ↦ Y-Turn.Did turn ] };
-
-    #[partial]
-    fn run(self) -> Receipt
-        panics_only_if { ⊤ }
-    {
-        match self {
-            OneOf::First(turn) => turn.run(),
-            OneOf::Second(turn) => turn.run(),
-        }
-    }
-}
-
-/// Runs the turns, at once on the pool if there is one and otherwise one after another.
-///
-/// Its contract is the same either way: each turn did what it does alone.
-#[partial]
-fn run_turns<P: Pool, T: Turn + Drop>(turns: Vec<T>, pool: Option<&P>)
-    ensures { (place : ℕ) (turn : _) → get_elem? turns place ≡ Some turn → T-Turn.Did turn }
-    panics_only_if { ⊤ }
-{
-    let mut tasks = Vec::new();
-    for turn in turns {
-        tasks.push(move || ensures { T-Turn.Did turn } panics_only_if { ⊤ } { turn.run() });
-    }
-    let _ = match pool {
-        Some(pool) => run_all(pool, tasks),
-        None => run_in_order(tasks),
-    };
+    run_together(registry, &(write(first_key), (write(second_key), ())), (&mut one, (&mut two, ())), pool)
 }
