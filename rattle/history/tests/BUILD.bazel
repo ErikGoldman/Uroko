@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The tests of //history. Apart from it, so that they need no proofs of what they ask of the keys that they make.
+rattle_library(
+    name = "history_tests",
+    proved = False,
+    deps = ["//history", "//registry", "//storage", "@rattle//library/std"],
+)
+
+rattle_test(
+    name = "history_test",
+    size = "small",
+    crate = ":history_tests",
+    proved = False,
+)

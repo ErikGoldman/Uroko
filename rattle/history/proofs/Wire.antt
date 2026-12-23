@@ -1,0 +1,81 @@
+-- What the single things write reads back.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Wire ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, [], false, inl, inr, refl, true, ⊤, ◌∷◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.history.specs use Appends, Buffer, EncodesOption, Reads
+from Rattle.history.specs.Lemmas.Reading use
+    bool_reads, both_appended, both_read, first_failed, nothing_read, second_failed, something_appended, something_failed, something_read
+from Rattle.history.types use wire-LoadError as LoadError, wire-TooLong as TooLong
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- One after the other
+
+pub wire-impl-Wire-for-A-B-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-A-B-write-returns-goal {𝓁}
+wire-impl-Wire-for-A-B-write-returns generics known =
+    both_appended generics.A-Wire.Encodes generics.B-Wire.Encodes
+      known.args.out.old known.borrow-write.new known.args.out.new known.args.self.now.0 known.args.self.now.1
+      known.write.result known.write-2.result known.in_ok-write.field-0
+      known.write.ensures.value known.in_ok-write.is known.write-2.ensures.value
+
+pub wire-impl-Wire-for-A-B-read-returns-in_err-first {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-A-B-read-returns-in_err-first-goal {𝓁}
+wire-impl-Wire-for-A-B-read-returns-in_err-first generics known =
+    first_failed generics.A-Wire.Encodes generics.B-Wire.Encodes
+      known.args.input.old known.borrow-read.new known.args.input.new known.read-first.result known.in_err-first.field-0 (Err known.in_err-first.field-0) known.read-first.ensures.value known.in_err-first.is
+
+pub wire-impl-Wire-for-A-B-read-returns-in_err-read {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-A-B-read-returns-in_err-read-goal {𝓁}
+wire-impl-Wire-for-A-B-read-returns-in_err-read generics known =
+    second_failed generics.A-Wire.Encodes generics.B-Wire.Encodes
+      known.args.input.old known.borrow-read.new known.args.input.new known.args.input.new known.read-first.result known.read.result known.in_err-read.field-0 (Err known.in_err-read.field-0)
+      known.read-first.ensures.value known.read.ensures.value known.in_err-read.is
+
+pub wire-impl-Wire-for-A-B-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-A-B-read-returns-goal {𝓁}
+wire-impl-Wire-for-A-B-read-returns generics known =
+    both_read generics.A-Wire.Encodes generics.B-Wire.Encodes known.args.input.old known.borrow-read.new known.args.input.new
+      known.read-first.result known.read.result known.in_ok-first.field-0 known.in_ok-read.field-0
+      known.read-first.ensures.value known.in_ok-first.is known.read.ensures.value known.in_ok-read.is
+
+-- ---- Something or nothing
+
+pub wire-impl-Wire-for-Option-T-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-Option-T-write-returns-goal {𝓁}
+wire-impl-Wire-for-Option-T-write-returns generics known =
+    let Encodes = generics.T-Wire.Encodes in
+    let old = known.args.out.old in
+    let new = known.args.out.new in
+    elim known.match-self.branch [
+      | inl way ↦
+          subst {A = Option generics.T.Value × Result ⊤ TooLong} (λ it. Appends (EncodesOption Encodes it.0) old new it.1) {x = (Some way.in-Some.field-0, way.write.result)} {y = (known.args.self.now, known.match-self.value)}
+            (λ i. (sym way.in-Some.is i, sym way.value-is i))
+            (something_appended Encodes old way.borrow-write_bool.new new way.in-Some.field-0 way.write.result way.write_bool.ensures.value way.write.ensures.value)
+      | inr way ↦
+          subst {A = Option generics.T.Value × Result ⊤ TooLong} (λ it. Appends (EncodesOption Encodes it.0) old new it.1) {x = (None, Ok tt)} {y = (known.args.self.now, known.match-self.value)}
+            (λ i. (sym way.in-None.is i, sym way.value-is i))
+            ([ false ], refl, way.write_bool-in-None.ensures.value)
+    ]
+
+pub wire-impl-Wire-for-Option-T-read-returns-in_err-read {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-Option-T-read-returns-in_err-read-goal {𝓁}
+wire-impl-Wire-for-Option-T-read-returns-in_err-read generics known =
+    something_failed generics.T-Wire.Encodes known.args.input.old known.borrow-read_bool.new known.args.input.new known.args.input.new
+      known.read_bool.result known.read.result known.in_err-read.field-0 (Err known.in_err-read.field-0)
+      (bool_reads known.args.input.old known.borrow-read_bool.new known.read_bool.result known.read_bool.ensures.value)
+      (known.in_ok-read_bool.is ∙ ap Ok known.if-read_bool.is) known.read.ensures.value known.in_err-read.is
+
+pub wire-impl-Wire-for-Option-T-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-impl-Wire-for-Option-T-read-returns-goal {𝓁}
+wire-impl-Wire-for-Option-T-read-returns generics known =
+    let Encodes = generics.T-Wire.Encodes in
+    let old = known.args.input.old in
+    let new = known.args.input.new in
+    let flagged = bool_reads known.args.input.old known.borrow-read_bool.new known.read_bool.result known.read_bool.ensures.value in
+    elim known.if-read_bool.branch [
+      | inl way ↦
+          subst (Reads (EncodesOption Encodes) old new) (sym way.value-is)
+            (something_read Encodes old known.borrow-read_bool.new new known.read_bool.result way.read.result way.in_ok-read.field-0 flagged
+              (known.in_ok-read_bool.is ∙ ap Ok way.if-read_bool.is) way.read.ensures.value way.in_ok-read.is)
+      | inr way ↦
+          subst {A = Buffer × Result (Option generics.T.Value) LoadError} (λ it. Reads (EncodesOption Encodes) old it.0 it.1) {x = (known.borrow-read_bool.new, Ok None)} {y = (new, known.if-read_bool.value)}
+            (λ i. (sym way.end-input i, sym way.value-is i))
+            (nothing_read Encodes old known.borrow-read_bool.new known.read_bool.result flagged (known.in_ok-read_bool.is ∙ ap Ok way.if-read_bool.is))
+    ]

@@ -12,9 +12,10 @@ use Rattle.registry.crate.needs as needs
 from native.List use get_elem?, set
 from Rattle.registry.specs use
     AllKept, Entity, keeps, kind_at, kind_if_some, if_is, is_entity, kind_of,
-    AllCleared, AllLive, AreChanged, ClearedAt, Component, IsCleared, IsRegistry, IsSame, NoneTwice, Restored, Survive, World,
+    AllCleared, AllLive, AreChanged, ClearedAt, Component, IsCleared, IsRegistry, IsSame, NoneTwice, Restored, Survive, Survives, World,
     empty_set
-from Rattle.registry.crate.proofs.Worlds use place_of_value
+from Rattle.registry.specs.Lemmas.Worlds use cleared_kinds
+from Rattle.registry.crate.proofs.Worlds use place_of_value, value_at_place
 from Rattle.registry.types use registry-restore-Row as Row
 from Rattle.registry.crate.proofs.Rebuilds use
     RemovalsSoFar, RowsSoFar, live_of, live_pushed, not_held, restored, row_pushed, some_of
@@ -305,6 +306,18 @@ registry-restore-impl-Registry-restore_entities-returns-clause-restores known _ 
             known.values_mut.ensures.entities known.clear_ordinary.ensures.value)),
       ap (λ it. it.events) known.end-self ∙ ap (λ it. it.events) (sym self.is))
 
+pub registry-restore-impl-Registry-restore_entities-returns-clause-kinds {𝓁} :
+    needs.registry-restore-impl-Registry-restore_entities-returns-clause-kinds-goal {𝓁}
+registry-restore-impl-Registry-restore_entities-returns-clause-kinds known =
+    let self = known.fields_of-self in
+    cleared_kinds known.args.self.old known.args.self.new
+      (subst (λ it. AllCleared it.components known.args.self.new.components) (sym self.is)
+        (subst (λ it. AllCleared self.components.value it.components) (sym known.end-self)
+          (cleared_at self.components known.borrow-values_mut.new known.values_mut.result.old known.borrow.new
+            known.values_mut.ensures.lends
+            (subst (AreValuesOf known.borrow-values_mut.new) known.end-value known.values_mut.ensures.writes_back)
+            known.values_mut.ensures.entities known.clear_ordinary.ensures.value)))
+
 -- ---- `restored_set`
 
 pub registry-restore-restored_set-push_restored-requires {𝓁} : needs.registry-restore-restored_set-push_restored-requires-goal {𝓁}
@@ -327,7 +340,7 @@ registry-restore-restored_set-loop-which-preserved known =
     subst (λ it. RowsSoFar known.args.rows.now known.which.result it × AllLive known.args.entities.now it.members
         × ((index : ℕ) → it.removals index ≡ None))
       (sym known.push_restored.ensures.value)
-      (subst (λ n. RowsSoFar known.args.rows.now n (with_restored set row.index row.dirty)) (sym known.which.is)
+      (subst (λ n. RowsSoFar known.args.rows.now n (with_restored set row.index row.changes)) (sym known.which.is)
           (row_pushed known.args.rows.now known.loop-which.which set row built known.element-rows.is fresh),
         live_pushed known.args.entities.now set.members row.index live here,
         none)
@@ -391,3 +404,40 @@ registry-restore-restored_set-returns-clause-accepts known _ _ =
         let same_place : place ≡ earlier = grind only (sym placed ∙ placed') in
         absurd (omega only (below, same_place))),
       λ place removal at. fresh place removal (omega only (at_bound known.args.removals.now place at, all)) at)
+
+-- ---- When `restore_entities` refuses: `Survive`, over the column's list, is `Survives`, over its map
+
+pub survives_of_list : (it_world : World) (column : Values Component) (list : List Component) (store : Store)
+    → it_world.components ≡ column.value → AreValuesOf column list → Survive it_world.entities store it_world.holder list → Survives store it_world
+survives_of_list it_world column list store is_column are (holder, each) =
+    (holder, λ index component at.
+      let (place, in_list) = place_of_value column list are index component (sym (ap (λ it. it index) is_column) ∙ at) in
+      each place component in_list)
+
+pub list_of_survives : (it_world : World) (column : Values Component) (list : List Component) (store : Store)
+    → it_world.components ≡ column.value → AreValuesOf column list → Survives store it_world → Survive it_world.entities store it_world.holder list
+list_of_survives it_world column list store is_column are (holder, each) =
+    (holder, λ place component at.
+      let (index, found) = value_at_place column list are place component at in
+      each index component (ap (λ it. it index) is_column ∙ found))
+
+pub registry-restore-impl-Registry-restore_entities-returns-then-not-survive-clause-rejects {𝓁} :
+    needs.registry-restore-impl-Registry-restore_entities-returns-then-not-survive-clause-rejects-goal {𝓁}
+registry-restore-impl-Registry-restore_entities-returns-then-not-survive-clause-rejects known _ _ (_, survives) =
+    let store_is = known.from_slots-entities.ensures.builds known.in-Some.field-0 known.in-Some.is in
+    let in_store = subst (λ it. Survives it known.args.self.old) (sym store_is) survives in
+    known.survive.ensures.refuses known.if-not-survive.is
+      (list_of_survives (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs }) known.fields_of-self.components known.values.result.now
+        known.in-Some.field-0 refl known.values.ensures.value
+        (subst (Survives known.in-Some.field-0) known.fields_of-self.is in_store))
+
+pub registry-restore-impl-Registry-restore_entities-returns-clause-accepts {𝓁} :
+    needs.registry-restore-impl-Registry-restore_entities-returns-clause-accepts-goal {𝓁}
+registry-restore-impl-Registry-restore_entities-returns-clause-accepts known _ _ =
+    let store_is = known.from_slots-entities.ensures.builds known.in-Some.field-0 known.in-Some.is in
+    (known.from_slots-entities.ensures.accepts known.in-Some.field-0 known.in-Some.is,
+      subst (λ it. Survives it known.args.self.old) store_is
+        (subst (Survives known.in-Some.field-0) (sym known.fields_of-self.is)
+          (survives_of_list (record { entities = known.fields_of-self.entities; components = known.fields_of-self.components.value; holder = known.fields_of-self.holder; events = known.fields_of-self.events; jobs = known.fields_of-self.jobs }) known.fields_of-self.components known.values.result.now
+            known.in-Some.field-0 refl known.values.ensures.value
+            (known.survive.ensures.value known.if-not-survive.is))))

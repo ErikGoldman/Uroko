@@ -1,0 +1,301 @@
+//! What a history keeps lists of.
+
+use bit_buffer::BitBuffer;
+use registry::{ComponentEvent, EventKind};
+use storage::{Changes, Entity, Removal};
+
+use crate::wire::{LoadError, TooLong, Wire};
+
+/// A component's value that a history can keep and save: it is made of `Parts`, and nothing else.
+pub trait Recorded: Drop {
+    type Parts: Wire;
+
+    ghost parts: { Self → Self-Parts };
+
+    fn to_parts(&self) -> Self::Parts
+        ensures { result ≡ parts self.now };
+
+    fn from_parts(from: Self::Parts) -> Self
+        ensures { (value : Self) → from ≡ parts value → result ≡ value };
+
+    /// Floats have to be compared by their bits: `==` takes the two zeros for the same, and a NaN for different.
+    fn is_same(&self, other: &Self) -> bool
+        ensures same { result ≡ true → self.now ≡ other.now }
+        ensures different { result ≡ false → self.now ≢ other.now };
+
+    /// What the value owns outside itself, which counts towards a memory limit.
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+}
+
+/// Its version and its index.
+type EntityParts = (u32, u32);
+
+impl Recorded for Entity {
+    type Parts = EntityParts;
+
+    ghost parts = { specs.entity_parts };
+
+    fn to_parts(&self) -> EntityParts {
+        (self.version(), self.index())
+    }
+
+    fn from_parts(from: EntityParts) -> Entity {
+        Entity::from_bits(from.0 as u64 * (1 << 32) + from.1 as u64)
+    }
+
+    fn is_same(&self, other: &Entity) -> bool {
+        *self == *other
+    }
+}
+
+impl Recorded for Changes {
+    type Parts = (bool, bool);
+
+    ghost parts = { λ changes. (changes.dirty, changes.added) };
+
+    fn to_parts(&self) -> (bool, bool) {
+        (self.dirty, self.added)
+    }
+
+    fn from_parts(from: (bool, bool)) -> Changes {
+        Changes { dirty: from.0, added: from.1 }
+    }
+
+    fn is_same(&self, other: &Changes) -> bool {
+        *self == *other
+    }
+}
+
+impl Recorded for Removal {
+    type Parts = (EntityParts, bool);
+
+    ghost parts = { λ removal. (specs.entity_parts removal.entity, removal.entity_destroyed) };
+
+    fn to_parts(&self) -> (EntityParts, bool) {
+        (self.entity.to_parts(), self.entity_destroyed)
+    }
+
+    fn from_parts(from: (EntityParts, bool)) -> Removal {
+        Removal { entity: Entity::from_parts(from.0), entity_destroyed: from.1 }
+    }
+
+    fn is_same(&self, other: &Removal) -> bool {
+        self.entity == other.entity && self.entity_destroyed == other.entity_destroyed
+    }
+}
+
+impl Recorded for ComponentEvent {
+    type Parts = (bool, (EntityParts, EntityParts));
+
+    ghost parts = { λ event. (specs.is_added event.kind, (specs.entity_parts event.component, specs.entity_parts event.entity)) };
+
+    fn to_parts(&self) -> (bool, (EntityParts, EntityParts)) {
+        (self.kind == EventKind::Added, (self.component.to_parts(), self.entity.to_parts()))
+    }
+
+    fn from_parts(from: (bool, (EntityParts, EntityParts))) -> ComponentEvent {
+        ComponentEvent {
+            kind: if from.0 { EventKind::Added } else { EventKind::Removed },
+            component: Entity::from_parts(from.1.0),
+            entity: Entity::from_parts(from.1.1),
+        }
+    }
+
+    fn is_same(&self, other: &ComponentEvent) -> bool {
+        *self == *other
+    }
+}
+
+impl<A: Recorded, B: Recorded> Recorded for (A, B) {
+    type Parts = (A::Parts, B::Parts);
+
+    ghost parts = { λ pair. (A-Recorded.parts pair.0, B-Recorded.parts pair.1) };
+
+    fn to_parts(&self) -> (A::Parts, B::Parts) {
+        (self.0.to_parts(), self.1.to_parts())
+    }
+
+    fn from_parts(from: (A::Parts, B::Parts)) -> (A, B) {
+        (A::from_parts(from.0), B::from_parts(from.1))
+    }
+
+    fn is_same(&self, other: &(A, B)) -> bool {
+        self.0.is_same(&other.0) && self.1.is_same(&other.1)
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.0.heap_bytes().saturating_add(self.1.heap_bytes())
+    }
+}
+
+impl<T: Recorded> Recorded for Option<T> {
+    type Parts = Option<T::Parts>;
+
+    ghost parts = { specs.option_parts T-Recorded.parts };
+
+    fn to_parts(&self) -> Option<T::Parts> {
+        match self {
+            Some(value) => Some(value.to_parts()),
+            None => None,
+        }
+    }
+
+    fn from_parts(from: Option<T::Parts>) -> Option<T> {
+        match from {
+            Some(parts) => Some(T::from_parts(parts)),
+            None => None,
+        }
+    }
+
+    fn is_same(&self, other: &Option<T>) -> bool {
+        match (self, other) {
+            (Some(left), Some(right)) => left.is_same(right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        match self {
+            Some(value) => value.heap_bytes(),
+            None => 0,
+        }
+    }
+}
+
+pub(crate) fn are_same<T: Recorded>(left: &[T], right: &[T]) -> bool
+    ensures same { result ≡ true → left.now ≡ right.now }
+    ensures different { result ≡ false → left.now ≢ right.now }
+{
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut same = true;
+    for index in 0..left.len() {
+        // Without a branch, this is done for several items at once.
+        same &= left[index].is_same(&right[index]);
+    }
+    same
+}
+
+pub(crate) fn copied<T: Recorded>(items: &[T]) -> Vec<T>
+    ensures { result ≡ items.now }
+{
+    let mut copy: Vec<T> = Vec::with_capacity(items.len());
+    for index in 0..items.len() {
+        copy.push(T::from_parts(items[index].to_parts()));
+    }
+    copy
+}
+
+/// The count in 32 bits, and then each item.
+pub(crate) fn write_items<T: Recorded>(items: &[T], out: &mut BitBuffer) -> Result<(), TooLong>
+    ensures { specs.Appends (specs.EncodesItems (specs.EncodesParts T-Parts-Wire.Encodes T-Recorded.parts) items.now) out.old out.new result }
+{
+    if items.len() > u32::MAX as usize {
+        return Err(TooLong);
+    }
+    out.write_unsigned_bits(items.len() as u64, 32);
+    for index in 0..items.len() {
+        items[index].to_parts().write(out)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_items<T: Recorded>(input: &mut BitBuffer) -> Result<Vec<T>, LoadError>
+    ensures { specs.Reads (specs.EncodesItems (specs.EncodesParts T-Parts-Wire.Encodes T-Recorded.parts)) input.old input.new result }
+{
+    let count = input.read_unsigned_bits(32)?;
+    if count as usize > input.remaining_bits() / T::Parts::fewest_bits() {
+        return Err(LoadError::Truncated);
+    }
+    let mut items: Vec<T> = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        items.push(T::from_parts(T::Parts::read(input)?));
+    }
+    Ok(items)
+}
+
+impl<T: Recorded> Wire for Vec<T> {
+    ghost Encodes = { specs.EncodesItems (specs.EncodesParts T-Parts-Wire.Encodes T-Recorded.parts) };
+
+    fn fewest_bits() -> usize {
+        32
+    }
+
+    fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+        write_items(self.as_slice(), out)
+    }
+
+    fn read(input: &mut BitBuffer) -> Result<Vec<T>, LoadError> {
+        read_items(input)
+    }
+}
+
+impl<T: Recorded> Recorded for Vec<T> {
+    type Parts = Vec<T>;
+
+    ghost parts = { λ items. items };
+
+    fn to_parts(&self) -> Vec<T> {
+        copied(self.as_slice())
+    }
+
+    fn from_parts(from: Vec<T>) -> Vec<T> {
+        from
+    }
+
+    fn is_same(&self, other: &Vec<T>) -> bool {
+        are_same(self.as_slice(), other.as_slice())
+    }
+
+    fn heap_bytes(&self) -> usize {
+        let mut bytes = self.len().saturating_mul(size_of::<T>());
+        for item in self.as_slice() {
+            bytes = bytes.saturating_add(item.heap_bytes());
+        }
+        bytes
+    }
+}
+
+impl Wire for String {
+    ghost Encodes = { specs.EncodesText };
+
+    fn fewest_bits() -> usize {
+        32
+    }
+
+    fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+        write_items(self.as_bytes(), out)
+    }
+
+    fn read(input: &mut BitBuffer) -> Result<String, LoadError> {
+        let bytes: Vec<u8> = read_items(input)?;
+        let Ok(text) = String::from_utf8(bytes) else { return Err(LoadError::Invalid) };
+        Ok(text)
+    }
+}
+
+impl Recorded for String {
+    type Parts = String;
+
+    ghost parts = { λ text. text };
+
+    fn to_parts(&self) -> String {
+        self.clone()
+    }
+
+    fn from_parts(from: String) -> String {
+        from
+    }
+
+    fn is_same(&self, other: &String) -> bool {
+        are_same(self.as_bytes(), other.as_bytes())
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.len()
+    }
+}

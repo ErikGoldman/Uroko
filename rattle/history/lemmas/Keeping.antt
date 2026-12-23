@@ -1,0 +1,195 @@
+-- The frames of a history's entries, and which of those a limit has room for.
+
+mod Keeping where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, false, leb, length, min, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, inl, inr, ⊤
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.history.specs use EntryOf, Fits, FrameOf, KeepsFrom, after_each, frame_before, frames_of, get_or, left_after, total_bytes
+from Rattle.history.specs.Lemmas.Lists use drop_at, take_snoc
+from Rattle.registry.specs.Lemmas.Listing use before_or_past
+from Rattle.history.types use Bytes, Time, history-Limit as Limit
+from native.List use get_elem?, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+drop_none : {A : Type 0} (count : ℕ) → drop {A = A} count [] ≡ []
+drop_none zero = refl
+drop_none (suc _) = refl
+
+pub drop_more : {A : Type 0} (items : List A) (count : ℕ) → drop 1 (drop count items) ≡ drop (count + 1) items
+drop_more items zero = refl
+drop_more [] (suc count) = sym (drop_none (suc count + 1))
+drop_more (first ∷ rest) (suc count) =
+    drop_more rest count ∙ ap (λ n. drop n (first ∷ rest)) {x = suc (count + 1)} (omega)
+
+pub without_last : {A : Type 0} (items : List A) (last : A) → get_elem? items (length items - 1) ≡ Some last
+    → take (length items - 1) items ++ [ last ] ≡ items
+without_last items last at =
+    let some = at_bound items (length items - 1) at in
+    let all : length items ≤ length items - 1 + 1 = omega in
+    sym (take_snoc items (length items - 1) last at) ∙ take_of_length-le items all
+
+pub none_last : {A : Type 0} (items : List A) → get_elem? items (length items - 1) ≡ None → items ≡ []
+none_last [] _ = refl
+none_last (first ∷ rest) none = absurd (has (first ∷ rest) (length rest) omega (ap (get_elem? (first ∷ rest)) {x = length rest} (omega) ∙ none))
+  where
+    has : {A : Type 0} (items : List A) (place : ℕ) → place < length items → get_elem? items place ≡ None → ⊥
+    has [] _ below _ = omega only below
+    has (_ ∷ _) zero _ never = absurd (grind only never)
+    has (_ ∷ rest) (suc place) below none = has rest place (omega only below) none
+
+-- ---- Entries' frames
+
+mod _ {I : Type 0} where
+  pub frame_at : (entries : List (EntryOf I)) (place : ℕ) (entry : EntryOf I) → get_elem? entries place ≡ Some entry
+      → get_elem? (frames_of entries) place ≡ Some entry.frame
+  frame_at [] _ _ at = absurd (grind only at)
+  frame_at (first ∷ _) zero entry at = grind only at
+  frame_at (_ ∷ rest) (suc place) entry at = frame_at rest place entry at
+
+  pub no_frame : (entries : List (EntryOf I)) (place : ℕ) → length entries ≤ place → get_elem? (frames_of entries) place ≡ None
+  no_frame [] _ _ = refl
+  no_frame (_ ∷ _) zero past = absurd (omega only past)
+  no_frame (_ ∷ rest) (suc place) past = no_frame rest place (omega only past)
+
+  pub as_many_frames : (entries : List (EntryOf I)) → length (frames_of entries) ≡ length entries
+  as_many_frames [] = refl
+  as_many_frames (_ ∷ rest) = ap suc (as_many_frames rest)
+
+  pub frames_taken : (count : ℕ) (entries : List (EntryOf I)) → frames_of (take count entries) ≡ take count (frames_of entries)
+  frames_taken zero _ = refl
+  frames_taken (suc _) [] = refl
+  frames_taken (suc count) (entry ∷ rest) = ap (λ them. entry.frame ∷ them) (frames_taken count rest)
+
+  pub frame_added : (entries : List (EntryOf I)) (entry : EntryOf I) → frames_of (entries ++ [ entry ]) ≡ frames_of entries ++ [ entry.frame ]
+  frame_added [] _ = refl
+  frame_added (first ∷ rest) entry = ap (λ them. first.frame ∷ them) (frame_added rest entry)
+
+  get_or_at : (frames : List (FrameOf I)) (place : ℕ) (nothing : FrameOf I) (found : Option (FrameOf I)) → get_elem? frames place ≡ found
+      → get_or frames place nothing ≡ elim found [ None ↦ nothing | Some frame ↦ frame ]
+  get_or_at [] _ _ None _ = refl
+  get_or_at [] _ _ (Some _) never = absurd (grind only never)
+  get_or_at (first ∷ _) zero _ None never = absurd (grind only never)
+  get_or_at (first ∷ _) zero _ (Some frame) is = grind only is
+  get_or_at (_ ∷ rest) (suc place) nothing found is = get_or_at rest place nothing found is
+
+  pub before_is : (entries : List (EntryOf I)) (place : ℕ) (nothing frame : FrameOf I) → place ≢ 0
+      → ((entry : EntryOf I) × (get_elem? entries (place - 1) ≡ Some entry) × (frame ≡ entry.frame))
+          ⊎ ((length entries ≤ place - 1) × (frame ≡ nothing))
+      → frame ≡ frame_before (frames_of entries) place nothing
+  before_is _ zero _ _ apart _ = absurd (apart refl)
+  before_is entries (suc place) nothing frame _ (inl (entry, at, same)) =
+      let here : suc place - 1 ≡ place = omega in
+      same ∙ sym (get_or_at (frames_of entries) place nothing (Some entry.frame) (frame_at entries place entry (ap (get_elem? entries) (sym here) ∙ at)))
+  before_is entries (suc place) nothing frame _ (inr (past, same)) =
+      same ∙ sym (get_or_at (frames_of entries) place nothing None (no_frame entries place (omega only past)))
+
+  -- ---- What a limit has room for
+
+  -- What is left of the limit after these entries.
+  abbrev pub RoomLeft : (limit room : Limit) (newest : ℕ) → List (EntryOf I) → Type 0
+  RoomLeft (Bytes most) room _ entries = (left : ℕ) × (room ≡ Bytes left) × (left + total_bytes entries ≡ most)
+  RoomLeft (Time span) room newest entries = (room ≡ Time span) × Fits (Time span) newest entries
+
+  pub all_room : (limit : Limit) (newest : ℕ) → RoomLeft limit limit newest []
+  all_room (Bytes most) _ = (most, refl, omega)
+  all_room (Time _) _ = (refl, tt)
+
+  pub room_fits : (limit room : Limit) (newest : ℕ) (entries : List (EntryOf I)) → RoomLeft limit room newest entries → Fits limit newest entries
+  room_fits (Bytes most) _ _ _ (left, _, sum) = omega only sum
+  room_fits (Time _) _ _ _ (_, fits) = fits
+
+  pub room_more : (limit room left : Limit) (newest : ℕ) (entry : EntryOf I) (entries : List (EntryOf I)) → RoomLeft limit room newest entries
+      → left_after room newest entry ≡ Some left → RoomLeft limit left newest (entry ∷ entries)
+  room_more (Bytes most) room left newest entry entries (bytes, is, sum) after =
+      go (leb entry.bytes bytes) refl (ap (λ it. left_after it newest entry) (sym is) ∙ after)
+    where
+      go : (enough : Bool) → leb entry.bytes bytes ≡ enough → cond (leb entry.bytes bytes) (Some (Bytes (bytes - entry.bytes))) None ≡ Some left
+          → RoomLeft (Bytes most) left newest (entry ∷ entries)
+      go true enough after =
+          let below : entry.bytes ≤ bytes = grind only enough in
+          let same : left ≡ Bytes (bytes - entry.bytes) = grind only (enough, after) in
+          (bytes - entry.bytes, same, omega only (below, sum))
+      go false not_enough after = absurd (grind only (not_enough, after))
+  room_more (Time span) room left newest entry entries (is, fits) after =
+      go (leb (newest - entry.frame.time) span) refl (ap (λ it. left_after it newest entry) (sym is) ∙ after)
+    where
+      go : (enough : Bool) → leb (newest - entry.frame.time) span ≡ enough
+          → cond (leb (newest - entry.frame.time) span) (Some (Time span)) None ≡ Some left → RoomLeft (Time span) left newest (entry ∷ entries)
+      go true enough after = (grind only (enough, after), (grind only enough, fits))
+      go false not_enough after = absurd (grind only (not_enough, after))
+
+  pub no_room : (limit room : Limit) (newest : ℕ) (entry : EntryOf I) (entries : List (EntryOf I)) → RoomLeft limit room newest entries
+      → left_after room newest entry ≡ None → ¬ Fits limit newest (entry ∷ entries)
+  no_room (Bytes most) room newest entry entries (bytes, is, sum) after fits =
+      let none : cond (leb entry.bytes bytes) (Some (Bytes (bytes - entry.bytes))) None ≡ None = ap (λ it. left_after it newest entry) (sym is) ∙ after in
+      let above : bytes < entry.bytes = grind only none in
+      omega only (above, sum, fits)
+  no_room (Time span) room newest entry entries (is, _) after (near, _) =
+      let none : cond (leb (newest - entry.frame.time) span) (Some (Time span)) None ≡ None = ap (λ it. left_after it newest entry) (sym is) ∙ after in
+      absurd (grind only (none, near))
+
+  pub fits_rest : (limit : Limit) (newest : ℕ) (entry : EntryOf I) (entries : List (EntryOf I)) → Fits limit newest (entry ∷ entries) → Fits limit newest entries
+  fits_rest (Bytes _) _ _ _ fits = omega only fits
+  fits_rest (Time _) _ _ _ (_, fits) = fits
+
+  mod _ (limit room : Limit) (newest : ℕ) (entries : List (EntryOf I)) (kept : ℕ) (within : kept ≤ length entries)
+      (left : RoomLeft limit room newest (drop kept entries)) where
+    -- Every entry has room.
+    pub keeps_all : kept ≡ 0 → KeepsFrom limit newest entries kept
+    keeps_all is = record {
+      newest_too = λ some. omega only (some, is);
+      fits = inl (room_fits limit room newest (drop kept entries) left);
+      no_more = λ fewer before _. omega only (before, is);
+    }
+
+    mod _ (entry : EntryOf I) (some : 0 < kept) (at : get_elem? entries (kept - 1) ≡ Some entry) where
+      pub one_before : drop (kept - 1) entries ≡ entry ∷ drop kept entries
+      one_before = drop_at entries (kept - 1) entry at ∙ ap (λ n. entry ∷ drop n entries) {x = kept - 1 + 1} (omega only some)
+
+      -- The one before has none.
+      pub keeps_these : left_after room newest entry ≡ None → KeepsFrom limit newest entries (min kept (length entries - 1))
+      keeps_these none = elim (before_or_past kept (length entries)) [
+          | inl below ↦
+              let same : min kept (length entries - 1) ≡ kept = omega only below in
+              subst (KeepsFrom limit newest entries) (sym same) (record {
+                newest_too = λ _. below;
+                fits = inl (room_fits limit room newest (drop kept entries) left);
+                no_more = λ fewer before fits.
+                  let here : fewer ≡ kept - 1 = omega only before in
+                  not_with_it (subst (λ n. Fits limit newest (drop n entries)) here fits);
+              })
+          | inr every ↦
+              let same : min kept (length entries - 1) ≡ kept - 1 = omega only (every, within) in
+              subst (KeepsFrom limit newest entries) (sym same) (record {
+                newest_too = λ _. omega only (some, within);
+                fits = inr (omega only (every, within, some));
+                no_more = λ fewer before fits.
+                  let (earlier, found) = has_some entries fewer (omega only (before, within)) in
+                  let next : fewer + 1 ≡ kept - 1 = before in
+                  not_with_it (subst (λ n. Fits limit newest (drop n entries)) next
+                    (fits_rest limit newest earlier (drop (fewer + 1) entries)
+                      (subst (Fits limit newest) (drop_at entries fewer earlier found) fits)));
+              })
+        ]
+        where
+          not_with_it : ¬ Fits limit newest (drop (kept - 1) entries)
+          not_with_it fits = no_room limit room newest entry (drop kept entries) left none (subst (Fits limit newest) one_before fits)
+
+-- ---- The frame that each is saved relative to
+
+get_or_inside : {A : Type 0} (items : List A) (place : ℕ) (one other : A) → place < length items → get_or items place one ≡ get_or items place other
+get_or_inside [] _ _ _ inside = absurd (omega only inside)
+get_or_inside (_ ∷ _) zero _ _ _ = refl
+get_or_inside (_ ∷ rest) (suc place) one other inside = get_or_inside rest place one other (omega only inside)
+
+pub last_is : {I : Type 0} (frames : List (FrameOf I)) (place : ℕ) (nothing : FrameOf I) → place ≤ length frames
+    → after_each (λ _ frame. frame) nothing (take place frames) ≡ frame_before frames place nothing
+last_is frames zero nothing _ = refl
+last_is [] (suc _) nothing within = absurd (omega only within)
+last_is (first ∷ rest) (suc zero) nothing _ = refl
+last_is (first ∷ rest) (suc (suc place)) nothing within =
+    last_is rest (suc place) first (omega only within) ∙ get_or_inside rest place first nothing (omega only within)

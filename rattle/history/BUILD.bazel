@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "history",
+    visibility = ["//visibility:public"],
+    deps = ["//bit_buffer", "//erased", "//registry", "//storage", "@rattle//library/std"],
+)

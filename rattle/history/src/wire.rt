@@ -1,0 +1,101 @@
+//! What a saved history is made of, and lists of it.
+
+use bit_buffer::{BitBuffer, BitBufferError};
+
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum LoadError {
+    /// The bits end too soon.
+    Truncated,
+    /// They don't hold what they should.
+    Invalid,
+    /// The history is of a registry with other components, or ones that were registered in another order.
+    OtherComponents,
+}
+
+impl From<BitBufferError> for LoadError {
+    fn from(_: BitBufferError) -> LoadError {
+        LoadError::Truncated
+    }
+}
+
+/// A list has more items than 32 bits can count.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub struct TooLong;
+
+/// Something with bits that reading gets it back from, whatever comes after them.
+pub trait Wire: Drop {
+    /// That these are its bits. It needn't always have the same ones.
+    ghost Encodes: { Self → List Bool → Type 0 };
+
+    /// So that a list can refuse a count that the bits left couldn't hold, before it allocates.
+    fn fewest_bits() -> usize
+        ensures positive { 0 < result }
+        ensures fewest { (item : Self) (bits : List Bool) → Encodes item bits → result ≤ length bits };
+
+    fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong>
+        ensures { specs.Appends (Encodes self.now) out.old out.new result };
+
+    fn read(input: &mut BitBuffer) -> Result<Self, LoadError>
+        ensures { specs.Reads Encodes input.old input.new result };
+}
+
+impl Wire for bool {
+    ghost Encodes = { λ value bits. bits ≡ [ value ] };
+
+    fn fewest_bits() -> usize {
+        1
+    }
+
+    fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+        out.write_bool(*self);
+        Ok(())
+    }
+
+    fn read(input: &mut BitBuffer) -> Result<bool, LoadError> {
+        Ok(input.read_bool()?)
+    }
+}
+
+impl<A: Wire, B: Wire> Wire for (A, B) {
+    ghost Encodes = { λ pair. specs.Both (A-Wire.Encodes pair.0) (B-Wire.Encodes pair.1) };
+
+    fn fewest_bits() -> usize {
+        A::fewest_bits()
+    }
+
+    fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+        self.0.write(out)?;
+        self.1.write(out)
+    }
+
+    fn read(input: &mut BitBuffer) -> Result<(A, B), LoadError> {
+        let first = A::read(input)?;
+        Ok((first, B::read(input)?))
+    }
+}
+
+/// A bit that says whether there is one, and then the value.
+impl<T: Wire> Wire for Option<T> {
+    ghost Encodes = { specs.EncodesOption T-Wire.Encodes };
+
+    fn fewest_bits() -> usize {
+        1
+    }
+
+    fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+        match self {
+            Some(value) => {
+                out.write_bool(true);
+                value.write(out)
+            }
+            None => {
+                out.write_bool(false);
+                Ok(())
+            }
+        }
+    }
+
+    fn read(input: &mut BitBuffer) -> Result<Option<T>, LoadError> {
+        if input.read_bool()? { Ok(Some(T::read(input)?)) } else { Ok(None) }
+    }
+}

@@ -1,0 +1,98 @@
+-- What a recorder restores is what the image has.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Recorders ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use Err, Ok, Result, Some, [], false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌∷◌, ◌⊎◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.history.specs use AreRowsOf, RowsTo
+from Rattle.history.specs.Lemmas.Recording use column_restored, restored_is
+from Rattle.registry.specs use Restored
+from Rattle.registry.types use registry-restore-Row as Row
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
+from Rattle.storage.specs.Sets use latest_in
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub recorder-rows_of-loop-place-preserved {𝓁} : needs.recorder-rows_of-loop-place-preserved-goal {𝓁}
+recorder-rows_of-loop-place-preserved known =
+    let rows = known.loop-place.rows in
+    let place = known.loop-place.place in
+    let members = known.args.members.now in
+    let changes = known.args.changes.now in
+    let row : Row = record { index = known.element-members.value; changes = known.element-changes.value } in
+    let so_far = known.loop-place.invariant in
+    let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-4.range)) in
+    subst (RowsTo members changes known.borrow-push.new) (sym next)
+      (subst (λ them. RowsTo members changes them (place + 1)) (sym known.push.ensures.value) (record {
+        as_many = omega only (length-append rows [ row ], so_far.as_many);
+        each = λ at it found. elim (at_pushed rows row at it found) [
+          | inl (is, same) ↦
+              let here : at ≡ place = is ∙ so_far.as_many in
+              (ap (get_elem? members) here ∙ known.element-members.is ∙ ap (λ (it : Row). Some it.index) (sym same),
+                ap (get_elem? changes) here ∙ known.element-changes.is ∙ ap (λ (it : Row). Some it.changes) (sym same))
+          | inr old ↦ so_far.each at it old
+        ];
+      }))
+
+pub recorder-rows_of-returns {𝓁} : needs.recorder-rows_of-returns-goal {𝓁}
+recorder-rows_of-returns known rows is_some =
+    let so_far = known.loop-place.invariant in
+    let every : known.loop-place.place ≡ length known.args.members.now =
+          omega only (known.loop-place.is-between, known.loop-place-test.is, known.len-4.ensures.value) in
+    let lengths = so_far.as_many ∙ every in
+    subst (AreRowsOf known.args.members.now known.args.changes.now) (grind only is_some)
+      (sym lengths, sym known.len-2.ensures.value ∙ sym known.if-len-len.is ∙ known.len.ensures.value ∙ sym lengths,
+        subst (RowsTo known.args.members.now known.args.changes.now known.loop-place.rows) (sym so_far.as_many) so_far)
+
+pub ok_or_err : {A E : Type 0} (result : Result A E)
+    → ((done : A) × (result ≡ Ok done)) ⊎ ((error : E) × (result ≡ Err error))
+ok_or_err (Ok done) = inl (done, refl)
+ok_or_err (Err error) = inr (error, refl)
+
+pub recorder-rows_and_removals-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.recorder-rows_and_removals-returns-goal {𝓁}
+recorder-rows_and_removals-returns known rows removals is set restored =
+    let same_rows : known.in_ok-rows.field-0 ≡ rows = grind only is in
+    let same_removals : known.to_vec-3.result ≡ removals = grind only is in
+    restored_is known.deref.result.now known.deref-2.result.now rows removals set
+      (subst (AreRowsOf known.deref.result.now known.deref-2.result.now) same_rows
+        (known.rows_of-rows.ensures.value known.in_ok-rows.field-0 known.in_ok-rows.is))
+      restored
+    ∙ (λ i. record {
+        members = (known.deref.ensures.value ∙ known.to_vec.ensures.value) i;
+        changes = (known.deref-2.ensures.value ∙ known.to_vec-2.ensures.value) i;
+        removals = latest_in ((sym same_removals ∙ known.to_vec-3.ensures.value) i);
+      })
+
+pub recorder-impl-Recorder-for-Key-T-restore-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.recorder-impl-Recorder-for-Key-T-restore-returns-goal {𝓁}
+recorder-impl-Recorder-for-Key-T-restore-returns generics known = elim (ok_or_err known.restore_rows.result) [
+    | inr (error, is) ↦ record {
+        refused = λ _. (known.restore_rows.ensures.refused error is).0;
+        restores = λ yes. absurd (grind only (yes, known.is_ok.ensures.value, is));
+      }
+    | inl (done, is) ↦ record {
+        refused = λ no. absurd (grind only (no, known.is_ok.ensures.value, is));
+        restores = λ _.
+          let (_, changes) = known.restore_rows.ensures.restores done is in
+          column_restored known.args.self.now known.this-call.ends known.args.image.now (record {
+            old = changes.old;
+            new = changes.new;
+            found = changes.found;
+            same = changes.same;
+            world_is = changes.world_is;
+            holds = (known.rows_and_removals-rows.ensures.value known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is
+                changes.new.entities
+                (subst (λ rows. Restored rows known.in-Some.field-0.1 changes.new.entities) known.deref.ensures.value
+                  (subst (λ removals. Restored known.deref.result.now removals changes.new.entities) known.deref-2.ensures.value
+                    changes.holds.0)),
+              changes.holds.1 ∙ known.to_vec.ensures.value);
+          });
+      }
+  ]

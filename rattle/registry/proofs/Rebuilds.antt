@@ -25,7 +25,7 @@ pub record RowsSoFar (rows : List Row) (which : ℕ) (set : Set) : Type 0 where
   pub members : (place : ℕ) (row : Row) → place < which → get_elem? rows place ≡ Some row
       → get_elem? set.members place ≡ Some row.index
   pub changes : (place : ℕ) (row : Row) → place < which → get_elem? rows place ≡ Some row
-      → get_elem? set.changes place ≡ Some (record { dirty = row.dirty; added = false })
+      → get_elem? set.changes place ≡ Some row.changes
   pub distinct : NoneTwice set.members
 
 -- The first `next` removals are recorded, and only they are.
@@ -64,7 +64,7 @@ at_before (_ ∷ rest) x (suc place) y below found = at_before rest x place y (o
 
 mod _ (rows : List Row) (which : ℕ) (set : Set) (row : Row) (so_far : RowsSoFar rows which set)
     (at : get_elem? rows which ≡ Some row) (fresh : ¬ IsIn row.index set.members) where
-  pub row_pushed : RowsSoFar rows (which + 1) (with_restored set row.index row.dirty)
+  pub row_pushed : RowsSoFar rows (which + 1) (with_restored set row.index row.changes)
   row_pushed = record {
     lengths = grind (length-append, so_far.lengths);
     changed = grind (length-append, so_far.changed);
@@ -81,11 +81,11 @@ mod _ (rows : List Row) (which : ℕ) (set : Set) (row : Row) (so_far : RowsSoFa
     changes = λ place row' below found. elim (same_or_not place which) [
       | inl is ↦
           let same : row' ≡ row = grind only (is, at, found) in
-          subst (λ p. get_elem? (set.changes ++ [ record { dirty = row.dirty; added = false } ]) p
-              ≡ Some (record { dirty = row'.dirty; added = false }))
+          subst (λ p. get_elem? (set.changes ++ [ row.changes ]) p
+              ≡ Some row'.changes)
             (sym (is ∙ sym so_far.changed))
-            (subst (λ r. get_elem? (set.changes ++ [ record { dirty = row.dirty; added = false } ]) (length set.changes)
-                ≡ Some (record { dirty = r.dirty; added = false })) (sym same)
+            (subst (λ r. get_elem? (set.changes ++ [ row.changes ]) (length set.changes)
+                ≡ Some r.changes) (sym same)
               (at_end_of set.changes _))
       | inr apart ↦ at_before set.changes _ place _ (omega only (below, apart, so_far.changed))
           (so_far.changes place row' (omega only (below, apart)) found)
@@ -127,6 +127,7 @@ pub restored : (rows : List Row) (removals : List Removal) (set : Set)
     → Restored rows removals set
 restored rows removals set built recorded own_index = record {
   lengths = built.lengths;
+  changed = built.changed;
   members = λ place row at. built.members place row (at_bound rows place at) at;
   changes = λ place row at. built.changes place row (at_bound rows place at) at;
   recorded = λ place removal at. recorded.recorded place removal (at_bound removals place at) at;

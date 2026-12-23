@@ -1,0 +1,55 @@
+-- What a frame has of a registry, which says all of it but the jobs: those are code, and stay.
+
+from RattleGenerated.Prelude use Bool, List, None, Some, false, length, true, ℕ, ◌<◌, ◌≡◌, ◌⊎◌
+from Rattle.history.specs.Recording use Component, Entity, SameKinds, SetBlocks, World, component_at, joined, set_of
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.storage.specs.Sets use Set
+from native.List use get_elem?
+pub from Rattle.registry.specs use IsComponent, IsTag, internal_at
+pub from Rattle.storage.specs use store_in
+
+-- A tag, or no component of the recorders: these are what a frame finds by itself. Every component is one, or a
+-- recorder has it, or it is the jobs'.
+pub record AreTags (has : Entity → Bool) (world : World) (tags : List Entity) : Type 0 where
+  pub each : (place : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag → IsTag world tag × (has tag ≡ false)
+  pub once : (place other : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag → get_elem? tags other ≡ Some tag → place ≡ other
+  pub all : (id : Entity) → IsComponent world id
+      → ((place : ℕ) × (get_elem? tags place ≡ Some id)) ⊎ ((has id ≡ true) ⊎ (internal_at world id ≡ true))
+
+-- The tags among the first `count` components.
+pub record TagsTo (has : Entity → Bool) (world : World) (ids tags : List Entity) (count : ℕ) : Type 0 where
+  pub each : (place : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag → IsTag world tag × (has tag ≡ false)
+  pub among : (place : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag → (at : ℕ) × (at < count) × (get_elem? ids at ≡ Some tag)
+  pub once : (place other : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag → get_elem? tags other ≡ Some tag → place ≡ other
+  pub all : (at : ℕ) (id : Entity) → at < count → get_elem? ids at ≡ Some id
+      → ((place : ℕ) × (get_elem? tags place ≡ Some id)) ⊎ ((has id ≡ true) ⊎ (internal_at world id ≡ true))
+
+abbrev pub HasSet : World → Entity → Set → Type 0
+HasSet world id set = (component : Component) × (component_at world id ≡ Some component) × (component.entities ≡ set)
+
+-- The first `count` tags have these members.
+abbrev pub AreTagSets : World → (tags : List Entity) → (sets : List SetBlocks) → (count : ℕ) → Type 0
+AreTagSets world tags sets count = (place : ℕ) (tag : Entity) (set : SetBlocks) → place < count
+    → get_elem? tags place ≡ Some tag → get_elem? sets place ≡ Some set → HasSet world tag (set_of set)
+
+pub record SameButSets (old new : World) : Type 0 where
+  pub kinds : SameKinds old new
+  pub entities : new.entities ≡ old.entities
+  pub events : new.events ≡ old.events
+
+abbrev pub ListsOf : Type 0 → Type 0
+ListsOf I = List (List Entity) × (List (List ComponentEvent) × (List (List Entity) × (List SetBlocks × I)))
+
+pub record FrameOf (I : Type 0) : Type 0 where
+  pub time : ℕ
+  pub first_free : ℕ
+  pub lists : ListsOf I
+
+mod _ {I : Type 0} (has : Entity → Bool) (AreImages : World → I → Type 0) where
+  pub record IsFrame (world : World) (frame : FrameOf I) : Type 0 where
+    pub entities : world.entities ≡ store_in (joined frame.lists.0) frame.first_free
+    pub events : world.events ≡ joined frame.lists.1.0
+    pub tags : AreTags has world (joined frame.lists.1.1.0)
+    pub tag_sets : AreTagSets world (joined frame.lists.1.1.0) frame.lists.1.1.1.0 (length (joined frame.lists.1.1.0))
+    pub a_set_each : length frame.lists.1.1.1.0 ≡ length (joined frame.lists.1.1.0)
+    pub images : AreImages world frame.lists.1.1.1.1

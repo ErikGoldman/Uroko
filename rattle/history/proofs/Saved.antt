@@ -1,0 +1,285 @@
+-- That a saved history is loaded with the same frames.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Saved ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Result, Some, [], drop, length, refl, take, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.bit_buffer.specs use Loaded, bits_of
+from Rattle.bit_buffer.specs.Lemmas.Bits use length-bits_of
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.history.crate.proofs.Histories use got
+from Rattle.history.specs use
+    Both, Buffer, EncodesFrame, EncodesFrames, EncodesNames, EntryOf, FrameOf, HistoryOf, IsNext, IsNumber, IsSaved, Name, Reads, ReadsFrames, after_each, append, format,
+    frame_before, frames_of, low_bits, name_or_empty, named, names_of, no_frame, past
+use Rattle.history.specs.Lemmas.Lists as L
+from Rattle.history.specs.Lemmas.Keeping use as_many_frames, frame_added, frame_at, last_is
+from Rattle.history.specs.Lemmas.Lists use take_snoc
+from Rattle.history.specs.Lemmas.Reading use append_both, never_both, ok_appended, same_ok, then_reads
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-take, take-append-drop, take_of_length-le
+from native.Nat use mod-eq_of_lt
+from std.List use map, map-append
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The components' names
+
+pub saved-names-loop-place-preserved {𝓁} : needs.saved-names-loop-place-preserved-goal {𝓁}
+saved-names-loop-place-preserved known =
+    let world = known.args.registry.now in
+    let ids = known.ids_by_index-ids.result in
+    let place = known.loop-place.place in
+    let id = known.element-value.value in
+    let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-2.range)) in
+    let found = ap (λ them. get_elem? them place) (sym known.deref-id.ensures.value) ∙ known.element-value.is in
+    let name : known.from.result ≡ (named world id).1 = known.from.ensures.value ∙ ap name_or_empty known.name_of.ensures.value in
+    known.push.ensures.value
+    ∙ (λ i. known.loop-place.invariant i ++ [ (id, name i) ])
+    ∙ sym (map-append (named world) (take place ids) [ id ])
+    ∙ ap (map (named world)) (sym (take_snoc ids place id found) ∙ ap (λ n. take n ids) (sym next))
+
+pub saved-names-returns {𝓁} : needs.saved-names-returns-goal {𝓁}
+saved-names-returns known =
+    let ids = known.ids_by_index-ids.result in
+    known.loop-place.invariant
+    ∙ ap (map (named known.args.registry.now))
+        (take_of_length-le ids (omega only (known.loop-place-test.is, known.len-2.ensures.value)) ∙ known.ids_by_index-ids.ensures.lists)
+
+-- ---- Frames, each relative to the one before
+
+pub saved-write_frames-loop-place-init {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-write_frames-loop-place-init-goal {𝓁}
+saved-write_frames-loop-place-init generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    L.none_written (EncodesFrame After) next_frame nothing (frames_of known.args.entries.now) known.borrow-write_unsigned_bits.new
+
+pub saved-write_frames-loop-place-preserved {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-write_frames-loop-place-preserved-goal {𝓁}
+saved-write_frames-loop-place-preserved generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    let entries = known.args.entries.now in
+    let frames = frames_of entries in
+    let place = known.loop-place.place in
+    let frame = known.fields_of-entry.frame in
+    let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-3.range)) in
+    let found = frame_at entries place known.in-Some.field-0.now (got entries place known.get-entry.result known.get-entry.ensures.value known.in-Some.field-0 known.in-Some.is)
+          ∙ ap (λ (it : EntryOf _). Some it.frame) known.fields_of-entry.is in
+    let previous : known.before-2.result.now ≡ after_each next_frame nothing (take place frames) =
+          known.before-2.ensures.value ∙ ap (frame_before frames place) known.nothing-nothing.ensures.value
+          ∙ sym (last_is frames place nothing (omega only (known.loop-place-test.is, known.len-3.ensures.value, as_many_frames entries))) in
+    let (bits, encodes, appended) = ok_appended (EncodesFrame After known.before-2.result.now frame) known.loop-place.out known.borrow-write_after.new
+          known.write_after.result known.in_ok-write_after.field-0 known.write_after.ensures.value known.in_ok-write_after.is in
+    subst (L.WrittenTo (EncodesFrame After) next_frame nothing frames known.borrow-write_unsigned_bits.new known.borrow-write_after.new) (sym next)
+      (L.one_written (EncodesFrame After) next_frame nothing frames known.borrow-write_unsigned_bits.new known.loop-place.out known.borrow-write_after.new place frame
+        known.loop-place.invariant found bits (subst (λ it. EncodesFrame After it frame bits) previous encodes) appended)
+
+pub saved-write_frames-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-write_frames-returns-goal {𝓁}
+saved-write_frames-returns generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    let frames = frames_of known.args.entries.now in
+    let many = as_many_frames known.args.entries.now in
+    let (bits, encodes, appended) = L.all_written (EncodesFrame After) next_frame nothing frames known.args.out.old known.borrow-write_unsigned_bits.new
+          known.loop-place.out known.loop-place.place (omega only (known.if-len.is, known.len.ensures.value, many))
+          (known.write_unsigned_bits.ensures.appends ∙ ap (λ n. append known.args.out.old (low_bits 32 n)) (known.len-2.ensures.value ∙ omega only many))
+          known.loop-place.invariant (omega only (known.loop-place-test.is, known.len-3.ensures.value, many)) in
+    (bits, encodes, known.end-out ∙ appended)
+
+pub saved-read_frames-loop-entries-init {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-read_frames-loop-entries-init-goal {𝓁}
+saved-read_frames-loop-entries-init generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    subst (λ (it : List (EntryOf generics.I.Value)). L.ReadTo (EncodesFrame After) next_frame nothing known.args.input.old known.borrow-read_unsigned_bits.new (frames_of it) 0 known.in_ok-count.field-0)
+      (sym known.new-entries.ensures.value)
+      (L.none_read (EncodesFrame After) next_frame nothing known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits-count.result
+        known.in_ok-count.field-0 known.read_unsigned_bits-count.ensures.reads known.in_ok-count.is)
+
+-- What the code finds as the frame before is what the list says it is.
+last_read : {I : Type 0} (entries : List (EntryOf I)) (size : ℕ) (found given nothing : FrameOf I) → size ≡ length entries → given ≡ nothing
+    → found ≡ frame_before (frames_of entries) size given → found ≡ after_each (λ _ frame. frame) nothing (frames_of entries)
+last_read entries size found given nothing size_is given_is found_is =
+    let frames = frames_of entries in
+    let all : size ≡ length frames = omega only (size_is, as_many_frames entries) in
+    found_is ∙ (λ i. frame_before frames (all i) (given_is i)) ∙ sym (last_is frames (length frames) nothing omega)
+    ∙ ap (after_each (λ _ frame. frame) nothing) (take_of_length-le frames omega)
+
+pub saved-read_frames-loop-entries-preserved {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-read_frames-loop-entries-preserved-goal {𝓁}
+saved-read_frames-loop-entries-preserved generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    let entries = known.loop-entries.entries in
+    let count = known.loop-entries.for-counter in
+    let end = known.in_ok-count.field-0 in
+    let next : (count + 1) % 2 ^ 64 ≡ count + 1 = mod-eq_of_lt (omega only (known.loop-entries-test.is, known.ranges-value-field-0.value)) in
+    let reads = subst (λ it. Reads (EncodesFrame After it) known.loop-entries.input known.borrow-read_after.new known.read_after-frame.result)
+          (last_read entries known.len.result known.before-2.result.now known.nothing-nothing.result nothing known.len.ensures.value known.nothing-nothing.ensures.value
+            known.before-2.ensures.value)
+          known.read_after-frame.ensures.value in
+    subst (λ (it : List (FrameOf generics.I.Value) × ℕ). L.ReadTo (EncodesFrame After) next_frame nothing known.args.input.old known.borrow-read_after.new it.0 it.1 end)
+      {y = (frames_of known.borrow-push.new, (count + 1) % 2 ^ 64)} (λ i. (sym known.push.ensures.value i, sym next i))
+      (L.one_read (EncodesFrame After) next_frame nothing known.args.input.old known.loop-entries.input known.borrow-read_after.new (frames_of entries) count end
+        known.read_after-frame.result known.in_ok-frame.field-0 known.loop-entries.invariant known.loop-entries-test.is reads known.in_ok-frame.is)
+
+pub saved-read_frames-returns-in_err-frame {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-read_frames-returns-in_err-frame-goal {𝓁}
+saved-read_frames-returns-in_err-frame generics known frames bits encodes following =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    let entries = known.loop-entries.entries in
+    let now = known.loop-entries.input in
+    let it = L.at_item (EncodesFrame After) next_frame nothing known.args.input.old now (frames_of entries) known.loop-entries.for-counter known.in_ok-count.field-0
+          known.loop-entries.invariant known.loop-entries-test.is frames bits encodes following in
+    let reads = subst (λ it. Reads (EncodesFrame After it) now known.borrow-read_after.new known.read_after-frame.result)
+          (last_read entries known.len.result known.before-2.result.now known.nothing-nothing.result nothing known.len.ensures.value known.nothing-nothing.ensures.value
+            known.before-2.ensures.value)
+          known.read_after-frame.ensures.value in
+    let (is_ok, _, _) = then_reads {Encodes = EncodesFrame After (after_each next_frame nothing (frames_of entries))} it.here it.there now
+          known.borrow-read_after.new known.read_after-frame.result it.item reads it.encodes it.following in
+    absurd (never_both it.item known.in_err-frame.field-0 is_ok known.in_err-frame.is)
+
+pub saved-read_frames-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.saved-read_frames-returns-goal {𝓁}
+saved-read_frames-returns generics known frames bits encodes following =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = no_frame After generics.I-Image.nothing in
+    let next_frame = λ (_ frame : FrameOf generics.I.Value). frame in
+    let entries = known.loop-entries.entries in
+    let (read, ends) = L.all_read (EncodesFrame After) next_frame nothing known.args.input.old known.loop-entries.input (frames_of entries) known.loop-entries.for-counter
+          known.in_ok-count.field-0 known.loop-entries.invariant known.loop-entries-test.is frames bits encodes following in
+    (entries, refl, read, known.end-input ∙ ends)
+
+-- ---- The file
+
+abbrev Header : ℕ × List Name → List Bool → Type 0
+Header header = Both (IsNumber 64 header.0) (EncodesNames header.1)
+
+pub saved-impl-History-R-save-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.saved-impl-History-R-save-returns-goal {𝓁}
+saved-impl-History-R-save-returns generics known bytes is =
+    let After = generics.R-Images-Image.EncodesAfter in
+    let nothing = generics.R-Images-Image.nothing in
+    let names = names_of known.args.registry.now in
+    let frames = frames_of known.fields_of-self.entries in
+    let start = known.new-out.result in
+    let end = known.borrow-write_frames.new in
+    let (front, is_front, one) = ok_appended (Header (format, known.names.result)) start known.borrow-write.new known.write.result known.in_ok-write.field-0
+          known.write.ensures.value known.in_ok-write.is in
+    let (back, is_back, two) = ok_appended (EncodesFrames After nothing frames) known.borrow-write.new end known.write_frames.result known.in_ok-write_frames.field-0
+          known.write_frames.ensures.value known.in_ok-write_frames.is in
+    let written = known.bytes.result.now in
+    let size = length end.bits in
+    let all : end.bits ≡ front ++ back =
+          ap (λ (it : Buffer). it.bits) (two ∙ ap (λ it. append it back) one ∙ append_both start front back ∙ ap (λ it. append it (front ++ back)) known.new-out.ensures.value) in
+    let same : written ≡ bytes = sym (equal_clones written known.to_vec.result known.to_vec.ensures.value) ∙ same_ok known.to_vec.result bytes refl is in
+    subst (λ (it : HistoryOf _ _). IsSaved After nothing names (frames_of it.entries) bytes) (sym known.fields_of-self.is)
+      (front ++ back, drop size (bits_of written),
+        ap bits_of (sym same) ∙ sym (take-append-drop size (bits_of written)) ∙ ap (λ it. it ++ drop size (bits_of written)) (known.bytes.ensures.bits ∙ all),
+        (front, back, subst (λ it. Header (format, it) front) known.names.ensures.value is_front, is_back, refl))
+
+-- What the reader has in front of it, if the bytes are a saved history's.
+pub record Opened {I : Type 0} (After : (previous current : I) → List Bool → Type 0) (nothing : I) (names : List Name) (frames : List (FrameOf I)) (buffer : Buffer) : Type 0 where
+  pub front : List Bool
+  pub back : List Bool
+  pub is_front : Header (format, names) front
+  pub is_back : EncodesFrames After nothing frames back
+  pub next : IsNext (front ++ back) buffer
+
+opened : {I : Type 0} (After : (previous current : I) → List Bool → Type 0) (nothing : I) (names : List Name) (frames : List (FrameOf I)) (bytes : List ℕ) (size : ℕ)
+    (result : Result Buffer BitBufferError) (buffer : Buffer)
+    → size ≡ length bytes * 8 → Loaded bytes size result → result ≡ Ok buffer → IsSaved After nothing names frames bytes → Opened After nothing names frames buffer
+opened After nothing names frames bytes size result buffer size_is loads is_ok (bits, rest, holds, (front, back, is_front, is_back, is)) =
+    let (_, buffer_is) = subst (Loaded bytes size) is_ok loads in
+    let all : take size (bits_of bytes) ≡ bits_of bytes = take_of_length-le (bits_of bytes) (omega only (length-bits_of bytes, size_is)) in
+    record {
+      front = front; back = back; is_front = is_front; is_back = is_back;
+      next = (rest, ap (λ (it : Buffer). drop it.cursor it.bits) buffer_is ∙ all ∙ holds ∙ ap (λ it. it ++ rest) is);
+    }
+
+pub saved-impl-History-R-load-returns-in_err-header {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.saved-impl-History-R-load-returns-in_err-header-goal {𝓁}
+saved-impl-History-R-load-returns-in_err-header generics known frames saved fits =
+    let After = generics.R-Images-Image.EncodesAfter in
+    let nothing = generics.R-Images-Image.nothing in
+    let names = names_of known.args.registry.now in
+    let size_is : known.in-Some.field-0 ≡ length known.args.bytes * 8 =
+          grind only (known.in-Some.is, known.checked_mul-size.ensures.value, known.len.ensures.value) in
+    let it = opened After nothing names frames known.args.bytes known.in-Some.field-0 known.from_bytes-input.result known.in-Ok.field-0 size_is
+          known.from_bytes-input.ensures.value known.in-Ok.is saved in
+    let (is_header, left, _) = then_reads {Encodes = Header} it.front it.back known.in-Ok.field-0 known.borrow-read.new known.read-header.result (format, names)
+          known.read-header.ensures.value it.is_front it.next in
+    absurd (never_both (format, names) known.in_err-header.field-0 is_header known.in_err-header.is)
+
+pub saved-impl-History-R-load-returns-then-header-ne8462949156997038081 {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.saved-impl-History-R-load-returns-then-header-ne8462949156997038081-goal {𝓁}
+saved-impl-History-R-load-returns-then-header-ne8462949156997038081 generics known frames saved fits =
+    let After = generics.R-Images-Image.EncodesAfter in
+    let nothing = generics.R-Images-Image.nothing in
+    let names = names_of known.args.registry.now in
+    let size_is : known.in-Some.field-0 ≡ length known.args.bytes * 8 =
+          grind only (known.in-Some.is, known.checked_mul-size.ensures.value, known.len.ensures.value) in
+    let it = opened After nothing names frames known.args.bytes known.in-Some.field-0 known.from_bytes-input.result known.in-Ok.field-0 size_is
+          known.from_bytes-input.ensures.value known.in-Ok.is saved in
+    let (is_header, left, _) = then_reads {Encodes = Header} it.front it.back known.in-Ok.field-0 known.borrow-read.new known.read-header.result (format, names)
+          known.read-header.ensures.value it.is_front it.next in
+    let same = same_ok known.in_ok-header.field-0 (format, names) known.in_ok-header.is is_header in
+    absurd (known.if-header-ne8462949156997038081.is (ap (λ (header : ℕ × List Name). header.0) same))
+
+pub saved-impl-History-R-load-returns-then-not-is_same {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.saved-impl-History-R-load-returns-then-not-is_same-goal {𝓁}
+saved-impl-History-R-load-returns-then-not-is_same generics known frames saved fits =
+    let After = generics.R-Images-Image.EncodesAfter in
+    let nothing = generics.R-Images-Image.nothing in
+    let names = names_of known.args.registry.now in
+    let size_is : known.in-Some.field-0 ≡ length known.args.bytes * 8 =
+          grind only (known.in-Some.is, known.checked_mul-size.ensures.value, known.len.ensures.value) in
+    let it = opened After nothing names frames known.args.bytes known.in-Some.field-0 known.from_bytes-input.result known.in-Ok.field-0 size_is
+          known.from_bytes-input.ensures.value known.in-Ok.is saved in
+    let (is_header, left, _) = then_reads {Encodes = Header} it.front it.back known.in-Ok.field-0 known.borrow-read.new known.read-header.result (format, names)
+          known.read-header.ensures.value it.is_front it.next in
+    let same = same_ok known.in_ok-header.field-0 (format, names) known.in_ok-header.is is_header in
+    absurd (known.is_same.ensures.different known.if-not-is_same.is (ap (λ (header : ℕ × List Name). header.1) same ∙ sym known.names.ensures.value))
+
+pub saved-impl-History-R-load-returns-in_err-entries {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.saved-impl-History-R-load-returns-in_err-entries-goal {𝓁}
+saved-impl-History-R-load-returns-in_err-entries generics known frames saved fits =
+    let After = generics.R-Images-Image.EncodesAfter in
+    let nothing = generics.R-Images-Image.nothing in
+    let names = names_of known.args.registry.now in
+    let size_is : known.in-Some.field-0 ≡ length known.args.bytes * 8 =
+          grind only (known.in-Some.is, known.checked_mul-size.ensures.value, known.len.ensures.value) in
+    let it = opened After nothing names frames known.args.bytes known.in-Some.field-0 known.from_bytes-input.result known.in-Ok.field-0 size_is
+          known.from_bytes-input.ensures.value known.in-Ok.is saved in
+    let (is_header, left, _) = then_reads {Encodes = Header} it.front it.back known.in-Ok.field-0 known.borrow-read.new known.read-header.result (format, names)
+          known.read-header.ensures.value it.is_front it.next in
+    let (entries, is_ok, _, _) = known.read_frames-entries.ensures.value frames it.back it.is_back left in
+    absurd (never_both entries known.in_err-entries.field-0 is_ok known.in_err-entries.is)
+
+pub saved-impl-History-R-load-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.saved-impl-History-R-load-returns-goal {𝓁}
+saved-impl-History-R-load-returns generics known frames saved fits =
+    let After = generics.R-Images-Image.EncodesAfter in
+    let nothing = generics.R-Images-Image.nothing in
+    let names = names_of known.args.registry.now in
+    let size_is : known.in-Some.field-0 ≡ length known.args.bytes * 8 =
+          grind only (known.in-Some.is, known.checked_mul-size.ensures.value, known.len.ensures.value) in
+    let it = opened After nothing names frames known.args.bytes known.in-Some.field-0 known.from_bytes-input.result known.in-Ok.field-0 size_is
+          known.from_bytes-input.ensures.value known.in-Ok.is saved in
+    let (is_header, left, _) = then_reads {Encodes = Header} it.front it.back known.in-Ok.field-0 known.borrow-read.new known.read-header.result (format, names)
+          known.read-header.ensures.value it.is_front it.next in
+    let (entries, is_ok, same, _) = known.read_frames-entries.ensures.value frames it.back it.is_back left in
+    (_, refl, ap frames_of (same_ok known.in_ok-entries.field-0 entries known.in_ok-entries.is is_ok) ∙ same, refl, refl)

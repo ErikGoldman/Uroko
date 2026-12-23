@@ -387,21 +387,6 @@ impl Component {
         self.entities = set;
     }
 
-    /// Replaces a member's value and changes with a snapshot's. Returns the value that this replaces.
-    pub(crate) fn restore_member<T>(&mut self, key: &TypeKey<T>, index: u32, value: T, dirty: bool) -> T
-        requires kind { specs.kind_of self.old.values ≡ Some key.now.component }
-        requires member { specs.IsIn index self.old.entities.members }
-        ensures same { specs.IsSame self.old self.new }
-        ensures restores {
-            specs.RestoresMember (specs.typed_items key.now this-call.ends) self.old self.new index value dirty result
-        }
-    {
-        let Some(position) = self.entities.position(index) else { unreachable!() };
-        self.entities.restore_changes(position, dirty);
-        let Some(values) = &mut self.values else { unreachable!() };
-        core::mem::replace(&mut values.values_mut(key)[position], value)
-    }
-
     /// Replaces every member of a tag with a snapshot's.
     pub(crate) fn restore_tag(&mut self, set: SparseSet)
         requires { (self.old.values ≡ None) × specs.NoneTwice set.members }

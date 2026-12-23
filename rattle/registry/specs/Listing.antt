@@ -7,6 +7,7 @@ from Rattle.storage.specs.Sets use Set
 from Rattle.storage.types use entity-Entity as Entity
 from native.List use get_elem?
 from Rattle.storage.specs.Sets use is_added_at, is_dirty_at
+from Rattle.registry.specs.Worlds use World, id_at
 pub from Rattle.registry.types use registry-listing-Change as Change, Dirty, Added
 
 -- The live entity that is the member at the place, if the test keeps that place's change.
@@ -27,3 +28,8 @@ changed_upto test alive set (suc count) = changed_upto test alive set count ++ c
 abbrev pub test_of : Change → Set → ℕ → Bool
 test_of Dirty = is_dirty_at
 test_of Added = is_added_at
+
+-- The components whose indices are less than the count, in the order of those.
+abbrev pub ids_below : World → (count : ℕ) → List Entity
+ids_below _ zero = []
+ids_below world (suc count) = ids_below world count ++ elim (id_at world count) [ None ↦ [] | Some id ↦ id ∷ [] ]

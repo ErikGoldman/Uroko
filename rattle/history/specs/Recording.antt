@@ -1,0 +1,74 @@
+-- What a frame's images say of a registry.
+
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], false, length, true, ℕ, ◌≡◌, ◌++◌, ◌∷◌
+from Rattle.registry.types use registry-events-EventKind as EventKind, registry-restore-Row as Row, Added, Removed
+from Rattle.storage.types use sparse_set-Changes as Changes, sparse_set-Removal as Removal
+from Rattle.storage.specs.Sets use Set, latest_in
+from native.List use get_elem?
+pub from Rattle.registry.specs use
+    Component, KeyValue, Restored, SameKinds, Lends, ShownFrom, World, component_at, is_entity, kind_at, typed_items
+pub from Rattle.registry.types use Ordinary, Singleton, component-Role as Role
+pub from Rattle.storage.types use entity-Entity as Entity
+pub from RattleOwnership.Ends use Ends
+
+-- Blocks of a list are the list.
+abbrev pub joined : {A : Type 0} → List (List A) → List A
+joined [] = []
+joined (block ∷ rest) = block ++ joined rest
+
+abbrev pub entity_parts : Entity → ℕ × ℕ
+entity_parts entity = (entity.version, entity.index)
+
+abbrev pub is_added : EventKind → Bool
+is_added Added = true
+is_added Removed = false
+
+-- The model of a `SetImage`, and that of a `ColumnImage`.
+abbrev pub SetBlocks : Type 0
+SetBlocks = List (List ℕ) × (List (List Changes) × List (List Removal))
+
+abbrev pub ColumnBlocks : Type 0 → Type 0
+ColumnBlocks T = SetBlocks × List (List T)
+
+abbrev pub set_of : SetBlocks → Set
+set_of (members, (changes, removals)) = record {
+  members = joined members;
+  changes = joined changes;
+  removals = latest_in (joined removals);
+}
+
+-- The first `count` members with their changes.
+pub record RowsTo (members : List ℕ) (changes : List Changes) (rows : List Row) (count : ℕ) : Type 0 where
+  pub as_many : length rows ≡ count
+  pub each : (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row
+      → (get_elem? members place ≡ Some row.index) × (get_elem? changes place ≡ Some row.changes)
+
+abbrev pub AreRowsOf : List ℕ → List Changes → List Row → Type 0
+AreRowsOf members changes rows =
+    (length members ≡ length rows) × (length changes ≡ length rows) × RowsTo members changes rows (length rows)
+
+-- What the registry makes of the rows and removals is the image's set.
+abbrev pub RestoresSet : List Row → List Removal → SetBlocks → Type 0
+RestoresSet rows removals image = (set : Set) → Restored rows removals set → set ≡ set_of image
+
+-- That a key is of a component of this registry, of this role.
+abbrev pub Serves : {T : Type 0} → KeyValue T → Role → World → Type 0
+Serves key role world = kind_at world key.id ≡ Some (record { values = Some key.reading.component; role = role })
+
+-- The component's members, changes, removals and values are the image's.
+abbrev pub IsColumn : {T : Type 0} → KeyValue T → Ends → World → ColumnBlocks T → Type 0
+IsColumn key ends world image =
+    (component : Component) × (component_at world key.id ≡ Some component) × (component.entities ≡ set_of image.0)
+    × (typed_items key.reading ends component.values ≡ joined image.1)
+
+-- Only the components that `has` says it has can change, in which entities have them and their values.
+pub record ChangesOnly (has : Entity → Bool) (old new : World) : Type 0 where
+  pub kinds : SameKinds old new
+  pub entities : new.entities ≡ old.entities
+  pub holder : new.holder ≡ old.holder
+  pub events : new.events ≡ old.events
+  pub others : (id : Entity) → has id ≡ false → component_at new id ≡ component_at old id
+
+abbrev pub RestoresColumn : {T : Type 0} → KeyValue T → Ends → ColumnBlocks T → (old new : World) → Type 0
+RestoresColumn key ends image old new =
+    ChangesOnly (λ id. is_entity id key.id) old new × IsColumn key ends new image

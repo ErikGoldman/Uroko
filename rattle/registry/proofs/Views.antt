@@ -194,6 +194,19 @@ registry-views-impl-Registry-2-read-new-requires-clause-alive generics known mem
       (ap (λ (it : World). it.components known.fields_of-key.id.index) (sym known.fields_of-self.is) ∙ stored)
       (subst (IsIn member) (ap (λ (it : Set). it.members) known.values-values.ensures.members) is_in)
 
+pub registry-views-impl-Registry-2-read_singleton-new-requires-clause-alive {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
+    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.registry-views-impl-Registry-2-read_singleton-new-requires-clause-alive-goal {𝓁}
+registry-views-impl-Registry-2-read_singleton-new-requires-clause-alive generics known member is_in =
+    let component = known.in-Some.field-0.now in
+    let there : component_at known.args.self.now known.fields_of-key-field-0.id ≡ Some component = grind only (sym known.component_at-component.ensures.value, known.in-Some.is) in
+    let (stored, _) = found_at known.args.self.now known.fields_of-key-field-0.id component there in
+    known.invariant_of-self.valid.members_live known.fields_of-key-field-0.id.index member component
+      (ap (λ (it : World). it.components known.fields_of-key-field-0.id.index) (sym known.fields_of-self.is) ∙ stored)
+      (subst (IsIn member) (ap (λ (it : Set). it.members) known.values-values.ensures.members) is_in)
+
 -- A walked entity's place is one of the positions, and each position has a value.
 pub view-impl-Read-a-T-get_walked-in_bounds-self-values {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
     → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄

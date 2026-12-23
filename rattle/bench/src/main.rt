@@ -8,18 +8,15 @@
 #![targets("x86_64-linux")]
 
 use core::hint::black_box;
+use history::{History, Limit};
 use jobs::{Handler, Handlers, Job, Jobs, Reach};
 use parallel::{CallingThread, Pool, Workers};
 use registry::{ComponentEvent, Entry, Key, Read, Registry, Write, read, with, without, write};
 use schedule::{JobAccess, schedule};
 use std::time::Instant;
-use codec::Raw64;
-use snapshot::{Selection, Sent, Serializers, Typed, apply_delta, capture, capture_delta, restore};
 use storage::Entity;
 
 const MIN_TIME_NS: u64 = 200_000_000;
-/// Less, since preparing can take many times as long as what is timed.
-const PREPARED_MIN_TIME_NS: u64 = 20_000_000;
 
 #[derive(Clone, Copy, Drop)]
 struct C0 {
@@ -150,30 +147,6 @@ fn measure<F: FnMut() + Drop>(name: &str, items_per_iteration: u64, mut body: F)
         let next = (iterations as f64 * multiplier) as u64;
         iterations = if next > iterations { next } else { iterations + 1 };
     }
-}
-
-/// Like `measure`, for a body that uses up what it is given: only the body is timed, not `prepare` or the drop of what
-/// the body returns, as with Google Benchmark's `PauseTiming`.
-#[unconfined]
-fn measure_prepared<I, O: Drop, P: FnMut() -> I + Drop, F: FnMut(I) -> O + Drop>(
-    name: &str,
-    items_per_iteration: u64,
-    mut prepare: P,
-    mut body: F,
-) {
-    let mut elapsed: u64 = 0;
-    let mut iterations: u64 = 0;
-    while elapsed < PREPARED_MIN_TIME_NS {
-        let input = prepare();
-        let start = Instant::now();
-        let output = black_box(body(input));
-        elapsed += start.elapsed().as_nanos() as u64;
-        iterations += 1;
-        drop(output);
-    }
-    let per_iteration = elapsed as f64 / iterations as f64;
-    let per_item = per_iteration / items_per_iteration as f64;
-    println!("{name:<48} {per_iteration:>14.1} ns/iter {per_item:>10.3} ns/item {iterations:>10} iterations");
 }
 
 #[unconfined]
@@ -558,16 +531,15 @@ fn main() {
         if wants(&format!("BM_RunStructuralEdits/{n}")) { run_structural_edits(n); }
         if wants(&format!("BM_RunJobsParallelThreadPool/{n}")) { run_jobs_parallel(n); }
         if wants(&format!("BM_RunJobsParallelOverlappingWritesThreadPool/{n}")) { run_jobs_parallel_overlapping(n); }
-        if wants(&format!("BM_Snapshot/{n}")) { snapshot(n); }
-        if wants(&format!("BM_DeltaSnapshotDirtyValues/{n}")) { delta_snapshot_dirty_values(n); }
-        if wants(&format!("BM_DeltaSnapshotStructuralChanges/{n}")) { delta_snapshot_structural_changes(n); }
-        if wants(&format!("BM_SnapshotRestore/{n}")) { snapshot_restore(n); }
-        if wants(&format!("BM_DeltaSnapshotRestoreDirtyValues/{n}")) {
-            restore_of_delta("BM_DeltaSnapshotRestoreDirtyValues", (n / 16 * 2) as u64, 8, n, eight, change_values);
+        if wants(&format!("BM_HistoryRecordFirst/{n}")) { history_record_first(n); }
+        if wants(&format!("BM_HistoryRecordUnchanged/{n}")) { history_record("BM_HistoryRecordUnchanged", n, |_, _, _| {}); }
+        if wants(&format!("BM_HistoryRecordDirtyValues/{n}")) { history_record("BM_HistoryRecordDirtyValues", n, change_values); }
+        if wants(&format!("BM_HistoryRecordStructuralChanges/{n}")) {
+            history_record("BM_HistoryRecordStructuralChanges", n, change_structure);
         }
-        if wants(&format!("BM_DeltaSnapshotRestoreStructuralChanges/{n}")) {
-            restore_of_delta("BM_DeltaSnapshotRestoreStructuralChanges", (n / 16) as u64, 2, n, two, change_structure);
-        }
+        if wants(&format!("BM_HistoryRewind/{n}")) { history_rewind(n); }
+        if wants(&format!("BM_HistorySave/{n}")) { history_save(n); }
+        if wants(&format!("BM_HistoryLoad/{n}")) { history_load(n); }
         if wants(&format!("BM_GroupMaintenanceAddRemove/{n}")) { group_maintenance_add_remove(n); }
         if wants(&format!("BM_RuntimeTagFilteredView/{n}")) { runtime_tag_filtered_view(n); }
     }
@@ -584,15 +556,13 @@ fn main() {
     }
 }
 
-// The snapshot cases. C++'s `create_snapshot` copies the storages; `capture` also encodes each value, as C++'s
-// `write_persistent_snapshot` does, so these are not like for like with C++'s numbers. Their components hold `u64`s,
-// which `Raw64` writes as they are.
+// The history cases, which C++ doesn't have: a history of a registry with eight `u64`s on every entity. `BM_HistoryRecordFirst` copies
+// all of it, as C++'s `create_snapshot` does for every one.
 
 type Eight = (
-    Typed<u64, Raw64>,
-    (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, (Typed<u64, Raw64>, ()))))))),
+    Key<u64>,
+    (Key<u64>, (Key<u64>, (Key<u64>, (Key<u64>, (Key<u64>, (Key<u64>, (Key<u64>, ()))))))),
 );
-type Two = (Typed<u64, Raw64>, (Typed<u64, Raw64>, ()));
 
 fn numbered(registry: &mut Registry, count: usize) -> Vec<Key<u64>> {
     let mut keys = Vec::new();
@@ -602,23 +572,16 @@ fn numbered(registry: &mut Registry, count: usize) -> Vec<Key<u64>> {
     keys
 }
 
-fn typed(key: &Key<u64>) -> Typed<u64, Raw64> {
-    Typed { key: key.clone(), codec: Raw64 }
-}
-
 fn eight(keys: &[Key<u64>]) -> Eight {
-    (typed(&keys[0]), (typed(&keys[1]), (typed(&keys[2]), (typed(&keys[3]), (typed(&keys[4]), (typed(&keys[5]), (typed(&keys[6]), (typed(&keys[7]), ()))))))))
+    let key = |place: usize| keys[place].clone();
+    (key(0), (key(1), (key(2), (key(3), (key(4), (key(5), (key(6), (key(7), ()))))))))
 }
 
-fn two(keys: &[Key<u64>]) -> Two {
-    (typed(&keys[0]), (typed(&keys[1]), ()))
-}
-
-/// A registry with `components` components, each on every one of `n` entities, with nothing dirty.
+/// A registry with eight components, each on every one of `n` entities, with nothing dirty.
 #[unconfined]
-fn filled(n: usize, components: usize) -> (Registry, Vec<Key<u64>>, Vec<Entity>) {
+fn filled(n: usize) -> (Registry, Vec<Key<u64>>, Vec<Entity>) {
     let mut registry = Registry::new();
-    let keys = numbered(&mut registry, components);
+    let keys = numbered(&mut registry, 8);
     let entities = create_entities(&mut registry, n);
     for key in &keys {
         for (place, entity) in entities.iter().enumerate() {
@@ -638,23 +601,13 @@ fn registered_like(keys: &[Key<u64>]) -> Registry {
     registry
 }
 
-/// The full snapshot restored into a registry registered alike, which owns the same keys: a delta's baseline.
 #[unconfined]
-fn baseline_of<T: Serializers>(registry: &Registry, keys: &[Key<u64>], serializers: &T) -> (Sent, Registry) {
-    let full = capture(registry, serializers, &Selection::every(), 1).unwrap();
-    let schema = registered_like(keys);
-    let mut bits = bit_buffer::BitBuffer::new();
-    persist::write_body(&full, &mut bits).unwrap();
-    let restored = restore(schema, persist::read_body(&mut bits).unwrap(), serializers).unwrap();
-    (Sent::of(&full), restored)
-}
-
-#[unconfined]
-fn snapshot(n: usize) {
-    let (registry, keys, _entities) = filled(n, 8);
-    let serializers = eight(&keys);
-    measure(&format!("BM_Snapshot/{n}"), (n * 8) as u64, || {
-        black_box(capture(&registry, &serializers, &Selection::every(), 1).unwrap());
+fn history_record_first(n: usize) {
+    let (registry, keys, _entities) = filled(n);
+    measure(&format!("BM_HistoryRecordFirst/{n}"), (n * 8) as u64, || {
+        let mut history = History::new(eight(&keys), Limit::Bytes(0));
+        history.record(&registry, 0).unwrap();
+        black_box(history.len());
     });
 }
 
@@ -687,64 +640,71 @@ fn change_structure(registry: &mut Registry, keys: &[Key<u64>], entities: &[Enti
     }
 }
 
+/// The registry, and another that was the same until `change`.
 #[unconfined]
-fn delta_snapshot_dirty_values(n: usize) {
-    let (mut registry, keys, entities) = filled(n, 8);
-    let serializers = eight(&keys);
-    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
-    change_values(&mut registry, &keys, &entities);
-    measure(&format!("BM_DeltaSnapshotDirtyValues/{n}"), (n / 16 * 2) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
+fn before_and_after(n: usize, change: fn(&mut Registry, &[Key<u64>], &[Entity])) -> (Registry, Registry, Vec<Key<u64>>) {
+    let (before, keys, entities) = filled(n);
+    let mut history = History::new(eight(&keys), Limit::Bytes(0));
+    history.record(&before, 0).unwrap();
+    let mut after = registered_like(&keys);
+    history.rewind(&mut after, 0).unwrap();
+    change(&mut after, &keys, &entities);
+    (before, after, keys)
+}
+
+/// Records the registry before and after the change by turns, so that each frame differs from the last by it.
+#[unconfined]
+fn history_record(name: &str, n: usize, change: fn(&mut Registry, &[Key<u64>], &[Entity])) {
+    let (before, after, keys) = before_and_after(n, change);
+    let mut history = History::new(eight(&keys), Limit::Time(60));
+    let mut time = 0;
+    measure(&format!("{name}/{n}"), (n * 8) as u64, || {
+        history.record(if time % 2 == 0 { &before } else { &after }, time).unwrap();
+        time += 1;
     });
 }
 
 #[unconfined]
-fn delta_snapshot_structural_changes(n: usize) {
-    let (mut registry, keys, entities) = filled(n, 2);
-    let serializers = two(&keys);
-    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
-    change_structure(&mut registry, &keys, &entities);
-    measure(&format!("BM_DeltaSnapshotStructuralChanges/{n}"), (n / 16) as u64, || {
-        black_box(capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap());
+fn history_rewind(n: usize) {
+    let (mut registry, after, keys) = before_and_after(n, change_structure);
+    let mut history = History::new(eight(&keys), Limit::Bytes(usize::MAX));
+    history.record(&registry, 0).unwrap();
+    history.record(&after, 1).unwrap();
+    let mut place = 0;
+    measure(&format!("BM_HistoryRewind/{n}"), (n * 8) as u64, || {
+        history.rewind(&mut registry, place).unwrap();
+        place = 1 - place;
     });
 }
 
-/// C++ restores over the registry that the snapshot is of; this restores into one with the same components and nothing
-/// else.
+/// Sixty frames, each with changed values.
 #[unconfined]
-fn snapshot_restore(n: usize) {
-    let (registry, keys, _entities) = filled(n, 8);
-    let serializers = eight(&keys);
-    let full = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
-    measure_prepared(
-        &format!("BM_SnapshotRestore/{n}"),
-        (n * 8) as u64,
-        || (registered_like(&keys), full.clone()),
-        |(schema, body)| restore(schema, body, &serializers).unwrap(),
-    );
+fn sixty_frames(n: usize) -> (Registry, History<Eight>, Vec<Key<u64>>) {
+    let (mut registry, keys, entities) = filled(n);
+    let mut history = History::new(eight(&keys), Limit::Bytes(usize::MAX));
+    for time in 0..60 {
+        change_values(&mut registry, &keys, &entities);
+        history.record(&registry, time).unwrap();
+    }
+    (registry, history, keys)
 }
 
 #[unconfined]
-fn restore_of_delta<T: Serializers + Drop>(
-    name: &str,
-    items: u64,
-    components: usize,
-    n: usize,
-    serializers: fn(&[Key<u64>]) -> T,
-    change: fn(&mut Registry, &[Key<u64>], &[Entity]),
-) {
-    let (mut registry, keys, entities) = filled(n, components);
-    let serializers = serializers(&keys);
-    let (sent, baseline) = baseline_of(&registry, &keys, &serializers);
-    let full = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
-    change(&mut registry, &keys, &entities);
-    let delta = capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, 2).unwrap();
-    measure_prepared(
-        &format!("{name}/{n}"),
-        items,
-        || (restore(registered_like(&keys), full.clone(), &serializers).unwrap(), delta.clone()),
-        |(receiver, body)| apply_delta(receiver, &baseline, body, &serializers, 1).unwrap(),
-    );
+fn history_save(n: usize) {
+    let (registry, history, _keys) = sixty_frames(n);
+    println!("sixty frames are a file of {} bytes", history.save(&registry).unwrap().len());
+    measure(&format!("BM_HistorySave/{n}"), 60, || {
+        black_box(history.save(&registry).unwrap());
+    });
+}
+
+#[unconfined]
+fn history_load(n: usize) {
+    let (registry, history, keys) = sixty_frames(n);
+    let file = history.save(&registry).unwrap();
+    measure(&format!("BM_HistoryLoad/{n}"), 60, || {
+        black_box(History::load(eight(&keys), Limit::Bytes(0), &registry, file.clone()).unwrap().len());
+    });
 }
 
 #[unconfined]

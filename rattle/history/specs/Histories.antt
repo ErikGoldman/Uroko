@@ -1,0 +1,57 @@
+-- What a history keeps.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, drop, length, leb, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌, ⊤
+from Rattle.history.specs.Frames use FrameOf
+from Rattle.history.types use Bytes, Time, history-Limit as Limit
+from native.List use get_or
+from std.List use map
+
+pub record EntryOf (I : Type 0) : Type 0 where
+  pub frame : FrameOf I
+  pub bytes : ℕ
+
+pub record HistoryOf (R I : Type 0) : Type 0 where
+  pub recorders : R
+  pub limit : Limit
+  -- The oldest first.
+  pub entries : List (EntryOf I)
+
+mod _ {I : Type 0} where
+  abbrev pub frames_of : List (EntryOf I) → List (FrameOf I)
+  frames_of entries = map (λ entry. entry.frame) entries
+
+  abbrev pub time_if_some : Option (FrameOf I) → Option ℕ
+  time_if_some None = None
+  time_if_some (Some frame) = Some frame.time
+
+  abbrev pub frame_before : List (FrameOf I) → (place : ℕ) → FrameOf I → FrameOf I
+  frame_before _ zero nothing = nothing
+  frame_before frames (suc place) nothing = get_or frames place nothing
+
+  -- ---- The limit
+
+  abbrev pub total_bytes : List (EntryOf I) → ℕ
+  total_bytes [] = 0
+  total_bytes (entry ∷ rest) = entry.bytes + total_bytes rest
+
+  -- Whether a limit has room for all of these.
+  abbrev pub Fits : Limit → (newest : ℕ) → List (EntryOf I) → Type 0
+  Fits (Bytes room) _ entries = total_bytes entries ≤ room
+  Fits (Time _) _ [] = ⊤
+  Fits (Time span) newest (entry ∷ rest) = (newest - entry.frame.time ≤ span) × Fits (Time span) newest rest
+
+  abbrev pub left_after : Limit → (newest : ℕ) → EntryOf I → Option Limit
+  left_after (Bytes room) _ entry = cond (leb entry.bytes room) (Some (Bytes (room - entry.bytes))) None
+  left_after (Time span) newest entry = cond (leb (newest - entry.frame.time) span) (Some (Time span)) None
+
+  -- The entries from here on fit, or there is only the newest one, and with one more they don't.
+  pub record KeepsFrom (limit : Limit) (newest : ℕ) (entries : List (EntryOf I)) (kept : ℕ) : Type 0 where
+    pub newest_too : 0 < length entries → kept < length entries
+    pub fits : Fits limit newest (drop kept entries) ⊎ (kept + 1 ≡ length entries)
+    pub no_more : (fewer : ℕ) → fewer + 1 ≡ kept → ¬ Fits limit newest (drop fewer entries)
+
+  -- The new frame comes after the old ones, and then the oldest that don't fit are forgotten, and no others.
+  abbrev pub KeepsNewest : Limit → FrameOf I → (old new : List (EntryOf I)) → Type 0
+  KeepsNewest limit frame old new = (all : List (EntryOf I)) × (frames_of all ≡ frames_of old ++ [ frame ])
+      × ((kept : ℕ) × (new ≡ drop kept all) × KeepsFrom limit frame.time all kept)

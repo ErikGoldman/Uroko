@@ -1,0 +1,100 @@
+-- What a history's bits are.
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], drop, false, length, true, ⊤, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from RattleIeee.Bits use of_bits
+pub from RattleIeee.Float use Float, Format, binary32, binary64
+from RattleIntegers.Integer use ℤ
+pub from native.List use get_or
+pub from Rattle.bit_buffer.specs use Buffer, append, low_bits
+
+-- ---- Bits
+
+-- The buffer's unread bits start with these.
+abbrev pub IsNext : List Bool → Buffer → Type 0
+IsNext bits buffer = (rest : List Bool) × (drop buffer.cursor buffer.bits ≡ bits ++ rest)
+
+-- The buffer once its next bits, which are as many as these, have been read.
+abbrev pub past : List Bool → Buffer → Buffer
+past bits buffer = record { bits = buffer.bits; cursor = buffer.cursor + length bits }
+
+-- What a write appends, if it succeeds.
+abbrev pub Appends : {E : Type 0} (IsBits : List Bool → Type 0) (old new : Buffer) → Result ⊤ E → Type 0
+Appends IsBits old new (Ok _) = (bits : List Bool) × IsBits bits × (new ≡ append old bits)
+Appends IsBits old new (Err _) = ⊤
+
+-- Any bits may come. If they start with those of an item, whatever is after them, the reader gets that item.
+abbrev pub Reads : {A E : Type 0} (Encodes : A → List Bool → Type 0) (old new : Buffer) → Result A E → Type 0
+Reads {A = A} Encodes old new result = (item : A) (bits : List Bool) → Encodes item bits → IsNext bits old
+    → (result ≡ Ok item) × (new ≡ past bits old)
+
+abbrev pub IsNumber : (size value : ℕ) → List Bool → Type 0
+IsNumber size value bits = (value < 2 ^ size) × (bits ≡ low_bits size value)
+
+-- Something that a number of this size stands for.
+abbrev pub Stands : {A : Type 0} (size : ℕ) (decode : ℕ → A) → A → List Bool → Type 0
+Stands size decode value bits = (number : ℕ) × (decode number ≡ value) × IsNumber size number bits
+
+abbrev pub IsSigned : (size : ℕ) → ℤ → List Bool → Type 0
+IsSigned size = Stands size (signed size)
+
+abbrev pub IsFloat : Format → (size : ℕ) → Float → List Bool → Type 0
+IsFloat format size = Stands size (of_bits format)
+
+-- One after the other.
+abbrev pub Both : (First Second : List Bool → Type 0) → List Bool → Type 0
+Both First Second bits =
+    (front : List Bool) × (back : List Bool) × First front × Second back × (bits ≡ front ++ back)
+
+-- One bit says whether there is a value.
+abbrev pub EncodesOption : {A : Type 0} → (A → List Bool → Type 0) → Option A → List Bool → Type 0
+EncodesOption Encodes (Some value) bits = Both (λ it. it ≡ [ true ]) (Encodes value) bits
+EncodesOption _ None bits = bits ≡ [ false ]
+
+abbrev pub option_parts : {A Parts : Type 0} → (A → Parts) → Option A → Option Parts
+option_parts parts (Some value) = Some (parts value)
+option_parts _ None = None
+
+-- The state after these, for things whose bits depend on what came before them.
+abbrev pub after_each : {S A : Type 0} (next : S → A → S) → S → List A → S
+after_each _ state [] = state
+after_each next state (item ∷ rest) = after_each next (next state item) rest
+
+-- For things whose bits depend only on the place that they are at.
+abbrev pub next_place : {A : Type 0} → ℕ → A → ℕ
+next_place place _ = place + 1
+
+-- Such things, one after another.
+mod _ {S A : Type 0} (Encodes : S → A → List Bool → Type 0) (next : S → A → S) where
+  abbrev pub EncodesEach : S → List A → List Bool → Type 0
+  EncodesEach _ [] bits = bits ≡ []
+  EncodesEach state (item ∷ rest) bits = Both (Encodes state item) (EncodesEach (next state item) rest) bits
+
+  -- Their count in 32 bits, and then each of them.
+  abbrev pub EncodesList : S → List A → List Bool → Type 0
+  EncodesList state items = Both (IsNumber 32 (length items)) (EncodesEach state items)
+
+-- Items whose bits depend on nothing else.
+abbrev pub EncodesItems : {A : Type 0} (Encodes : A → List Bool → Type 0) → List A → List Bool → Type 0
+EncodesItems Encodes = EncodesList (λ _. Encodes) (λ _ _. tt) tt
+
+abbrev pub EncodesParts : {A Parts : Type 0} → (Parts → List Bool → Type 0) → (A → Parts) → A → List Bool → Type 0
+EncodesParts Encodes parts item = Encodes (parts item)
+
+abbrev pub EncodesText : List ℕ → List Bool → Type 0
+EncodesText text bits = IsUtf8 text × EncodesItems (IsNumber 8) text bits
+
+-- ---- Blocks
+
+-- One bit if the reader has the block already, and else its items after the other bit.
+abbrev pub EncodesBlock : {A : Type 0} (Encodes : A → List Bool → Type 0) (previous current : List A) → List Bool → Type 0
+EncodesBlock Encodes previous current bits =
+    ((bits ≡ [ true ]) × (previous ≡ current)) ⊎ Both (λ front. front ≡ [ false ]) (EncodesItems Encodes current) bits
+
+-- Each is relative to the one at its place before, or to `nothing`.
+abbrev pub EncodesImages : {I : Type 0} (EncodesAfter : (previous current : I) → List Bool → Type 0) (nothing : I)
+    → (previous current : List I) → List Bool → Type 0
+EncodesImages EncodesAfter nothing previous =
+    EncodesList (λ place. EncodesAfter (get_or previous place nothing)) next_place 0

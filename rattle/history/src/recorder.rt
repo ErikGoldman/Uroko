@@ -1,0 +1,224 @@
+//! What a history records of a registry's components: an entry of `Recorders` for each one with values, and every tag.
+
+use registry::{Key, Read, Registry, Row, SingletonKey};
+use storage::{Changes, Entity, Removal, SparseSet};
+
+use crate::blocks::Blocks;
+use crate::image::Image;
+use crate::items::Recorded;
+
+ghost { from std.Path use ◌∙◌ };
+
+/// The members of a component, their changes, and its removals.
+pub type SetImage = (Blocks<u32>, (Blocks<Changes>, Blocks<Removal>));
+
+/// Those of a component, and each member's value.
+pub type ColumnImage<T: Recorded> = (SetImage, Blocks<T>);
+
+/// The key of a component or a singleton, whose values a history records.
+pub trait Recorder {
+    type Value: Recorded;
+
+    ghost key: { Self → specs.KeyValue Self-Value };
+    ghost role: { specs.Role };
+
+    fn id(&self) -> Entity
+        ensures { result ≡ (key self.now).id };
+
+    fn is_for(&self, registry: &Registry) -> bool
+        ensures { result ≡ true → specs.Serves (key self.now) role registry.now };
+
+    fn read<'a>(&self, registry: &'a Registry) -> Read<'a, Self::Value>
+        requires { specs.Serves (key self.now) role registry.now }
+        ensures { specs.Lends registry.now (key self.now).id (specs.ShownFrom (key self.now).reading this-call.ends result) };
+
+    /// Returns false, and changes nothing, if the image is of no such component in this registry.
+    fn restore(&self, registry: &mut Registry, image: &ColumnImage<Self::Value>) -> bool
+        requires { specs.Serves (key self.now) role registry.old }
+        ensures refused { result ≡ false → registry.new ≡ registry.old }
+        ensures restores { result ≡ true → specs.RestoresColumn (key self.now) this-call.ends image.now registry.old registry.new };
+}
+
+impl<T: Recorded> Recorder for Key<T> {
+    type Value = T;
+
+    ghost key = { λ key. key };
+    ghost role = { specs.Ordinary };
+
+    fn id(&self) -> Entity {
+        Key::id(self)
+    }
+
+    fn is_for(&self, registry: &Registry) -> bool {
+        registry.owns(self)
+    }
+
+    fn read<'a>(&self, registry: &'a Registry) -> Read<'a, T> {
+        registry.read(self)
+    }
+
+    fn restore(&self, registry: &mut Registry, image: &ColumnImage<T>) -> bool {
+        let Some((rows, removals)) = rows_and_removals(&image.0) else { return false };
+        registry.restore_rows(self, &rows, image.1.to_vec(), &removals).is_ok()
+    }
+}
+
+impl<T: Recorded> Recorder for SingletonKey<T> {
+    type Value = T;
+
+    ghost key = { λ key. key };
+    ghost role = { specs.Singleton };
+
+    fn id(&self) -> Entity {
+        SingletonKey::id(self)
+    }
+
+    fn is_for(&self, registry: &Registry) -> bool {
+        registry.owns_singleton(self)
+    }
+
+    fn read<'a>(&self, registry: &'a Registry) -> Read<'a, T> {
+        registry.read_singleton(self)
+    }
+
+    fn restore(&self, registry: &mut Registry, image: &ColumnImage<T>) -> bool {
+        let ((members, (changes, removals)), values) = image;
+        let (Some(member), Some(changes), Some(value)) = (only(members), only(changes), only(values)) else { return false };
+        if member != registry.holder().index() || !removals.to_vec().is_empty() {
+            return false;
+        }
+        registry.restore_singleton(self, value, changes);
+        true
+    }
+}
+
+/// The list's one item.
+fn only<T: Recorded>(blocks: &Blocks<T>) -> Option<T>
+    ensures { (item : _) → result ≡ Some item → specs.joined blocks.now ≡ [ item ] }
+{
+    let mut items = blocks.to_vec();
+    let item = items.pop()?;
+    if items.is_empty() { Some(item) } else { None }
+}
+
+/// What a registry restores a set from, if the image is of one.
+pub(crate) fn rows_and_removals(image: &SetImage) -> Option<(Vec<Row>, Vec<Removal>)>
+    ensures { (rows removals : _) → result ≡ Some (rows, removals) → specs.RestoresSet rows removals image.now }
+{
+    let (members, (changes, removals)) = image;
+    let rows = rows_of(&members.to_vec(), &changes.to_vec())?;
+    Some((rows, removals.to_vec()))
+}
+
+/// The members with their changes, if there are as many of each.
+fn rows_of(members: &[u32], changes: &[Changes]) -> Option<Vec<Row>>
+    ensures { (rows : _) → result ≡ Some rows → specs.AreRowsOf members.now changes.now rows }
+{
+    if members.len() != changes.len() {
+        return None;
+    }
+    let mut rows: Vec<Row> = Vec::with_capacity(members.len());
+    for place in 0..members.len() {
+        rows.push(Row { index: members[place], changes: changes[place] });
+    }
+    Some(rows)
+}
+
+pub(crate) fn set_image(set: &SparseSet, previous: &SetImage) -> SetImage
+    ensures { specs.set_of result ≡ set.now }
+{
+    let (members, (changes, removals)) = previous;
+    (
+        Blocks::of(set.members(), members),
+        (Blocks::of(set.changes(), changes), Blocks::of(set.removals(), removals)),
+    )
+}
+
+/// The keys of all the components whose values a history records: pairs that end with `()`, as in `(position, (velocity, ()))`.
+pub trait Recorders: Drop {
+    type Images: Image;
+
+    ghost has: { Self → specs.Entity → Bool };
+    /// That each key is this registry's, and no two are of one component.
+    ghost Serve: { Self → specs.World → Type 0 };
+    ghost AreImages: { Self → specs.Ends → specs.World → Self-Images → Type 0 };
+    ghost serve_kept: {
+        (recorders : Self) (old new : specs.World) → specs.SameKinds old new → Serve recorders old → Serve recorders new
+    };
+
+    fn has(&self, id: Entity) -> bool
+        ensures { result ≡ has self.now id };
+
+    fn are_for(&self, registry: &Registry) -> bool
+        ensures { result ≡ true → Serve self.now registry.now };
+
+    fn record(&self, registry: &Registry, previous: &Self::Images) -> Self::Images
+        requires { Serve self.now registry.now }
+        ensures { AreImages self.now this-call.ends registry.now result };
+
+    /// Returns false if an image is of no such component in this registry. Those before it are restored then.
+    fn restore(&self, registry: &mut Registry, images: &Self::Images) -> bool
+        requires { Serve self.now registry.old }
+        ensures only { specs.ChangesOnly (has self.now) registry.old registry.new }
+        ensures restores { result ≡ true → AreImages self.now this-call.ends registry.new images.now };
+}
+
+impl Recorders for () {
+    type Images = ();
+
+    ghost has = { λ _ _. false };
+    ghost Serve = { λ _ _. ⊤ };
+    ghost AreImages = { λ _ _ _ _. ⊤ };
+    ghost serve_kept = { λ _ _ _ _ _. tt };
+
+    fn has(&self, _: Entity) -> bool {
+        false
+    }
+
+    fn are_for(&self, _: &Registry) -> bool {
+        true
+    }
+
+    fn record(&self, _: &Registry, _: &()) {}
+
+    fn restore(&self, _: &mut Registry, _: &()) -> bool {
+        true
+    }
+}
+
+impl<R: Recorder + Drop, L: Recorders> Recorders for (R, L) {
+    type Images = (ColumnImage<R::Value>, L::Images);
+
+    ghost has = { λ recorders id. specs.is_entity id (R-Recorder.key recorders.0).id || L-Recorders.has recorders.1 id };
+    ghost Serve = {
+        λ recorders world. specs.Serves (R-Recorder.key recorders.0) R-Recorder.role world
+          × (L-Recorders.has recorders.1 (R-Recorder.key recorders.0).id ≡ false) × L-Recorders.Serve recorders.1 world
+    };
+    ghost AreImages = {
+        λ recorders ends world images. specs.IsColumn (R-Recorder.key recorders.0) ends world images.0
+          × L-Recorders.AreImages recorders.1 ends world images.1
+    };
+    ghost serve_kept = {
+        λ recorders old new kinds (serves, apart, serve).
+          (kinds (R-Recorder.key recorders.0).id ∙ serves, apart, L-Recorders.serve_kept recorders.1 old new kinds serve)
+    };
+
+    fn has(&self, id: Entity) -> bool {
+        self.0.id() == id || self.1.has(id)
+    }
+
+    fn are_for(&self, registry: &Registry) -> bool {
+        self.0.is_for(registry) && !self.1.has(self.0.id()) && self.1.are_for(registry)
+    }
+
+    fn record(&self, registry: &Registry, previous: &(ColumnImage<R::Value>, L::Images)) -> (ColumnImage<R::Value>, L::Images) {
+        let ((set, values), others) = previous;
+        let set = set_image(registry.entities_with(self.0.id()), set);
+        let values = Blocks::of(self.0.read(registry).values(), values);
+        ((set, values), self.1.record(registry, others))
+    }
+
+    fn restore(&self, registry: &mut Registry, images: &(ColumnImage<R::Value>, L::Images)) -> bool {
+        self.0.restore(registry, &images.0) && self.1.restore(registry, &images.1)
+    }
+}

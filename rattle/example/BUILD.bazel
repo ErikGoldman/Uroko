@@ -4,13 +4,10 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "example",
     deps = [
-        "//bit_buffer",
-        "//codec",
+        "//history",
         "//jobs",
         "//parallel",
-        "//persist",
         "//registry",
-        "//snapshot",
         "//storage",
         "@rattle//library/std",
     ],

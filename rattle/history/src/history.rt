@@ -1,0 +1,189 @@
+use std::collections::VecDeque;
+use std::marker::Model;
+
+use registry::Registry;
+
+use crate::frame::{Frame, RecordError, RewindError, restore_frame, take_frame};
+use crate::image::Image;
+use crate::recorder::Recorders;
+
+ghost { from native.List use get_elem? };
+
+/// How much a history keeps. It always keeps its newest frame.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum Limit {
+    /// About this many bytes, counting once what frames share.
+    Bytes(usize),
+    /// The frames whose times are at most this long before the newest one's, in whatever unit those are.
+    Time(u64),
+}
+
+#[derive_where(Drop)]
+pub(crate) struct Entry<I: Image> {
+    pub(crate) frame: Frame<I>,
+    /// About what forgetting the frame would free, if those before it were forgotten already.
+    bytes: usize,
+}
+
+impl<I: Image> Model for Entry<I> {
+    ghost Value = { specs.EntryOf I };
+    ghost Entry = { λ frame bytes. record { frame = frame; bytes = bytes } };
+}
+
+/// The last frames of a registry, exactly as they were, to rewind to and to save.
+///
+/// A frame has every entity, tag, waiting event, and value that a recorder has, with their changes. It doesn't have what a game
+/// keeps elsewhere: to run frames again and get the same ones, also record the inputs, time steps and random seeds that they had.
+#[derive_where(Drop)]
+pub struct History<R: Recorders> {
+    pub(crate) recorders: R,
+    pub(crate) limit: Limit,
+    pub(crate) entries: VecDeque<Entry<R::Images>>,
+}
+
+impl<R: Recorders> Model for History<R> {
+    ghost Value = { specs.HistoryOf R R-Images };
+    ghost History = { λ recorders limit entries. record { recorders = recorders; limit = limit; entries = entries } };
+}
+
+impl<R: Recorders> History<R> {
+    pub fn new(recorders: R, limit: Limit) -> History<R>
+        ensures { result ≡ record { recorders = recorders; limit = limit; entries = [] } }
+    {
+        History { recorders, limit, entries: VecDeque::new() }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length (specs.frames_of self.now.entries) }
+    {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length (specs.frames_of self.now.entries)) 0 }
+    {
+        self.entries.is_empty()
+    }
+
+    /// The time that the frame at this place was recorded with. The oldest frame is at 0.
+    pub fn time_at(&self, place: usize) -> Option<u64>
+        ensures { result ≡ specs.time_if_some (get_elem? (specs.frames_of self.now.entries) place) }
+    {
+        Some(self.entries.get(place)?.frame.time)
+    }
+
+    /// Records the registry as it is, and forgets the oldest frames that are over the limit.
+    pub fn record(&mut self, registry: &Registry, time: u64) -> Result<(), RecordError>
+        ensures refused { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures settings { (self.new.recorders ≡ self.old.recorders) × (self.new.limit ≡ self.old.limit) }
+        ensures records {
+            (done : _) → result ≡ Ok done → (frame : _) × (frame.time ≡ time)
+              × specs.IsFrame (R-Recorders.has self.old.recorders) (R-Recorders.AreImages self.old.recorders this-call.ends) registry.now frame
+              × specs.KeepsNewest self.old.limit frame self.old.entries self.new.entries
+        }
+    {
+        let nothing = Frame::nothing();
+        let newest = before(&self.entries, self.entries.len(), &nothing);
+        if time < newest.time {
+            return Err(RecordError::TimeWentBack);
+        }
+        let frame = take_frame(&self.recorders, registry, time, &newest.lists)?;
+        push(&mut self.entries, frame);
+        let forgotten = oldest_kept(self.limit, time, &self.entries);
+        forget_oldest(&mut self.entries, forgotten);
+        Ok(())
+    }
+
+    /// Makes the registry what it was when the frame at this place was recorded. The history stays as it is: to go on from here,
+    /// forget the frames after this one.
+    #[partial]
+    pub fn rewind(&self, registry: &mut Registry, place: usize) -> Result<(), RewindError>
+        ensures refused { (error : _) → result ≡ Err error → error ≢ types.Damaged → registry.new ≡ registry.old }
+        ensures kinds { specs.SameKinds registry.old registry.new }
+        ensures rewinds {
+            (done : _) → result ≡ Ok done → (frame : _) × (get_elem? (specs.frames_of self.now.entries) place ≡ Some frame)
+              × specs.IsFrame (R-Recorders.has self.now.recorders) (R-Recorders.AreImages self.now.recorders this-call.ends) registry.new frame
+        }
+        panics_only_if { ⊤ }
+    {
+        let Some(entry) = self.entries.get(place) else { return Err(RewindError::NoFrame) };
+        restore_frame(&self.recorders, registry, &entry.frame)
+    }
+
+    /// Forgets the frames after the one at this place.
+    pub fn forget_after(&mut self, place: usize)
+        ensures settings { (self.new.recorders ≡ self.old.recorders) × (self.new.limit ≡ self.old.limit) }
+        ensures { specs.frames_of self.new.entries ≡ take (place + 1) (specs.frames_of self.old.entries) }
+    {
+        if place >= self.entries.len() {
+            return;
+        }
+        self.entries.truncate(place + 1);
+        if let Some(newest) = self.entries.pop_back() {
+            push(&mut self.entries, newest.frame);
+        }
+    }
+}
+
+/// The frame before this place, or `nothing`.
+pub(crate) fn before<'a, I: Image>(entries: &'a VecDeque<Entry<I>>, place: usize, nothing: &'a Frame<I>) -> &'a Frame<I>
+    ensures { result.now ≡ specs.frame_before (specs.frames_of entries.now) place nothing.now }
+{
+    if place == 0 {
+        return nothing;
+    }
+    match entries.get(place - 1) {
+        Some(entry) => &entry.frame,
+        None => nothing,
+    }
+}
+
+/// Adds a frame, now that what the last one shares with it is known.
+pub(crate) fn push<I: Image>(entries: &mut VecDeque<Entry<I>>, frame: Frame<I>)
+    ensures { specs.frames_of entries.new ≡ specs.frames_of entries.old ++ [ frame ] }
+{
+    if let Some(last) = entries.pop_back() {
+        let bytes = last.frame.bytes_without(&frame);
+        entries.push_back(Entry { frame: last.frame, bytes });
+    }
+    let bytes = frame.bytes_without(&Frame::nothing());
+    entries.push_back(Entry { frame, bytes });
+}
+
+/// What is left of the limit once it has this entry too.
+fn left_after<I: Image>(limit: Limit, newest: u64, entry: &Entry<I>) -> Option<Limit>
+    ensures { result ≡ specs.left_after limit newest entry.now }
+{
+    match limit {
+        Limit::Bytes(room) => Some(Limit::Bytes(room.checked_sub(entry.bytes)?)),
+        Limit::Time(span) => {
+            if newest.saturating_sub(entry.frame.time) <= span { Some(limit) } else { None }
+        }
+    }
+}
+
+/// The place of the oldest entry that the limit has room for, with all those after it.
+fn oldest_kept<I: Image>(limit: Limit, newest: u64, entries: &VecDeque<Entry<I>>) -> usize
+    ensures { specs.KeepsFrom limit newest entries.now result }
+{
+    let mut kept = entries.len();
+    let mut room = limit;
+    while kept > 0 {
+        let Some(entry) = entries.get(kept - 1) else { unreachable!() };
+        let Some(left) = left_after(room, newest, entry) else {
+            // The newest is kept even so.
+            return kept.min(entries.len() - 1);
+        };
+        room = left;
+        kept -= 1;
+    }
+    kept
+}
+
+fn forget_oldest<I: Image>(entries: &mut VecDeque<Entry<I>>, count: usize)
+    ensures { entries.new ≡ drop count entries.old }
+{
+    for _ in 0..count {
+        entries.pop_front();
+    }
+}

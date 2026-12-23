@@ -1,0 +1,119 @@
+//! What a frame has of a registry, and how it is saved: relative to the frame before it.
+
+use bit_buffer::BitBuffer;
+
+use crate::wire::{LoadError, TooLong};
+
+/// Something that a frame has, which shares what it has in common with the same thing of the frame before.
+pub trait Image: Drop {
+    /// What the first frame is relative to.
+    ghost nothing: { Self };
+    /// That these are the bits of `current` for a reader that has `previous`.
+    ghost EncodesAfter: { (previous current : Self) → List Bool → Type 0 };
+
+    fn nothing() -> Self
+        ensures { result ≡ nothing };
+
+    fn write_after(&self, previous: &Self, out: &mut BitBuffer) -> Result<(), TooLong>
+        ensures { specs.Appends (EncodesAfter previous.now self.now) out.old out.new result };
+
+    fn read_after(previous: &Self, input: &mut BitBuffer) -> Result<Self, LoadError>
+        ensures { specs.Reads (EncodesAfter previous.now) input.old input.new result };
+
+    /// What dropping this would free if only `other` were left. A sum that doesn't fit is `usize::MAX`.
+    fn bytes_without(&self, other: &Self) -> usize;
+}
+
+impl Image for () {
+    ghost nothing = { tt };
+    ghost EncodesAfter = { λ _ _ bits. bits ≡ [] };
+
+    fn nothing() {}
+
+    fn write_after(&self, _: &(), _: &mut BitBuffer) -> Result<(), TooLong> {
+        Ok(())
+    }
+
+    fn read_after(_: &(), _: &mut BitBuffer) -> Result<(), LoadError> {
+        Ok(())
+    }
+
+    fn bytes_without(&self, _: &()) -> usize {
+        0
+    }
+}
+
+impl<A: Image, B: Image> Image for (A, B) {
+    ghost nothing = { (A-Image.nothing, B-Image.nothing) };
+    ghost EncodesAfter = {
+        λ previous current. specs.Both (A-Image.EncodesAfter previous.0 current.0) (B-Image.EncodesAfter previous.1 current.1)
+    };
+
+    fn nothing() -> (A, B) {
+        (A::nothing(), B::nothing())
+    }
+
+    fn write_after(&self, previous: &(A, B), out: &mut BitBuffer) -> Result<(), TooLong> {
+        self.0.write_after(&previous.0, out)?;
+        self.1.write_after(&previous.1, out)
+    }
+
+    fn read_after(previous: &(A, B), input: &mut BitBuffer) -> Result<(A, B), LoadError> {
+        let first = A::read_after(&previous.0, input)?;
+        Ok((first, B::read_after(&previous.1, input)?))
+    }
+
+    fn bytes_without(&self, other: &(A, B)) -> usize {
+        self.0.bytes_without(&other.0).saturating_add(self.1.bytes_without(&other.1))
+    }
+}
+
+/// Each is relative to the one at its place in the frame before, if there is one.
+impl<I: Image> Image for Vec<I> {
+    ghost nothing = { [] };
+    ghost EncodesAfter = { specs.EncodesImages I-Image.EncodesAfter I-Image.nothing };
+
+    fn nothing() -> Vec<I> {
+        Vec::new()
+    }
+
+    fn write_after(&self, previous: &Vec<I>, out: &mut BitBuffer) -> Result<(), TooLong> {
+        if self.len() > u32::MAX as usize {
+            return Err(TooLong);
+        }
+        out.write_unsigned_bits(self.len() as u64, 32);
+        let nothing = I::nothing();
+        for place in 0..self.len() {
+            self[place].write_after(at_or(previous, place, &nothing), out)?;
+        }
+        Ok(())
+    }
+
+    fn read_after(previous: &Vec<I>, input: &mut BitBuffer) -> Result<Vec<I>, LoadError> {
+        let count = input.read_unsigned_bits(32)?;
+        let nothing = I::nothing();
+        let mut images: Vec<I> = Vec::new();
+        for place in 0..count {
+            images.push(I::read_after(at_or(previous, place as usize, &nothing), input)?);
+        }
+        Ok(images)
+    }
+
+    fn bytes_without(&self, other: &Vec<I>) -> usize {
+        let nothing = I::nothing();
+        let mut bytes = self.len().saturating_mul(size_of::<I>());
+        for place in 0..self.len() {
+            bytes = bytes.saturating_add(self[place].bytes_without(at_or(other, place, &nothing)));
+        }
+        bytes
+    }
+}
+
+pub(crate) fn at_or<'a, I>(images: &'a [I], place: usize, otherwise: &'a I) -> &'a I
+    ensures { result.now ≡ specs.get_or images.now place otherwise.now }
+{
+    match images.get(place) {
+        Some(image) => image,
+        None => otherwise,
+    }
+}

@@ -6,14 +6,12 @@ verified.
 - **Proved, not just tested.** Building the library checks a machine proof that every crate but the C bridge is
   memory safe and meets its contracts for every input. For example: a component's column holds exactly the values
   written for its live members, a job changes only the components it declared unless you give it the whole registry,
-  and a restored registry is a copy of the one that was captured.
-- **First-class deltas.** Every component tracks which values changed and which entities lost it. `capture_delta`
-  writes only those changes since a baseline, and `apply_delta` brings a copy up to date, which suits replication
-  and netcode. A delta is proved to hold exactly the changes, and applying one to a copy that lags behind is proved
-  to bring it up to date.
-- **Snapshots for rewind and saving.** A snapshot of the whole world is one call, and so is restoring it into a
-  registry with the same components. That gives rewind, replays, save games and state sent between processes
-  without any serialization code of your own beyond a codec per component.
+  and rewinding to a frame gives back exactly the registry that was recorded.
+- **Rewind, replay and save.** A `History` keeps the last frames of the world in memory, up to a size or for a time. Stop,
+  go back to any of them, and run on from there to look into a bug. Save the frames as a file to look into it elsewhere.
+  Frames share the blocks of data that stayed the same, so a frame costs about what changed in it.
+- **Change tracking.** Every component tracks which values changed and which entities lost it, for replication and netcode.
+  Each write is proved to mark what it writes.
 - **Automatic multithreading.** Add your jobs and `run_jobs` runs the ones that don't conflict at once, on your
   engine's thread pool. You never write a lock or declare what a job touches, because:
   - *A job's access can't be wrong.* It is derived from the keys that the job's views are made from, and the views
@@ -24,9 +22,6 @@ verified.
     borrow and `Send` checks enforce, and a stage is proved to change no component that its jobs didn't declare.
   - *No job is skipped.* `run_jobs` is proved to return a receipt for each job, which is made where the job's
     body is called.
-- **Quantizing codecs with baselines.** A codec may round values, for example positions to centimetres, and send
-  them as differences from a baseline. The codec laws prove that each value arrives as it was rounded, whatever
-  baseline each side holds.
 - **Components registered at run time, still typed.** Columns are type-erased, so a plugin can add component
   types that the library never saw. A typed key reads its column at its type without copies.
 - **Lifecycle hooks as events.** Adds and removes on a watched component queue events. Handlers drain them after
@@ -81,54 +76,56 @@ column, to reach other entities. Its body is called for each entity that the req
 shape, as C++'s `view<const Velocity, Position>().each(...)` is. `world.view(&request)` gives the same walk outside a
 job.
 
-To send a snapshot, give a serializer for each component that holds values, write the snapshot to bits, and
-restore it into a registry that has the same components:
+To rewind, record the world into a `History` once a frame. It needs the key of each component that holds values, and each
+value's type has to be `Recorded`, which says what it is made of. Numbers, `bool`, `Entity`, `String`, and pairs, `Option`s and
+`Vec`s of them already are:
 
 ```rust
-let serializers = (
-    Typed { key: position.clone(), codec: Vec2Codec },
-    (Typed { key: velocity.clone(), codec: Vec2Codec }, (Typed { key: health.clone(), codec: Raw32 }, ())),
-);
-let mut bits = BitBuffer::new();
-write_body(&capture(&world, &serializers, &Selection::every(), 1).unwrap(), &mut bits).unwrap();
+let recorded = (position.clone(), (velocity.clone(), (health.clone(), ())));
+let mut history = History::new(recorded.clone(), Limit::Time(60));
 
-let mut schema = Registry::new();
-let _ = schema.register_like("Position", &position).unwrap();
-// ... and the other components ...
-let copy = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
+// ... once a frame:
+history.record(&world, tick).unwrap();
+
+// Go back to the frame at place 2 (the oldest is at 0), and run on from there.
+history.rewind(&mut world, 2).unwrap();
+history.forget_after(2);
+
+// Save the frames, and load them in a program whose registry has the same components, registered in the same order.
+let file = history.save(&world).unwrap();
+let loaded = History::load(recorded, Limit::Time(60), &elsewhere, file).unwrap();
+loaded.rewind(&mut elsewhere, 3).unwrap();
 ```
 
-To keep a copy up to date over a network, subscribe a `DirtySnapshotTracker` to a `DirtyFrames` on the server and give what it
-writes to a `SnapshotReceiver` on the client. `frames.broadcast(&mut world)`, once a frame, writes a full snapshot every so
-many frames and deltas between, and clears the dirty flags. `receiver.receive(body)` takes each body as it arrives, and
-`receiver.current()` is the copy:
+- **The limit** is a size, `Limit::Bytes`, or a time, `Limit::Time`, in whatever unit you record times in. The oldest frames
+  over it are forgotten, but never the newest.
+- **A frame has all that the registry holds**: entities, free indices, values, tags, singletons, dirty flags, removals and
+  waiting events. It doesn't have what your game keeps elsewhere. To run frames again and get the same ones, also keep the
+  inputs, time steps and random seeds that they had.
+- **Register components before you record.** Once one is registered or unregistered, `rewind` refuses the frames from
+  before that. A component that no key was given for is an error when you record, not a gap in the frame.
+- **A file is for the build that saved it.** It has the components' names but not their types, so load it with the same recorders.
 
-- A frame that is late or arrives twice is refused as `Stale`, and a delta after a lost one as `Missed`. Neither changes the copy.
-- After a lost frame the client waits for the next full snapshot, or for the lost frame if it is only late.
-- A tracker counts its frames from 1, so a new tracker needs a new receiver.
+### Change tracking
 
-`capture_delta` and `apply_delta` are what these are made of. If you use them yourself, clear the sender's dirty flags right
-after each snapshot and at no other time, since a delta holds everything that changed since they were last cleared.
-
-A delta has only the values that are marked as dirty, and a value is marked when it is lent as `&mut`. So a component that can
-change through a shared reference, such as one with an `AtomicU32` or a `Mutex` in it, can change without being sent. Don't send
-such components, or write to them only through `&mut`.
+`registry.is_dirty(id, entity)` says whether a value changed, and `registry.removals(id)` which entities lost it, since they were
+last cleared. To send the changes somewhere, subscribe a listener to a `DirtyFrames`: `broadcast(&mut world)`, once a frame, shows every
+listener the world and then clears the changes. A value is marked as changed when it is lent as `&mut`. So a component that can change through a shared
+reference, such as one with an `AtomicU32` or a `Mutex` in it, can change without a mark. If you rely on the marks, write to
+components only through `&mut`.
 
 ### Proving your own code
 
 The example is proved the same way the library is, and it shows what that takes:
 
-- **A codec proves its laws.** `Vec2Codec` states what it writes (`specs/Lib.antt`: the two coordinates' 32 bits
-  each), and `proofs/Codec.antt` proves that it writes exactly that and reads it back. Writing `y` first, reading
-  31 bits, or reading `x` twice is each refused by the build.
-- **A loop states what it keeps.** `proofs/Invariants.antt` says that writing a position never changes which
-  entities the view has, which is what keeps `integrate`'s indexing in bounds.
+- **A recorded type proves its laws.** `impl Recorded for Vec2` says that a `Vec2` is made of its two coordinates. Leaving one out,
+  or swapping them on the way back, is refused by the build.
 - **What the contracts don't promise is checked at run time.** With a structural job or waiting events, `run_jobs`
   doesn't promise which components exist afterwards, since a job or a handler may unregister one. So the example
-  checks `owns` before it uses a key again. In the restored copy, the sender's keys hold because both sides registered
+  checks `owns` before it uses a key again. In the other registry, the first one's keys hold because both registered
   the same components in the same order, which the example also checks.
 - **The tactic does the rest.** The registrations' `let … else` hands the tactic the facts it needs, so
-  `watch`, `add`, the jobs and the snapshot calls need no written proofs.
+  `watch`, `add`, the jobs and the history need no written proofs.
 
 ## Architecture
 
@@ -139,16 +136,14 @@ The crates are in [`rattle/`](rattle). Each depends only on the ones it lists:
 | Storage | `storage` | Entity handles (index and version) and their store, and sparse sets with dense columns, dirty flags and removals | — |
 | | `erased` | Columns of any type behind one interface, so component types can be registered at run time | — |
 | | `groups` | Owned groups, which keep the entities that several sets share at the front of each | `storage` |
-| World | `registry` | The `Registry`: entities, typed components, tags and singletons, and keys that read a column at its type, plus `Read` and `Write` views, the event queue, the job records, and restoring and merging rows | `storage`, `erased` |
+| World | `registry` | The `Registry`: entities, typed components, tags and singletons, and keys that read a column at its type, plus `Read` and `Write` views, the event queue, the job records, and restoring what it held | `storage`, `erased` |
 | Jobs | `schedule` | Sorts jobs into stages in which no two conflict, and splits a stage's entities between threads | — |
 | | `jobs` | `Jobs`: typed jobs, whose access comes from their keys, structural jobs, which get the whole registry and run alone, and the handlers that drain events after each stage | `parallel`, `registry`, `schedule`, `storage` |
 | | `parallel` | `Pool`, the trait by which an engine lends its threads, and `Workers`, a pool for programs without one | — |
 | | `c_pool` | `CPool`, a `Pool` that an engine in C or C++ implements as a struct of function pointers (`uroko_pool.h`) | `parallel` |
 | Serialization | `bit_buffer` | Bit-level reading and writing | — |
-| | `codec` | The `Codec` trait (quantize, then serialize, optionally against a baseline) and its laws, plus `Raw32` and `Raw64` | `bit_buffer` |
-| | `persist` | The snapshot format: frame, name table, and body (entities, free list, each component's rows and removals) | `bit_buffer`, `codec`, `storage` |
-| | `snapshot` | `capture`, `capture_delta`, `restore` and `apply_delta` between a registry and a body | `persist`, `registry`, `codec` |
-| Tools | `debug_server` | HTTP polled without threads, answering the debugger's GraphQL queries; an `Inspect` impl shows and sets a component's fields | `registry`, `snapshot` |
+| | `history` | `History`: a ring of a registry's last frames, which share what stayed the same, to rewind to, save and load | `bit_buffer`, `erased`, `registry`, `storage` |
+| Tools | `debug_server` | HTTP polled without threads, answering the debugger's GraphQL queries; an `Inspect` impl shows and sets a component's fields | `history`, `registry`, `storage` |
 
 Some design choices:
 
@@ -159,8 +154,9 @@ Some design choices:
   finished.
 - **Access is part of a job's type.** `Jobs::each` takes a request (reads, writes, lookups, tags) and a body that is
   lent exactly what it asks for. The schedule reads the access from the keys, so a job can't touch what it didn't declare.
-- **Serializers are nested pairs, not trait objects.** `(a, (b, ()))` keeps each codec's type, and with it
-  each codec's own proofs.
+- **Recorders are nested pairs, not trait objects.** `(a, (b, ()))` keeps each value's type, and with it its own proofs.
+- **Frames share blocks.** A history cuts each list into blocks of 256, and a frame keeps the last one's block where nothing in it
+  changed. It compares the values rather than trust the dirty flags, so clearing them can't make a frame wrong.
 - **Views are taken before any job runs.** `run_jobs` walks the components once on the calling thread and gives
   each job of the stage its views. Only the views and the bodies go to other threads, so running needs no lock, and
   component types have to be `Send`.
@@ -190,9 +186,7 @@ are `#![total]`, so each of their functions is also proved to end and never to p
 | Crate | Proved |
 |---|---|
 | `bit_buffer` | Reads give back the bits that were written. |
-| `codec` | Reading gives back each value as its quantizer rounds it, for any codec whose author proves the codec laws, whatever baseline each side has. |
-| `persist` | Reading gives back exactly what was written. It succeeds only on well-formed input: a frame of the expected kind, distinct non-empty names, and a body whose parts would be written as they are read. Writing refuses exactly the bodies that wouldn't read back. |
-| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline and the entity slots that changed since they were last sent, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. Whatever the network loses, repeats or reorders, a client's copy has what the server had at the turn of the last frame that it took. It can't refuse a later turn's frame that is a full snapshot, or a delta of just the state that it has. See the limits below. |
+| `history` | Rewinding to a frame gives exactly the registry that was recorded there: the same entities and free indices, and each component's members in the same order with their values, dirty flags, removals and waiting events. If `rewind` refuses a frame for having other components, the registry stays as it was. The limit forgets only the oldest frames, only when they are over it, and never the newest. Loading what was saved gives exactly the same frames, floats bit for bit. This is for any types whose author proves the laws of `Recorded`. See the limits below. |
 | `storage` | Handles live and die as they should, and the index freed last is reused first. A column maps each entity index to its value. |
 | `erased` | A typed handle reads and writes its column at the type it was made with, without copies. |
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
@@ -215,20 +209,11 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   - `c_pool`, which trusts the engine to run each task exactly once, and any program that a C++ engine hosts;
   - what the operating system's sockets do for the debug server;
   - the ImGui debugger in C++.
-- **Values that a codec rounds:** a restored registry's values are the captured ones as their codec rounds them, so
-  they are the same only if the codec is exact.
-- **A server and its clients:** the theorem is about `connected` (`snapshot/src/tests/serving.rt`), which runs
-  `DirtyFrames::broadcast`, `DirtySnapshotTracker` and `SnapshotReceiver` as a game does. Between two frames the server may
-  create, destroy, add, write, remove, tag, set singletons, and write through a view or `run_together`. It leaves out writes
-  through `lookup(write(..))`, and those of the jobs in a `Jobs`. It assumes that:
-  - no component is registered or unregistered in between, and no entity index has its versions wrap round, which takes
-    2^32 - 1 destroys of it;
-  - the client has one tracker's frames, fewer than 2^64 of them;
-  - no component's values change through a shared reference, as an atomic's can. A proof can't see such a change.
-- **What a client must take:** that is proved if each schema has a component of the same name and kind for each that is saved,
-  has no jobs, and has no entity of its own that is dead on the server. A frame can still be refused with `WrongSerializer`,
-  if a serializer's key isn't a clone of its registry's: keys are recognized by address, which no contract speaks of. Like
-  any call, `receive` may also panic if memory runs out.
+- **What a history can't see:** a value's `Recorded` law covers what its contract says that it is made of. State behind a shared
+  reference, or outside the registry, isn't in a frame.
+- **Damaged frames:** `rewind` checks a frame while it installs it, since a file can hold anything. If it returns `Damaged`, the
+  registry may be left partly restored. That a frame that was really recorded is never `Damaged` isn't proved. `stress` checks it.
+- **Jobs:** a frame doesn't have the jobs, which are code. Rewinding leaves them as they are.
 - **The call of a job's body:** in `run_jobs`, a receipt proves that the function it was made with was called. That
   this function is the job's body is proved of each typed job's turn, but not that the turn is the job's.
 - **What jobs added to `Jobs` compute:** `Jobs` holds each job behind a `dyn`, which can't say what the job's body
@@ -262,8 +247,6 @@ ns per entity, 65,536 entities:
 | Iterate eight components | — | — | — | — | — |
 | Iterate two sparse components | — | — | — | — | — |
 | Run a job over one component | — | — | — | — | — |
-| Full snapshot, encoded | — | — | — | — | — |
-| Delta snapshot of dirty values | — | — | — | — | — |
 
 Uroko's cases are in [`rattle/bench`](rattle/bench). Build them and run one by its exact name:
 
@@ -291,9 +274,10 @@ The first build also proves Rattle's standard library, which takes a while.
 Proofs cover what the contracts state. Tests check the rest:
 
 - **Unit tests** in each crate.
-- **A differential test** (`rattle/difftest`). It runs seeded random sequences of registry operations, snapshots
-  and deltas, and compares the result with a C++ reference implementation.
-- **Byte-for-byte checks of the snapshot format**, so that it can't change unnoticed.
+- **A differential test** (`rattle/difftest`). It runs seeded random sequences of registry operations
+  and rewinds, and compares the result with a C++ reference implementation.
+- **A stress test** (`rattle/stress`). It plays random games, with jobs, handlers and views, against a plain model. It rewinds to random
+  frames, runs them again, and checks that it gets the same ones, byte for byte.
 - **A comparison of the debug server's answers** with the reference's (`rattle/debug_server/cpp`).
 
 ## The debugger

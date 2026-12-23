@@ -41,30 +41,6 @@ sparse_set-impl-SparseSet-mark_dirty-returns known =
     ∙ (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
     ∙ ap (λ old. with_changes_at old known.args.position (λ c. record { dirty = true; added = c.added })) (sym self.is)
 
-pub sparse_set-impl-SparseSet-restore_changes-returns-clause-marks {𝓁} : needs.sparse_set-impl-SparseSet-restore_changes-returns-clause-marks-goal {𝓁}
-sparse_set-impl-SparseSet-restore_changes-returns-clause-marks known =
-    let marked : Changes = record { dirty = known.args.dirty; added = false } in
-    let old = known.deref_mut.result.old in
-    let there : get_elem? known.borrow-deref_mut.new known.args.position ≡ Some marked =
-      ap (λ all. get_elem? all known.args.position) (sym known.deref_mut.ensures.after ∙ known.end-value)
-      ∙ at_set_same old known.args.position marked (at_bound old known.args.position known.element-value.is) in
-    ap (λ set. is_dirty_at set known.args.position) known.end-self
-    ∙ ap (λ it. elim it [ None ↦ false | Some changes ↦ changes.dirty ]) there
-
-pub sparse_set-impl-SparseSet-restore_changes-returns {𝓁} : needs.sparse_set-impl-SparseSet-restore_changes-returns-goal {𝓁}
-sparse_set-impl-SparseSet-restore_changes-returns known =
-    let self = known.fields_of-self in
-    let it = known.element-value.value in
-    let before = known.deref_mut.ensures.before in
-    let found = ap (λ all. get_elem? all known.args.position) (sym before) ∙ known.element-value.is in
-    let restored : Changes → Changes = λ _. record { dirty = known.args.dirty; added = false } in
-    let written : known.borrow-deref_mut.new ≡ changed_at self.changes known.args.position restored =
-      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ all. set all known.args.position (restored it)) before
-      ∙ sym (changed_at_is self.changes known.args.position restored it found) in
-    known.end-self
-    ∙ (λ i. record { members = self.members; changes = written i; removals = latest_in self.removals })
-    ∙ ap (λ old. with_changes_at old known.args.position restored) (sym self.is)
-
 pub sparse_set-impl-SparseSet-is_dirty-in_bounds-value {𝓁} : needs.sparse_set-impl-SparseSet-is_dirty-in_bounds-value-goal {𝓁}
 sparse_set-impl-SparseSet-is_dirty-in_bounds-value known =
     let self = known.fields_of-self in

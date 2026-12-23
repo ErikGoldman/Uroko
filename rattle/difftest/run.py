@@ -1,7 +1,7 @@
 """Runs the Rattle and C++ drivers on the same seeds and reports any seed where what they print differs, or where
 either fails.
 
-    python3 run.py RATTLE_DRIVER CPP_DRIVER [SEEDS] [STEPS] [delta | chain]
+    python3 run.py RATTLE_DRIVER CPP_DRIVER [SEEDS] [STEPS] [rewind]
 
 CPP_DRIVER is cpp/driver.cpp, built against the C++ library of commit d5cca47 as its first lines say.
 """

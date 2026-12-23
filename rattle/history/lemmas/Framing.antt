@@ -1,0 +1,149 @@
+-- Tags found one by one, and what each step of restoring a frame leaves of the steps before it.
+
+mod Framing where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.history.specs use
+    AreTagSets, AreTags, ChangesOnly, Entity, HasSet, IsComponent, IsTag, SameButSets, SameKinds, SetBlocks, TagsTo, World, component_at, internal_at, kind_at, set_of
+from Rattle.registry.specs use Component, Kind, internal_if_some, is_internal, kind_if_some, members_at, members_if_some
+from Rattle.storage.specs.Sets use Set
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+at_end : (tags : List Entity) (id : Entity) → get_elem? (tags ++ [ id ]) (length tags) ≡ Some id
+at_end [] _ = refl
+at_end (_ ∷ rest) id = at_end rest id
+
+at_before : (tags : List Entity) (id : Entity) (place : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag
+    → get_elem? (tags ++ [ id ]) place ≡ Some tag
+at_before [] _ _ _ at = absurd (grind only at)
+at_before (_ ∷ _) _ zero _ at = at
+at_before (_ ∷ rest) id (suc place) tag at = at_before rest id place tag at
+
+mod _ (has : Entity → Bool) (world : World) (ids tags : List Entity) where
+  pub tag_found : (count : ℕ) (id : Entity)
+      → ((place other : ℕ) (id : Entity) → get_elem? ids place ≡ Some id → get_elem? ids other ≡ Some id → place ≡ other)
+      → TagsTo has world ids tags count → get_elem? ids count ≡ Some id → IsTag world id → has id ≡ false
+      → TagsTo has world ids (tags ++ [ id ]) (count + 1)
+  tag_found count id once so_far at is_tag apart = record {
+    each = λ place tag found. elim (at_pushed tags id place tag found) [
+      | inl (_, same) ↦ subst (λ it. IsTag world it × (has it ≡ false)) (sym same) (is_tag, apart)
+      | inr old ↦ so_far.each place tag old
+    ];
+    among = λ place tag found. elim (at_pushed tags id place tag found) [
+      | inl (_, same) ↦ (count, omega, at ∙ ap Some (sym same))
+      | inr old ↦ let (was, below, there) = so_far.among place tag old in (was, omega only below, there)
+    ];
+    once = λ place other tag found found'. elim (at_pushed tags id place tag found) [
+      | inl (last, same) ↦ elim (at_pushed tags id other tag found') [
+          | inl (last', _) ↦ last ∙ sym last'
+          | inr old ↦ absurd (not_before tag same other old)
+        ]
+      | inr old ↦ elim (at_pushed tags id other tag found') [
+          | inl (_, same) ↦ absurd (not_before tag same place old)
+          | inr old' ↦ so_far.once place other tag old old'
+        ]
+    ];
+    all = λ index other below found. elim (same_or_not index count) [
+      | inl here ↦
+          let same : id ≡ other = grind only (here, at, found) in
+          inl (length tags, at_end tags id ∙ ap Some same)
+      | inr before ↦ elim (so_far.all index other (omega only (below, before)) found) [
+          | inl (place, there) ↦ inl (place, at_before tags id place other there)
+          | inr otherwise ↦ inr otherwise
+        ]
+    ];
+  }
+    where
+      not_before : (tag : Entity) → tag ≡ id → (place : ℕ) → get_elem? tags place ≡ Some tag → ⊥
+      not_before tag same place old =
+          let (was, below, there) = so_far.among place tag old in
+          absurd (omega only (below, once was count tag there (at ∙ ap Some (sym same))))
+
+  pub tags_found : ((id : Entity) → IsComponent world id → (place : ℕ) × (get_elem? ids place ≡ Some id))
+      → (count : ℕ) → length ids ≤ count → TagsTo has world ids tags count → AreTags has world tags
+  tags_found listed count every so_far = record {
+    each = so_far.each;
+    once = so_far.once;
+    all = λ id is. let (place, at) = listed id is in so_far.all place id (omega only (at_bound ids place at, every)) at;
+  }
+
+-- ---- Sets restored one by one
+
+pub no_sets : (world : World) (tags : List Entity) (sets : List SetBlocks) → AreTagSets world tags sets 0
+no_sets world tags sets place tag set below _ _ = absurd (omega only below)
+
+pub set_of_component : (world : World) (id : Entity) (set : Set) → Some set ≡ members_at world id → HasSet world id set
+set_of_component world id set is = go (component_at world id) refl is
+  where
+    go : (at : Option Component) → component_at world id ≡ at → Some set ≡ members_if_some at → HasSet world id set
+    go None _ never = absurd (grind only never)
+    go (Some component) at same = (component, at, sym (grind only same))
+
+pub set_pushed : (world : World) (tags : List Entity) (sets : List SetBlocks) (count : ℕ) (id : Entity) (image : SetBlocks)
+    → length sets ≡ count → AreTagSets world tags sets count → get_elem? tags count ≡ Some id → HasSet world id (set_of image)
+    → AreTagSets world tags (sets ++ [ image ]) (count + 1)
+set_pushed world tags sets count id image as_many so_far at has_it place tag set below found found_set =
+    elim (at_pushed sets image place set found_set) [
+      | inl (last, same) ↦
+          let same_tag : id ≡ tag = grind only (last, as_many, at, found) in
+          subst (λ it. HasSet world it (set_of set)) same_tag (subst (λ it. HasSet world id (set_of it)) (sym same) has_it)
+      | inr old ↦ so_far place tag set (omega only (at_bound sets place old, as_many)) found old
+    ]
+
+mod _ (tags : List Entity) (sets : List SetBlocks) (old new : World) where
+  -- One more has its members, and those before it, which are other tags, still have theirs.
+  pub one_more_set : (count : ℕ) (id : Entity) (image : SetBlocks)
+      → ((place other : ℕ) (id : Entity) → get_elem? tags place ≡ Some id → get_elem? tags other ≡ Some id → place ≡ other)
+      → AreTagSets old tags sets count → get_elem? tags count ≡ Some id → get_elem? sets count ≡ Some image
+      → ((other : Entity) → other ≢ id → component_at new other ≡ component_at old other)
+      → HasSet new id (set_of image) → AreTagSets new tags sets (count + 1)
+  one_more_set count id image once so_far at at_set others has_it place tag set below found found_set = elim (same_or_not place count) [
+    | inl here ↦
+        let same : id ≡ tag = grind only (here, at, found) in
+        let same_set : image ≡ set = grind only (here, at_set, found_set) in
+        subst (λ it. HasSet new it (set_of set)) same (subst (λ it. HasSet new id (set_of it)) same_set has_it)
+    | inr before ↦
+        let (component, there, is) = so_far place tag set (omega only (below, before)) found found_set in
+        (component,
+          others tag (λ same. absurd (before (once place count tag found (at ∙ ap Some (sym same))))) ∙ there, is)
+  ]
+
+  pub sets_stay : (has : Entity → Bool) (count : ℕ) → ((place : ℕ) (tag : Entity) → get_elem? tags place ≡ Some tag → has tag ≡ false)
+      → ((id : Entity) → has id ≡ false → component_at new id ≡ component_at old id)
+      → AreTagSets old tags sets count → AreTagSets new tags sets count
+  sets_stay has count apart others restored place tag set below found found_set =
+      let (component, there, is) = restored place tag set below found found_set in
+      (component, others tag (apart place tag found) ∙ there, is)
+
+pub same_steps : (first second third : World) → SameButSets first second → SameButSets second third → SameButSets first third
+same_steps first second third one two = record {
+  kinds = λ id. two.kinds id ∙ one.kinds id;
+  entities = two.entities ∙ one.entities;
+  events = two.events ∙ one.events;
+}
+
+pub tags_stay : (has : Entity → Bool) (old new : World) (tags : List Entity) → SameKinds old new → AreTags has old tags → AreTags has new tags
+tags_stay has old new tags kinds are = record {
+  each = λ place tag at. let (is_tag, apart) = are.each place tag at in (kinds tag ∙ is_tag, apart);
+  once = are.once;
+  all = λ id is. elim (are.all id (λ none. is (kinds id ∙ none))) [
+    | inl found ↦ inl found
+    | inr (inl has_it) ↦ inr (inl has_it)
+    | inr (inr internal) ↦ inr (inr (internal_stays old new id (kinds id) ∙ internal))
+  ];
+}
+  where
+    of_kind : Option Kind → Bool
+    of_kind None = false
+    of_kind (Some kind) = is_internal kind.role
+
+    by_kind : (at : Option Component) → internal_if_some at ≡ of_kind (kind_if_some at)
+    by_kind None = refl
+    by_kind (Some _) = refl
+
+    internal_stays : (old new : World) (id : Entity) → kind_at new id ≡ kind_at old id → internal_at new id ≡ internal_at old id
+    internal_stays old new id same = by_kind (component_at new id) ∙ ap of_kind same ∙ sym (by_kind (component_at old id))

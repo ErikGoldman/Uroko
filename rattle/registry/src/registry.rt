@@ -9,7 +9,6 @@ use crate::{Key, SingletonKey};
 ghost { from Rattle.storage.types use NO_INDEX };
 use crate::component::{Component, Role};
 
-mod delta;
 mod events;
 mod groups;
 mod jobs;
@@ -444,9 +443,8 @@ impl Registry {
     /// before most entities are created, so this is often far less than `entity_slots().len()`, and never more.
     pub fn component_index_end(&self) -> usize
         ensures bounded { result ≤ self.now.entities.used }
-        ensures passes_none {
-            (index : ℕ) → result ≤ index → index < self.now.entities.used → specs.id_at self.now index ≡ None
-        }
+        ensures fits { result ≤ NO_INDEX }
+        ensures passes_none { (index : ℕ) → result ≤ index → specs.id_at self.now index ≡ None }
     {
         self.components.index_end().min(self.entity_slots().len())
     }
@@ -523,17 +521,6 @@ impl Registry {
         }
         match self.component_at(key.id) {
             Some(component) => component.get(&key.type_key, entity.index()),
-            None => unreachable!(),
-        }
-    }
-
-    /// The value at the entity index, whatever the version there, as a delta snapshot reads its baseline.
-    pub fn get_at_index<'a, T>(&'a self, key: &Key<T>, index: u32) -> Option<&'a T>
-        requires { specs.IsKeyOf self.now key.now }
-        ensures { specs.now_of result ≡ specs.value_at_index key.now this-call.ends self.now index }
-    {
-        match self.component_at(key.id) {
-            Some(component) => component.get(&key.type_key, index),
             None => unreachable!(),
         }
     }

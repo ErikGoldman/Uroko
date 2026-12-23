@@ -12,6 +12,29 @@ pub(crate) enum Change {
 }
 
 impl Registry {
+    /// Every registered component, in the order of their indices.
+    pub fn ids_by_index(&self) -> Vec<Entity>
+        ensures lists { result ≡ specs.ids_below self.now self.now.entities.used }
+        ensures components {
+            (place : ℕ) (id : _) → get_elem? result place ≡ Some id → specs.IsComponent self.now id
+        }
+        ensures once {
+            (place other : ℕ) (id : _) → get_elem? result place ≡ Some id → get_elem? result other ≡ Some id → place ≡ other
+        }
+        ensures all {
+            (id : _) → specs.IsComponent self.now id → (place : ℕ) × (get_elem? result place ≡ Some id)
+        }
+    {
+        let _ = &self.components;
+        let mut ids: Vec<Entity> = Vec::new();
+        for index in 0..self.component_index_end() {
+            if let Some(id) = self.component_at_index(index as u32) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
     /// Every registered component, in the order of their ids.
     pub fn component_ids(&self) -> Vec<Entity>
         ensures components {
@@ -67,7 +90,8 @@ impl Registry {
     }
 
     /// Each entity that lost the component since its changes were cleared, and whether it was destroyed, as C++'s
-    /// `each_removed`, in no lasting order.
+    /// `each_removed`, in no lasting order. An index has only its last removal, even if several entities had it in turn, so what
+    /// follows a component by these has to look its values up by index, not by entity.
     pub fn removals(&self, id: Entity) -> &[Removal]
         requires { specs.IsComponent self.now id }
         ensures latest {
@@ -112,16 +136,6 @@ impl Registry {
     fn sorted_ids(&self) -> Vec<Entity> {
         let mut ids = self.ids_by_index();
         ids.sort_unstable();
-        ids
-    }
-
-    fn ids_by_index(&self) -> Vec<Entity> {
-        let mut ids: Vec<Entity> = Vec::new();
-        for index in 0..self.entity_slots().len() {
-            if let Some(id) = self.component_at_index(index as u32) {
-                ids.push(id);
-            }
-        }
         ids
     }
 

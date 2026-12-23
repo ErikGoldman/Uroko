@@ -1,0 +1,106 @@
+//! A history as a file, to look into elsewhere what happened here.
+
+use std::collections::VecDeque;
+
+use bit_buffer::BitBuffer;
+use registry::Registry;
+use storage::Entity;
+
+use crate::frame::Frame;
+use crate::history::{Entry, History, Limit, before, push};
+use crate::image::Image;
+use crate::items::Recorded;
+use crate::recorder::Recorders;
+use crate::wire::{LoadError, TooLong, Wire};
+
+ghost { from native.List use get_elem? };
+
+/// To change whenever the bits of anything saved do: a file has no other sign of what wrote it.
+const FORMAT: u64 = 0x_7572_6f6b_6f00_0001;
+
+/// Every component that the registry has, by its name.
+type Names = Vec<(Entity, String)>;
+
+impl<R: Recorders> History<R> {
+    /// The history as a file. What frames share is in it once.
+    pub fn save(&self, registry: &Registry) -> Result<Vec<u8>, TooLong>
+        ensures {
+            (bytes : _) → result ≡ Ok bytes
+            → specs.IsSaved R-Images-Image.EncodesAfter R-Images-Image.nothing (specs.names_of registry.now) (specs.frames_of self.now.entries) bytes
+        }
+    {
+        let mut out = BitBuffer::new();
+        (FORMAT, names(registry)).write(&mut out)?;
+        write_frames(&self.entries, &mut out)?;
+        Ok(out.bytes().to_vec())
+    }
+
+    /// The history that was saved, whatever the limit is. The registry only needs the components that the saving one had, registered
+    /// in the same order, and the recorders have to be the same: a file doesn't say what its values' types are.
+    pub fn load(recorders: R, limit: Limit, registry: &Registry, bytes: Vec<u8>) -> Result<History<R>, LoadError>
+        ensures {
+            (frames : _)
+            → specs.IsSaved R-Images-Image.EncodesAfter R-Images-Image.nothing (specs.names_of registry.now) frames bytes
+            → length bytes * 8 < 2 ^ usize_bits
+            → (history : _) × (result ≡ Ok history) × (specs.frames_of history.entries ≡ frames)
+              × (history.recorders ≡ recorders) × (history.limit ≡ limit)
+        }
+    {
+        let Some(size) = bytes.len().checked_mul(8) else { return Err(LoadError::Invalid) };
+        let Ok(mut input) = BitBuffer::from_bytes(bytes, size) else { return Err(LoadError::Truncated) };
+        let header = <(u64, Names)>::read(&mut input)?;
+        if header.0 != FORMAT {
+            return Err(LoadError::Invalid);
+        }
+        if !header.1.is_same(&names(registry)) {
+            return Err(LoadError::OtherComponents);
+        }
+        let entries = read_frames(&mut input)?;
+        Ok(History { recorders, limit, entries })
+    }
+}
+
+fn names(registry: &Registry) -> Names
+    ensures { result ≡ specs.names_of registry.now }
+{
+    let ids = registry.ids_by_index();
+    let mut names: Names = Vec::with_capacity(ids.len());
+    for place in 0..ids.len() {
+        let id = ids[place];
+        names.push((id, String::from(registry.name_of(id))));
+    }
+    names
+}
+
+/// Each is relative to the one before it.
+fn write_frames<I: Image>(entries: &VecDeque<Entry<I>>, out: &mut BitBuffer) -> Result<(), TooLong>
+    ensures {
+        specs.Appends (specs.EncodesFrames I-Image.EncodesAfter I-Image.nothing (specs.frames_of entries.now)) out.old out.new result
+    }
+{
+    if entries.len() > u32::MAX as usize {
+        return Err(TooLong);
+    }
+    out.write_unsigned_bits(entries.len() as u64, 32);
+    let nothing = Frame::nothing();
+    for place in 0..entries.len() {
+        let Some(entry) = entries.get(place) else { unreachable!() };
+        entry.frame.write_after(before(entries, place, &nothing), out)?;
+    }
+    Ok(())
+}
+
+fn read_frames<I: Image>(input: &mut BitBuffer) -> Result<VecDeque<Entry<I>>, LoadError>
+    ensures {
+        specs.ReadsFrames I-Image.EncodesAfter I-Image.nothing input.old input.new result
+    }
+{
+    let count = input.read_unsigned_bits(32)?;
+    let nothing = Frame::nothing();
+    let mut entries: VecDeque<Entry<I>> = VecDeque::new();
+    for _ in 0..count {
+        let frame = Frame::read_after(before(&entries, entries.len(), &nothing), input)?;
+        push(&mut entries, frame);
+    }
+    Ok(entries)
+}

@@ -19,6 +19,6 @@ mod tests;
 
 pub use document::{Document, Value};
 pub use inspect::{Fields, Inspect, Inspector, Inspectors, SetError, Shown, ShownSingleton, debug_print};
-pub use names::{DebugName, NameCodec};
+pub use names::DebugName;
 pub use respond::{Context, respond};
 pub use server::{DebugServer, Options, PollError};

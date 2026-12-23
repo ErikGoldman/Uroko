@@ -15,6 +15,7 @@ from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from Prim.Native.Nat use suc
 from RattleLanguage.Types use Concrete
 use Rattle.registry.crate.needs as needs
+from Rattle.registry.specs.Lemmas.Listing use before_or_past, none_past_slots
 from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_live_of
 from Rattle.registry.crate.proofs.Removals use removed_from
 from Rattle.registry.crate.proofs.Events use append_assoc, append_nothing, removal_of, removals_taken, take_all
@@ -23,7 +24,7 @@ from Rattle.registry.crate.proofs.Worlds use
 from Rattle.registry.specs.Components use Component, IsSame, kind_of, without_row
 from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent, registry-jobs-JobRecord as JobRecord
 from Rattle.registry.specs.Worlds use
-    Destroys, HasName, IsFreeName, KeyValue, IsRegistry, RemovedFrom, fired_if, removals_from, with_events, IsWithout, World, alive, component_at, destroyed, destroys, if_is, Kind, kind_at, kind_if_some, without_everything
+    id_at, id_if_some, Destroys, HasName, IsFreeName, KeyValue, IsRegistry, RemovedFrom, fired_if, removals_from, with_events, IsWithout, World, alive, component_at, destroyed, destroys, if_is, Kind, kind_at, kind_if_some, without_everything
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.storage.specs.Columns use OthersStay, AreValuesOf, now_of, with_entity_at
@@ -562,3 +563,18 @@ pub registry-impl-Registry-4-remove_by_id-returns-clause-gone {𝓁} : needs.reg
 registry-impl-Registry-4-remove_by_id-returns-clause-gone known =
     let absent = no_place _ known.args.entity.index known.remove_row-had_it.ensures.is_gone in
     grind (absent, known.end-self, known.component_mut-component.ensures.writes_back, known.fields_of-self.is)
+
+pub registry-impl-Registry-2-component_index_end-returns-clause-passes_none {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
+    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → needs.registry-impl-Registry-2-component_index_end-returns-clause-passes_none-goal {𝓁}
+registry-impl-Registry-2-component_index_end-returns-clause-passes_none known index past =
+    let world = known.args.self.now in
+    elim (before_or_past index known.index_end.result) [
+      | inl before ↦ none_past_slots world known.entity_slots.result.now index
+          (subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid) known.entity_slots.ensures.entities
+          (omega only (before, past, known.min.ensures.value, known.len.ensures.value))
+      | inr after ↦ ap (λ (it : World). id_at it index) known.fields_of-self.is
+          ∙ ap id_if_some (known.index_end.ensures.value index after)
+    ]

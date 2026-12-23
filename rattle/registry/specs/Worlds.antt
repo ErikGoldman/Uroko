@@ -9,7 +9,7 @@ from Rattle.storage.specs.Columns use AreTracked, OthersStay, Values, no_values
 from Rattle.storage.specs.Handles use Creates, Entities, Store, empty_store, entity_at, is_alive, without_live
 from Rattle.storage.specs.Lists use IsIn, is_some, place_of, updated
 from Rattle.storage.specs.Sets use Set, empty_set, has_record, is_dirty, is_dirty_at, with_changes_at, without_changes
-from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Removal as Removal
+from Rattle.storage.types use NO_INDEX, entity-Entity as Entity, sparse_set-Changes as SetChanges, sparse_set-Removal as Removal
 from Rattle.registry.types use
     Added, Invalid, Job, Removed, System, User, Component as ComponentEntity, registry-jobs-EntityKind as EntityKind,
     registry-jobs-JobRecord as JobRecord, registry-events-ComponentEvent as ComponentEvent, registry-events-EventKind as EventKind,
@@ -80,6 +80,10 @@ IsOrdinary world id = (values : Option Concrete) × (kind_at world id ≡ Some (
 abbrev pub KeysKept : (old new : World) → Type 0
 KeysKept old new = (id : Entity) (kind : Kind) → kind_at old id ≡ Some kind → kind_at new id ≡ Some kind
 
+-- And no component comes or goes, or is another kind.
+abbrev pub SameKinds : (old new : World) → Type 0
+SameKinds old new = (id : Entity) → kind_at new id ≡ kind_at old id
+
 -- An entity that `destroy` takes: alive, and no component's own.
 abbrev pub IsUser : World → Entity → Type 0
 IsUser world entity = (alive world entity ≡ true) × (kind_at world entity ≡ None)
@@ -132,6 +136,10 @@ ArePairedAll world = (index : ℕ) (component : Component) → world.components 
 -- And each member of a component has its changes.
 abbrev pub AreTrackedAll : World → Type 0
 AreTrackedAll world = (index : ℕ) (component : Component) → world.components index ≡ Some component → AreTracked component.entities
+
+-- So this is all there is to say of which entities have it.
+abbrev pub held_with : Entity → SetChanges → Set
+held_with holder changes = record { members = [ holder.index ]; changes = [ changes ]; removals = λ _. None }
 
 -- ---- What a method changes
 
@@ -438,13 +446,21 @@ Survive old store holder components =
         → (is_alive store.entities component.id ≡ true) × (is_singleton component.role ≡ true → AllLive store component.entities.members)
           × (is_internal component.role ≡ true → AllKept old store component.entities.members))
 
--- The set that a snapshot's rows and removals give: its members are the rows' indices in their order, none of
--- them added, and its removals are the given ones, whose indices differ.
+-- What must still be alive in a snapshot's store for `restore_entities` to take it.
+abbrev pub Survives : Store → World → Type 0
+Survives store world = (is_alive store.entities world.holder ≡ true)
+    × ((index : ℕ) (component : Component) → world.components index ≡ Some component
+        → (is_alive store.entities component.id ≡ true) × (is_singleton component.role ≡ true → AllLive store component.entities.members)
+          × (is_internal component.role ≡ true → AllKept world.entities store component.entities.members))
+
+-- The set that a snapshot's rows and removals give: its members are the rows' indices in their order, with
+-- their changes, and its removals are the given ones, whose indices differ.
 pub record Restored (rows : List Row) (removals : List Removal) (set : Set) : Type 0 where
   pub lengths : length set.members ≡ length rows
+  pub changed : length set.changes ≡ length rows
   pub members : (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row → get_elem? set.members place ≡ Some row.index
   pub changes : (place : ℕ) (row : Row) → get_elem? rows place ≡ Some row
-      → get_elem? set.changes place ≡ Some (record { dirty = row.dirty; added = false })
+      → get_elem? set.changes place ≡ Some row.changes
   pub recorded : (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
       → set.removals removal.entity.index ≡ Some removal
   pub only : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal
@@ -466,17 +482,6 @@ RemovalsFresh removals = (place : ℕ) (removal : Removal) → get_elem? removal
 
 abbrev pub RestoreFits : World → List Row → List Removal → Type 0
 RestoreFits world rows removals = RowsFresh world.entities.entities rows × RemovalsFresh removals
-
--- A member's value and changes, as a snapshot gives them: the member stays where it was, and `replaced` is the
--- value that it had.
-abbrev pub RestoresMember : {T : Type 0} → (Option Contents → List T) → (old new : Component) → (index : ℕ) → T
-    → (dirty : Bool) → (replaced : T) → Type 0
-RestoresMember items old new index value dirty replaced =
-    (place : ℕ) × (place_of old.entities.members index ≡ Some place)
-    × (get_elem? (items old.values) place ≡ Some replaced)
-    × (new.entities ≡ with_changes_at old.entities place (λ _. record { dirty = dirty; added = false }))
-    × (is_dirty_at new.entities place ≡ dirty)
-    × (items new.values ≡ set (items old.values) place value)
 
 -- ---- Jobs
 

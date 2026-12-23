@@ -1,0 +1,242 @@
+-- What images write reads back, for a reader that has the frame before.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Images ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], inl, inr, length, refl, take, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from Rattle.history.specs use
+    Appends, Both, Buffer, EncodesFrame, EncodesLists, EncodesNumbers, FrameOf, ListsOf, Reads, after_each, append, get_or, low_bits, next_place
+from Rattle.history.types use wire-LoadError as LoadError
+use Rattle.history.specs.Lemmas.Lists as L
+from Rattle.history.specs.Lemmas.Lists use places
+from Rattle.history.specs.Lemmas.Reading use both_appended, both_read, first_failed, never_both, ok_appended, second_failed, then_reads
+from RattleLanguage.Target use address_space
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length-take
+from native.Nat use mod-eq_of_lt
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub image-impl-Image-for-A-B-write_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-A-B-write_after-returns-goal {𝓁}
+image-impl-Image-for-A-B-write_after-returns generics known =
+    both_appended (generics.A-Image.EncodesAfter known.args.previous.now.0) (generics.B-Image.EncodesAfter known.args.previous.now.1)
+      known.args.out.old known.borrow-write_after.new known.args.out.new known.args.self.now.0 known.args.self.now.1
+      known.write_after.result known.write_after-2.result known.in_ok-write_after.field-0
+      known.write_after.ensures.value known.in_ok-write_after.is known.write_after-2.ensures.value
+
+pub image-impl-Image-for-A-B-read_after-returns-in_err-first {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-A-B-read_after-returns-in_err-first-goal {𝓁}
+image-impl-Image-for-A-B-read_after-returns-in_err-first generics known =
+    first_failed (generics.A-Image.EncodesAfter known.args.previous.now.0) (generics.B-Image.EncodesAfter known.args.previous.now.1)
+      known.args.input.old known.borrow-read_after.new known.args.input.new known.read_after-first.result known.in_err-first.field-0 (Err known.in_err-first.field-0) known.read_after-first.ensures.value known.in_err-first.is
+
+pub image-impl-Image-for-A-B-read_after-returns-in_err-read_after {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-A-B-read_after-returns-in_err-read_after-goal {𝓁}
+image-impl-Image-for-A-B-read_after-returns-in_err-read_after generics known =
+    second_failed (generics.A-Image.EncodesAfter known.args.previous.now.0) (generics.B-Image.EncodesAfter known.args.previous.now.1)
+      known.args.input.old known.borrow-read_after.new known.args.input.new known.args.input.new known.read_after-first.result known.read_after.result known.in_err-read_after.field-0 (Err known.in_err-read_after.field-0)
+      known.read_after-first.ensures.value known.read_after.ensures.value known.in_err-read_after.is
+
+pub image-impl-Image-for-A-B-read_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-A-B-read_after-returns-goal {𝓁}
+image-impl-Image-for-A-B-read_after-returns generics known =
+    both_read (generics.A-Image.EncodesAfter known.args.previous.now.0) (generics.B-Image.EncodesAfter known.args.previous.now.1) known.args.input.old known.borrow-read_after.new known.args.input.new
+      known.read_after-first.result known.read_after.result known.in_ok-first.field-0 known.in_ok-read_after.field-0
+      known.read_after-first.ensures.value known.in_ok-first.is known.read_after.ensures.value known.in_ok-read_after.is
+
+pub image-impl-Image-for-write_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-write_after-returns-goal {𝓁}
+image-impl-Image-for-write_after-returns known =
+    let out = known.args.parameter-2.old in
+    ([], refl, known.end-value ∙ ap (λ bits. record { bits = bits; cursor = out.cursor }) (sym (append-nil out.bits)))
+
+get_or_none : {A : Type 0} (items : List A) (place : ℕ) (otherwise : A) → length items ≤ place → get_or items place otherwise ≡ otherwise
+get_or_none [] _ _ _ = refl
+get_or_none (_ ∷ _) zero _ past = absurd (omega only past)
+get_or_none (_ ∷ rest) (suc place) otherwise past = get_or_none rest place otherwise (omega only past)
+
+get_or_some : {A : Type 0} (items : List A) (place : ℕ) (item otherwise : A) → get_elem? items place ≡ Some item → get_or items place otherwise ≡ item
+get_or_some [] _ _ _ found = absurd (grind only found)
+get_or_some (_ ∷ _) zero _ _ found = grind only found
+get_or_some (_ ∷ rest) (suc place) item otherwise found = get_or_some rest place item otherwise found
+
+at_or_is : {A : Type 0} (images : List A) (place : ℕ) (otherwise : RefValue A) (got : Option (RefValue A)) (image : RefValue A)
+    → Gets (place < length images) (λ it. HasAt images place it.now) got
+    → ((found : RefValue A) × (got ≡ Some found) × (image ≡ found)) ⊎ ((got ≡ None) × (image ≡ otherwise))
+    → image.now ≡ get_or images place otherwise.now
+at_or_is images place otherwise got image gets (inl (found, is, same)) =
+    ap (λ it. it.now) same ∙ sym (get_or_some images place found.now otherwise.now (subst (Gets _ _) is gets).1)
+at_or_is images place otherwise got image gets (inr (is, same)) =
+    let outside = subst (Gets _ _) is gets in
+    ap (λ it. it.now) same ∙ sym (get_or_none images place otherwise.now (omega only outside))
+
+pub image-at_or-returns {𝓁} : needs.image-at_or-returns-goal {𝓁}
+image-at_or-returns generics known =
+    at_or_is known.args.images.now known.args.place known.args.otherwise known.get.result known.match-get.value known.get.ensures.value
+      (elim known.match-get.branch [
+        | inl way ↦ inl (way.in-Some.field-0, way.in-Some.is, way.value-is)
+        | inr way ↦ inr (way.in-None.is, way.value-is)
+      ])
+
+pub image-impl-Image-for-Vec-I-write_after-loop-place-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-write_after-loop-place-init-goal {𝓁}
+image-impl-Image-for-Vec-I-write_after-loop-place-init generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    L.none_written (λ place. After (get_or was place nothing)) next_place 0 known.args.self.now known.borrow-write_unsigned_bits.new
+
+-- The one before that the code finds is the one that the state says.
+before : {I : Type 0} (was before : List I) (given nothing found : I) (place state : ℕ) → before ≡ was → given ≡ nothing → found ≡ get_or before place given
+    → state ≡ place → found ≡ get_or was state nothing
+before was given_was given nothing found place state same given_is found_is state_is =
+    found_is ∙ λ i. get_or (same i) (sym state_is i) (given_is i)
+
+pub image-impl-Image-for-Vec-I-write_after-loop-place-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-write_after-loop-place-preserved-goal {𝓁}
+image-impl-Image-for-Vec-I-write_after-loop-place-preserved generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    let images = known.args.self.now in
+    let place = known.loop-place.place in
+    let image = known.element-value.value in
+    let found = ap (λ them. get_elem? them place) (sym known.deref.ensures.value) ∙ known.element-value.is in
+    let inside = at_bound images place found in
+    let state : after_each next_place 0 (take place images) ≡ place = places (take place images) 0 ∙ omega only (length-take place images, inside) in
+    let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-3.range)) in
+    let (bits, encodes, appended) = ok_appended (After known.at_or.result.now image) known.loop-place.out known.borrow-write_after.new
+          known.write_after.result known.in_ok-write_after.field-0 known.write_after.ensures.value known.in_ok-write_after.is in
+    subst (L.WrittenTo (λ place. After (get_or was place nothing)) next_place 0 images known.borrow-write_unsigned_bits.new known.borrow-write_after.new) (sym next)
+      (L.one_written (λ place. After (get_or was place nothing)) next_place 0 images known.borrow-write_unsigned_bits.new known.loop-place.out known.borrow-write_after.new place image
+        known.loop-place.invariant found bits
+        (subst (λ it. After it image bits)
+          (before was known.deref-2.result.now known.nothing-nothing.result nothing known.at_or.result.now place
+            (after_each next_place 0 (take place images)) known.deref-2.ensures.value known.nothing-nothing.ensures.value known.at_or.ensures.value state)
+          encodes)
+        appended)
+
+pub image-impl-Image-for-Vec-I-write_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-write_after-returns-goal {𝓁}
+image-impl-Image-for-Vec-I-write_after-returns generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    let images = known.args.self.now in
+    let (bits, encodes, appended) = L.all_written (λ place. After (get_or was place nothing)) next_place 0 images known.args.out.old known.borrow-write_unsigned_bits.new known.loop-place.out
+          known.loop-place.place (omega only (known.if-len.is, known.len.ensures.value))
+          (known.write_unsigned_bits.ensures.appends ∙ ap (λ n. append known.args.out.old (low_bits 32 n)) known.len-2.ensures.value)
+          known.loop-place.invariant (omega only (known.loop-place-test.is, known.len-3.ensures.value)) in
+    (bits, encodes, known.end-out ∙ appended)
+
+pub image-impl-Image-for-Vec-I-read_after-loop-place-init {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-read_after-loop-place-init-goal {𝓁}
+image-impl-Image-for-Vec-I-read_after-loop-place-init generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    subst (λ it. L.ReadTo (λ place. After (get_or was place nothing)) next_place 0 known.args.input.old known.borrow-read_unsigned_bits.new it 0 known.in_ok-count.field-0) (sym known.new-images.ensures.value)
+      (L.none_read (λ place. After (get_or was place nothing)) next_place 0 known.args.input.old known.borrow-read_unsigned_bits.new known.read_unsigned_bits-count.result known.in_ok-count.field-0
+        known.read_unsigned_bits-count.ensures.reads known.in_ok-count.is)
+
+pub image-impl-Image-for-Vec-I-read_after-loop-place-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-read_after-loop-place-preserved-goal {𝓁}
+image-impl-Image-for-Vec-I-read_after-loop-place-preserved generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    let images = known.loop-place.images in
+    let place = known.loop-place.place in
+    let end = known.in_ok-count.field-0 in
+    let next : (place + 1) % 2 ^ 64 ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.ranges-value-field-0.value)) in
+    let reads = subst (λ it. Reads (After it) known.loop-place.input known.borrow-read_after.new known.read_after.result)
+          (before was known.deref.result.now known.nothing-nothing.result nothing known.at_or.result.now place
+          (after_each next_place 0 images) known.deref.ensures.value known.nothing-nothing.ensures.value known.at_or.ensures.value
+          (places images 0 ∙ omega only known.loop-place.invariant.length_is))
+          known.read_after.ensures.value in
+    subst (λ (it : List generics.I.Value × ℕ). L.ReadTo (λ place. After (get_or was place nothing)) next_place 0 known.args.input.old known.borrow-read_after.new it.0 it.1 end)
+      {y = (known.borrow-push.new, (place + 1) % 2 ^ 64)} (λ i. (sym known.push.ensures.value i, sym next i))
+      (L.one_read (λ place. After (get_or was place nothing)) next_place 0 known.args.input.old known.loop-place.input known.borrow-read_after.new images place end
+        known.read_after.result known.in_ok-read_after.field-0 known.loop-place.invariant known.loop-place-test.is reads known.in_ok-read_after.is)
+
+pub image-impl-Image-for-Vec-I-read_after-returns-in_err-read_after {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-read_after-returns-in_err-read_after-goal {𝓁}
+image-impl-Image-for-Vec-I-read_after-returns-in_err-read_after generics known them bits encodes following =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    let images = known.loop-place.images in
+    let place = known.loop-place.place in
+    let now = known.loop-place.input in
+    let it = L.at_item (λ place. After (get_or was place nothing)) next_place 0 known.args.input.old now images place known.in_ok-count.field-0
+          known.loop-place.invariant known.loop-place-test.is them bits encodes following in
+    let reads = subst (λ it. Reads (After it) now known.borrow-read_after.new known.read_after.result)
+          (before was known.deref.result.now known.nothing-nothing.result nothing known.at_or.result.now place
+          (after_each next_place 0 images) known.deref.ensures.value known.nothing-nothing.ensures.value known.at_or.ensures.value
+          (places images 0 ∙ omega only known.loop-place.invariant.length_is))
+          known.read_after.ensures.value in
+    let (is_ok, _, _) = then_reads {Encodes = After (get_or was (after_each next_place 0 images) nothing)} it.here it.there now
+          known.borrow-read_after.new known.read_after.result it.item reads it.encodes it.following in
+    absurd (never_both it.item known.in_err-read_after.field-0 is_ok known.in_err-read_after.is)
+
+pub image-impl-Image-for-Vec-I-read_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.image-impl-Image-for-Vec-I-read_after-returns-goal {𝓁}
+image-impl-Image-for-Vec-I-read_after-returns generics known them bits encodes following =
+    let After = generics.I-Image.EncodesAfter in
+    let nothing = generics.I-Image.nothing in
+    let was = known.args.previous.now in
+    let (read, ends) = L.all_read (λ place. After (get_or was place nothing)) next_place 0 known.args.input.old known.loop-place.input known.loop-place.images known.loop-place.place
+          known.in_ok-count.field-0 known.loop-place.invariant known.loop-place-test.is them bits encodes following in
+    (ap Ok read, known.end-input ∙ ends)
+
+-- ---- A frame, as a pair of its numbers and its lists
+
+pub frame-impl-Image-for-Frame-I-write_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-impl-Image-for-Frame-I-write_after-returns-goal {𝓁}
+frame-impl-Image-for-Frame-I-write_after-returns generics known =
+    let Encodes = EncodesFrame generics.I-Image.EncodesAfter in
+    subst (λ (it : FrameOf _). Appends (Encodes known.args.previous.now it) known.args.out.old known.args.out.new known.write_after.result) (sym known.fields_of-self.is)
+      (subst (λ (it : FrameOf _). Appends (Encodes it (record { time = known.fields_of-self.time; first_free = known.fields_of-self.first_free; lists = known.fields_of-self.lists }))
+          known.args.out.old known.args.out.new known.write_after.result) (sym known.fields_of-previous.is)
+        (both_appended EncodesNumbers (EncodesLists generics.I-Image.EncodesAfter known.fields_of-previous.lists)
+          known.args.out.old known.borrow-write.new known.args.out.new (known.fields_of-self.time, known.fields_of-self.first_free) known.fields_of-self.lists
+          known.write.result known.write_after.result known.in_ok-write.field-0
+          known.write.ensures.value known.in_ok-write.is known.write_after.ensures.value))
+
+-- Any frame that the bits are of has been read, if its pair has.
+frame_read : {I E : Type 0} (After : (previous current : I) → List Bool → Type 0) (previous : FrameOf I) (old new : Buffer)
+    (result : Result (FrameOf I) E) (paired : Result ((ℕ × ℕ) × ListsOf I) E)
+    → ((frame : FrameOf I) → paired ≡ Ok ((frame.time, frame.first_free), frame.lists) → result ≡ Ok frame)
+    → Reads (λ (pair : (ℕ × ℕ) × ListsOf I). Both (EncodesNumbers pair.0) (EncodesLists After previous.lists pair.1)) old new paired
+    → Reads (EncodesFrame After previous) old new result
+frame_read After previous old new result paired frame_of reads frame bits encodes following =
+    let (is_ok, ends) = reads ((frame.time, frame.first_free), frame.lists) bits encodes following in
+    (frame_of frame is_ok, ends)
+
+pub frame-impl-Image-for-Frame-I-read_after-returns-in_err-time {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-impl-Image-for-Frame-I-read_after-returns-in_err-time-goal {𝓁}
+frame-impl-Image-for-Frame-I-read_after-returns-in_err-time generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let error = known.in_err-time.field-0 in
+    frame_read After known.args.previous.now known.args.input.old known.args.input.new (Err error) (Err error) (λ _ never. absurd (grind only never))
+      (first_failed EncodesNumbers (EncodesLists After known.args.previous.now.lists) known.args.input.old known.borrow-read.new known.args.input.new
+        known.read-time.result error (Err error) known.read-time.ensures.value known.in_err-time.is)
+
+pub frame-impl-Image-for-Frame-I-read_after-returns-in_err-read_after {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-impl-Image-for-Frame-I-read_after-returns-in_err-read_after-goal {𝓁}
+frame-impl-Image-for-Frame-I-read_after-returns-in_err-read_after generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let error = known.in_err-read_after.field-0 in
+    let result : Result (FrameOf generics.I.Value) LoadError = Err error in
+    subst (λ (it : FrameOf _). Reads (EncodesFrame After it) known.args.input.old known.args.input.new result) (sym known.fields_of-previous.is)
+      (frame_read After (record { time = known.fields_of-previous.time; first_free = known.fields_of-previous.first_free; lists = known.fields_of-previous.lists })
+        known.args.input.old known.args.input.new result (Err error) (λ _ never. absurd (grind only never))
+        (second_failed EncodesNumbers (EncodesLists After known.fields_of-previous.lists) known.args.input.old known.borrow-read.new known.args.input.new known.args.input.new
+          known.read-time.result known.read_after.result error (Err error) known.read-time.ensures.value known.read_after.ensures.value known.in_err-read_after.is))
+
+pub frame-impl-Image-for-Frame-I-read_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.frame-impl-Image-for-Frame-I-read_after-returns-goal {𝓁}
+frame-impl-Image-for-Frame-I-read_after-returns generics known =
+    let After = generics.I-Image.EncodesAfter in
+    let lists = known.in_ok-read_after.field-0 in
+    let result : Result (FrameOf generics.I.Value) LoadError =
+          Ok (record { time = known.in_ok-time.field-0.0; first_free = known.in_ok-time.field-0.1; lists = lists }) in
+    subst (λ (it : FrameOf _). Reads (EncodesFrame After it) known.args.input.old known.args.input.new result) (sym known.fields_of-previous.is)
+      (frame_read After (record { time = known.fields_of-previous.time; first_free = known.fields_of-previous.first_free; lists = known.fields_of-previous.lists })
+        known.args.input.old known.args.input.new result (Ok (known.in_ok-time.field-0, lists))
+        (λ frame is.
+          let same : ◌≡◌ {A = (ℕ × ℕ) × ListsOf _} (known.in_ok-time.field-0, lists) ((frame.time, frame.first_free), frame.lists) = grind only is in
+          λ i. Ok (record { time = (same i).0.0; first_free = (same i).0.1; lists = (same i).1 }))
+        (both_read EncodesNumbers (EncodesLists After known.fields_of-previous.lists) known.args.input.old known.borrow-read.new known.args.input.new
+          known.read-time.result known.read_after.result known.in_ok-time.field-0 lists
+          known.read-time.ensures.value known.in_ok-time.is known.read_after.ensures.value known.in_ok-read_after.is))

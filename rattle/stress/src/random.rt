@@ -1,5 +1,5 @@
 /// xorshift64, so that a seed always makes the same run.
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 pub struct Random {
     state: u64,
 }

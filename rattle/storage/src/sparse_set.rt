@@ -12,7 +12,7 @@ pub struct Removal {
     pub entity_destroyed: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Changes {
     pub dirty: bool,
     pub added: bool,
@@ -274,13 +274,13 @@ impl SparseSet {
 
     /// Adds a member at the last position with the changes that a snapshot gives it. Unlike `insert`, it leaves
     /// removals alone, since a snapshot gives those too.
-    pub fn push_restored(&mut self, index: u32, dirty: bool)
+    pub fn push_restored(&mut self, index: u32, changes: Changes)
         requires { (¬ specs.IsIn index self.old.members) × (index < types.NO_INDEX) }
-        ensures { self.new ≡ specs.with_restored self.old index dirty }
+        ensures { self.new ≡ specs.with_restored self.old index changes }
     {
         self.positions.set(index, self.members.len());
         self.members.push(index);
-        self.changes.push(Changes { dirty, added: false });
+        self.changes.push(changes);
         self.reshapes = self.reshapes.wrapping_add(1);
     }
 
@@ -331,15 +331,6 @@ impl SparseSet {
         self.positions.set(self.members[left], left);
         self.positions.set(self.members[right], right);
         self.reshapes = self.reshapes.wrapping_add(1);
-    }
-
-    /// Gives a member the changes that a snapshot gives it.
-    pub fn restore_changes(&mut self, position: usize, dirty: bool)
-        requires { position < length self.old.members }
-        ensures { self.new ≡ specs.with_changes_at self.old position (λ _. record { dirty = dirty; added = false }) }
-        ensures marks { specs.is_dirty_at self.new position ≡ dirty }
-    {
-        self.changes[position] = Changes { dirty, added: false };
     }
 
     pub fn mark_dirty(&mut self, position: usize)

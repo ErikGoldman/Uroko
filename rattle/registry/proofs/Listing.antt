@@ -3,12 +3,25 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Listing ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, Option, Some, [], ◌∷◌, inl, inr, true, ℕ, ◌++◌, ◌≡◌, ◌⊎◌
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, Option, Some, [], ◌∷◌, inl, inr, true, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.storage.specs.Lemmas.Lists use at_pushed
 from native.List use get_elem?
-from std.Path use subst, sym, ◌∙◌
-from Rattle.registry.specs use IsComponent, IsTag, contains, singleton_at
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.erased.contracts use key-TypeKey-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.registry.specs use IsComponent, IsRegistry, IsTag, World, contains, id_at, ids_below, singleton_at
+from Rattle.registry.specs.Lemmas.Listing use before_or_past, each_is, each_once, has_each, index_has, no_more, none_past, one_more
 from Rattle.registry.crate.needs use
+    registry-listing-impl-Registry-ids_by_index-cast-index-goal,
+    registry-listing-impl-Registry-ids_by_index-loop-index-preserved-goal,
+    registry-listing-impl-Registry-ids_by_index-returns-clause-lists-goal,
+    registry-listing-impl-Registry-ids_by_index-returns-clause-components-goal,
+    registry-listing-impl-Registry-ids_by_index-returns-clause-once-goal,
+    registry-listing-impl-Registry-ids_by_index-returns-clause-all-goal,
     registry-listing-impl-Registry-component_ids-loop-id-preserved-goal,
     registry-listing-impl-Registry-components-loop-id-preserved-goal,
     registry-listing-impl-Registry-singleton_components-loop-id-preserved-goal,
@@ -22,6 +35,67 @@ each_pushed P list new every holds p y found = elim (at_pushed list new p y foun
     inl here ↦ subst P (sym here.1) holds
   | inr before ↦ every p y before
 ]
+
+pub registry-listing-impl-Registry-ids_by_index-cast-index {𝓁} : registry-listing-impl-Registry-ids_by_index-cast-index-goal {𝓁}
+registry-listing-impl-Registry-ids_by_index-cast-index known =
+    omega only (known.loop-index-test.is, known.component_index_end.ensures.fits)
+
+pub registry-listing-impl-Registry-ids_by_index-loop-index-preserved {𝓁} : registry-listing-impl-Registry-ids_by_index-loop-index-preserved-goal {𝓁}
+registry-listing-impl-Registry-ids_by_index-loop-index-preserved known =
+    let world = known.args.self.now in
+    let index = known.loop-index.index in
+    let next : (index + 1) % address_space known.target ≡ suc index =
+          mod-eq_of_lt (omega only (known.loop-index-test.is, known.component_index_end.range)) ∙ omega in
+    let so_far : known.loop-index.ids ≡ ids_below world index = known.loop-index.invariant in
+    let there : known.component_at_index.result ≡ id_at world index = known.component_at_index.ensures.value in
+    elim known.after-match-component_at_index.branch [
+        inl way ↦ way.ids-is ∙ way.push.ensures.value ∙ ap (λ list. list ++ [ way.in-Some.field-0 ]) so_far
+          ∙ sym (one_more world index way.in-Some.field-0 (sym there ∙ way.in-Some.is)) ∙ ap (ids_below world) (sym next)
+      | inr way ↦ way.ids-is ∙ so_far ∙ sym (no_more world index (sym there ∙ way.in-None.is)) ∙ ap (ids_below world) (sym next)
+    ]
+
+all_listed : (world : World) (end index : ℕ) → end ≤ index → index ≤ end → ids_below world index ≡ ids_below world end
+all_listed world end index from to = let same : index ≡ end = omega only (from, to) in ap (ids_below world) same
+
+pub registry-listing-impl-Registry-ids_by_index-returns-clause-lists {𝓁} : registry-listing-impl-Registry-ids_by_index-returns-clause-lists-goal {𝓁}
+registry-listing-impl-Registry-ids_by_index-returns-clause-lists known =
+    let world = known.args.self.now in
+    let end = known.component_index_end.result in
+    let rest : end + (world.entities.used - end) ≡ world.entities.used = omega only known.component_index_end.ensures.bounded in
+    known.loop-index.invariant ∙ all_listed world end known.loop-index.index known.loop-index-test.is known.loop-index.is-between
+    ∙ sym (none_past world end (world.entities.used - end) (λ index from _. known.component_index_end.ensures.passes_none index from))
+    ∙ ap (ids_below world) rest
+
+pub registry-listing-impl-Registry-ids_by_index-returns-clause-components {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
+    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → registry-listing-impl-Registry-ids_by_index-returns-clause-components-goal {𝓁}
+registry-listing-impl-Registry-ids_by_index-returns-clause-components known place id at =
+    (each_is known.args.self.now known.loop-index.index place id (subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid)
+      (ap (λ them. get_elem? them place) (sym known.loop-index.invariant) ∙ at)).0
+
+pub registry-listing-impl-Registry-ids_by_index-returns-clause-once {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄ → ⦃the-key-TypeKey-read : key-TypeKey-read-Hidden {𝓁}⦄
+    → ⦃the-column-Column-read : column-Column-read-Hidden {𝓁}⦄ → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → registry-listing-impl-Registry-ids_by_index-returns-clause-once-goal {𝓁}
+registry-listing-impl-Registry-ids_by_index-returns-clause-once known place other id at at_other =
+    let listed = sym known.loop-index.invariant in
+    each_once known.args.self.now known.loop-index.index place other id (subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid)
+      (ap (λ them. get_elem? them place) listed ∙ at) (ap (λ them. get_elem? them other) listed ∙ at_other)
+
+pub registry-listing-impl-Registry-ids_by_index-returns-clause-all {𝓁} : registry-listing-impl-Registry-ids_by_index-returns-clause-all-goal {𝓁}
+registry-listing-impl-Registry-ids_by_index-returns-clause-all known id is =
+    let world = known.args.self.now in
+    let there = index_has world id is in
+    let below : id.index < known.loop-index.index = elim (before_or_past id.index known.loop-index.index) [
+          inl it ↦ it
+        | inr past ↦ absurd (grind only (there,
+            known.component_index_end.ensures.passes_none id.index (omega only (past, known.loop-index-test.is))))
+      ] in
+    let (place, at) = has_each world known.loop-index.index id.index id there below in
+    (place, ap (λ them. get_elem? them place) known.loop-index.invariant ∙ at)
 
 pub registry-listing-impl-Registry-component_ids-loop-id-preserved {𝓁} : registry-listing-impl-Registry-component_ids-loop-id-preserved-goal {𝓁}
 registry-listing-impl-Registry-component_ids-loop-id-preserved known = elim known.if-is_component.branch [

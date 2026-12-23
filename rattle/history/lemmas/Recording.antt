@@ -1,0 +1,93 @@
+-- What restoring a component from its image does.
+
+mod Recording where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, refl, true, ℕ, ◌≡◌, ◌≢◌, ◌∷◌, ◌||◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.history.specs use AreRowsOf, ColumnBlocks, RestoresColumn, Ends, Entity, KeyValue, World, component_at, is_entity, joined, set_of
+from Rattle.registry.specs.Lemmas.Worlds use found_new, is_itself, kind_with_same, others_kept
+from Rattle.registry.specs use Changes as ChangesAt, Component, Restored, kind_at, typed_items
+from Rattle.registry.types use registry-restore-Row as Row
+from Rattle.storage.specs.Lemmas.Lists use same_lists
+from Rattle.storage.specs.Sets use Set, latest_in
+from Rattle.storage.types use sparse_set-Changes as Changes, sparse_set-Removal as Removal
+from RattleOwnership.References use MutValue
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The set that rows and removals give is the one that they were taken from
+
+latest_is : (removals : List Removal) (index : ℕ) (removal : Removal) → latest_in removals index ≡ Some removal
+    → ((place : ℕ) × (get_elem? removals place ≡ Some removal)) × (removal.entity.index ≡ index)
+latest_is [] index removal found = absurd (grind only found)
+latest_is (first ∷ rest) index removal found = go (latest_is rest index removal) (eqb index first.entity.index) refl
+  where
+    Is : List Removal → Type 0
+    Is them = ((place : ℕ) × (get_elem? them place ≡ Some removal)) × (removal.entity.index ≡ index)
+
+    go : (latest_in rest index ≡ Some removal → Is rest) → (same : Bool) → eqb index first.entity.index ≡ same → Is (first ∷ rest)
+    go _ true same =
+        let is : Some first ≡ Some removal = sym (ap (λ it. cond it (Some first) (latest_in rest index)) same) ∙ found in
+        ((zero, is), grind only (is, same))
+    go later false same =
+        let ((place, at), own) = later (sym (ap (λ it. cond it (Some first) (latest_in rest index)) same) ∙ found) in
+        ((suc place, at), own)
+
+latest_none : (removals : List Removal) (index place : ℕ) (removal : Removal) → latest_in removals index ≡ None
+    → get_elem? removals place ≡ Some removal → removal.entity.index ≢ index
+latest_none [] index place removal _ at _ = absurd (grind only at)
+latest_none (first ∷ rest) index place removal none at same =
+    go (λ before none' found. latest_none rest index before removal none' found same) (eqb index first.entity.index) refl place at
+  where
+    go : ((before : ℕ) → latest_in rest index ≡ None → get_elem? rest before ≡ Some removal → ⊥) → (here : Bool) → eqb index first.entity.index ≡ here → (place : ℕ) → get_elem? (first ∷ rest) place ≡ Some removal → ⊥
+    go _ true here _ _ = absurd (grind only (none, here))
+    go _ false here zero at = absurd (grind only (here, at, same))
+    go later false here (suc place) at = later place (sym (ap (λ it. cond it (Some first) (latest_in rest index)) here) ∙ none) at
+
+removals_same : (rows : List Row) (removals : List Removal) (set : Set) → Restored rows removals set
+    → (index : ℕ) → set.removals index ≡ latest_in removals index
+removals_same rows removals set restored index = go (latest_in removals index) refl
+  where
+    go : (latest : Option Removal) → latest_in removals index ≡ latest → set.removals index ≡ latest_in removals index
+    go (Some removal) is =
+        let ((place, at), own) = latest_is removals index removal is in
+        ap set.removals (sym own) ∙ restored.recorded place removal at ∙ sym is
+    go None is = none (set.removals index) refl
+      where
+        none : (found : Option Removal) → set.removals index ≡ found → set.removals index ≡ latest_in removals index
+        none None found = found ∙ sym is
+        none (Some removal) found =
+            let (place, at) = restored.only index removal found in
+            absurd (latest_none removals index place removal is at (restored.own_index index removal found))
+
+pub restored_is : (members : List ℕ) (changes : List Changes) (rows : List Row) (removals : List Removal) (set : Set)
+    → AreRowsOf members changes rows → Restored rows removals set
+    → set ≡ record { members = members; changes = changes; removals = latest_in removals }
+restored_is members changes rows removals set (members_too, changes_too, rows_are) restored = λ i. record {
+  members = same_lists set.members members (restored.lengths ∙ sym members_too)
+      (λ place index at.
+        let (row, found) = has_some rows place (omega only (at_bound members place at, members_too)) in
+        restored.members place row found ∙ sym (rows_are.each place row found).0 ∙ at) i;
+  changes = same_lists set.changes changes (restored.changed ∙ sym changes_too)
+      (λ place it at.
+        let (row, found) = has_some rows place (omega only (at_bound changes place at, changes_too)) in
+        restored.changes place row found ∙ sym (rows_are.each place row found).1 ∙ at) i;
+  removals = λ index. removals_same rows removals set restored index i;
+}
+
+-- ---- One component restored, and the rest as they were
+
+pub column_restored : {T : Type 0} (key : KeyValue T) (ends : Ends) (image : ColumnBlocks T) {world : MutValue World}
+        → ChangesAt world key.id (λ _ new.
+        (new.entities ≡ set_of image.0) × (typed_items key.reading ends new.values ≡ joined image.1))
+    → RestoresColumn key ends image world.old world.new
+column_restored key ends image {world} changes = (record {
+    kinds = λ id. ap (λ it. kind_at it id) changes.world_is
+      ∙ kind_with_same world.old key.id id changes.old changes.new changes.found changes.same;
+    entities = ap (λ (it : World). it.entities) changes.world_is;
+    holder = ap (λ (it : World). it.holder) changes.world_is;
+    events = ap (λ (it : World). it.events) changes.world_is;
+    others = λ id apart. others_kept changes id
+      (λ same. grind only (apart, ap (λ it. is_entity it key.id) same, is_itself key.id));
+  }, (changes.new, found_new changes, changes.holds.0, changes.holds.1))

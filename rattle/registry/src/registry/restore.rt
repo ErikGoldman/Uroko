@@ -1,4 +1,4 @@
-use storage::{Entity, EntityStore, NO_INDEX, Removal, SparseSet};
+use storage::{Changes, Entity, EntityStore, NO_INDEX, Removal, SparseSet};
 
 use super::{Registry, component_mut};
 use crate::component::{Component, Role};
@@ -14,11 +14,11 @@ pub enum RestoreError {
     Kills,
 }
 
-/// A snapshot's member of a component, and whether it was dirty. Its value, if it has one, comes separately.
+/// A snapshot's member of a component, and its changes. Its value, if it has one, comes separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     pub index: u32,
-    pub dirty: bool,
+    pub changes: Changes,
 }
 
 /// Why a snapshot's rows of a component can't be installed.
@@ -54,6 +54,7 @@ impl Registry {
               (self.new.entities ≡ specs.store_in slots first_free) × (self.new.holder ≡ self.old.holder)
               × specs.AllCleared self.old.components self.new.components × (self.new.events ≡ self.old.events)
         }
+        ensures kinds { specs.SameKinds self.old self.new }
         panics_only_if { ⊤ }
     {
         let Some(entities) = EntityStore::from_slots(slots, first_free) else {
@@ -68,7 +69,7 @@ impl Registry {
     }
 
     /// Installs a snapshot's members, values and removals of a component, after `restore_entities`. The members
-    /// keep the rows' order, none of them is added, and each is dirty as its row says.
+    /// keep the rows' order and changes.
     pub fn restore_rows<T: Drop>(&mut self, key: &Key<T>, rows: &[Row], values: Vec<T>, removals: &[Removal])
         -> Result<(), (RowError, Vec<T>)>
         requires { specs.IsKeyOf self.old key.now }
@@ -116,19 +117,22 @@ impl Registry {
         Ok(())
     }
 
-    /// Installs a snapshot's value of a singleton, and whether it was dirty. A singleton always has its one
-    /// member, so there is nothing to refuse. Returns the value that this replaces.
-    pub fn restore_singleton<T>(&mut self, key: &SingletonKey<T>, value: T, dirty: bool) -> T
+    /// Installs a snapshot's value of a singleton, and its changes. A singleton always has its one member, so there is
+    /// nothing to refuse.
+    pub fn restore_singleton<T: Drop>(&mut self, key: &SingletonKey<T>, value: T, changes: Changes)
         requires { specs.IsSingletonOf self.old key.now }
         ensures keys { specs.Kept self.old self.new }
         ensures restores {
-            specs.Changes self key.now.id λ old new.
-              specs.RestoresMember (specs.typed_items key.now.reading this-call.ends) old new self.old.holder.index
-                value dirty result
+            specs.Changes self key.now.id λ _ new.
+              (new.entities ≡ specs.held_with self.old.holder changes)
+              × (specs.typed_items key.now.reading this-call.ends new.values ≡ [ value ])
         }
     {
-        let holder = self.holder.index();
-        component_mut(&mut self.components, key.0.id).restore_member(&key.0.type_key, holder, value, dirty)
+        let mut holder = SparseSet::new();
+        holder.push_restored(self.holder.index(), changes);
+        let mut values = Vec::new();
+        values.push(value);
+        component_mut(&mut self.components, key.0.id).restore(&key.0.type_key, holder, values);
     }
 }
 
@@ -156,7 +160,7 @@ fn restored_set(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> R
         if set.contains(row.index) {
             return Err(RowError::Repeated);
         }
-        set.push_restored(row.index, row.dirty);
+        set.push_restored(row.index, row.changes);
         which += 1;
     }
     let mut next = 0;

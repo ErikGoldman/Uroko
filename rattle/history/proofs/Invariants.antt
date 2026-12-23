@@ -1,0 +1,126 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use drop, length, false, take, true, ℕ, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.history.crate.given use
+    blocks-are_shared-given, blocks-impl-Blocks-T-of-given, blocks-impl-Blocks-T-to_vec-given, image-impl-Image-for-Vec-I-read_after-given,
+    image-impl-Image-for-Vec-I-write_after-given, items-are_same-given, items-copied-given,
+    items-read_items-given, items-write_items-given, recorder-rows_of-given,
+    frame-recorded_tags-given, frame-tag_sets-given, frame-restore_tags-given,
+    history-oldest_kept-given, history-forget_oldest-given,
+    saved-names-given, saved-write_frames-given, saved-read_frames-given
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.history.specs use
+    AreTagSets, EncodesFrame, EncodesParts, RowsTo, SameButSets, TagsTo, frames_of, named, no_frame, get_or, joined, next_place
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from Rattle.history.specs.Lemmas.Keeping use RoomLeft
+from Rattle.history.specs.Lemmas.Lists use ReadTo, WrittenTo
+from native.List use get_elem?
+from std.List use map
+
+abbrev pub items-are_same {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → items-are_same-given {𝓁, _} generics
+items-are_same generics = record {
+  loop-index = λ now.
+      (now.same ≡ true → (place : ℕ) → place < now.index → get_elem? now.args.left.now place ≡ get_elem? now.args.right.now place)
+      × (now.same ≡ false → now.args.left.now ≢ now.args.right.now);
+}
+
+abbrev pub items-copied {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → items-copied-given {𝓁, _} generics
+items-copied generics = record {
+  loop-index = λ now. now.copy ≡ take now.index now.args.items.now;
+}
+
+abbrev pub items-write_items {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → items-write_items-given {𝓁, _} generics
+items-write_items generics = record {
+  loop-index = λ now. WrittenTo (λ _. EncodesParts generics.T-Parts-Wire.Encodes generics.T-Recorded.parts) (λ _ _. tt) tt
+      now.args.items.now now.out-initial.old now.out.old now.index;
+}
+
+abbrev pub items-read_items {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → items-read_items-given {𝓁, _} generics
+items-read_items generics = record {
+  loop-input = λ now. ReadTo (λ _. EncodesParts generics.T-Parts-Wire.Encodes generics.T-Recorded.parts) (λ _ _. tt) tt
+      now.args.input.old now.input.old now.items now.for-counter now.for-end;
+}
+
+abbrev pub blocks-are_shared {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → blocks-are_shared-given {𝓁, _} generics
+blocks-are_shared generics = record {
+  loop-index = λ now. (place : ℕ) → place < now.index → get_elem? now.args.left.now place ≡ get_elem? now.args.right.now place;
+}
+
+abbrev pub blocks-impl-Blocks-T-of {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → blocks-impl-Blocks-T-of-given {𝓁, _} generics
+blocks-impl-Blocks-T-of generics = record {
+  loop-start = λ now. (now.start ≤ length now.args.items.now) × (joined now.blocks ≡ take now.start now.args.items.now);
+  loop-start-measure = λ now. length now.items - now.start;
+}
+
+abbrev pub blocks-impl-Blocks-T-to_vec {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → blocks-impl-Blocks-T-to_vec-given {𝓁, _} generics
+blocks-impl-Blocks-T-to_vec generics = record {
+  loop-index = λ now. now.items ≡ joined (take now.index now.args.self.now);
+}
+
+abbrev pub image-impl-Image-for-Vec-I-write_after {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → image-impl-Image-for-Vec-I-write_after-given {𝓁, _} generics
+image-impl-Image-for-Vec-I-write_after generics = record {
+  loop-place = λ now. WrittenTo (λ place. generics.I-Image.EncodesAfter (get_or now.args.previous.now place generics.I-Image.nothing)) next_place 0
+      now.args.self.now now.out-initial.old now.out.old now.place;
+}
+
+abbrev pub image-impl-Image-for-Vec-I-read_after {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → image-impl-Image-for-Vec-I-read_after-given {𝓁, _} generics
+image-impl-Image-for-Vec-I-read_after generics = record {
+  loop-place = λ now. ReadTo (λ place. generics.I-Image.EncodesAfter (get_or now.args.previous.now place generics.I-Image.nothing)) next_place 0
+      now.args.input.old now.input.old now.images now.place now.place-end;
+}
+
+abbrev pub recorder-rows_of {𝓁} : recorder-rows_of-given {𝓁, _}
+recorder-rows_of = record {
+  loop-place = λ now. RowsTo now.args.members.now now.args.changes.now now.rows now.place;
+}
+
+abbrev pub frame-recorded_tags {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → (generics : _) → frame-recorded_tags-given {𝓁, _} generics
+frame-recorded_tags generics = record {
+  loop-place = λ now. TagsTo (generics.R-Recorders.has now.args.recorders.now) now.args.registry.now now.ids now.tags now.place;
+}
+
+abbrev pub frame-tag_sets {𝓁} : frame-tag_sets-given {𝓁, _}
+frame-tag_sets = record {
+  loop-place = λ now. AreTagSets now.args.registry.now now.args.tags.now now.sets now.place × (length now.sets ≡ now.place);
+}
+
+abbrev pub frame-restore_tags {𝓁} : frame-restore_tags-given {𝓁, _}
+frame-restore_tags = record {
+  loop-place = λ now. SameButSets now.args.registry.old now.registry.old × AreTagSets now.registry.old now.args.tags.now now.args.sets.now now.place;
+}
+
+abbrev pub history-oldest_kept {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → history-oldest_kept-given {𝓁, _} generics
+history-oldest_kept generics = record {
+  loop-kept = λ now. (now.kept ≤ length now.args.entries.now)
+      × RoomLeft now.args.limit now.room now.args.newest (drop now.kept now.args.entries.now);
+  loop-kept-measure = λ now. now.kept;
+}
+
+abbrev pub history-forget_oldest {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → history-forget_oldest-given {𝓁, _} generics
+history-forget_oldest generics = record {
+  loop-entries = λ now. now.entries.old ≡ drop now.for-counter now.args.entries.old;
+}
+
+abbrev pub saved-names {𝓁} : saved-names-given {𝓁, _}
+saved-names = record {
+  loop-place = λ now. now.names ≡ map (named now.args.registry.now) (take now.place now.ids);
+}
+
+abbrev pub saved-write_frames {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → saved-write_frames-given {𝓁, _} generics
+saved-write_frames generics = record {
+  loop-place = λ now. WrittenTo (EncodesFrame generics.I-Image.EncodesAfter) (λ _ frame. frame) (no_frame generics.I-Image.EncodesAfter generics.I-Image.nothing)
+      (frames_of now.args.entries.now) now.out-initial.old now.out.old now.place;
+}
+
+abbrev pub saved-read_frames {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → (generics : _) → saved-read_frames-given {𝓁, _} generics
+saved-read_frames generics = record {
+  loop-entries = λ now. ReadTo (EncodesFrame generics.I-Image.EncodesAfter) (λ _ frame. frame) (no_frame generics.I-Image.EncodesAfter generics.I-Image.nothing)
+      now.args.input.old now.input.old (frames_of now.entries) now.for-counter now.for-end;
+}

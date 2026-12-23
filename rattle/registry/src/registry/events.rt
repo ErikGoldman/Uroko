@@ -50,6 +50,21 @@ impl Registry {
         }
     }
 
+    /// What happened to watched components and hasn't been taken, oldest first.
+    pub fn waiting_events(&self) -> &[ComponentEvent]
+        ensures { result.now ≡ self.now.events }
+    {
+        &self.events
+    }
+
+    /// Replaces the events that wait with a snapshot's.
+    pub fn restore_events(&mut self, events: Vec<ComponentEvent>)
+        ensures { self.new ≡ record self.old { events = events } }
+        ensures keys { specs.Kept self.old self.new }
+    {
+        self.events = events;
+    }
+
     /// The events in the order they happened, which the registry then forgets.
     pub fn take_events(&mut self) -> Vec<ComponentEvent>
         ensures taken { result ≡ self.old.events }

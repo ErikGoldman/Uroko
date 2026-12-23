@@ -1,14 +1,11 @@
-//! Uroko in one file: components, a job, an event handler, and a snapshot sent to a second registry.
+//! Uroko in one file: components, a job, an event handler, and a history to rewind, and to save as a file.
 
 #![targets("x86_64-linux")]
 
-use bit_buffer::BitBuffer;
-use codec::{Codec, DecodeError, Raw32};
+use history::{History, Limit, Recorded};
 use jobs::{Handler, Handlers, Job, Jobs};
 use parallel::CallingThread;
-use persist::{read_body, write_body};
 use registry::{ComponentEvent, Entry, EventKind, Key, Reads, Registry, Tag, Writes, read, without, write};
-use snapshot::{Selection, Typed, capture, restore};
 use storage::Entity;
 
 /// A point or a step on a grid. `Position` and `Velocity` are both `Vec2`s: their keys keep them apart.
@@ -18,38 +15,22 @@ struct Vec2 {
     y: u32,
 }
 
-/// Saves a `Vec2` as its two coordinates' 32 bits each. Its laws are what a proved codec states; `codec/example`
-/// is one that rounds and sends differences from a baseline.
-#[derive(Drop)]
-struct Vec2Codec;
+/// So that a history can record it: it is made of its two coordinates, and nothing else.
+impl Recorded for Vec2 {
+    type Parts = (u32, u32);
 
-impl Codec for Vec2Codec {
-    type Value = Vec2;
-    type Quantized = Vec2;
+    ghost parts = { λ value. (value.x, value.y) };
 
-    ghost quantized = { λ _ value. value };
-    ghost restored = { λ _ value. value };
-    ghost Fits = { λ _ value. (value.x < 2 ^ 32) × (value.y < 2 ^ 32) };
-    ghost rounds_once = { λ _ _ _. refl };
-    ghost encoded = { λ _ _ value. specs.vec2_bits value.x value.y };
-
-    fn quantize(&self, value: &Vec2) -> Vec2 {
-        *value
+    fn to_parts(&self) -> (u32, u32) {
+        (self.x, self.y)
     }
 
-    fn dequantize(&self, value: &Vec2) -> Vec2 {
-        *value
+    fn from_parts(from: (u32, u32)) -> Vec2 {
+        Vec2 { x: from.0, y: from.1 }
     }
 
-    fn serialize(&self, _baseline: Option<&Vec2>, value: &Vec2, out: &mut BitBuffer) {
-        out.write_unsigned_bits(value.x as u64, 32);
-        out.write_unsigned_bits(value.y as u64, 32);
-    }
-
-    fn deserialize(&self, _baseline: Option<&Vec2>, input: &mut BitBuffer) -> Result<Vec2, DecodeError> {
-        let x = input.read_unsigned_bits(32)? as u32;
-        let y = input.read_unsigned_bits(32)? as u32;
-        Ok(Vec2 { x, y })
+    fn is_same(&self, other: &Vec2) -> bool {
+        self.x == other.x && self.y == other.y
     }
 }
 
@@ -112,40 +93,47 @@ fn main() {
     let mut handlers = Handlers::new();
     let _ = handlers.add(health.id(), Mourner { dead });
 
+    // A history keeps the last frames of the registry: here, those of the last 60 ticks. It needs the key of each component that
+    // holds values; a tag needs none.
+    let recorded = (position.clone(), (velocity.clone(), (health.clone(), ())));
+    let mut history = History::new(recorded.clone(), Limit::Time(60));
+
     // Jobs run on the calling thread. To use more, start from `Jobs::sharing_from` and give `run_jobs` a pool: the
     // engine's own threads, if it implements `Pool`, or else `Workers`.
-    for _tick in 0..3 {
+    for tick in 0..3 {
         let _ = jobs.run_jobs(&mut world, &mut handlers, &CallingThread);
+        history.record(&world, tick).unwrap();
     }
     // A structural job or a handler may unregister a component, so after jobs have run a key is checked again.
     if world.owns(&health) {
         let _ = world.remove(&health, rock);
     }
     let _ = jobs.run_jobs(&mut world, &mut handlers, &CallingThread);
+    history.record(&world, 3).unwrap();
     if world.owns(&position) {
         println!("ball is at {:?}", world.get(&position, ball));
     }
 
-    // A snapshot goes through bytes into a registry with the same schema, here a fresh one.
-    // Each component that holds values needs a serializer; a tag needs none.
-    let serializers = (
-        Typed { key: position.clone(), codec: Vec2Codec },
-        (Typed { key: velocity.clone(), codec: Vec2Codec }, (Typed { key: health.clone(), codec: Raw32 }, ())),
-    );
-    let mut bits = BitBuffer::new();
-    write_body(&capture(&world, &serializers, &Selection::every(), 1).unwrap(), &mut bits).unwrap();
+    // Something went wrong at tick 3, so go back to the frame before it, and run it again.
+    history.rewind(&mut world, 2).unwrap();
+    history.forget_after(2);
+    if world.owns(&position) && world.is_component(health.id()) {
+        println!("ball was at {:?}, and the rock had health: {}", world.get(&position, ball), world.contains(health.id(), rock));
+    }
+    let _ = jobs.run_jobs(&mut world, &mut handlers, &CallingThread);
+    history.record(&world, 3).unwrap();
 
-    let mut schema = Registry::new();
-    let _ = schema.register_like("Position", &position).unwrap();
-    let _ = schema.register_like("Velocity", &velocity).unwrap();
-    let _ = schema.register_like("Health", &health).unwrap();
-    let _ = schema.register_tag("Frozen").unwrap();
-    let _ = schema.register_tag("Dead").unwrap();
-    let copy = restore(schema, read_body(&mut bits).unwrap(), &serializers).unwrap();
-    // The keys and tags are the sender's. They name the copy's components too because both registries registered
-    // the same components in the same order, which is checked here rather than proved.
-    if copy.owns(&position) && copy.owns(&health) && copy.is_tag(frozen) && copy.is_tag(dead) {
-        println!("the copy's ball is at {:?} with health {:?}", copy.get(&position, ball), copy.get(&health, ball));
-        println!("the copy's rock is frozen: {}, dead: {}", copy.contains(frozen, rock), copy.contains(dead, rock));
+    // The history as a file, to look into elsewhere: in a registry with the same components, registered in the same order.
+    let file = history.save(&world).unwrap();
+    let mut elsewhere = Registry::new();
+    let _ = elsewhere.register_like("Position", &position).unwrap();
+    let _ = elsewhere.register_like("Velocity", &velocity).unwrap();
+    let _ = elsewhere.register_like("Health", &health).unwrap();
+    let _ = elsewhere.register_tag("Frozen").unwrap();
+    let _ = elsewhere.register_tag("Dead").unwrap();
+    let loaded = History::load(recorded, Limit::Time(60), &elsewhere, file).unwrap();
+    loaded.rewind(&mut elsewhere, 3).unwrap();
+    if elsewhere.owns(&position) {
+        println!("elsewhere, the ball is at {:?}", elsewhere.get(&position, ball));
     }
 }

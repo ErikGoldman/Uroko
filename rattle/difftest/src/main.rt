@@ -1,19 +1,16 @@
 //! The Rattle side of the differential test against C++:
 //!
-//!     difftest SEED STEPS [delta | chain]
+//!     difftest SEED STEPS [rewind]
 //!
 //! Each step is chosen by the same xorshift64 generator and the same rules as `cpp/driver.cpp`, so the two print the
-//! same lines exactly when the two libraries behave the same. With `delta` or `chain`, what is printed is a second
-//! registry that a full snapshot was restored into and the deltas since were applied to, as `Mode` says.
+//! same lines exactly when the two libraries behave the same. With `rewind`, the registry goes back from three quarters of the way
+//! to how it was at half, and the other steps go on from there: here by a `History`, and in C++ by a full snapshot. Those
+//! create no entity: C++ sorts its free indices when it restores, so it gives new entities other ones than it did the first time.
 
 #![targets("x86_64-linux")]
 
-use bit_buffer::BitBuffer;
-use codec::Raw64;
-use codec_example::Steps as Exact;
-use persist::{Body, read_body, write_body};
+use history::{History, Limit};
 use registry::{Key, Registry, SingletonKey};
-use snapshot::{Selection, Sent, Singleton, Typed, apply_delta, capture, capture_delta, restore};
 use storage::Entity;
 
 /// The same generator as the C++ driver's, so a seed gives both the same steps.
@@ -39,7 +36,7 @@ impl Steps {
 fn main() {
     let seed: u64 = std::env::args().nth(1).unwrap().parse().unwrap();
     let count: usize = std::env::args().nth(2).unwrap().parse().unwrap();
-    let mode = Mode::named(std::env::args().nth(3).as_deref());
+    let rewinds = std::env::args().nth(3).as_deref() == Some("rewind");
     let mut registry = Registry::new();
     let height: Key<u32> = registry.register::<u32>("Height").unwrap();
     let frozen = registry.register_tag("Frozen").unwrap();
@@ -51,30 +48,24 @@ fn main() {
     let temp = registry.register_tag("Temp").unwrap();
     let mut steps = Steps { state: seed | 1 };
     let mut made: Vec<Entity> = Vec::new();
-    let serializers = (
-        Typed { key: height.clone(), codec: Exact::new(1) },
-        (Singleton { key: clock, codec: Exact::new(1) }, (Typed { key: score.clone(), codec: Raw64 }, ())),
-    );
-    let clock = &serializers.1.0.key;
     let mut components = vec![height.id(), frozen, score.id(), clock.id(), temp];
-    let mut full: Option<(Body, Registry, Sent)> = None;
-    let mut deltas: Vec<Body> = Vec::new();
+    let recorders = (height.clone(), (score.clone(), (clock.clone(), ())));
+    let mut history = History::new(recorders, Limit::Bytes(usize::MAX));
+    let mut made_then = 0;
     for step in 0..count {
-        if mode.full_at(count) == Some(step) {
-            let body = capture(&registry, &serializers, &Selection::every(), 1).unwrap();
-            full = Some((through_bytes(&body), restored_alike(&body, &serializers), Sent::of(&body)));
-            clear_dirty(&mut registry, &components);
+        if rewinds && step == count / 2 {
+            history.record(&registry, 0).unwrap();
+            made_then = made.len();
         }
-        if mode.first_delta_at(count) == Some(step) {
-            if let Some((_, baseline, sent)) = &mut full {
-                let delta = capture_delta(&registry, &serializers, &Selection::every(), baseline, sent, 2).unwrap();
-                deltas.push(through_bytes(&delta));
-                sent.advance(&delta);
-            }
-            clear_dirty(&mut registry, &components);
+        if rewinds && step == 3 * count / 4 {
+            history.rewind(&mut registry, 0).unwrap();
+            made.truncate(made_then);
         }
         let op = steps.next() % 14;
         if op == 0 || made.is_empty() {
+            if rewinds && step >= 3 * count / 4 {
+                continue;
+            }
             made.push(registry.create());
             continue;
         }
@@ -94,7 +85,7 @@ fn main() {
                     *written = value;
                 }
             }
-            7 => *registry.write_singleton(clock) = value,
+            7 => *registry.write_singleton(&clock) = value,
             8 => { let _ = registry.add(&score, entity, steps.next()); }
             9 => { let _ = registry.remove(&score, entity); }
             10 => {
@@ -108,104 +99,23 @@ fn main() {
                 }
             }
             12 => {
-                // Restoring refuses a snapshot whose sender destroyed a component the receiver has, where C++
-                // keeps the receiver's: so only plain runs destroy one.
-                if steps.next() % 8 == 0 && mode == Mode::Plain && registry.is_component(temp) {
+                // A history refuses to rewind a registry with other components, where C++ doesn't: so only plain runs destroy one.
+                if steps.next() % 8 == 0 && !rewinds && registry.is_component(temp) {
                     registry.destroy_component(temp);
                     components.retain(|component| *component != temp);
                 }
             }
             _ => {
-                // A delta has only what changed since the last clear, so once there is a full snapshot nothing
-                // clears but taking a snapshot, as a real sender does.
-                if steps.next() % 16 == 0 && full.is_none() {
-                    clear_dirty(&mut registry, &components);
+                if steps.next() % 16 == 0 {
+                    for component in &components {
+                        registry.clear_all_dirty(*component);
+                    }
                 }
             }
         }
     }
-    let Some((body, baseline, sent)) = full else {
-        print_world(&registry, &height, frozen, &score, clock, temp, &made);
-        return;
-    };
-    let last = capture_delta(&registry, &serializers, &Selection::every(), &baseline, &sent, deltas.len() as u64 + 2).unwrap();
-    deltas.push(through_bytes(&last));
-    let mut receiver = restored_alike(&body, &serializers);
-    for (place, delta) in deltas.into_iter().enumerate() {
-        receiver = match apply_delta(receiver, &baseline, delta, &serializers, place as u64 + 1) {
-            Ok(applied) => applied,
-            Err(error) => {
-                eprintln!("apply: {error:?}");
-                std::process::exit(3);
-            }
-        };
-    }
-    print_world(&receiver, &height, frozen, &score, clock, temp, &made);
+    print_world(&registry, &height, frozen, &score, &clock, temp, &made);
 }
-
-/// What the driver does with what it steps through: nothing but print it, or send it as a full snapshot halfway and a
-/// delta of the rest, or a full snapshot at a third, a delta of the next third, and a delta of that delta.
-#[derive(Clone, Copy, PartialEq, Drop)]
-enum Mode {
-    Plain,
-    Delta,
-    Chain,
-}
-
-impl Mode {
-    fn named(name: Option<&str>) -> Mode {
-        match name {
-            Some("delta") => Mode::Delta,
-            Some("chain") => Mode::Chain,
-            _ => Mode::Plain,
-        }
-    }
-
-    fn full_at(self, count: usize) -> Option<usize> {
-        match self {
-            Mode::Plain => None,
-            Mode::Delta => Some(count / 2),
-            Mode::Chain => Some(count / 3),
-        }
-    }
-
-    fn first_delta_at(self, count: usize) -> Option<usize> {
-        match self {
-            Mode::Chain => Some(2 * count / 3),
-            _ => None,
-        }
-    }
-}
-
-fn clear_dirty(registry: &mut Registry, components: &[Entity]) {
-    for component in components {
-        registry.clear_all_dirty(*component);
-    }
-}
-
-/// The body, written in C++'s format and read back.
-fn through_bytes(body: &Body) -> Body {
-    let mut bits = BitBuffer::new();
-    write_body(body, &mut bits).unwrap();
-    read_body(&mut bits).unwrap()
-}
-
-/// The full snapshot restored into a registry with the same components, registered alike so that it owns the
-/// same keys.
-#[unconfined]
-fn restored_alike(full: &Body, serializers: &Serializers) -> Registry {
-    let mut schema = Registry::new();
-    let _ = schema.register_like("Height", &serializers.0.key).unwrap();
-    let _ = schema.register_tag("Frozen").unwrap();
-    let _ = schema.register_like("Score", &serializers.1.1.0.key).unwrap();
-    if schema.register_singleton_like("Clock", &serializers.1.0.key, 0).is_err() {
-        panic!("Clock is free");
-    }
-    let _ = schema.register_tag("Temp").unwrap();
-    restore(schema, through_bytes(full), serializers).unwrap()
-}
-
-type Serializers = (Typed<u32, Exact>, (Singleton<u32, Exact>, (Typed<u64, Raw64>, ())));
 
 /// The singleton, then one line per entity made, in the order made, with indices counted from the first one's.
 fn print_world(

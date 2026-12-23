@@ -1,0 +1,81 @@
+//! A copy of a registry that is only told what its dirty flags and removals say.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use registry::{DirtyFrameListener, Key, Registry};
+use storage::Entity;
+
+use crate::model::Model;
+use crate::world::Keys;
+
+/// By index, as removals are: an index has only its last one, so if an entity goes and another takes its index within a frame, nothing
+/// else says that the first had a value. Any change that nothing marked is missing here.
+#[derive(Clone, Default, Drop)]
+pub struct Copy {
+    heights: HashMap<u32, u32>,
+    scores: HashMap<u32, u64>,
+    frozen: HashSet<u32>,
+    marked: HashSet<u32>,
+    clock: u32,
+}
+
+impl Copy {
+    fn follow(&mut self, registry: &Registry, keys: &Keys) {
+        follow_values(&mut self.heights, registry, &keys.height);
+        follow_values(&mut self.scores, registry, &keys.score);
+        follow_tag(&mut self.frozen, registry, keys.frozen);
+        follow_tag(&mut self.marked, registry, keys.marked);
+        if registry.is_dirty(keys.clock.id(), registry.holder()) {
+            self.clock = *registry.singleton(&keys.clock);
+        }
+    }
+
+    /// Panics at the first difference.
+    pub fn check(&self, model: &Model) {
+        for thing in model.things.iter().filter(|thing| thing.is_alive) {
+            let index = thing.entity.index();
+            assert!(self.heights.get(&index).copied() == thing.height, "a change of {index}'s height wasn't marked");
+            assert!(self.scores.get(&index).copied() == thing.score, "a change of {index}'s score wasn't marked");
+            assert!(self.frozen.contains(&index) == thing.is_frozen, "a change of whether {index} is frozen wasn't marked");
+            assert!(self.marked.contains(&index) == thing.is_marked, "a change of whether {index} is marked wasn't marked");
+        }
+        // Then nothing here is of an entity that is gone.
+        assert!(self.heights.len() == model.count(|thing| thing.height.is_some()), "a height's removal is missing");
+        assert!(self.scores.len() == model.count(|thing| thing.score.is_some()), "a score's removal is missing");
+        assert!(self.frozen.len() == model.count(|thing| thing.is_frozen), "the removal of a tag is missing");
+        assert!(self.marked.len() == model.count(|thing| thing.is_marked), "the removal of a tag is missing");
+        assert!(self.clock == model.clock, "a change of the clock wasn't marked");
+    }
+}
+
+fn follow_values<T: Clone + Drop>(values: &mut HashMap<u32, T>, registry: &Registry, key: &Key<T>) {
+    for removal in registry.removals(key.id()) {
+        values.remove(&removal.entity.index());
+    }
+    for entity in registry.dirty_entities(key.id()) {
+        values.insert(entity.index(), registry.get(key, entity).unwrap().clone());
+    }
+}
+
+fn follow_tag(tagged: &mut HashSet<u32>, registry: &Registry, tag: Entity) {
+    for removal in registry.removals(tag) {
+        tagged.remove(&removal.entity.index());
+    }
+    for entity in registry.dirty_entities(tag) {
+        tagged.insert(entity.index());
+    }
+}
+
+/// `DirtyFrames` owns the listener, so the copy is shared with the run.
+#[derive(Drop)]
+pub struct Mirror {
+    pub keys: Keys,
+    pub copy: Arc<Mutex<Copy>>,
+}
+
+impl DirtyFrameListener for Mirror {
+    fn on_dirty_frame(&mut self, registry: &Registry) {
+        self.copy.lock().unwrap().follow(registry, &self.keys);
+    }
+}

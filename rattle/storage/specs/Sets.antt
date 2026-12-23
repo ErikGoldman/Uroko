@@ -37,10 +37,10 @@ with_member set entity = record {
   removals = cond (is_of entity (set.removals entity.index)) (updated set.removals entity.index None) set.removals;
 }
 
-abbrev pub with_restored : Set → (index : ℕ) → (dirty : Bool) → Set
-with_restored set index dirty = record set {
+abbrev pub with_restored : Set → (index : ℕ) → Changes → Set
+with_restored set index changes = record set {
   members = set.members ++ [ index ];
-  changes = set.changes ++ [ record { dirty = dirty; added = false } ];
+  changes = set.changes ++ [ changes ];
 }
 
 abbrev pub without_place_in : Set → Option ℕ → (index : ℕ) → Removal → Set

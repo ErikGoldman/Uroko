@@ -5,9 +5,6 @@ use storage::Entity;
 
 use crate::world::Keys;
 
-/// Heights are sent in whole steps of this many.
-pub const HEIGHT_STEP: u32 = 10;
-
 /// An entity that was made, which may be dead since.
 #[derive(Clone, Drop)]
 pub struct Thing {
@@ -36,15 +33,6 @@ pub struct Model {
 }
 
 impl Model {
-    /// What a receiver has of it.
-    pub fn rounded(&self) -> Model {
-        let mut rounded = self.clone();
-        for thing in rounded.things.iter_mut() {
-            thing.height = thing.height.map(|height| height / HEIGHT_STEP * HEIGHT_STEP);
-        }
-        rounded
-    }
-
     /// Panics at the first difference.
     pub fn check(&self, registry: &Registry, keys: &Keys, whose: &str) {
         for thing in self.things.iter() {
@@ -64,7 +52,7 @@ impl Model {
         assert!(*registry.singleton(&keys.clock) == self.clock, "{whose}: clock");
     }
 
-    fn count(&self, holds: impl Fn(&Thing) -> bool + Drop) -> usize {
+    pub fn count(&self, holds: impl Fn(&Thing) -> bool + Drop) -> usize {
         self.things.iter().filter(|thing| holds(thing)).count()
     }
 }

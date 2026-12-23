@@ -1,0 +1,194 @@
+use std::marker::Model;
+
+use bit_buffer::BitBuffer;
+use registry::{ComponentEvent, Registry, RestoreError};
+use storage::Entity;
+
+use crate::blocks::Blocks;
+use crate::image::{Image, at_or};
+use crate::items::are_same;
+use crate::recorder::{Recorders, SetImage, rows_and_removals, set_image};
+use crate::wire::{LoadError, TooLong, Wire};
+
+ghost { from native.List use get_elem? };
+
+/// What a frame has of a registry: its entities' slots, the events that wait, every tag, the members of each of those, and
+/// the values that the recorders have.
+pub(crate) type Lists<I> = (Blocks<Entity>, (Blocks<ComponentEvent>, (Blocks<Entity>, (Vec<SetImage>, I))));
+
+#[derive_where(Drop)]
+pub struct Frame<I: Image> {
+    pub(crate) time: u64,
+    pub(crate) first_free: u32,
+    pub(crate) lists: Lists<I>,
+}
+
+impl<I: Image> Model for Frame<I> {
+    ghost Value = { specs.FrameOf I };
+    ghost Frame = { λ time first_free lists. record { time = time; first_free = first_free; lists = lists } };
+}
+
+impl<I: Image> Image for Frame<I> {
+    ghost nothing = { specs.no_frame I-Image.EncodesAfter I-Image.nothing };
+    ghost EncodesAfter = { specs.EncodesFrame I-Image.EncodesAfter };
+
+    fn nothing() -> Frame<I> {
+        Frame { time: 0, first_free: 0, lists: <Lists<I>>::nothing() }
+    }
+
+    fn write_after(&self, previous: &Frame<I>, out: &mut BitBuffer) -> Result<(), TooLong> {
+        (self.time, self.first_free).write(out)?;
+        self.lists.write_after(&previous.lists, out)
+    }
+
+    fn read_after(previous: &Frame<I>, input: &mut BitBuffer) -> Result<Frame<I>, LoadError> {
+        let (time, first_free) = <(u64, u32)>::read(input)?;
+        Ok(Frame { time, first_free, lists: <Lists<I>>::read_after(&previous.lists, input)? })
+    }
+
+    fn bytes_without(&self, other: &Frame<I>) -> usize {
+        size_of::<Frame<I>>().saturating_add(self.lists.bytes_without(&other.lists))
+    }
+}
+
+/// Why a frame can't be recorded.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum RecordError {
+    /// A recorder's key is of another registry, or two are of one component.
+    WrongKeys,
+    /// This component has values, and no recorder.
+    NotRecorded(Entity),
+    /// The newest frame is of a later time. After a rewind, forget the frames after it first.
+    TimeWentBack,
+}
+
+/// Why a registry can't be rewound to a frame.
+#[derive(Clone, Copy, PartialEq, Debug, Drop)]
+pub enum RewindError {
+    /// No frame has this place.
+    NoFrame,
+    /// A recorder's key is of another registry, or two are of one component.
+    WrongKeys,
+    /// The frame lacks a component that the registry has now, or an entity that a job or singleton is on.
+    OtherComponents,
+    /// The frame is of no registry. A file can have such a frame, and the registry has part of it now.
+    Damaged,
+}
+
+/// The tags, if there is no component whose values no recorder has.
+fn recorded_tags<R: Recorders>(recorders: &R, registry: &Registry) -> Result<Vec<Entity>, Entity>
+    ensures { (tags : _) → result ≡ Ok tags → specs.AreTags (R-Recorders.has recorders.now) registry.now tags }
+{
+    let ids = registry.ids_by_index();
+    let mut tags: Vec<Entity> = Vec::new();
+    for place in 0..ids.len() {
+        let id = ids[place];
+        if recorders.has(id) || registry.is_internal(id) {
+            continue;
+        }
+        if !registry.is_tag(id) {
+            return Err(id);
+        }
+        tags.push(id);
+    }
+    Ok(tags)
+}
+
+fn tag_sets(registry: &Registry, tags: &[Entity], previous: &[SetImage]) -> Vec<SetImage>
+    requires { (place : ℕ) (tag : _) → get_elem? tags.now place ≡ Some tag → specs.IsTag registry.now tag }
+    ensures { specs.AreTagSets registry.now tags.now result (length tags.now) × (length result ≡ length tags.now) }
+{
+    let nothing = <SetImage as Image>::nothing();
+    let mut sets: Vec<SetImage> = Vec::with_capacity(tags.len());
+    for place in 0..tags.len() {
+        sets.push(set_image(registry.entities_with(tags[place]), at_or(previous, place, &nothing)));
+    }
+    sets
+}
+
+pub(crate) fn take_frame<R: Recorders>(recorders: &R, registry: &Registry, time: u64, previous: &Lists<R::Images>)
+    -> Result<Frame<R::Images>, RecordError>
+    ensures {
+        (frame : _) → result ≡ Ok frame
+        → (frame.time ≡ time) × specs.IsFrame (R-Recorders.has recorders.now) (R-Recorders.AreImages recorders.now this-call.ends) registry.now frame
+    }
+{
+    if !recorders.are_for(registry) {
+        return Err(RecordError::WrongKeys);
+    }
+    let tags = match recorded_tags(recorders, registry) {
+        Ok(tags) => tags,
+        Err(id) => return Err(RecordError::NotRecorded(id)),
+    };
+    let (slots, (events, (tags_before, (sets_before, images)))) = previous;
+    let sets = tag_sets(registry, &tags, sets_before);
+    Ok(Frame {
+        time,
+        first_free: registry.first_free(),
+        lists: (
+            Blocks::of(registry.entity_slots(), slots),
+            (
+                Blocks::of(registry.waiting_events(), events),
+                (Blocks::of(&tags, tags_before), (sets, recorders.record(registry, images))),
+            ),
+        ),
+    })
+}
+
+/// Returns false if a set is of no tag in this registry. Those before it are restored then.
+fn restore_tags(registry: &mut Registry, tags: &[Entity], sets: &[SetImage]) -> bool
+    requires { (place : ℕ) (tag : _) → get_elem? tags.now place ≡ Some tag → specs.IsTag registry.old tag }
+    requires once {
+        (place other : ℕ) (tag : _) → get_elem? tags.now place ≡ Some tag → get_elem? tags.now other ≡ Some tag → place ≡ other
+    }
+    ensures same { specs.SameButSets registry.old registry.new }
+    ensures restores { result ≡ true → specs.AreTagSets registry.new tags.now sets.now (length tags.now) × (length sets.now ≡ length tags.now) }
+{
+    if sets.len() != tags.len() {
+        return false;
+    }
+    for place in 0..tags.len() {
+        let Some((rows, removals)) = rows_and_removals(&sets[place]) else { return false };
+        if registry.restore_tag_rows(tags[place], &rows, &removals).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Leaves the registry as it was when the frame was taken, whatever it has been since.
+#[partial]
+pub(crate) fn restore_frame<R: Recorders>(recorders: &R, registry: &mut Registry, frame: &Frame<R::Images>) -> Result<(), RewindError>
+    ensures refused { (error : _) → result ≡ Err error → error ≢ types.Damaged → registry.new ≡ registry.old }
+    ensures kinds { specs.SameKinds registry.old registry.new }
+    ensures restores {
+        (done : _) → result ≡ Ok done
+        → specs.IsFrame (R-Recorders.has recorders.now) (R-Recorders.AreImages recorders.now this-call.ends) registry.new frame.now
+    }
+    panics_only_if { ⊤ }
+{
+    if !recorders.are_for(registry) {
+        return Err(RewindError::WrongKeys);
+    }
+    let (slots, (events, (tags_then, (sets, images)))) = &frame.lists;
+    let tags = match recorded_tags(recorders, registry) {
+        Ok(tags) => tags,
+        Err(_) => return Err(RewindError::OtherComponents),
+    };
+    if !are_same(&tags, &tags_then.to_vec()) {
+        return Err(RewindError::OtherComponents);
+    }
+    match registry.restore_entities(slots.to_vec(), frame.first_free) {
+        Ok(()) => {}
+        Err(RestoreError::Kills) => return Err(RewindError::OtherComponents),
+        Err(RestoreError::NotAStore) => return Err(RewindError::Damaged),
+    }
+    registry.restore_events(events.to_vec());
+    if !restore_tags(registry, &tags, sets) {
+        return Err(RewindError::Damaged);
+    }
+    if !recorders.restore(registry, images) {
+        return Err(RewindError::Damaged);
+    }
+    Ok(())
+}

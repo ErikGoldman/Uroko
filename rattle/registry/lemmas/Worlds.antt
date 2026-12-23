@@ -5,9 +5,9 @@ from Rattle.storage.specs.Lists use IsIn
 from Rattle.registry.types use Ordinary
 from RattleGenerated.Prelude use Bool, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌&&◌, ◌≡◌, ◌≢◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.registry.specs.Components use Component, IsSame, typed
+from Rattle.registry.specs.Components use Component, IsSame, kind_of, typed
 from Rattle.registry.specs.Worlds use
-    Changes, ChangedAt, IsKeyOf, IsRegistry, KeyValue, Kind, LeftBy, LentEach, StaysLent, World, alive, component_at, if_is, is_entity, kind_at, members_at, members_if_some, value_of,
+    AllCleared, ClearedAt, IsCleared, SameKinds, keeps, kind_if_some, Changes, ChangedAt, IsKeyOf, IsRegistry, KeyValue, Kind, LeftBy, LentEach, StaysLent, World, alive, component_at, if_is, is_entity, kind_at, members_at, members_if_some, value_of,
     values_if_some, with_component
 from Rattle.storage.specs.Columns use Values, Writes, with_value, without_value
 from Rattle.storage.specs.Handles use Entities, is_alive
@@ -268,3 +268,48 @@ member_is_live world valid id set of_id member is_in = go (component_at world id
         let (stored, _) = found_at world id component is in
         let same : component.entities ≡ set = grind only (sym (ap members_if_some is) ∙ of_id) in
         valid.members_live id.index member component stored (subst (λ (it : Set). IsIn member it.members) (sym same) is_in)
+
+-- A component that changes only as `IsSame` lets it keeps every kind.
+pub kind_with_same : (world : World) (id other : Entity) (old new : Component) → component_at world id ≡ Some old
+    → IsSame old new → kind_at (with_component world id new) other ≡ kind_at world other
+kind_with_same world id other old new found same = elim (same_or_not other.index id.index) [
+  | inl here ↦
+      let (at, is_id) = found_at world id old found in
+      let new_at : (with_component world id new).components other.index ≡ Some new =
+        ap (updated world.components id.index (Some new)) here ∙ updated_same world.components id.index (Some new) in
+      let old_at : world.components other.index ≡ Some old = ap world.components here ∙ at in
+      ap (λ it. kind_if_some (if_is other it)) new_at
+      ∙ ap (λ i. kind_if_some (cond (is_entity i other) (Some new) None)) (same.id)
+      ∙ by_test (is_entity old.id other)
+      ∙ sym (ap (λ it. kind_if_some (if_is other it)) old_at)
+  | inr apart ↦ ap (λ it. kind_if_some (if_is other it)) (updated_other world.components id.index (Some new) other.index apart)
+]
+  where
+    by_test : (is : Bool) → kind_if_some (cond is (Some new) None) ≡ kind_if_some (cond is (Some old) None)
+    by_test true = ap (λ k. Some (record { values = k; role = new.role })) same.kind
+        ∙ ap (λ it. Some (record { values = kind_of old.values; role = it })) same.role
+    by_test false = refl
+
+-- ---- What emptying components for a snapshot leaves
+
+pub cleared_kinds : (old new : World) → AllCleared old.components new.components → SameKinds old new
+cleared_kinds old new cleared id = go (old.components id.index) refl (cleared id.index)
+  where
+    kind_of_one : (was now : Component) → now.id ≡ was.id → kind_of now.values ≡ kind_of was.values → now.role ≡ was.role
+        → kind_if_some (if_is id (Some now)) ≡ kind_if_some (if_is id (Some was))
+    kind_of_one was now same kind role =
+        ap (λ it. kind_if_some (cond (is_entity it id) (Some now) None)) same ∙ by_test (is_entity was.id id)
+      where
+        by_test : (is : Bool) → kind_if_some (cond is (Some now) None) ≡ kind_if_some (cond is (Some was) None)
+        by_test true = λ i. Some (record { values = kind i; role = role i })
+        by_test false = refl
+
+    go : (at : Option Component) → old.components id.index ≡ at → ClearedAt at (new.components id.index) → kind_at new id ≡ kind_at old id
+    go None at now = ap (λ it. kind_if_some (if_is id it)) (now ∙ sym at)
+    go (Some was) at (component, now, by_kept) =
+        ap (λ it. kind_if_some (if_is id it)) now ∙ kept (keeps was) refl by_kept ∙ sym (ap (λ it. kind_if_some (if_is id it)) at)
+      where
+        kept : (is : Bool) → keeps was ≡ is → IsCleared was component
+            → kind_if_some (if_is id (Some component)) ≡ kind_if_some (if_is id (Some was))
+        kept true is (same, _) = ap (λ it. kind_if_some (if_is id (Some it))) (same is)
+        kept false is (_, emptied) = let (same, _) = emptied is in kind_of_one was component same.id same.kind same.role

@@ -1,4 +1,3 @@
-mod delta;
 mod events;
 mod groups;
 mod listing;

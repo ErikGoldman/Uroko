@@ -1,0 +1,122 @@
+-- What numbers write reads back.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Numbers ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use Err, Ok
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.history.specs use IsFloat, IsSigned, Reads, binary32, binary64
+from Rattle.history.specs.Lemmas.Reading use encoded, never_stood, number_fits, number_reads, same_ok, stood
+from RattleIeee.Bits use of_bits, to_bits
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits
+from native.Bool use eqb-eq-true_iff
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub numbers-impl-Wire-for-u16-read-cast-result {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-u16-read-cast-result-goal {𝓁}
+numbers-impl-Wire-for-u16-read-cast-result known =
+    number_fits 16 known.in_ok-read_unsigned_bits.field-0 known.args.input!.old known.args.input!.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub numbers-impl-Wire-for-u16-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-u16-read-returns-goal {𝓁}
+numbers-impl-Wire-for-u16-read-returns known value bits encodes next =
+    let (is_ok, moved) = number_reads 16 omega known.args.input!.old known.args.input!.new known.read_unsigned_bits.result
+          known.read_unsigned_bits.ensures.reads value bits encodes next in
+    (ap Ok (same_ok known.in_ok-read_unsigned_bits.field-0 value known.in_ok-read_unsigned_bits.is is_ok), moved)
+
+pub numbers-impl-Wire-for-u32-read-cast-result {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-u32-read-cast-result-goal {𝓁}
+numbers-impl-Wire-for-u32-read-cast-result known =
+    number_fits 32 known.in_ok-read_unsigned_bits.field-0 known.args.input!.old known.args.input!.new
+      known.read_unsigned_bits.result known.read_unsigned_bits.ensures.reads known.in_ok-read_unsigned_bits.is
+
+pub numbers-impl-Wire-for-u32-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-u32-read-returns-goal {𝓁}
+numbers-impl-Wire-for-u32-read-returns known value bits encodes next =
+    let (is_ok, moved) = number_reads 32 omega known.args.input!.old known.args.input!.new known.read_unsigned_bits.result
+          known.read_unsigned_bits.ensures.reads value bits encodes next in
+    (ap Ok (same_ok known.in_ok-read_unsigned_bits.field-0 value known.in_ok-read_unsigned_bits.is is_ok), moved)
+
+pub numbers-impl-Wire-for-u64-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-u64-read-returns-goal {𝓁}
+numbers-impl-Wire-for-u64-read-returns known value bits encodes next =
+    let (is_ok, moved) = number_reads 64 omega known.args.input!.old known.args.input!.new known.read_unsigned_bits.result
+          known.read_unsigned_bits.ensures.reads value bits encodes next in
+    (ap Ok (same_ok known.in_ok-read_unsigned_bits.field-0 value known.in_ok-read_unsigned_bits.is is_ok), moved)
+
+-- ---- With a sign
+
+pub numbers-impl-Wire-for-i8-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-i8-read-returns-goal {𝓁}
+numbers-impl-Wire-for-i8-read-returns known =
+    subst (λ it. Reads (IsSigned 8) known.args.input!.old known.args.input!.new (Ok it)) (sym known.cast_signed.ensures.value)
+      (stood 8 (signed 8) known.args.input!.old known.args.input!.new known.read.result known.in_ok-read.field-0 known.read.ensures.value known.in_ok-read.is)
+
+pub numbers-impl-Wire-for-i16-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-i16-read-returns-goal {𝓁}
+numbers-impl-Wire-for-i16-read-returns known =
+    subst (λ it. Reads (IsSigned 16) known.args.input!.old known.args.input!.new (Ok it)) (sym known.cast_signed.ensures.value)
+      (stood 16 (signed 16) known.args.input!.old known.args.input!.new known.read.result known.in_ok-read.field-0 known.read.ensures.value known.in_ok-read.is)
+
+pub numbers-impl-Wire-for-i32-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-i32-read-returns-goal {𝓁}
+numbers-impl-Wire-for-i32-read-returns known =
+    subst (λ it. Reads (IsSigned 32) known.args.input!.old known.args.input!.new (Ok it)) (sym known.cast_signed.ensures.value)
+      (stood 32 (signed 32) known.args.input!.old known.args.input!.new known.read.result known.in_ok-read.field-0 known.read.ensures.value known.in_ok-read.is)
+
+pub numbers-impl-Wire-for-i64-read-returns-in_err-read {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-i64-read-returns-in_err-read-goal {𝓁}
+numbers-impl-Wire-for-i64-read-returns-in_err-read known =
+    never_stood 64 (signed 64) known.args.input!.old known.args.input!.new known.read.result known.in_err-read.field-0 (Err known.in_err-read.field-0)
+      known.read.ensures.value known.in_err-read.is
+
+pub numbers-impl-Wire-for-i64-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-i64-read-returns-goal {𝓁}
+numbers-impl-Wire-for-i64-read-returns known =
+    subst (λ it. Reads (IsSigned 64) known.args.input!.old known.args.input!.new (Ok it)) (sym known.cast_signed.ensures.value)
+      (stood 64 (signed 64) known.args.input!.old known.args.input!.new known.read.result known.in_ok-read.field-0 known.read.ensures.value known.in_ok-read.is)
+
+-- ---- Floats
+
+pub numbers-impl-Wire-for-f32-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-f32-write-returns-goal {𝓁}
+numbers-impl-Wire-for-f32-write-returns known =
+    let value = known.args.self!.now in
+    encoded 32 (of_bits binary32) known.args.out!.old known.args.out!.new known.write.result known.to_bits.result value
+      (ap (of_bits binary32) known.to_bits.ensures.value ∙ of_bits-to_bits binary32 value known.ranges.self!.0) known.write.ensures.value
+
+pub numbers-impl-Wire-for-f32-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-f32-read-returns-goal {𝓁}
+numbers-impl-Wire-for-f32-read-returns known =
+    subst (λ it. Reads (IsFloat binary32 32) known.args.input!.old known.args.input!.new (Ok it)) (sym known.from_bits.ensures.value)
+      (stood 32 (of_bits binary32) known.args.input!.old known.args.input!.new known.read.result known.in_ok-read.field-0 known.read.ensures.value known.in_ok-read.is)
+
+pub numbers-impl-Recorded-for-f32-is_same-returns {𝓁} : needs.numbers-impl-Recorded-for-f32-is_same-returns-goal {𝓁}
+numbers-impl-Recorded-for-f32-is_same-returns known = record {
+  same = λ same.
+    let one = known.args.self!.now in
+    let other = known.args.other!.now in
+    let bits = (eqb-eq-true_iff known.to_bits.result known.to_bits-2.result).0 same in
+    sym (of_bits-to_bits binary32 one known.ranges.self!.0)
+    ∙ ap (of_bits binary32) (sym known.to_bits.ensures.value ∙ bits ∙ known.to_bits-2.ensures.value)
+    ∙ of_bits-to_bits binary32 other known.ranges.other!.0;
+  different = λ different same.
+    absurd (grind only (different, (eqb-eq-true_iff known.to_bits.result known.to_bits-2.result).1
+      (known.to_bits.ensures.value ∙ ap (to_bits binary32) same ∙ sym known.to_bits-2.ensures.value)));
+}
+
+pub numbers-impl-Wire-for-f64-write-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-f64-write-returns-goal {𝓁}
+numbers-impl-Wire-for-f64-write-returns known =
+    let value = known.args.self!.now in
+    encoded 64 (of_bits binary64) known.args.out!.old known.args.out!.new known.write.result known.to_bits.result value
+      (ap (of_bits binary64) known.to_bits.ensures.value ∙ of_bits-to_bits binary64 value known.ranges.self!.0) known.write.ensures.value
+
+pub numbers-impl-Wire-for-f64-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.numbers-impl-Wire-for-f64-read-returns-goal {𝓁}
+numbers-impl-Wire-for-f64-read-returns known =
+    subst (λ it. Reads (IsFloat binary64 64) known.args.input!.old known.args.input!.new (Ok it)) (sym known.from_bits.ensures.value)
+      (stood 64 (of_bits binary64) known.args.input!.old known.args.input!.new known.read.result known.in_ok-read.field-0 known.read.ensures.value known.in_ok-read.is)
+
+pub numbers-impl-Recorded-for-f64-is_same-returns {𝓁} : needs.numbers-impl-Recorded-for-f64-is_same-returns-goal {𝓁}
+numbers-impl-Recorded-for-f64-is_same-returns known = record {
+  same = λ same.
+    let one = known.args.self!.now in
+    let other = known.args.other!.now in
+    let bits = (eqb-eq-true_iff known.to_bits.result known.to_bits-2.result).0 same in
+    sym (of_bits-to_bits binary64 one known.ranges.self!.0)
+    ∙ ap (of_bits binary64) (sym known.to_bits.ensures.value ∙ bits ∙ known.to_bits-2.ensures.value)
+    ∙ of_bits-to_bits binary64 other known.ranges.other!.0;
+  different = λ different same.
+    absurd (grind only (different, (eqb-eq-true_iff known.to_bits.result known.to_bits-2.result).1
+      (known.to_bits.ensures.value ∙ ap (to_bits binary64) same ∙ sym known.to_bits-2.ensures.value)));
+}

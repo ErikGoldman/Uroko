@@ -7,8 +7,6 @@ pub mod Component
 pub mod Groups
 pub mod Events
 pub mod Removals
-pub mod Folds
-pub mod Deltas
 pub mod Registry
 pub mod Worlds
 pub mod Visits

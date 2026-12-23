@@ -1,0 +1,8 @@
+//! The tests of `history`, which use only what it exports.
+
+#![targets("x86_64-linux")]
+// So that a failed assertion says what differed.
+#![dialect(Rust)]
+
+#[cfg(test)]
+mod tests;

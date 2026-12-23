@@ -1,0 +1,154 @@
+use std::marker::Model;
+use std::rc::Rc;
+
+use bit_buffer::BitBuffer;
+
+use crate::image::Image;
+use crate::items::{Recorded, are_same, copied, read_items, write_items};
+use crate::wire::{LoadError, TooLong};
+
+/// How many items of a list are shared or copied together. More of them copy more around each item that changed, and
+/// fewer cost more in the blocks themselves: this many was fastest, and used the least memory, of 16, 64 and 256.
+const BLOCK_ITEMS: usize = 256;
+
+/// A list that shares the blocks that it has in common with the list of the frame before.
+#[derive_where(Drop)]
+pub struct Blocks<T: Recorded> {
+    blocks: Rc<Vec<Rc<Vec<T>>>>,
+}
+
+impl<T: Recorded> Model for Blocks<T> {
+    ghost Value = { List (List T) };
+    ghost Blocks = { λ blocks. blocks };
+}
+
+impl<T: Recorded> Clone for Blocks<T> {
+    ghost is_clone = { λ original copy. copy ≡ original };
+
+    fn clone(&self) -> Blocks<T> {
+        Blocks { blocks: self.blocks.clone() }
+    }
+}
+
+impl<T: Recorded> Blocks<T> {
+    pub fn of(items: &[T], previous: &Blocks<T>) -> Blocks<T>
+        ensures { specs.joined result ≡ items.now }
+    {
+        let mut blocks: Vec<Rc<Vec<T>>> = Vec::with_capacity(items.len().div_ceil(BLOCK_ITEMS));
+        let mut start = 0;
+        while start < items.len() {
+            let end = start + BLOCK_ITEMS.min(items.len() - start);
+            blocks.push(shared_or_copied(&items[start..end], previous.blocks.get(blocks.len())));
+            start = end;
+        }
+        Blocks::sharing(blocks, previous)
+    }
+
+    /// Blocks that are all shared are one allocation with those of the frame before.
+    fn sharing(blocks: Vec<Rc<Vec<T>>>, previous: &Blocks<T>) -> Blocks<T>
+        ensures { result ≡ blocks }
+    {
+        if are_shared(&blocks, &previous.blocks) {
+            return previous.clone();
+        }
+        Blocks { blocks: Rc::new(blocks) }
+    }
+
+    pub fn to_vec(&self) -> Vec<T>
+        ensures { result ≡ specs.joined self.now }
+    {
+        let mut items: Vec<T> = Vec::new();
+        for index in 0..self.blocks.len() {
+            items.append(&mut copied(&self.blocks[index]));
+        }
+        items
+    }
+}
+
+fn shared_or_copied<T: Recorded>(items: &[T], previous: Option<&Rc<Vec<T>>>) -> Rc<Vec<T>>
+    ensures { result ≡ items.now }
+{
+    if let Some(block) = previous {
+        if are_same(items, block) {
+            return block.clone();
+        }
+    }
+    Rc::new(copied(items))
+}
+
+/// Whether the two have the very same blocks.
+fn are_shared<T: Recorded>(left: &[Rc<Vec<T>>], right: &[Rc<Vec<T>>]) -> bool
+    ensures { result ≡ true → left.now ≡ right.now }
+{
+    if left.len() != right.len() {
+        return false;
+    }
+    for index in 0..left.len() {
+        if !Rc::ptr_eq(&left[index], &right[index]) {
+            return false;
+        }
+    }
+    true
+}
+
+impl<T: Recorded> Image for Blocks<T> {
+    ghost nothing = { [] };
+    ghost EncodesAfter = {
+        specs.EncodesImages (specs.EncodesBlock (specs.EncodesParts T-Parts-Wire.Encodes T-Recorded.parts)) []
+    };
+
+    fn nothing() -> Blocks<T> {
+        Blocks { blocks: Rc::new(Vec::new()) }
+    }
+
+    fn write_after(&self, previous: &Blocks<T>, out: &mut BitBuffer) -> Result<(), TooLong> {
+        self.blocks.write_after(&*previous.blocks, out)
+    }
+
+    fn read_after(previous: &Blocks<T>, input: &mut BitBuffer) -> Result<Blocks<T>, LoadError> {
+        let blocks = <Vec<Rc<Vec<T>>>>::read_after(&*previous.blocks, input)?;
+        Ok(Blocks::sharing(blocks, previous))
+    }
+
+    fn bytes_without(&self, other: &Blocks<T>) -> usize {
+        if Rc::ptr_eq(&self.blocks, &other.blocks) {
+            return 0;
+        }
+        self.blocks.bytes_without(&*other.blocks)
+    }
+}
+
+/// One bit for a block that the frame before has at the same place, and else its items after the other bit.
+impl<T: Recorded> Image for Rc<Vec<T>> {
+    ghost nothing = { [] };
+    ghost EncodesAfter = { specs.EncodesBlock (specs.EncodesParts T-Parts-Wire.Encodes T-Recorded.parts) };
+
+    fn nothing() -> Rc<Vec<T>> {
+        Rc::new(Vec::new())
+    }
+
+    fn write_after(&self, previous: &Rc<Vec<T>>, out: &mut BitBuffer) -> Result<(), TooLong> {
+        let shared = Rc::ptr_eq(previous, self);
+        out.write_bool(shared);
+        if shared { Ok(()) } else { write_items(self, out) }
+    }
+
+    fn read_after(previous: &Rc<Vec<T>>, input: &mut BitBuffer) -> Result<Rc<Vec<T>>, LoadError> {
+        if input.read_bool()? {
+            return Ok(previous.clone());
+        }
+        Ok(Rc::new(read_items(input)?))
+    }
+
+    /// About what its allocations take.
+    fn bytes_without(&self, other: &Rc<Vec<T>>) -> usize {
+        if Rc::ptr_eq(self, other) {
+            return 0;
+        }
+        let mut bytes = self.len().saturating_mul(size_of::<T>()).saturating_add(size_of::<Vec<T>>());
+        for index in 0..self.len() {
+            bytes = bytes.saturating_add(self[index].heap_bytes());
+        }
+        bytes
+    }
+}

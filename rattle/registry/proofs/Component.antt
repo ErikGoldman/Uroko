@@ -244,31 +244,6 @@ member_valued members values index lengths member = go (place_of members index) 
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
-  pub component-impl-Component-3-restore_member-unreachable!abort-allowed :
-      needs.component-impl-Component-3-restore_member-unreachable!abort-allowed-goal {𝓁}
-  component-impl-Component-3-restore_member-unreachable!abort-allowed _ known _ =
-      let self = known.fields_of-self in
-      absurd (has_place self.entities.members known.args.index
-        (subst (λ it. IsIn known.args.index it.entities.members) self.is known.requires.member)
-        (sym known.position-position.ensures.value ∙ known.in-None.is))
-
-  pub component-impl-Component-3-restore_member-restore_changes-requires :
-      needs.component-impl-Component-3-restore_member-restore_changes-requires-goal {𝓁}
-  component-impl-Component-3-restore_member-restore_changes-requires _ known =
-      placed_inside known.fields_of-self.entities.members known.args.index known.in-Some.field-0
-        (sym known.position-position.ensures.value ∙ known.in-Some.is)
-
-  pub component-impl-Component-3-restore_member-in_bounds-value :
-      needs.component-impl-Component-3-restore_member-in_bounds-value-goal {𝓁}
-  component-impl-Component-3-restore_member-in_bounds-value _ known =
-      let self = known.fields_of-self in
-      let paired = subst (IsPaired self.entities) known.in-Some-values.is known.invariant_of-self.paired in
-      let items = known.in-Some-values.field-0.items in
-      let inside = placed_inside self.entities.members known.args.index known.in-Some.field-0
-            (sym known.position-position.ensures.value ∙ known.in-Some.is) in
-      omega only (inside, ap length known.deref_mut.ensures.before ∙ ap length known.values_mut.ensures.lends
-        ∙ length-map items _ ∙ paired.lengths)
-
   pub component-impl-Component-2-get_member-unreachable!abort-in-None-allowed :
       needs.component-impl-Component-2-get_member-unreachable!abort-in-None-allowed-goal {𝓁}
   component-impl-Component-2-get_member-unreachable!abort-in-None-allowed _ known _ =

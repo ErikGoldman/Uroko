@@ -1,6 +1,6 @@
 use std::any::Any;
 
-use storage::Removal;
+use storage::{Changes, Removal};
 
 use crate::{Filter, JobKind, JobRecord, Key, Reach, Registry, RestoreError, Row, RowError};
 
@@ -39,7 +39,7 @@ fn restores_entities_rows_and_removals() {
     assert!(registry.is_alive(second));
     assert!(registry.get(&position, first).is_none());
 
-    let rows = [Row { index: second.index(), dirty: true }, Row { index: first.index(), dirty: false }];
+    let rows = [Row { index: second.index(), changes: Changes { dirty: true, added: false } }, Row { index: first.index(), changes: Changes { dirty: false, added: false } }];
     let removals = [Removal { entity: gone, entity_destroyed: false }];
     assert!(registry.restore_rows(&position, &rows, vec![Position { x: 2 }, Position { x: 1 }], &removals).is_ok());
     assert_eq!(registry.get(&position, second), Some(&Position { x: 2 }));
@@ -60,7 +60,7 @@ fn refuses_bad_snapshots() {
     assert_eq!(registry.restore_entities(slots, entity.index()), Err(RestoreError::NotAStore));
     assert!(registry.is_alive(entity));
 
-    let twice = [Row { index: entity.index(), dirty: false }, Row { index: entity.index(), dirty: false }];
+    let twice = [Row { index: entity.index(), changes: Changes { dirty: false, added: false } }, Row { index: entity.index(), changes: Changes { dirty: false, added: false } }];
     match registry.restore_rows(&position, &twice, vec![Position { x: 0 }, Position { x: 0 }], &[]) {
         Err((error, back)) => {
             assert_eq!(error, RowError::Repeated);
@@ -68,7 +68,7 @@ fn refuses_bad_snapshots() {
         }
         Ok(()) => panic!(),
     }
-    let dead = [Row { index: entity.index() + 1, dirty: false }];
+    let dead = [Row { index: entity.index() + 1, changes: Changes { dirty: false, added: false } }];
     match registry.restore_rows(&position, &dead, vec![Position { x: 0 }], &[]) {
         Err((error, _)) => assert_eq!(error, RowError::NotAlive),
         Ok(()) => panic!(),
@@ -83,10 +83,10 @@ fn restores_a_singleton() {
         Ok(key) => key,
         Err(_) => panic!(),
     };
-    assert_eq!(registry.restore_singleton(&time, Position { x: 7 }, false), Position { x: 1 });
+    registry.restore_singleton(&time, Position { x: 7 }, Changes { dirty: false, added: false });
     assert_eq!(registry.singleton(&time), &Position { x: 7 });
     assert!(!registry.is_dirty(time.id(), registry.holder()));
-    assert_eq!(registry.restore_singleton(&time, Position { x: 8 }, true), Position { x: 7 });
+    registry.restore_singleton(&time, Position { x: 8 }, Changes { dirty: true, added: true });
     assert!(registry.is_dirty(time.id(), registry.holder()));
 }
 

@@ -12,7 +12,7 @@ use crate::model::Model;
 use crate::random::Random;
 use crate::world::World;
 
-/// No component is watched, so it is never given an event.
+/// What happens to the events that `run_jobs` hands out doesn't matter here, only that a frame has those that wait.
 #[derive(Drop)]
 struct Unused;
 

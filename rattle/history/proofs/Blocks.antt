@@ -1,0 +1,162 @@
+-- A list's blocks, joined, are the list.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Blocks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, ⊤, [], drop, false, inl, inr, length, min, true, refl, take, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.history.specs use Appends, Buffer, EncodesBlock, EncodesItems, IsNext, Reads, append, EncodesParts, joined, past
+from Rattle.history.specs.Lemmas.Lists use take_snoc
+from Rattle.history.specs.Lemmas.Reading use append_both, bool_reads, never_both, ok_appended, same_ok, then_reads
+from Rattle.storage.specs.Lemmas.Lists use same_lists
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, take_of_length-le
+from native.Nat use mod-eq_of_lt
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+joined_snoc : {A : Type 0} (blocks : List (List A)) (block : List A) → joined (blocks ++ [ block ]) ≡ joined blocks ++ block
+joined_snoc [] block = append-nil block
+joined_snoc (first ∷ rest) block = ap (λ it. first ++ it) (joined_snoc rest block) ∙ sym (append_assoc first (joined rest) block)
+
+take_more : {A : Type 0} (items : List A) (start end : ℕ) → start ≤ end → take start items ++ drop start (take end items) ≡ take end items
+take_more [] start end _ = grind
+take_more (first ∷ rest) zero end _ = refl
+take_more (first ∷ rest) (suc start) zero more = absurd (omega only more)
+take_more (first ∷ rest) (suc start) (suc end) more = ap (λ it. first ∷ it) (take_more rest start end (omega only more))
+
+pub blocks-impl-Blocks-T-of-loop-start-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Blocks-T-of-loop-start-preserved-goal {𝓁}
+blocks-impl-Blocks-T-of-loop-start-preserved generics known =
+    let items = known.args.items.now in
+    let start = known.loop-start.start in
+    let (_, so_far) = known.loop-start.invariant in
+    let block = known.shared_or_copied.ensures.value ∙ known.index.ensures.value in
+    (omega only (known.end.is, known.min.ensures.value, known.len-3.ensures.value, known.loop-start-test.is, known.len-2.ensures.value),
+      ap joined known.push.ensures.value
+      ∙ joined_snoc known.loop-start.blocks known.shared_or_copied.result
+      ∙ (λ i. so_far i ++ block i)
+      ∙ take_more items start known.end.result (omega only known.end.is))
+
+every : {A : Type 0} (items : List A) (blocks : List (List A)) (start size : ℕ) → joined blocks ≡ take start items → size ≡ length items
+    → size ≤ start → joined blocks ≡ items
+every items blocks start size so_far is all = so_far ∙ take_of_length-le items (omega only (is, all))
+
+pub blocks-impl-Blocks-T-sharing-returns-then-are_shared {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Blocks-T-sharing-returns-then-are_shared-goal {𝓁}
+blocks-impl-Blocks-T-sharing-returns-then-are_shared generics known =
+    known.clone.ensures.value ∙ known.fields_of-previous.is
+    ∙ sym known.deref-blocks.ensures.value ∙ sym known.deref-2.ensures.value ∙ sym (known.are_shared.ensures.value known.if-are_shared.is)
+    ∙ known.deref.ensures.value
+
+pub blocks-impl-Blocks-T-of-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Blocks-T-of-returns-goal {𝓁}
+blocks-impl-Blocks-T-of-returns generics known =
+    ap joined known.sharing.ensures.value
+    ∙ every known.args.items.now known.loop-start.blocks known.loop-start.start known.len-2.result known.loop-start.invariant.1
+        known.len-2.ensures.value known.loop-start-test.is
+
+pub blocks-impl-Blocks-T-to_vec-loop-index-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Blocks-T-to_vec-loop-index-preserved-goal {𝓁}
+blocks-impl-Blocks-T-to_vec-loop-index-preserved generics known =
+    let blocks = known.args.self.now in
+    let index = known.loop-index.index in
+    let next : (index + 1) % address_space known.target ≡ index + 1 = mod-eq_of_lt (omega only (known.loop-index-test.is, known.len.range)) in
+    let block = known.element-value.value in
+    let found = ap (λ them. get_elem? them index) (known.fields_of-self.is ∙ sym known.deref-blocks-2.ensures.value ∙ sym known.deref.ensures.value)
+          ∙ known.element-value.is in
+    known.append.ensures.elements
+    ∙ (λ i. known.loop-index.invariant i ++ (known.copied.ensures.value ∙ known.deref-2.ensures.value ∙ known.deref-deref.ensures.value) i)
+    ∙ sym (joined_snoc (take index blocks) block)
+    ∙ ap joined (sym (take_snoc blocks index block found) ∙ ap (λ k. take k blocks) (sym next))
+
+pub blocks-impl-Blocks-T-to_vec-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Blocks-T-to_vec-returns-goal {𝓁}
+blocks-impl-Blocks-T-to_vec-returns generics known =
+    known.loop-index.invariant
+    ∙ ap joined (take_of_length-le known.args.self.now
+        (omega only (known.loop-index-test.is, known.len.ensures.value, ap length (known.fields_of-self.is ∙ sym known.deref-blocks.ensures.value))))
+
+pub blocks-are_shared-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-are_shared-returns-goal {𝓁}
+blocks-are_shared-returns generics known same =
+    same_lists known.args.left.now known.args.right.now (sym known.len.ensures.value ∙ known.if-len-len.is ∙ known.len-2.ensures.value)
+      (λ place block found.
+        known.loop-index.invariant place
+          (omega only (at_bound known.args.right.now place found, known.loop-index-test.is, known.len-3.ensures.value,
+            known.len.ensures.value, known.if-len-len.is, known.len-2.ensures.value)) ∙ found)
+
+-- ---- A block's bits
+
+items_appended : {A E : Type 0} (Encodes : A → List Bool → Type 0) (previous block : List A) (old middle new : Buffer) (shared : Bool)
+    → middle ≡ append old [ shared ] → shared ≡ false → (result : Result ⊤ E) → Appends (EncodesItems Encodes block) middle new result
+    → Appends (EncodesBlock Encodes previous block) old new result
+items_appended Encodes previous block old middle new shared middle_is none (Err _) _ = tt
+items_appended Encodes previous block old middle new shared middle_is none (Ok _) (bits, encodes, new_is) =
+    ([ false ] ++ bits, inr ([ false ], bits, refl, encodes, refl),
+      new_is ∙ (λ i. append ((middle_is ∙ ap (λ it. append old [ it ]) none) i) bits) ∙ append_both old [ false ] bits)
+
+pub blocks-impl-Image-for-Rc-Vec-T-write_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Image-for-Rc-Vec-T-write_after-returns-goal {𝓁}
+blocks-impl-Image-for-Rc-Vec-T-write_after-returns generics known = elim known.if-shared.branch [
+  | inl way ↦ subst (Appends _ known.args.out.old known.args.out.new) (sym way.value-is)
+      ([ true ], inl (refl, known.ptr_eq-shared.ensures.value way.if-shared.is),
+        way.end-out ∙ known.write_bool.ensures.value ∙ ap (λ it. append known.args.out.old [ it ]) way.if-shared.is)
+  | inr way ↦
+      let Item = EncodesParts generics.T-Parts-Wire.Encodes generics.T-Recorded.parts in
+      subst (Appends _ known.args.out.old known.args.out.new) (sym way.value-is)
+        (items_appended Item known.args.previous.now known.args.self.now known.args.out.old known.borrow-write_bool.new known.args.out.new
+          known.ptr_eq-shared.result known.write_bool.ensures.value way.if-shared.is way.write_items.result
+          (subst (λ them. Appends (EncodesItems Item them) known.borrow-write_bool.new known.args.out.new way.write_items.result)
+            (way.deref.ensures.value ∙ way.deref-self.ensures.value) way.write_items.ensures.value))
+]
+
+-- Which of the two ways the bits are, by the first one.
+shared_or_items : {A E : Type 0} (Encodes : A → List Bool → Type 0) (previous block : List A) (bits : List Bool) (old middle : Buffer)
+    (result : Result Bool E) (shared : Bool) → Reads (λ value bits. bits ≡ [ value ]) old middle result → result ≡ Ok shared
+    → EncodesBlock Encodes previous block bits → IsNext bits old
+    → ((shared ≡ true) × (previous ≡ block) × (middle ≡ past bits old))
+      ⊎ ((shared ≡ false) × ((back : List Bool) × EncodesItems Encodes block back × IsNext back middle × (past back middle ≡ past bits old)))
+shared_or_items Encodes previous block bits old middle result shared reads is_ok (inl (is, same)) next =
+    let (is_ok', moved) = reads true bits is next in
+    inl (same_ok shared true is_ok is_ok', same, moved)
+shared_or_items Encodes previous block bits old middle result shared reads is_ok (inr (front, back, front_is, encodes, is)) next =
+    let (is_ok', after, ends) = then_reads {Encodes = λ value bits. bits ≡ [ value ]} front back old middle result false reads front_is
+          (subst (λ it. IsNext it old) is next) in
+    inr (same_ok shared false is_ok is_ok', (back, encodes, after, ends ∙ ap (λ it. past it old) (sym is)))
+
+pub blocks-impl-Image-for-Rc-Vec-T-read_after-returns-then-read_bool {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Image-for-Rc-Vec-T-read_after-returns-then-read_bool-goal {𝓁}
+blocks-impl-Image-for-Rc-Vec-T-read_after-returns-then-read_bool generics known block bits encodes next =
+    let Item = EncodesParts generics.T-Parts-Wire.Encodes generics.T-Recorded.parts in
+    let old = known.args.input.old in
+    let middle = known.borrow-read_bool.new in
+    let ways = shared_or_items Item known.args.previous.now block bits old middle known.read_bool.result known.in_ok-read_bool.field-0
+          (bool_reads old middle known.read_bool.result known.read_bool.ensures.value) known.in_ok-read_bool.is encodes next in
+    elim ways [
+      | inl (_, same, moved) ↦ (ap Ok (known.clone.ensures.value ∙ same), known.end-input ∙ moved)
+      | inr (none, _) ↦ absurd (grind only (none, known.if-read_bool.is))
+    ]
+
+pub blocks-impl-Image-for-Rc-Vec-T-read_after-returns-in_err-read_items {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Image-for-Rc-Vec-T-read_after-returns-in_err-read_items-goal {𝓁}
+blocks-impl-Image-for-Rc-Vec-T-read_after-returns-in_err-read_items generics known block bits encodes next =
+    let Item = EncodesParts generics.T-Parts-Wire.Encodes generics.T-Recorded.parts in
+    let old = known.args.input.old in
+    let middle = known.borrow-read_bool.new in
+    let ways = shared_or_items Item known.args.previous.now block bits old middle known.read_bool.result known.in_ok-read_bool.field-0
+          (bool_reads old middle known.read_bool.result known.read_bool.ensures.value) known.in_ok-read_bool.is encodes next in
+    elim ways [
+      | inl (all, _, _) ↦ absurd (grind only (all, known.if-read_bool.is))
+      | inr (_, (back, is_back, after, _)) ↦
+          absurd (never_both block known.in_err-read_items.field-0 (known.read_items.ensures.value block back is_back after).0 known.in_err-read_items.is)
+    ]
+
+pub blocks-impl-Image-for-Rc-Vec-T-read_after-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.blocks-impl-Image-for-Rc-Vec-T-read_after-returns-goal {𝓁}
+blocks-impl-Image-for-Rc-Vec-T-read_after-returns generics known block bits encodes next =
+    let Item = EncodesParts generics.T-Parts-Wire.Encodes generics.T-Recorded.parts in
+    let old = known.args.input.old in
+    let middle = known.borrow-read_bool.new in
+    let ways = shared_or_items Item known.args.previous.now block bits old middle known.read_bool.result known.in_ok-read_bool.field-0
+          (bool_reads old middle known.read_bool.result known.read_bool.ensures.value) known.in_ok-read_bool.is encodes next in
+    elim ways [
+      | inl (all, _, _) ↦ absurd (grind only (all, known.if-read_bool.is))
+      | inr (_, (back, is_back, after, ends)) ↦
+          let (is_ok, moved) = known.read_items.ensures.value block back is_back after in
+          (ap Ok (known.new.ensures.value ∙ same_ok known.in_ok-read_items.field-0 block known.in_ok-read_items.is is_ok), moved ∙ ends)
+    ]

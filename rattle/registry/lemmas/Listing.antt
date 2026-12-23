@@ -1,0 +1,157 @@
+-- `ids_below` has every component below the count once, and nothing else.
+
+mod Listing where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, false, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.registry.specs.Components use Component
+from Rattle.registry.specs.Listing use ids_below
+from Rattle.registry.specs.Lemmas.Worlds use at_itself, found_at, is_live_of
+from Rattle.registry.specs.Worlds use IsComponent, IsRegistry, World, component_at, id_at, id_if_some, kind_at, kind_if_some
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, past_the_end
+from Rattle.storage.specs.Handles use Entities, entities_in, index_in
+from Rattle.storage.types use entity-Entity as Entity
+from native.List use get_elem?
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub one_more : (world : World) (count : ℕ) (id : Entity) → id_at world count ≡ Some id
+    → ids_below world (suc count) ≡ ids_below world count ++ [ id ]
+one_more world count id is = ap (λ it. ids_below world count ++ elim it [ None ↦ [] | Some id ↦ id ∷ [] ]) is
+
+pub no_more : (world : World) (count : ℕ) → id_at world count ≡ None → ids_below world (suc count) ≡ ids_below world count
+no_more world count is =
+    ap (λ it. ids_below world count ++ elim it [ None ↦ [] | Some id ↦ id ∷ [] ]) is ∙ append-nil (ids_below world count)
+
+pub before_or_past : (index end : ℕ) → (index < end) ⊎ (end ≤ index)
+before_or_past _ zero = inr omega
+before_or_past zero (suc _) = inl omega
+before_or_past (suc index) (suc end) = elim (before_or_past index end) [ | inl it ↦ inl (omega only it) | inr it ↦ inr (omega only it) ]
+
+-- A component's entity is alive, so it has a slot.
+pub none_past_slots : (world : World) (slots : List Entity) (index : ℕ) → IsRegistry world → entities_in slots ≡ world.entities.entities
+    → length slots ≤ index → id_at world index ≡ None
+none_past_slots world slots index valid all past = go (world.components index) refl
+  where
+    go : (at : Option Component) → world.components index ≡ at → id_at world index ≡ None
+    go None at = ap id_if_some at
+    go (Some component) at =
+        let (own, live) = valid.registered index component at in
+        let is_live : (world.entities.entities index).is_live ≡ true =
+              subst (λ it. (world.entities.entities it).is_live ≡ true) own (is_live_of world.entities.entities component.id live) in
+        let none : (world.entities.entities index).is_live ≡ false =
+              ap (λ (it : Entities). (it index).is_live) (sym all) ∙ ap (λ slot. (index_in slot index).is_live) (past_the_end slots index past) in
+        absurd (grind only (is_live, none))
+
+-- Looking no further than where the components end misses none.
+pub none_past : (world : World) (end more : ℕ) → ((index : ℕ) → end ≤ index → index < end + more → id_at world index ≡ None)
+    → ids_below world (end + more) ≡ ids_below world end
+none_past world end zero _ =
+    let same : end + 0 ≡ end = omega in
+    ap (ids_below world) same
+none_past world end (suc more) none =
+    let same : end + suc more ≡ suc (end + more) = omega in
+    ap (ids_below world) same ∙ no_more world (end + more) (none (end + more) omega omega)
+    ∙ none_past world end more (λ index from below. none index from (omega only below))
+
+component_of : (world : World) (index : ℕ) (id : Entity) → id_at world index ≡ Some id
+    → (component : Component) × (world.components index ≡ Some component) × (component.id ≡ id)
+component_of world index id is = go (world.components index) refl is
+  where
+    go : (at : Option Component) → world.components index ≡ at → id_if_some at ≡ Some id
+        → (component : Component) × (world.components index ≡ Some component) × (component.id ≡ id)
+    go None _ never = absurd (grind only never)
+    go (Some component) at same = (component, at, grind only same)
+
+pub is_component : (world : World) (index : ℕ) (id : Entity) → IsRegistry world → id_at world index ≡ Some id
+    → IsComponent world id × (id.index ≡ index)
+is_component world index id valid is =
+    let (component, at, same) = component_of world index id is in
+    let there : component_at world id ≡ Some component = subst (λ it. component_at world it ≡ Some component) same (at_itself world index component valid at) in
+    ((λ none. grind only (none, ap kind_if_some there)), ap (λ (it : Entity). it.index) (sym same) ∙ (valid.registered index component at).0)
+
+pub each_is : (world : World) (count place : ℕ) (id : Entity) → IsRegistry world → get_elem? (ids_below world count) place ≡ Some id
+    → IsComponent world id × (id.index < count)
+each_is world zero place id _ at = absurd (grind only at)
+each_is world (suc count) place id valid at = go (id_at world count) refl (each_is world count place id valid)
+  where
+    go : (next : Option Entity) → id_at world count ≡ next
+        → (get_elem? (ids_below world count) place ≡ Some id → IsComponent world id × (id.index < count))
+        → IsComponent world id × (id.index < suc count)
+    go None is before =
+        let (component, below) = before (ap (λ them. get_elem? them place) (sym (no_more world count is)) ∙ at) in
+        (component, omega only below)
+    go (Some next) is before =
+      elim (at_pushed (ids_below world count) next place id (ap (λ them. get_elem? them place) (sym (one_more world count next is)) ∙ at)) [
+        | inl (_, same) ↦
+            let (component, here) = is_component world count id valid (is ∙ ap Some (sym same)) in
+            (component, omega only here)
+        | inr old ↦ let (component, below) = before old in (component, omega only below)
+      ]
+
+pub each_once : (world : World) (count place other : ℕ) (id : Entity) → IsRegistry world
+    → get_elem? (ids_below world count) place ≡ Some id → get_elem? (ids_below world count) other ≡ Some id → place ≡ other
+each_once world zero place other id _ at _ = absurd (grind only at)
+each_once world (suc count) place other id valid at at_other =
+    go (id_at world count) refl (each_once world count place other id valid) (λ it. each_is world count it id valid)
+  where
+    go : (next : Option Entity) → id_at world count ≡ next
+        → (get_elem? (ids_below world count) place ≡ Some id → get_elem? (ids_below world count) other ≡ Some id → place ≡ other)
+        → ((it : ℕ) → get_elem? (ids_below world count) it ≡ Some id → IsComponent world id × (id.index < count))
+        → place ≡ other
+    go None is before _ =
+        let same = sym (no_more world count is) in
+        before (ap (λ them. get_elem? them place) same ∙ at) (ap (λ them. get_elem? them other) same ∙ at_other)
+    go (Some next) is before below =
+        let same = sym (one_more world count next is) in
+        let here : next ≡ id → id.index ≡ count = λ it. (is_component world count id valid (is ∙ ap Some it)).1 in
+        elim (at_pushed (ids_below world count) next place id (ap (λ them. get_elem? them place) same ∙ at)) [
+          | inl (last, new) ↦ elim (at_pushed (ids_below world count) next other id (ap (λ them. get_elem? them other) same ∙ at_other)) [
+              | inl (last', _) ↦ last ∙ sym last'
+              | inr old ↦ absurd (omega only ((below other old).1, here (sym new)))
+            ]
+          | inr old ↦ elim (at_pushed (ids_below world count) next other id (ap (λ them. get_elem? them other) same ∙ at_other)) [
+              | inl (_, new) ↦ absurd (omega only ((below place old).1, here (sym new)))
+              | inr old' ↦ before old old'
+            ]
+        ]
+
+at_before : (list : List Entity) (last : Entity) (place : ℕ) (id : Entity) → get_elem? list place ≡ Some id
+    → get_elem? (list ++ [ last ]) place ≡ Some id
+at_before [] _ _ _ found = absurd (grind only found)
+at_before (_ ∷ _) _ zero _ found = found
+at_before (_ ∷ rest) last (suc place) id found = at_before rest last place id found
+
+at_end : (list : List Entity) (last : Entity) → get_elem? (list ++ [ last ]) (length list) ≡ Some last
+at_end [] _ = refl
+at_end (_ ∷ rest) last = at_end rest last
+
+pub has_each : (world : World) (count index : ℕ) (id : Entity) → id_at world index ≡ Some id → index < count
+    → (place : ℕ) × (get_elem? (ids_below world count) place ≡ Some id)
+has_each world zero index id _ below = absurd (omega only below)
+has_each world (suc count) index id is below = go (id_at world count) refl (same_or_not index count) (has_each world count index id is)
+  where
+    go : (next : Option Entity) → id_at world count ≡ next → (index ≡ count) ⊎ (index ≢ count)
+        → (index < count → (place : ℕ) × (get_elem? (ids_below world count) place ≡ Some id))
+        → (place : ℕ) × (get_elem? (ids_below world (suc count)) place ≡ Some id)
+    go None none (inl here) _ = absurd (grind only (none, here, is))
+    go None none (inr apart) before =
+        let (place, at) = before (omega only (below, apart)) in
+        (place, ap (λ them. get_elem? them place) (no_more world count none) ∙ at)
+    go (Some next) some (inl here) _ =
+        let same : next ≡ id = grind only (some, here, is) in
+        (length (ids_below world count), ap (λ them. get_elem? them (length (ids_below world count))) (one_more world count next some)
+          ∙ at_end (ids_below world count) next ∙ ap Some same)
+    go (Some next) some (inr apart) before =
+        let (place, at) = before (omega only (below, apart)) in
+        (place, ap (λ them. get_elem? them place) (one_more world count next some) ∙ at_before (ids_below world count) next place id at)
+
+pub index_has : (world : World) (id : Entity) → IsComponent world id → id_at world id.index ≡ Some id
+index_has world id is = go (component_at world id) refl
+  where
+    go : (at : Option Component) → component_at world id ≡ at → id_at world id.index ≡ Some id
+    go None at = absurd (is (ap kind_if_some at))
+    go (Some component) at =
+        let (stored, own) = found_at world id component at in
+        ap id_if_some stored ∙ ap Some own

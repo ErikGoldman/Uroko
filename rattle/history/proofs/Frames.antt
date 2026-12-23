@@ -1,0 +1,127 @@
+-- A frame has all of the registry that it was taken from, and gives it back.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Frames ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use Err, List, Ok, Some, [], false, inl, inr, true, length, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌∷◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.history.specs use
+    AreTagSets, AreTags, Entity, HasSet, IsFrame, SameKinds, SetBlocks, TagsTo, World, joined, kind_at, store_in
+from Rattle.history.specs.Lemmas.Framing use
+    one_more_set, same_steps, sets_stay, set_of_component, set_pushed, tag_found, tags_found, tags_stay
+from Rattle.history.crate.proofs.Recorders use ok_or_err
+from Rattle.registry.specs use Restored
+from Rattle.registry.specs.Lemmas.Worlds use found_new, kind_with_same, others_kept
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub frame-recorded_tags-loop-place-preserved-2 {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.frame-recorded_tags-loop-place-preserved-2-goal {𝓁}
+frame-recorded_tags-loop-place-preserved-2 generics known =
+    let has = generics.R-Recorders.has known.args.recorders.now in
+    let world = known.args.registry.now in
+    let ids = known.ids_by_index-ids.result in
+    let place = known.loop-place.place in
+    let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len.range)) in
+    let at = ap (λ them. get_elem? them place) (sym known.deref-id.ensures.value) ∙ known.element-value.is in
+    subst (TagsTo has world ids known.borrow-push.new) (sym next)
+      (subst (λ them. TagsTo has world ids them (place + 1)) (sym known.push.ensures.value)
+        (tag_found has world ids known.loop-place.tags place known.element-value.value known.ids_by_index-ids.ensures.once
+          known.loop-place.invariant at (known.is_tag.ensures.value.0 known.if-not-is_tag.is)
+          (sym known.has.ensures.value ∙ known.if-has.is)))
+
+pub frame-recorded_tags-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.frame-recorded_tags-returns-goal {𝓁}
+frame-recorded_tags-returns generics known tags is_ok =
+    let has = generics.R-Recorders.has known.args.recorders.now in
+    let world = known.args.registry.now in
+    let same : known.loop-place.tags ≡ tags = grind only is_ok in
+    subst (AreTags has world) same
+      (tags_found has world known.ids_by_index-ids.result known.loop-place.tags known.ids_by_index-ids.ensures.all known.loop-place.place
+        (omega only (known.loop-place-test.is, known.len.ensures.value)) known.loop-place.invariant)
+
+pub frame-tag_sets-loop-place-preserved {𝓁} : needs.frame-tag_sets-loop-place-preserved-goal {𝓁}
+frame-tag_sets-loop-place-preserved known =
+    let world = known.args.registry.now in
+    let tags = known.args.tags.now in
+    let sets = known.loop-place.sets in
+    let place = known.loop-place.place in
+    let (so_far, as_many) = known.loop-place.invariant in
+    let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-2.range)) in
+    let found = set_of_component world known.element-tags.value known.entities_with.result.now known.entities_with.ensures.value in
+    let image = known.set_image.result in
+    let has_it = subst (HasSet world known.element-tags.value) (sym known.set_image.ensures.value) found in
+    subst (λ count. AreTagSets world tags known.borrow-push.new count × (length known.borrow-push.new ≡ count)) (sym next)
+      (subst (λ them. AreTagSets world tags them (place + 1) × (length them ≡ place + 1)) (sym known.push.ensures.value)
+        (set_pushed world tags sets place known.element-tags.value image as_many so_far known.element-tags.is has_it,
+          omega only (length-append sets [ image ], as_many)))
+
+pub frame-restore_tags-loop-place-preserved {𝓁} : needs.frame-restore_tags-loop-place-preserved-goal {𝓁}
+frame-restore_tags-loop-place-preserved known = elim (ok_or_err known.restore_tag_rows.result) [
+    | inr (error, is) ↦ absurd (grind only (is, known.is_err.ensures.value, known.if-is_err.is))
+    | inl (done, is) ↦
+        let place = known.loop-place.place in
+        let (same, so_far) = known.loop-place.invariant in
+        let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-3.range)) in
+        let (_, changes) = known.restore_tag_rows.ensures.restores done is in
+        let id = known.element-tags.value in
+        let new = known.borrow-restore_tag_rows.new in
+        let set_is = known.rows_and_removals-rows.ensures.value known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is
+              changes.new.entities
+              (subst (λ rows. Restored rows known.in-Some.field-0.1 changes.new.entities) known.deref.ensures.value
+                (subst (λ removals. Restored known.deref.result.now removals changes.new.entities) known.deref-2.ensures.value
+                  changes.holds.0)) in
+        (same_steps known.args.registry.old known.loop-place.registry new same (record {
+            kinds = λ other. ap (λ it. kind_at it other) changes.world_is
+              ∙ kind_with_same known.loop-place.registry id other changes.old changes.new changes.found changes.same;
+            entities = ap (λ (it : World). it.entities) changes.world_is;
+            events = ap (λ (it : World). it.events) changes.world_is;
+          }),
+          subst (AreTagSets new known.args.tags.now known.args.sets.now) (sym next)
+            (one_more_set known.args.tags.now known.args.sets.now known.loop-place.registry new place id known.element-sets.value
+              known.requires.once so_far known.element-tags.is known.element-sets.is (others_kept changes)
+              (changes.new, found_new changes, set_is)))
+  ]
+
+-- Entities, events, tags and then the recorders' values: each step leaves what those before it restored.
+pub frame-restore_frame-returns-clause-restores {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.frame-restore_frame-returns-clause-restores-goal {𝓁}
+frame-restore_frame-returns-clause-restores generics known _ _ =
+    let has = generics.R-Recorders.has known.args.recorders.now in
+    let AreImages = generics.R-Recorders.AreImages known.args.recorders.now known.this-call.ends in
+    let old = known.args.registry.old in
+    let emptied = known.borrow-restore_entities.new in
+    let with_events = known.borrow-restore_events.new in
+    let with_tags = known.borrow-restore_tags.new in
+    let new = known.args.registry.new in
+    let lists = known.fields_of-frame.lists in
+    let tags = known.in-Ok.field-0 in
+    let (store_is, _, _, _) = known.restore_entities.ensures.restores known.in-Ok-restore_entities.field-0 known.in-Ok-restore_entities.is in
+    let events_is = known.restore_events.ensures.value in
+    let tagged = known.restore_tags.ensures.same in
+    let only = known.restore.ensures.only in
+    let kinds : SameKinds old new = λ id.
+          only.kinds id ∙ tagged.kinds id ∙ ap (λ it. kind_at it id) events_is ∙ known.restore_entities.ensures.kinds id in
+    let listed : tags ≡ joined lists.1.1.0 =
+          sym known.deref.ensures.value ∙ known.are_same.ensures.same known.if-not-are_same.is ∙ known.deref-2.ensures.value ∙ known.to_vec.ensures.value in
+    let are_tags = tags_stay has old new tags kinds (known.recorded_tags.ensures.value tags known.in-Ok.is) in
+    let (sets, as_many) = known.restore_tags.ensures.restores known.if-not-restore_tags.is in
+    let sets_now = sets_stay known.deref-3.result.now known.deref-4.result.now with_tags new has (length known.deref-3.result.now)
+          (λ place tag at. (are_tags.each place tag (ap (λ them. get_elem? them place) (sym known.deref-3.ensures.value) ∙ at)).1) only.others sets in
+    let Sets : List Entity → List SetBlocks → Type 0 = λ tags sets.
+          AreTagSets new tags sets (length tags) × (length sets ≡ length tags) in
+    let (tag_sets, a_set_each) = subst (λ them. Sets them lists.1.1.1.0) (known.deref-3.ensures.value ∙ listed)
+          (subst (Sets known.deref-3.result.now) known.deref-4.ensures.value (sets_now, as_many)) in
+    subst (IsFrame has AreImages new) (sym known.fields_of-frame.is) (record {
+      entities = only.entities ∙ tagged.entities ∙ ap (λ (it : World). it.entities) events_is ∙ store_is
+        ∙ ap (λ slots. store_in slots known.fields_of-frame.first_free) known.to_vec-2.ensures.value;
+      events = only.events ∙ tagged.events ∙ ap (λ (it : World). it.events) events_is ∙ known.to_vec-3.ensures.value;
+      tags = subst (AreTags has new) listed are_tags;
+      tag_sets = tag_sets;
+      a_set_each = a_set_each;
+      images = known.restore.ensures.restores known.if-not-restore.is;
+    })

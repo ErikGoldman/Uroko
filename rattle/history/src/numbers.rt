@@ -1,0 +1,112 @@
+//! Numbers, which are saved as the bits that they have in memory.
+
+use bit_buffer::BitBuffer;
+
+use crate::items::Recorded;
+use crate::wire::{LoadError, TooLong, Wire};
+
+macro_rules! unsigned {
+    ($($T:ident $size:literal;)+) => {$(
+        impl Wire for $T {
+            ghost Encodes = { specs.IsNumber $size };
+
+            fn fewest_bits() -> usize {
+                $size
+            }
+
+            fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+                out.write_unsigned_bits(*self as u64, $size);
+                Ok(())
+            }
+
+            fn read(input: &mut BitBuffer) -> Result<$T, LoadError> {
+                Ok(input.read_unsigned_bits($size)? as $T)
+            }
+        }
+    )+};
+}
+
+macro_rules! signed {
+    ($($T:ident $Unsigned:ident $size:literal;)+) => {$(
+        impl Wire for $T {
+            ghost Encodes = { specs.IsSigned $size };
+
+            fn fewest_bits() -> usize {
+                $size
+            }
+
+            fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+                self.cast_unsigned().write(out)
+            }
+
+            fn read(input: &mut BitBuffer) -> Result<$T, LoadError> {
+                Ok($Unsigned::read(input)?.cast_signed())
+            }
+        }
+    )+};
+}
+
+macro_rules! floats {
+    ($($T:ident $Bits:ident $format:path $size:literal;)+) => {$(
+        impl Wire for $T {
+            ghost Encodes = { specs.IsFloat ( $format ) $size };
+
+            fn fewest_bits() -> usize {
+                $size
+            }
+
+            fn write(&self, out: &mut BitBuffer) -> Result<(), TooLong> {
+                self.to_bits().write(out)
+            }
+
+            fn read(input: &mut BitBuffer) -> Result<$T, LoadError> {
+                Ok($T::from_bits($Bits::read(input)?))
+            }
+        }
+
+        impl Recorded for $T {
+            type Parts = $T;
+
+            ghost parts = { λ value. value };
+
+            fn to_parts(&self) -> $T {
+                *self
+            }
+
+            fn from_parts(from: $T) -> $T {
+                from
+            }
+
+            fn is_same(&self, other: &$T) -> bool {
+                self.to_bits() == other.to_bits()
+            }
+        }
+    )+};
+}
+
+macro_rules! whole {
+    ($($T:ident)+) => {$(
+        impl Recorded for $T {
+            type Parts = $T;
+
+            ghost parts = { λ value. value };
+
+            fn to_parts(&self) -> $T {
+                *self
+            }
+
+            fn from_parts(from: $T) -> $T {
+                from
+            }
+
+            fn is_same(&self, other: &$T) -> bool {
+                *self == *other
+            }
+        }
+    )+};
+}
+
+unsigned! { u8 8; u16 16; u32 32; u64 64; }
+signed! { i8 u8 8; i16 u16 16; i32 u32 32; i64 u64 64; }
+floats! { f32 u32 specs::binary32 32; f64 u64 specs::binary64 64; }
+whole! { bool u8 u16 u32 u64 i8 i16 i32 i64 }

@@ -2,7 +2,7 @@ use storage::Entity;
 
 use super::{Registry, component_mut};
 use crate::query::{Ask, View, Walk};
-use crate::{Borrower, Filter, Key, Lent, Read, Write};
+use crate::{Borrower, Filter, Key, Lent, Read, SingletonKey, Write};
 
 ghost { from native.List use get_elem? };
 
@@ -162,6 +162,17 @@ impl Registry {
     {
         let Some(component) = self.component_at(key.id) else { unreachable!() };
         let (values, members) = component.values(&key.type_key);
+        Read::new(&self.entities, values, members)
+    }
+
+    /// `read` for a singleton, whose one member is the holder.
+    pub fn read_singleton<'a, T>(&'a self, key: &SingletonKey<T>) -> Read<'a, T>
+        requires { specs.IsSingletonOf self.now key.now }
+        ensures alive { result.alive ≡ self.now.entities.entities }
+        ensures shows { specs.Lends self.now key.now.id (specs.ShownFrom key.now.reading this-call.ends result) }
+    {
+        let Some(component) = self.component_at(key.0.id) else { unreachable!() };
+        let (values, members) = component.values(&key.0.type_key);
         Read::new(&self.entities, values, members)
     }
 

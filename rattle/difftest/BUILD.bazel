@@ -6,12 +6,8 @@ rattle_binary(
     name = "difftest",
     proved = False,
     deps = [
-        "//bit_buffer",
-        "//codec",
-        "//codec/example:codec_example",
-        "//persist",
+        "//history",
         "//registry",
-        "//snapshot",
         "//storage",
         "@rattle//library/std",
     ],

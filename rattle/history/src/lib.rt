@@ -1,0 +1,22 @@
+//! The last frames of a registry, exactly as they were, to rewind to and to save.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod blocks;
+mod frame;
+mod history;
+mod image;
+mod items;
+mod numbers;
+mod recorder;
+mod saved;
+mod wire;
+
+pub use blocks::Blocks;
+pub use frame::{Frame, RecordError, RewindError};
+pub use history::{History, Limit};
+pub use image::Image;
+pub use items::Recorded;
+pub use recorder::{ColumnImage, Recorder, Recorders, SetImage};
+pub use wire::{LoadError, TooLong, Wire};

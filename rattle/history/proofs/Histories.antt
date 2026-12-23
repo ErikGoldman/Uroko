@@ -1,0 +1,192 @@
+-- What a history keeps, and what it finds again.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Histories ⦃this_target : ThisTarget⦄ where
+
+use Rattle.history.crate.needs as needs
+from RattleGenerated.Prelude use List, None, Ok, Option, Some, [], drop, inl, inr, length, min, refl, take, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from Rattle.history.specs use EntryOf, HistoryOf, IsFrame, KeepsFrom, KeepsNewest, frames_of, time_if_some
+from Rattle.history.specs.Lemmas.Keeping use
+    RoomLeft, all_room, as_many_frames, before_is, drop_more, frame_added, frame_at, frames_taken, keeps_all, keeps_these, no_frame, none_last, one_before, room_more, without_last
+from Rattle.registry.contracts use registry-Registry-read-Hidden
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from RattleLanguage.Target use address_space
+from RattleOwnership.References use RefValue
+from native.List use drop_of_length-le, get_elem?, take_of_length-le
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What `get` finds, in the words of lists.
+pub got : {A : Type 0} (items : List A) (place : ℕ) (found : Option (RefValue A)) → Gets (place < length items) (λ it. HasAt items place it.now) found
+    → (item : RefValue A) → found ≡ Some item → get_elem? items place ≡ Some item.now
+got items place found gets item is = (subst (Gets _ _) is gets).1
+
+got_none : {A : Type 0} (items : List A) (place : ℕ) (found : Option (RefValue A)) → Gets (place < length items) (λ it. HasAt items place it.now) found
+    → found ≡ None → length items ≤ place
+got_none items place found gets is = let past = subst (Gets _ _) is gets in omega only past
+
+-- ---- The limit
+
+pub history-oldest_kept-loop-kept-init {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-oldest_kept-loop-kept-init-goal {𝓁}
+history-oldest_kept-loop-kept-init generics known =
+    let entries = known.args.entries.now in
+    let all : length entries ≤ known.len-kept.result = omega only known.len-kept.ensures.value in
+    (omega only known.len-kept.ensures.value,
+      subst (RoomLeft known.args.limit known.args.limit known.args.newest) (sym (drop_of_length-le entries all)) (all_room known.args.limit known.args.newest))
+
+pub history-oldest_kept-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-oldest_kept-returns-goal {𝓁}
+history-oldest_kept-returns generics known =
+    let (within, left) = known.loop-kept.invariant in
+    keeps_all known.args.limit known.loop-kept.room known.args.newest known.args.entries.now known.loop-kept.kept within left
+      (omega only known.loop-kept-test.is)
+
+pub history-oldest_kept-returns-else-left_after {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-oldest_kept-returns-else-left_after-goal {𝓁}
+history-oldest_kept-returns-else-left_after generics known =
+    let entries = known.args.entries.now in
+    let kept = known.loop-kept.kept in
+    let (within, left) = known.loop-kept.invariant in
+    let at = got entries (kept - 1) known.get-entry.result known.get-entry.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let answer : known.min.result ≡ min kept (length entries - 1) = known.min.ensures.value ∙ ap (λ n. min kept (n - 1)) known.len.ensures.value in
+    subst (KeepsFrom known.args.limit known.args.newest entries) (sym answer)
+      (keeps_these known.args.limit known.loop-kept.room known.args.newest entries kept within left known.in-Some.field-0.now
+        (omega only known.loop-kept-test.is) at (sym known.left_after-left.ensures.value ∙ known.in-None-left_after.is))
+
+pub history-oldest_kept-loop-kept-preserved {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-oldest_kept-loop-kept-preserved-goal {𝓁}
+history-oldest_kept-loop-kept-preserved generics known =
+    let entries = known.args.entries.now in
+    let kept = known.loop-kept.kept in
+    let (within, left) = known.loop-kept.invariant in
+    let at = got entries (kept - 1) known.get-entry.result known.get-entry.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let lower : known.kept.result ≡ kept - 1 = known.kept.is in
+    (omega only (within, lower),
+      subst (RoomLeft known.args.limit known.in-Some-left_after.field-0 known.args.newest)
+        (sym (ap (λ n. drop n entries) lower ∙ one_before known.args.limit known.loop-kept.room known.args.newest entries kept within left known.in-Some.field-0.now
+          (omega only known.loop-kept-test.is) at))
+        (room_more known.args.limit known.loop-kept.room known.in-Some-left_after.field-0 known.args.newest known.in-Some.field-0.now (drop kept entries) left
+          (sym known.left_after-left.ensures.value ∙ known.in-Some-left_after.is)))
+
+pub history-forget_oldest-loop-entries-preserved {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-forget_oldest-loop-entries-preserved-goal {𝓁}
+history-forget_oldest-loop-entries-preserved generics known =
+    let count = known.loop-entries.for-counter in
+    let next : (count + 1) % address_space known.target ≡ count + 1 = mod-eq_of_lt (omega only (known.loop-entries-test.is, known.ranges.count)) in
+    known.pop_front.ensures.rest ∙ ap (drop 1) known.loop-entries.invariant ∙ drop_more known.args.entries.old count
+    ∙ ap (λ n. drop n known.args.entries.old) (sym next)
+
+-- ---- The queue
+
+pub history-before-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-before-returns-goal {𝓁}
+history-before-returns generics known =
+    before_is known.args.entries.now known.args.place known.args.nothing.now known.match-get.value.now known.if-place-eq0.is
+      (elim known.match-get.branch [
+        | inl way ↦
+            inl (way.in-Some.field-0.now, got known.args.entries.now (known.args.place - 1) known.get.result known.get.ensures.value way.in-Some.field-0 way.in-Some.is,
+              ap (λ it. it.now) way.value-is ∙ ap (λ (it : EntryOf _). it.frame) (sym way.fields_of-entry.is))
+        | inr way ↦
+            inr (got_none known.args.entries.now (known.args.place - 1) known.get.result known.get.ensures.value way.in-None.is, ap (λ it. it.now) way.value-is)
+      ])
+
+-- Putting back what was taken off the end, with the same frame, gives the same frames.
+frames_back : {I : Type 0} (old rest : List (EntryOf I)) (last back : EntryOf I) → get_elem? old (length old - 1) ≡ Some last
+    → rest ≡ take (length old - 1) old → back.frame ≡ last.frame → frames_of (rest ++ [ back ]) ≡ frames_of old
+frames_back old rest last back at rest_is same =
+    frame_added rest back ∙ ap (λ frame. frames_of rest ++ [ frame ]) same ∙ sym (frame_added rest last)
+    ∙ ap (λ them. frames_of (them ++ [ last ])) rest_is ∙ ap frames_of (without_last old last at)
+
+none_back : {A : Type 0} (old rest : List A) → get_elem? old (length old - 1) ≡ None → rest ≡ take (length old - 1) old → rest ≡ old
+none_back old rest none rest_is =
+    let empty = none_last old none in
+    rest_is ∙ ap (λ them. take (length them - 1) them) empty ∙ sym empty
+
+pub history-push-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.history-push-returns-goal {𝓁}
+history-push-returns generics known =
+    let old = known.args.entries.old in
+    let put_back = known.after-match-pop_back.entries in
+    let same : frames_of put_back ≡ frames_of old = elim known.after-match-pop_back.branch [
+          | inl way ↦ ap frames_of (way.entries-is ∙ way.push_back.ensures.value)
+              ∙ frames_back old known.borrow-pop_back.new way.in-Some.field-0 _ (sym known.pop_back.ensures.last ∙ way.in-Some.is) known.pop_back.ensures.rest
+                  (ap (λ (it : EntryOf _). it.frame) (sym way.fields_of-last.is))
+          | inr way ↦ ap frames_of (way.entries-is ∙ none_back old known.borrow-pop_back.new (sym known.pop_back.ensures.last ∙ way.in-None.is) known.pop_back.ensures.rest)
+        ] in
+    ap frames_of known.push_back-2.ensures.value ∙ frame_added put_back _ ∙ ap (λ them. them ++ [ known.args.frame ]) same
+
+-- ---- The history
+
+pub history-impl-History-R-time_at-returns-in_err-get {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-time_at-returns-in_err-get-goal {𝓁}
+history-impl-History-R-time_at-returns-in_err-get generics known =
+    let entries = known.fields_of-self.entries in
+    sym (ap (λ (it : HistoryOf _ _). time_if_some (get_elem? (frames_of it.entries) known.args.place)) known.fields_of-self.is
+      ∙ ap time_if_some (no_frame entries known.args.place (got_none entries known.args.place known.get.result known.get.ensures.value known.in_err-get.is)))
+
+pub history-impl-History-R-time_at-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-time_at-returns-goal {𝓁}
+history-impl-History-R-time_at-returns generics known =
+    let entries = known.fields_of-self.entries in
+    let entry = known.in_ok-get.field-0.now in
+    sym (ap (λ (it : HistoryOf _ _). time_if_some (get_elem? (frames_of it.entries) known.args.place)) known.fields_of-self.is
+      ∙ ap time_if_some (frame_at entries known.args.place entry (got entries known.args.place known.get.result known.get.ensures.value known.in_ok-get.field-0 known.in_ok-get.is))
+      ∙ ap (λ (it : EntryOf _). Some it.frame.time) known.fields_of-value.is ∙ ap (λ frame. Some frame.time) known.fields_of-value-frame.is)
+
+pub history-impl-History-R-record-returns-clause-records {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-record-returns-clause-records-goal {𝓁}
+history-impl-History-R-record-returns-clause-records generics known _ _ =
+    let frame = known.in_ok-frame.field-0 in
+    let was = known.fields_of-self in
+    let (time_is, is_frame) = known.take_frame-frame.ensures.value frame known.in_ok-frame.is in
+    let keeps : KeepsNewest was.limit frame was.entries known.borrow-forget_oldest.new =
+          (known.borrow-push.new, known.push.ensures.value, (known.oldest_kept-forgotten.result, known.forget_oldest.ensures.value,
+            subst (λ time. KeepsFrom was.limit time known.borrow-push.new known.oldest_kept-forgotten.result) (sym time_is) known.oldest_kept-forgotten.ensures.value)) in
+    (frame, time_is,
+      subst (λ (it : HistoryOf _ _). IsFrame (generics.R-Recorders.has it.recorders) (generics.R-Recorders.AreImages it.recorders known.this-call.ends) known.args.registry.now frame)
+        (sym was.is) is_frame,
+      subst (λ (it : HistoryOf _ _). KeepsNewest it.limit frame it.entries known.args.self.new.entries) (sym was.is)
+        (subst (λ (it : HistoryOf _ _). KeepsNewest was.limit frame was.entries it.entries) (sym known.end-self) keeps))
+
+pub history-impl-History-R-rewind-returns-clause-rewinds {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-rewind-returns-clause-rewinds-goal {𝓁}
+history-impl-History-R-rewind-returns-clause-rewinds generics known done is =
+    let was = known.fields_of-self in
+    let entry = known.in-Some.field-0.now in
+    let at = got was.entries known.args.place known.get-entry.result known.get-entry.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let same = ap (λ (it : EntryOf _). it.frame) known.fields_of-entry.is in
+    (known.fields_of-entry.frame,
+      ap (λ (it : HistoryOf _ _). get_elem? (frames_of it.entries) known.args.place) was.is ∙ frame_at was.entries known.args.place entry at ∙ ap Some same,
+      subst (λ (it : HistoryOf _ _). IsFrame (generics.R-Recorders.has it.recorders) (generics.R-Recorders.AreImages it.recorders known.this-call.ends) known.args.registry.new known.fields_of-entry.frame)
+        (sym was.is) (known.restore_frame.ensures.restores done is))
+
+pub history-impl-History-R-forget_after-returns-then-place-len-clause-unnamed-2 {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-forget_after-returns-then-place-len-clause-unnamed-2-goal {𝓁}
+history-impl-History-R-forget_after-returns-then-place-len-clause-unnamed-2 generics known =
+    let was = known.fields_of-self in
+    let all : length (frames_of was.entries) ≤ known.args.place + 1 =
+          omega only (as_many_frames was.entries, known.if-place-len.is, known.len.ensures.value) in
+    ap (λ (it : HistoryOf _ _). frames_of it.entries) (known.end-self ∙ was.is) ∙ sym (take_of_length-le (frames_of was.entries) all)
+    ∙ ap (λ (it : HistoryOf _ _). take (known.args.place + 1) (frames_of it.entries)) (sym was.is)
+
+pub history-impl-History-R-forget_after-returns-clause-unnamed-2 {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-forget_after-returns-clause-unnamed-2-goal {𝓁}
+history-impl-History-R-forget_after-returns-clause-unnamed-2 generics known =
+    let was = known.fields_of-self in
+    let cut = known.borrow-truncate.new in
+    let rest = known.borrow-pop_back.new in
+    let now = known.after-match-pop_back.self-entries in
+    let same : frames_of now ≡ frames_of cut = elim known.after-match-pop_back.branch [
+          | inl way ↦
+              let at = sym known.pop_back.ensures.last ∙ way.in-Some.is in
+              ap frames_of way.self-entries-is ∙ way.push.ensures.value
+              ∙ ap (λ frame. frames_of rest ++ [ frame ]) (ap (λ (it : EntryOf _). it.frame) (sym way.fields_of-newest.is))
+              ∙ sym (frame_added rest way.in-Some.field-0) ∙ frames_back cut rest way.in-Some.field-0 way.in-Some.field-0 at known.pop_back.ensures.rest refl
+          | inr way ↦ ap frames_of (way.self-entries-is ∙ none_back cut rest (sym known.pop_back.ensures.last ∙ way.in-None.is) known.pop_back.ensures.rest)
+        ] in
+    ap (λ (it : HistoryOf _ _). frames_of it.entries) known.end-self ∙ same
+    ∙ ap frames_of known.truncate.ensures.value ∙ frames_taken (known.args.place + 1) was.entries
+    ∙ ap (λ (it : HistoryOf _ _). take (known.args.place + 1) (frames_of it.entries)) (sym was.is)

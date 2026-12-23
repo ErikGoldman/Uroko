@@ -14,26 +14,26 @@ C++ Dear ImGui debugger, built with CMake from the repository's root.
 
 ## Dirty flags
 
-A delta snapshot has only what is marked as dirty, so a write that marks nothing leaves clients with an old value, silently,
-until a full snapshot. Each method that writes is proved to mark what it writes, but no contract says that every write is through
-one of them.
+Whoever sends changes to clients, as `uroko-sync` does, sends only what is marked as dirty, so a write that marks nothing
+leaves them with an old value, silently. (`History` doesn't rely on the flags: it compares values.) Each method that
+writes is proved to mark what it writes, but no contract says that every write is through one of them.
 
 - In `registry`, anything that gives out a `&mut` of a component's value must mark it first. `Component::lend` gives the raw
   values, so look at each of its callers. Today a lent value is written only through `Write::write_at`, `Write::write` and
   `Run::write_at`, in `registry/src/view.rt`.
 - A new way to write needs all three: a contract that says that it marks, a planted bug that shows that the contract has teeth,
-  and a use in `stress`, which compares clients with a plain model.
-- Clear dirty flags only in `DirtyFrames::broadcast`, or right after a snapshot is taken.
+  and a use in `stress`, whose `Mirror` follows only the flags and must stay the same as the registry.
+- Clear dirty flags only in `DirtyFrames::broadcast`, once every listener has seen them, or in a method that says it clears them.
 - Components that are sent mustn't change through a shared reference, as an atomic or a `Mutex` can: nothing marks that.
 
 ## Parity with the C++ reference
 
 The C++ reference library is at commit `d5cca47` of this repository's history. The differential test (`rattle/difftest`) and the
 debug server comparison (`rattle/debug_server/cpp`) build it from `d5cca47`, as their first lines say. Run the differential
-test in all three modes after changing registry or snapshot behaviour.
+test in both modes, plain and `rewind`, after changing registry or history behaviour.
 
-The two agree on what a registry holds, not on a snapshot's bytes: since version 2 of the format, a delta has only the entity
-slots that changed, so neither library can read the other's snapshots.
+After a rewind the two give new entities different indices. C++ sorts its free indices when it restores a snapshot, while
+a `History` keeps their order, so that a replay makes the same entities.
 
 ## Benchmarks
 
@@ -46,7 +46,7 @@ cd rattle && bazel build //bench:basic_operations_benchmark
 Run one case by its exact name:
 
 ```bash
-rattle/bazel-bin/bench/basic_operations_benchmark BM_Snapshot/16384
+rattle/bazel-bin/bench/basic_operations_benchmark BM_HistoryRecordFirst/16384
 ```
 
 - Run benchmark cases serially, on an idle machine. Never overlap long benchmark jobs when collecting numbers.
@@ -54,5 +54,5 @@ rattle/bazel-bin/bench/basic_operations_benchmark BM_Snapshot/16384
   historical numbers.
 - If a number looks extreme, rerun that exact case in isolation before treating it as real.
 - Record the command used in any summary, and say when a run was only a smoke test.
-- To compare with C++, build its `basic_operations_benchmark` from `d5cca47` with `RelWithDebInfo`. Rattle's snapshot
-  cases also encode the values, so they compare with C++'s persistent write, not with `create_snapshot`.
+- To compare with C++, build its `basic_operations_benchmark` from `d5cca47` with `RelWithDebInfo`.
+  C++ has no history cases: the nearest to `BM_HistoryRecordFirst` is its `create_snapshot`.

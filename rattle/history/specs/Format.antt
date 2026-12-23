@@ -1,0 +1,95 @@
+-- The bits of a saved history.
+
+from RattleGenerated.Prelude use Bool, List, None, Ok, Option, Result, Some, [], ℕ, ◌++◌, ◌≡◌, ◌∷◌
+from Rattle.bit_buffer.specs use bits_of
+from Rattle.history.specs.Bits use
+    Both, Buffer, EncodesBlock, EncodesImages, EncodesItems, EncodesList, EncodesText, IsNext, IsNumber, past
+from Rattle.history.specs.Frames use FrameOf, ListsOf
+from Rattle.history.specs.Recording use Entity, SetBlocks, is_added
+from Rattle.history.specs.Histories use EntryOf, frames_of
+from Rattle.registry.specs use World, ids_below, name_at
+from Rattle.registry.types use registry-events-ComponentEvent as ComponentEvent
+from Rattle.storage.types use sparse_set-Changes as Changes, sparse_set-Removal as Removal
+from std.List use map
+
+abbrev pub IsBit : Bool → List Bool → Type 0
+IsBit bit bits = bits ≡ [ bit ]
+
+abbrev pub EncodesEntity : Entity → List Bool → Type 0
+EncodesEntity entity = Both (IsNumber 32 entity.version) (IsNumber 32 entity.index)
+
+abbrev pub EncodesChanges : Changes → List Bool → Type 0
+EncodesChanges changes = Both (IsBit changes.dirty) (IsBit changes.added)
+
+abbrev pub EncodesRemoval : Removal → List Bool → Type 0
+EncodesRemoval removal = Both (EncodesEntity removal.entity) (IsBit removal.entity_destroyed)
+
+abbrev pub EncodesEvent : ComponentEvent → List Bool → Type 0
+EncodesEvent event = Both (IsBit (is_added event.kind)) (Both (EncodesEntity event.component) (EncodesEntity event.entity))
+
+abbrev pub EncodesBlocks : {A : Type 0} (Encodes : A → List Bool → Type 0) (previous current : List (List A)) → List Bool → Type 0
+EncodesBlocks Encodes = EncodesImages (EncodesBlock Encodes) []
+
+abbrev pub EncodesSet : (previous current : SetBlocks) → List Bool → Type 0
+EncodesSet previous current = Both (EncodesBlocks (IsNumber 32) previous.0 current.0)
+    (Both (EncodesBlocks EncodesChanges previous.1.0 current.1.0) (EncodesBlocks EncodesRemoval previous.1.1 current.1.1))
+
+abbrev pub no_set : SetBlocks
+no_set = ([], ([], []))
+
+-- Its time, and its first free slot.
+abbrev pub EncodesNumbers : ℕ × ℕ → List Bool → Type 0
+EncodesNumbers numbers = Both (IsNumber 64 numbers.0) (IsNumber 32 numbers.1)
+
+mod _ {I : Type 0} (EncodesAfter : (previous current : I) → List Bool → Type 0) where
+  -- Entities, events, tags, those tags' sets, and what the recorders have.
+  abbrev pub EncodesLists : (previous current : ListsOf I) → List Bool → Type 0
+  EncodesLists previous current = Both (EncodesBlocks EncodesEntity previous.0 current.0)
+      (Both (EncodesBlocks EncodesEvent previous.1.0 current.1.0)
+        (Both (EncodesBlocks EncodesEntity previous.1.1.0 current.1.1.0)
+          (Both (EncodesImages EncodesSet no_set previous.1.1.1.0 current.1.1.1.0) (EncodesAfter previous.1.1.1.1 current.1.1.1.1))))
+
+  abbrev pub EncodesFrame : (previous current : FrameOf I) → List Bool → Type 0
+  EncodesFrame previous current =
+      Both (EncodesNumbers (current.time, current.first_free)) (EncodesLists previous.lists current.lists)
+
+-- ---- A file
+
+-- A component, and its name.
+abbrev pub Name : Type 0
+Name = Entity × List ℕ
+
+abbrev pub name_or_empty : Option (List ℕ) → List ℕ
+name_or_empty None = []
+name_or_empty (Some name) = name
+
+abbrev pub named : World → Entity → Name
+named world id = (id, name_or_empty (name_at world id))
+
+abbrev pub names_of : World → List Name
+names_of world = map (named world) (ids_below world world.entities.used)
+
+abbrev pub EncodesNames : List Name → List Bool → Type 0
+EncodesNames = EncodesItems (λ name. Both (EncodesEntity name.0) (EncodesText name.1))
+
+-- What every file starts with.
+abbrev pub format : ℕ
+format = 8462949156997038081
+
+mod _ {I : Type 0} (EncodesAfter : (previous current : I) → List Bool → Type 0) (nothing : I) where
+  -- What the first frame is relative to.
+  abbrev pub no_frame : FrameOf I
+  no_frame = record { time = 0; first_free = 0; lists = ([], ([], ([], ([], nothing)))) }
+
+  abbrev pub EncodesFrames : List (FrameOf I) → List Bool → Type 0
+  EncodesFrames = EncodesList (EncodesFrame EncodesAfter) (λ _ frame. frame) no_frame
+
+  -- These bytes are the frames, in a file for registries with these components.
+  abbrev pub IsSaved : List Name → List (FrameOf I) → (bytes : List ℕ) → Type 0
+  IsSaved names frames bytes = (bits : List Bool) × (rest : List Bool) × (bits_of bytes ≡ bits ++ rest)
+      × Both (Both (IsNumber 64 format) (EncodesNames names)) (EncodesFrames frames) bits
+
+  -- Any bits may come. If they start with those of frames, the reader gets entries with those.
+  abbrev pub ReadsFrames : {E : Type 0} (old new : Buffer) → Result (List (EntryOf I)) E → Type 0
+  ReadsFrames old new result = (frames : List (FrameOf I)) (bits : List Bool) → EncodesFrames frames bits → IsNext bits old
+      → (entries : List (EntryOf I)) × (result ≡ Ok entries) × (frames_of entries ≡ frames) × (new ≡ past bits old)

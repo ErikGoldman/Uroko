@@ -1,0 +1,89 @@
+//! What plays the frames of a run.
+
+use std::sync::{Arc, Mutex};
+
+use history::{History, RecordError};
+use registry::DirtyFrames;
+
+use crate::chores::Chores;
+use crate::mirror::{Copy, Mirror};
+use crate::model::Model;
+use crate::random::Random;
+use crate::run::Tally;
+use crate::world::{Recorded, World};
+
+const MOST_EDITS: usize = 40;
+
+/// All that a frame depends on besides the registry, so what a game has to keep next to its history. `model` and `copy` are
+/// only there to check against.
+#[derive(Clone, Drop)]
+pub struct Moment {
+    random: Random,
+    pub model: Model,
+    copy: Copy,
+}
+
+#[derive(Drop)]
+pub struct Game {
+    pub world: World,
+    chores: Chores,
+    random: Random,
+    dirty_frames: DirtyFrames<Mirror>,
+    copy: Arc<Mutex<Copy>>,
+}
+
+impl Game {
+    pub fn new(mut random: Random) -> Game {
+        let mut world = World::new();
+        if random.one_in(2) {
+            let owned = [world.keys.height.id(), world.keys.score.id()];
+            world.registry.declare_owned_group(&owned).unwrap();
+        }
+        if random.one_in(2) {
+            assert!(world.registry.watch(world.keys.score.id()));
+        }
+        let chores = Chores::new(&mut world, random.below(5));
+        let copy = Arc::new(Mutex::new(Copy::default()));
+        let mut dirty_frames = DirtyFrames::new();
+        let _ = dirty_frames.subscribe(Mirror { keys: world.keys.clone(), copy: copy.clone() });
+        Game { world, chores, random, dirty_frames, copy }
+    }
+
+    pub fn moment(&self) -> Moment {
+        Moment { random: self.random.clone(), model: self.world.model.clone(), copy: self.copy.lock().unwrap().clone() }
+    }
+
+    /// For a registry that was rewound to when this was the moment.
+    pub fn go_back(&mut self, moment: &Moment) {
+        self.random = moment.random.clone();
+        self.world.model = moment.model.clone();
+        *self.copy.lock().unwrap() = moment.copy.clone();
+        self.world.model.check(&self.world.registry, &self.world.keys, "rewound");
+    }
+
+    /// Plays one frame and records it.
+    pub fn play(&mut self, history: &mut History<Recorded>, time: u64, tally: &mut Tally) {
+        for _ in 0..self.random.below(MOST_EDITS) {
+            self.world.edit(&mut self.random);
+        }
+        if self.random.one_in(2) {
+            self.chores.run(&mut self.world, &mut self.random);
+            tally.job_runs += 1;
+        }
+        self.world.model.check(&self.world.registry, &self.world.keys, "played");
+        // Else the frame has the changes, to be sent after it.
+        if self.random.one_in(2) {
+            self.dirty_frames.broadcast(&mut self.world.registry);
+            self.copy.lock().unwrap().check(&self.world.model);
+            tally.broadcasts += 1;
+        }
+        if self.random.one_in(12) {
+            // The history has no recorder for this one.
+            let unknown = self.world.registry.register::<u8>("Unknown").unwrap().id();
+            assert!(history.record(&self.world.registry, time) == Err(RecordError::NotRecorded(unknown)));
+            assert!(self.world.registry.destroy_component(unknown));
+            tally.refused += 1;
+        }
+        assert!(history.record(&self.world.registry, time).is_ok());
+    }
+}

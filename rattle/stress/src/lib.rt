@@ -1,21 +1,22 @@
-//! Random runs of a registry, its jobs and its snapshots together. Each seed makes one run: a `World` is edited at
-//! random, directly and by jobs on a pool, next to a plain model of what it should hold, and `DirtyFrames` sends each
-//! frame through a `DirtySnapshotTracker` to a `SnapshotReceiver` on a `Link` that loses some, and repeats or delays others.
-//! The registry has to hold what the model does after each frame, and the receiver what the model did at the last frame that
-//! it took. It has to take each frame that it can, and refuse any other for the right reason.
+//! Random runs of a registry, its jobs and its history together. Each seed makes one run: a `World` is edited at random, directly
+//! and by jobs on a pool, next to a plain model of what it should hold, and a `History` records each frame. The registry has to
+//! hold what the model does after each frame, and again after a rewind. The frames after that are then played again, and each has
+//! to come out as it did, to the bit. Another registry is given the frames from a file. A copy that is only told of what is marked
+//! as dirty has to hold what the model does too.
 //!
-//! The crates below prove most of this, but not what `run_jobs` computes, or what a write through `lookup` marks.
+//! The crates below prove most of this, but not what `run_jobs` computes, what a write through `lookup` marks, or that a frame that
+//! was recorded is never refused as damaged.
 
 #![targets("x86_64-linux")]
 // So that a failed assertion says what differed.
 #![dialect(Rust)]
 
 mod chores;
-mod link;
+mod game;
+mod mirror;
 mod model;
 mod random;
 mod run;
-mod serializers;
 #[cfg(test)]
 mod tests;
 mod world;

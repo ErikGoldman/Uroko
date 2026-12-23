@@ -1,124 +1,102 @@
-use bit_buffer::BitBuffer;
-use persist::read_body;
-use registry::DirtyFrames;
-use snapshot::{DirtySnapshotTracker, FrameKind, ReceiveError, Selection, SerializerError, SnapshotReceiver, TrackerError};
+use history::{History, Limit};
 
-use crate::chores::Chores;
-use crate::link::{Link, Packet};
-use crate::model::Model;
+use crate::game::{Game, Moment};
 use crate::random::Random;
-use crate::serializers::serializers;
-use crate::world::World;
-
-const MOST_EDITS: usize = 40;
+use crate::world::Recorded;
 
 /// How often a run came to each thing that it is there to test.
 #[derive(Clone, Default, Debug, PartialEq, Drop)]
 pub struct Tally {
-    pub full: u64,
-    pub deltas: u64,
-    pub failed: u64,
-    pub lost: u64,
-    /// Frames that arrived again, or late, and were refused.
-    pub stale: u64,
     pub job_runs: u64,
-    /// Frames after which the receiver had what the sender has.
-    pub in_sync: u64,
+    /// Frames after which a copy that was only told of dirty values was checked.
+    pub broadcasts: u64,
+    /// Frames that weren't recorded, for a component that has no recorder.
+    pub refused: u64,
+    pub rewinds: u64,
+    /// Frames that were played again after a rewind, and came out the same.
+    pub replayed: u64,
+    /// Frames that another registry was given from a file.
+    pub loaded: u64,
+    /// Frames that were over the limit.
+    pub forgotten: u64,
 }
 
 impl Tally {
     pub fn add(&mut self, other: &Tally) {
-        self.full += other.full;
-        self.deltas += other.deltas;
-        self.failed += other.failed;
-        self.lost += other.lost;
-        self.stale += other.stale;
         self.job_runs += other.job_runs;
-        self.in_sync += other.in_sync;
+        self.broadcasts += other.broadcasts;
+        self.refused += other.refused;
+        self.rewinds += other.rewinds;
+        self.replayed += other.replayed;
+        self.loaded += other.loaded;
+        self.forgotten += other.forgotten;
     }
 }
 
-/// Panics if anything ever differs from the model.
+/// Panics if anything ever differs from the model, or a frame from itself.
 pub fn run(seed: u64, frames: u64) -> Tally {
     let mut random = Random::new(seed);
-    let mut world = World::new();
-    if random.one_in(2) {
-        let owned = [world.keys.height.id(), world.keys.score.id()];
-        world.registry.declare_owned_group(&owned).unwrap();
-    }
-    let mut chores = Chores::new(&mut world, random.below(5));
-    let receivers_keys = world.keys.clone();
-    let mut receiver = SnapshotReceiver::new(serializers(&world.keys), move || receivers_keys.schema());
-    let link = Link::new();
-    let mut dirty_frames = DirtyFrames::new();
-    let (keys, sending) = (world.keys.clone(), link.clone());
-    let full_every = random.below(12) as u64;
-    let tracker = DirtySnapshotTracker::new(serializers(&keys), Selection::every(), move || keys.schema(), full_every, move |frame| {
-        sending.send(frame)
-    });
-    let _ = dirty_frames.subscribe(tracker);
-
+    let mut game = Game::new(Random::new(random.next()));
+    let mut history = History::new(game.world.keys.recorders(), any_limit(&mut random));
+    // At the end of the frame with this time.
+    let mut moments: Vec<Moment> = Vec::new();
     let mut tally = Tally::default();
-    // The model at the last frame that the receiver took, and that frame's count.
-    let mut taken: Option<(Model, u64)> = None;
-    let mut arrived: Vec<BitBuffer> = Vec::new();
-    let mut last_failed = false;
-    for count in 1..=frames {
-        for _ in 0..random.below(MOST_EDITS) {
-            world.edit(&mut random);
+    while (moments.len() as u64) < frames {
+        let next = moments.len() + 1;
+        play_until(&mut game, &mut history, &mut moments, next, &mut tally);
+        if random.one_in(6) {
+            replay(&mut game, &mut history, &mut moments, &mut random, &mut tally);
         }
-        if random.one_in(2) {
-            chores.run(&mut world, &mut random);
-            tally.job_runs += 1;
-        }
-        // A component with no serializer, which a snapshot can't save.
-        let unsaved = if random.one_in(12) { Some(world.registry.register::<u8>("Unsaved").unwrap().id()) } else { None };
-        dirty_frames.broadcast(&mut world.registry);
-        world.model.check(&world.registry, &world.keys, "sender");
-        match link.take() {
-            Packet::Failed(error) => {
-                assert!(Some(error) == unsaved.map(|id| TrackerError::Serializer(SerializerError::NoSerializer(id))));
-                tally.failed += 1;
-                last_failed = true;
-            }
-            Packet::Sent(kind, bits) => {
-                assert!(unsaved.is_none());
-                assert!(!last_failed || kind == FrameKind::Full, "a delta after a failed frame lacks its changes");
-                last_failed = false;
-                match kind {
-                    FrameKind::Full => tally.full += 1,
-                    FrameKind::Delta => tally.deltas += 1,
-                }
-                if random.one_in(10) {
-                    tally.lost += 1;
-                } else {
-                    let follows = matches!(&taken, Some((_, last)) if last + 1 == count);
-                    let result = receiver.receive(read_body(&mut bits.clone()).unwrap());
-                    if kind == FrameKind::Full || follows {
-                        assert!(result.is_ok(), "a frame that the receiver can take was refused: {result:?}");
-                        taken = Some((world.model.rounded(), count));
-                        tally.in_sync += 1;
-                    } else {
-                        assert!(result == Err(ReceiveError::Missed));
-                    }
-                    arrived.push(bits);
-                }
-            }
-        }
-        if taken.is_some() && !arrived.is_empty() && random.one_in(4) {
-            // At most the frame that the receiver has, or one that it couldn't take and still can't.
-            let mut again = arrived[random.below(arrived.len())].clone();
-            assert!(receiver.receive(read_body(&mut again).unwrap()).is_err());
-            tally.stale += 1;
-        }
-        match (&taken, receiver.current()) {
-            (Some((model, _)), Some(current)) => model.check(current, &world.keys, "receiver"),
-            (None, None) => {}
-            _ => panic!("the receiver has a copy once it took a frame"),
-        }
-        if let Some(unsaved) = unsaved {
-            assert!(world.registry.destroy_component(unsaved));
+        if random.one_in(10) {
+            load_elsewhere(&game, &history, &moments, &mut tally);
         }
     }
+    tally.forgotten = frames - history.len() as u64;
     tally
+}
+
+fn any_limit(random: &mut Random) -> Limit {
+    match random.below(3) {
+        0 => Limit::Bytes(usize::MAX),
+        1 => Limit::Bytes(random.below(200_000)),
+        _ => Limit::Time(random.below(20) as u64),
+    }
+}
+
+fn play_until(game: &mut Game, history: &mut History<Recorded>, moments: &mut Vec<Moment>, end: usize, tally: &mut Tally) {
+    while moments.len() < end {
+        game.play(history, moments.len() as u64, tally);
+        moments.push(game.moment());
+    }
+}
+
+/// Goes back to any frame that the history has, and plays those after it again.
+fn replay(game: &mut Game, history: &mut History<Recorded>, moments: &mut Vec<Moment>, random: &mut Random, tally: &mut Tally) {
+    let frames = moments.len();
+    let first_time = history.save(&game.world.registry).unwrap();
+    let place = random.below(history.len());
+    history.rewind(&mut game.world.registry, place).unwrap();
+    history.forget_after(place);
+    moments.truncate(history.time_at(place).unwrap() as usize + 1);
+    game.go_back(moments.last().unwrap());
+    tally.rewinds += 1;
+    tally.replayed += (frames - moments.len()) as u64;
+    play_until(game, history, moments, frames, tally);
+    assert!(history.save(&game.world.registry).unwrap() == first_time, "a frame came out differently when it was played again");
+}
+
+/// Gives a registry that never had any of the frames each of them, from a file.
+fn load_elsewhere(game: &Game, history: &History<Recorded>, moments: &[Moment], tally: &mut Tally) {
+    let keys = &game.world.keys;
+    let file = history.save(&game.world.registry).unwrap();
+    let mut elsewhere = keys.schema();
+    let loaded = History::load(keys.recorders(), Limit::Bytes(0), &elsewhere, file.clone()).unwrap();
+    assert!(loaded.len() == history.len());
+    for place in (0..loaded.len()).rev() {
+        loaded.rewind(&mut elsewhere, place).unwrap();
+        let moment = &moments[loaded.time_at(place).unwrap() as usize];
+        moment.model.check(&elsewhere, keys, "loaded");
+        tally.loaded += 1;
+    }
+    assert!(loaded.save(&elsewhere).unwrap() == file);
 }

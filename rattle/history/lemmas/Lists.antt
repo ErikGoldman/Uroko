@@ -1,0 +1,181 @@
+-- Writing and reading things one after another, for any things that have bits.
+
+mod Lists where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Ok, Result, Some, [], drop, length, refl, take, ℕ, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.bit_buffer.specs use Buffer, Read, append, low_bits, number
+from Rattle.bit_buffer.types use error-BitBufferError as BitBufferError
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.history.specs use Both, EncodesEach, EncodesList, IsNext, IsNumber, Reads, after_each, next_place, past
+from Rattle.history.specs.Lemmas.Reading use append_both, enough_left, number_reads, same_ok, then_reads
+from native.List use drop_of_length-le, get_elem?, length-append, take_of_length-le
+from native.Nat use le-div_iff_mul-le, suc-mul
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub drop_at : {A : Type 0} (items : List A) (place : ℕ) (item : A) → get_elem? items place ≡ Some item
+    → drop place items ≡ item ∷ drop (place + 1) items
+drop_at [] _ _ found = absurd (grind only found)
+drop_at (first ∷ rest) zero item found = grind only found
+drop_at (first ∷ rest) (suc place) item found =
+    drop_at rest place item found ∙ ap (λ k. item ∷ drop k (first ∷ rest)) {x = suc (place + 1)} (omega)
+
+pub take_snoc : {A : Type 0} (items : List A) (place : ℕ) (item : A) → get_elem? items place ≡ Some item
+    → take (place + 1) items ≡ take place items ++ [ item ]
+take_snoc [] _ _ found = absurd (grind only found)
+take_snoc (first ∷ rest) zero item found = grind only found
+take_snoc (first ∷ rest) (suc place) item found =
+    ap (λ k. take k (first ∷ rest)) {x = suc place + 1} {y = suc (place + 1)} (omega)
+    ∙ ap (λ it. first ∷ it) (take_snoc rest place item found)
+
+-- Where the state is only a place.
+pub places : {A : Type 0} (items : List A) (from : ℕ) → after_each next_place from items ≡ from + length items
+places [] from = omega
+places (_ ∷ rest) from = places rest (from + 1) ∙ omega
+
+mod _ {S A : Type 0} (Encodes : S → A → List Bool → Type 0) (next : S → A → S) where
+  pub after_snoc : (state : S) (items : List A) (item : A)
+      → after_each next state (items ++ [ item ]) ≡ next (after_each next state items) item
+  after_snoc state [] item = refl
+  after_snoc state (first ∷ rest) item = after_snoc (next state first) rest item
+
+  pub each_snoc : (state : S) (items : List A) (item : A) (bits here : List Bool)
+      → EncodesEach Encodes next state items bits → Encodes (after_each next state items) item here
+      → EncodesEach Encodes next state (items ++ [ item ]) (bits ++ here)
+  each_snoc state [] item bits here is encodes = (here, [], encodes, refl, ap (λ it. it ++ here) is ∙ sym (append-nil here))
+  each_snoc state (first ∷ rest) item bits here (front, back, one, others, is) encodes =
+      (front, back ++ here, one, each_snoc (next state first) rest item back here others encodes,
+        ap (λ it. it ++ here) is ∙ append_assoc front back here)
+
+  -- ---- Writing
+
+  -- The first `count` items have been written.
+  abbrev pub WrittenTo : S → List A → (start now : Buffer) → (count : ℕ) → Type 0
+  WrittenTo state items start now count =
+      (bits : List Bool) × EncodesEach Encodes next state (take count items) bits × (now ≡ append start bits)
+
+  pub none_written : (state : S) (items : List A) (start : Buffer) → WrittenTo state items start start 0
+  none_written state items start = ([], refl, ap (λ bits. record { bits = bits; cursor = start.cursor }) (sym (append-nil start.bits)))
+
+  pub one_written : (state : S) (items : List A) (start now after : Buffer) (count : ℕ) (item : A)
+      → WrittenTo state items start now count → get_elem? items count ≡ Some item
+      → (bits : List Bool) → Encodes (after_each next state (take count items)) item bits → after ≡ append now bits
+      → WrittenTo state items start after (count + 1)
+  one_written state items start now after count item (bits, each, now_is) found here encodes after_is =
+      (bits ++ here,
+        subst (λ them. EncodesEach Encodes next state them (bits ++ here)) (sym (take_snoc items count item found))
+          (each_snoc state (take count items) item bits here each encodes),
+        after_is ∙ ap (λ it. append it here) now_is ∙ append_both start bits here)
+
+  pub all_written : (state : S) (items : List A) (old start now : Buffer) (count : ℕ)
+      → length items < 2 ^ 32 → start ≡ append old (low_bits 32 (length items))
+      → WrittenTo state items start now count → length items ≤ count
+      → (bits : List Bool) × EncodesList Encodes next state items bits × (now ≡ append old bits)
+  all_written state items old start now count few start_is (bits, each, now_is) all =
+      let low = low_bits 32 (length items) in
+      (low ++ bits,
+        (low, bits, (few, refl), subst (λ them. EncodesEach Encodes next state them bits) (take_of_length-le items all) each, refl),
+        now_is ∙ ap (λ it. append it bits) start_is ∙ append_both old low bits)
+
+  -- ---- Reading
+
+  -- What has been read so far, and, if the bits are a list's, where in it the reader is.
+  pub record ReadTo (state : S) (start now : Buffer) (read : List A) (count end : ℕ) : Type 0 where
+    pub length_is : length read ≡ count
+    pub table : (items : List A) (bits : List Bool) → EncodesList Encodes next state items bits → IsNext bits start
+        → (end ≡ length items) × (read ≡ take count items)
+          × ((left : List Bool) × EncodesEach Encodes next (after_each next state read) (drop count items) left
+              × IsNext left now × (past left now ≡ past bits start))
+
+  pub none_read : (state : S) (start middle : Buffer) (result : Result ℕ BitBufferError) (end : ℕ)
+      → Read 32 start middle result (λ value bits. value ≡ number bits) → result ≡ Ok end
+      → ReadTo state start middle [] 0 end
+  none_read state start middle result end reads is_ok = record {
+    length_is = refl;
+    table = λ items bits (low, rest, is_count, each, is) following.
+      let (is_length, after, ends) = then_reads {Encodes = IsNumber 32} low rest start middle result (length items)
+            (number_reads 32 omega start middle result reads) is_count (subst (λ it. IsNext it start) is following) in
+      (same_ok end (length items) is_ok is_length, refl, (rest, each, after, ends ∙ ap (λ it. past it start) (sym is)));
+  }
+
+  pub record AtItem (state : S) (start now : Buffer) (count : ℕ) (items : List A) (bits : List Bool) (read : List A) : Type 0 where
+    pub item : A
+    pub at_item : get_elem? items count ≡ Some item
+    pub here : List Bool
+    pub there : List Bool
+    pub encodes : Encodes (after_each next state read) item here
+    pub others : EncodesEach Encodes next (next (after_each next state read) item) (drop (count + 1) items) there
+    pub following : IsNext (here ++ there) now
+    pub ends : past (here ++ there) now ≡ past bits start
+
+  pub at_item : (state : S) (start now : Buffer) (read : List A) (count end : ℕ) → ReadTo state start now read count end → count < end
+      → (items : List A) (bits : List Bool) → EncodesList Encodes next state items bits → IsNext bits start
+      → AtItem state start now count items bits read
+  at_item state start now read count end so below items bits encodes following =
+      let (end_is, _, (left, each, left_next, ends)) = so.table items bits encodes following in
+      let (item, found) = has_some items count (omega only (below, end_is)) in
+      let (here, there, one, others, is) =
+            subst (λ them. EncodesEach Encodes next (after_each next state read) them left) (drop_at items count item found) each in
+      record {
+        item = item; at_item = found; here = here; there = there; encodes = one; others = others;
+        following = subst (λ it. IsNext it now) is left_next;
+        ends = ap (λ it. past it now) (sym is) ∙ ends;
+      }
+
+  pub one_read : {E : Type 0} (state : S) (start now after : Buffer) (read : List A) (count end : ℕ) (result : Result A E) (item : A)
+      → ReadTo state start now read count end → count < end
+      → Reads (Encodes (after_each next state read)) now after result → result ≡ Ok item
+      → ReadTo state start after (read ++ [ item ]) (count + 1) end
+  one_read state start now after read count end result item so below reads is_ok = record {
+    length_is = omega only (length-append read [ item ], so.length_is);
+    table = λ items bits encodes following.
+      let (end_is, read_is, _) = so.table items bits encodes following in
+      let it = at_item state start now read count end so below items bits encodes following in
+      let (is_ok', after_next, ends) = then_reads {Encodes = Encodes (after_each next state read)} it.here it.there now after result it.item
+            reads it.encodes it.following in
+      let same : item ≡ it.item = same_ok item it.item is_ok is_ok' in
+      (end_is,
+        (λ i. read_is i ++ [ same i ]) ∙ sym (take_snoc items count it.item it.at_item),
+        (it.there,
+          subst (λ state'. EncodesEach Encodes next state' (drop (count + 1) items) it.there)
+            (ap (next (after_each next state read)) (sym same) ∙ sym (after_snoc state read item)) it.others,
+          after_next, ends ∙ it.ends));
+  }
+
+  pub all_read : (state : S) (start now : Buffer) (read : List A) (count end : ℕ) → ReadTo state start now read count end → end ≤ count
+      → (items : List A) (bits : List Bool) → EncodesList Encodes next state items bits → IsNext bits start
+      → (read ≡ items) × (now ≡ past bits start)
+  all_read state start now read count end so all items bits encodes following =
+      let (end_is, read_is, (left, each, _, ends)) = so.table items bits encodes following in
+      let every : length items ≤ count = omega only (all, end_is) in
+      let nothing : left ≡ [] = subst (λ them. EncodesEach Encodes next (after_each next state read) them left) (drop_of_length-le items every) each in
+      (read_is ∙ take_of_length-le items every,
+        ap (λ cursor. record { bits = now.bits; cursor = cursor }) {x = now.cursor} {y = now.cursor + length left}
+          (omega only (ap length nothing)) ∙ ends)
+
+  -- ---- The count is never more than the bits after it could hold
+
+  pub fewest_in_each : (fewest : ℕ) → ((state : S) (item : A) (bits : List Bool) → Encodes state item bits → fewest ≤ length bits)
+      → (state : S) (items : List A) (bits : List Bool) → EncodesEach Encodes next state items bits → length items * fewest ≤ length bits
+  fewest_in_each fewest each_fewest state [] bits _ = omega
+  fewest_in_each fewest each_fewest state (item ∷ rest) bits (here, there, one, others, is) =
+      let first = each_fewest state item here one in
+      let after = fewest_in_each fewest each_fewest (next state item) rest there others in
+      subst (λ n. n ≤ length bits) (sym (suc-mul (length rest) fewest))
+        (omega only (first, after, ap length is ∙ length-append here there))
+
+  pub count_fits : (fewest : ℕ) → 0 < fewest
+      → ((state : S) (item : A) (bits : List Bool) → Encodes state item bits → fewest ≤ length bits)
+      → (state : S) (start now : Buffer) (result : Result ℕ BitBufferError) (end remaining : ℕ)
+      → Read 32 start now result (λ value bits. value ≡ number bits) → result ≡ Ok end
+      → remaining ≡ length now.bits - now.cursor
+      → (items : List A) (bits : List Bool) → EncodesList Encodes next state items bits → IsNext bits start
+      → end ≤ remaining / fewest
+  count_fits fewest positive each_fewest state start now result end remaining reads is_ok left items bits encodes following =
+      let (end_is, _, (rest, each, after, _)) = (none_read state start now result end reads is_ok).table items bits encodes following in
+      let enough = enough_left rest now after in
+      let all = fewest_in_each fewest each_fewest state items rest each in
+      subst (λ n. n ≤ remaining / fewest) (sym end_is)
+        ((le-div_iff_mul-le positive).1 (omega only (all, enough, left)))

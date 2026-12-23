@@ -7,8 +7,8 @@ fn random_runs_hold_what_the_model_does() {
         total.add(&run(seed, 60));
     }
     // Else the runs would be testing less than they say.
-    assert!(total.full > 300 && total.deltas > 1000 && total.failed > 100 && total.lost > 100);
-    assert!(total.job_runs > 1000 && total.in_sync > 1500);
+    assert!(total.job_runs > 1000 && total.broadcasts > 1000 && total.refused > 100);
+    assert!(total.rewinds > 300 && total.replayed > 1000 && total.loaded > 1000 && total.forgotten > 500, "{total:?}");
 }
 
 #[test]
