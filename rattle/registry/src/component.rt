@@ -195,6 +195,10 @@ impl Component {
     }
 
     /// Lends the values and their changes, but not which entities have them.
+    ///
+    /// Whatever gives out a `&mut` of one of these values has to mark it as dirty first, as `Write` and `Run` do: a value that
+    /// changed unmarked is in no delta, so a client keeps the old one. No contract says so of all that is written, since none can
+    /// say what a borrower will do with a loan. So prove it of each method that does, and have `stress` write through it.
     pub(crate) fn lend<'a, T>(&'a mut self, key: &TypeKey<T>) -> (&'a mut [T], Changing<'a>)
         requires { specs.kind_of self.old.values ≡ Some key.now.component }
         ensures values { result.0.old ≡ specs.typed_items key.now this-call.ends self.old.values }

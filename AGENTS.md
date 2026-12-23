@@ -12,6 +12,20 @@ C++ Dear ImGui debugger, built with CMake from the repository's root.
   structural.
 - Never run two Bazel builds against the same output base at once.
 
+## Dirty flags
+
+A delta snapshot has only what is marked as dirty, so a write that marks nothing leaves clients with an old value, silently,
+until a full snapshot. Each method that writes is proved to mark what it writes, but no contract says that every write is through
+one of them.
+
+- In `registry`, anything that gives out a `&mut` of a component's value must mark it first. `Component::lend` gives the raw
+  values, so look at each of its callers. Today a lent value is written only through `Write::write_at`, `Write::write` and
+  `Run::write_at`, in `registry/src/view.rt`.
+- A new way to write needs all three: a contract that says that it marks, a planted bug that shows that the contract has teeth,
+  and a use in `stress`, which compares clients with a plain model.
+- Clear dirty flags only in `DirtyFrames::broadcast`, or right after a snapshot is taken.
+- Components that are sent mustn't change through a shared reference, as an atomic or a `Mutex` can: nothing marks that.
+
 ## Parity with the C++ reference
 
 The C++ reference library is at commit `d5cca47` of this repository's history. The differential test (`rattle/difftest`), the

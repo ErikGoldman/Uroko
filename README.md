@@ -110,6 +110,10 @@ many frames and deltas between, and clears the dirty flags. `receiver.receive(bo
 `capture_delta` and `apply_delta` are what these are made of. If you use them yourself, clear the sender's dirty flags right
 after each snapshot and at no other time, since a delta holds everything that changed since they were last cleared.
 
+A delta has only the values that are marked as dirty, and a value is marked when it is lent as `&mut`. So a component that can
+change through a shared reference, such as one with an `AtomicU32` or a `Mutex` in it, can change without being sent. Don't send
+such components, or write to them only through `&mut`.
+
 ### Proving your own code
 
 The example is proved the same way the library is, and it shows what that takes:
@@ -218,7 +222,8 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   through `lookup(write(..))`, and those of the jobs in a `Jobs`. It assumes that:
   - no component is registered or unregistered in between, and no entity index has its versions wrap round, which takes
     2^32 - 1 destroys of it;
-  - the client has one tracker's frames, fewer than 2^64 of them.
+  - the client has one tracker's frames, fewer than 2^64 of them;
+  - no component's values change through a shared reference, as an atomic's can. A proof can't see such a change.
 - **What a client must take:** that is proved if each schema has a component of the same name and kind for each that is saved,
   has no jobs, and has no entity of its own that is dead on the server. A frame can still be refused with `WrongSerializer`,
   if a serializer's key isn't a clone of its registry's: keys are recognized by address, which no contract speaks of. Like
