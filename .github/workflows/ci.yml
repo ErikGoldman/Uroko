@@ -53,7 +53,7 @@ jobs:
 
       # Proving Rattle's standard library is most of a first build, and its results only change with the compiler.
       - name: Restore Bazel's disk cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/bazel-disk
           key: bazel-disk-${{ env.RATTLE_COMMIT }}-${{ hashFiles('rattle/**/BUILD.bazel', 'rattle/MODULE.bazel') }}
