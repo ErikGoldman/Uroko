@@ -189,6 +189,7 @@ impl<'a, T> Write<'a, T> {
     /// for as many threads to walk at once. Each run reaches only its own members' values.
     pub fn into_runs(self, count: usize) -> Vec<Run<'a, T>>
         ensures cuts { specs.AreCutFrom self result }
+        ensures distinct { specs.NoneTwice self.members }
         ensures as_many { length result ≡ max count 1 }
         ensures evenly {
             (place : ℕ) (run : _) → get_elem? result place ≡ Some run
@@ -212,6 +213,7 @@ impl<'a, T> Write<'a, T> {
     /// All of the members as one run.
     fn into_run(self) -> Run<'a, T>
         ensures { result ≡ specs.all_of self }
+        ensures distinct { specs.NoneTwice self.members }
     {
         let front = self.front();
         let (members, changes) = self.changes.into_parts();
@@ -252,6 +254,8 @@ impl<'a, T> Model for Run<'a, T> {
 impl<'a, T> Run<'a, T> {
     pub fn len(&self) -> usize
         ensures { result ≡ length self.now.lent.members }
+        ensures values { length self.now.lent.values.old ≡ length self.now.lent.members }
+        ensures changes { length self.now.lent.changes.old ≡ length self.now.lent.members }
     {
         self.members.len()
     }
@@ -265,27 +269,31 @@ impl<'a, T> Run<'a, T> {
     }
 
     /// The live entity at the position, and where a walk of all of the component's members is there.
-    pub fn walked(&self, position: usize) -> Option<(Entity, Walked)>
-        ensures { specs.FindsAt self.now.lent.alive (get_elem? self.now.lent.members position) (specs.entity_of result) }
-        ensures walked { (it : _) → result ≡ Some it → it.1 ≡ record { index = it.0.index; position = self.now.start + position } }
+    pub fn walked(&self, position: usize) -> (Entity, Walked)
+        requires { position < length self.now.lent.members }
+        ensures { specs.FindsAt self.now.lent.alive (get_elem? self.now.lent.members position) (Some result.0) }
+        ensures walked { result.1 ≡ record { index = result.0.index; position = self.now.start + position } }
     {
-        if position >= self.members.len() {
-            return None;
-        }
         let entity = self.entities.live_at(self.members[position]);
-        Some((entity, Walked::new(entity.index(), self.start + position)))
+        (entity, Walked::new(entity.index(), self.start + position))
     }
 
     /// The value at the position, which is marked dirty.
-    pub fn write_at(&mut self, position: usize) -> Option<&mut T>
-        ensures { specs.WritesAt self.old.lent position result self.new.lent }
+    pub fn write_at(&mut self, position: usize) -> &mut T
+        requires { position < length self.old.lent.members }
+        ensures { specs.LentWritesAt self.old.lent position result self.new.lent }
         ensures start { self.new.start ≡ self.old.start }
     {
-        if position >= self.members.len() {
-            return None;
-        }
         self.changes[position].dirty = true;
-        Some(&mut self.values[position])
+        &mut self.values[position]
+    }
+
+    /// Ends the loan, which leaves what was written.
+    pub fn finish(self)
+        ensures { specs.IsFinished self.lent }
+    {
+        let Run { entities: _, whole: _, front: _, start: _, members: _, values, changes } = self;
+        let _ = (values, changes);
     }
 
     fn split(self, middle: usize) -> (Run<'a, T>, Run<'a, T>)

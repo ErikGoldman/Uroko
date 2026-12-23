@@ -2,12 +2,18 @@
 
 use core::marker::Unconditional;
 
+use parallel::Pool;
 use registry::{Ask, Entry, Lent, Shareable, Shared, Write, Writes, each_listed};
+use schedule::Threading;
 use storage::{Entity, EntityStore};
 
 use crate::Job;
 use crate::receipt::Receipt;
 use crate::stage::{HiddenTurn, Taker, Turn, Typed, hidden, offer_to, show_to, take_ready};
+use crate::together::{Bodies, run_turns};
+
+ghost { from Rattle.jobs.specs.Lemmas.Splitting use split_marked };
+ghost { from native.List use get_elem? };
 
 /// A job whose request writes the component that it walks, and only reads others, so that the members of that
 /// component can be cut into runs for threads to walk at once.
@@ -65,8 +71,8 @@ where
         match listed {
             None => {
                 let threads = self.job.threads_for(write.len());
-                for run in write.into_runs(threads) {
-                    pieces.push(hidden(Piece::<'a, T, B, F> { job, run, rest: B::copied(&rest), body }));
+                for piece in cut::<T, B, F>(job, write, &rest, body, threads) {
+                    pieces.push(hidden(piece));
                 }
             }
             Some(listed) => {
@@ -76,6 +82,72 @@ where
         }
         Some(pieces)
     }
+}
+
+/// A body for `run_together` that several threads call at once, each for its own run of the members of the component that the request
+/// writes. It leaves what one thread that calls it for each entity in turn does.
+#[derive_where(Drop)]
+pub struct Split<'a, F> {
+    pub body: &'a F,
+    pub threading: Threading,
+}
+
+impl<'a, T, B, F, C, G> Bodies<'a, ((Writes<T>, B), C)> for (Split<'a, F>, G)
+where
+    T: Send + Sync + 'static,
+    B: Shareable + 'static,
+    F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
+    C: Ask + 'static,
+    G: Bodies<'a, C> + Drop,
+{
+    ghost Ran = {
+        λ bodies entities query.
+          specs.RunsWhole B-Ask.Gives B-Ask.keeps (λ item. record { field-0 = item }) (λ body given. F-Fn.post body given tt) bodies.0.body.now
+              B-Ask.walks_members B-Ask.is_called_once B-Ask.finds B-Ask.lent_with B-Ask.Settled entities query.0
+          × G-Bodies.Ran bodies.1 entities query.1
+    };
+    ghost marked = {
+        λ bodies entities query ran.
+          let one = split_marked B-Ask.Gives B-Ask.keeps (λ item. record { field-0 = item }) (λ body given. F-Fn.post body given tt) bodies.0.body.now
+                B-Ask.walks_members B-Ask.is_called_once B-Ask.finds B-Ask.lent_with B-Ask.Settled B-Ask.Wrote B-Ask.marks.starts B-Ask.marks.gives
+                entities query.0 ran.0 in
+          let others = G-Bodies.marked bodies.1 entities query.1 ran.1 in
+          ((one.0, others.0), (one.1, others.1), (one.2, others.2))
+    };
+
+    fn is_empty(&self) -> bool {
+        false
+    }
+
+    #[partial]
+    fn run<P: Pool>(self, job: usize, entities: &'a EntityStore, query: ((Option<Write<'a, T>>, B::Query<'a>), C::Query<'a>), pool: Option<&P>) {
+        let (Split { body, threading }, rest) = self;
+        let ((write, read), others) = query;
+        let Some(write) = write else { return };
+        let threads = threading.threads_for(write.len());
+        let pieces = cut::<T, B, F>(job, write, &read, body, threads);
+        B::finish(read);
+        let is_last = rest.is_empty();
+        run_turns(pieces, is_last, move || ensures { C-Ask.ready others ≡ true → G-Bodies.Ran rest entities.now.entities others } panics_only_if { ⊤ } {
+            rest.run(job.saturating_add(1), entities, others, pool)
+        }, pool);
+    }
+}
+
+/// The job's members cut into as many pieces, each of which may run on a thread of its own.
+#[partial]
+fn cut<'a, T, B, F>(job: usize, write: Write<'a, T>, rest: &B::Query<'a>, body: &'a F, threads: usize) -> Vec<Piece<'a, T, B, F>>
+where
+    T: Send + Sync + 'static,
+    B: Shareable + 'static,
+    ensures { (runs : _) × specs.AreCutFrom write runs × specs.Covers (λ run piece. (piece.run ≡ run) × (piece.rest ≡ rest.now) × (piece.body.now ≡ body.now)) runs result }
+    ensures distinct { specs.NoneTwice write.members }
+{
+    let mut pieces = Vec::new();
+    for run in write.into_runs(threads) {
+        pieces.push(Piece::<'a, T, B, F> { job, run, rest: B::copied(rest), body });
+    }
+    pieces
 }
 
 /// One run of the job's members, for one thread.
@@ -93,12 +165,20 @@ where
     B: Shareable + 'static,
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional + Drop + Send + Sync + 'static,
 {
+    ghost Did = {
+        λ piece. B-Ask.ready piece.rest ≡ true
+          → specs.LeavesEach (specs.CalledOn B-Ask.Gives B-Ask.keeps (λ entity value item. F-Fn.post piece.body.now (entity, record { field-0 = (value, item) }) tt)
+                piece.run.lent.alive piece.rest) piece.run.lent
+    };
+
     #[partial]
     fn run(self) -> Receipt
         panics_only_if { ⊤ }
     {
         let Piece { job, mut run, mut rest, body } = self;
-        Receipt::of_call(job, || walk::<T, B, F>(&mut run, &mut rest, body))
+        let receipt = Receipt::of_call(job, || walk::<T, B, F>(&mut run, &mut rest, body));
+        run.finish();
+        receipt
     }
 }
 
@@ -109,24 +189,34 @@ where
     T: Send + Sync + 'static,
     B: Shareable + 'static,
     F: for<'r> Fn(Entity, Entry<'r, (Writes<T>, B)>) + Unconditional,
+    ensures each {
+        B-Ask.ready rest.old ≡ true
+        → specs.EachRow (specs.CalledOn B-Ask.Gives B-Ask.keeps (λ entity value item. F-Fn.post body.now (entity, record { field-0 = (value, item) }) tt)
+              run.old.lent.alive rest.old)
+            run.old.lent.members run.old.lent.values.old run.new.lent.values.old run.old.lent.changes.old run.new.lent.changes.old
+    }
+    ensures lent { specs.SameLoan run.old.lent run.new.lent }
     panics_only_if { ⊤ }
 {
     // `take_ready` saw to it. Asked once here, it needn't be asked for each entity.
     if !B::is_ready(rest) {
         return;
     }
-    let lined_up = run.count_lined_up::<B>(rest);
-    for position in 0..lined_up {
-        let Some((entity, walked)) = run.walked(position) else { continue };
-        let Some(place) = B::find_lined_up(rest, walked) else { continue };
-        let Some(value) = run.write_at(position) else { continue };
-        body(entity, Entry((value, B::take(rest, place))));
-    }
-    for position in lined_up..run.len() {
-        let Some((entity, walked)) = run.walked(position) else { continue };
-        let Some(place) = B::find_held(rest, B::owns_none(), walked) else { continue };
-        let Some(value) = run.write_at(position) else { continue };
-        body(entity, Entry((value, B::take(rest, place))));
+    let known = run.count_lined_up::<B>(rest);
+    let count = run.len();
+    let mut start = 0;
+    while start < count {
+        // Chosen once for a stretch, as in a walk on one thread.
+        let (end, lined_up) = if start < known { (known, true) } else { (count, false) };
+        for position in start..end {
+            let (entity, walked) = run.walked(position);
+            let place = if lined_up { B::find_lined_up(rest, walked) } else { B::find_held(rest, B::owns_none(), walked) };
+            if let Some(place) = place {
+                let value = run.write_at(position);
+                body(entity, Entry((value, B::take(rest, place))));
+            }
+        }
+        start = end;
     }
 }
 

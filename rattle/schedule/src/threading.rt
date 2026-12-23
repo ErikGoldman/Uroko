@@ -43,7 +43,9 @@ impl Threading {
         ranges
     }
 
-    fn threads_for(self, entity_count: usize) -> usize
+    /// How many threads to give this many entities to: one for each `min_entities_per_thread` of them or part of that, but no more than
+    /// `max_threads`, and always at least one.
+    pub fn threads_for(self, entity_count: usize) -> usize
         ensures value { result ≡ specs.threads self.max_threads self.min_entities_per_thread entity_count }
         ensures positive { 0 < result }
     {

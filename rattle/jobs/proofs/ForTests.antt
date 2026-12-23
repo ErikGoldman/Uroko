@@ -3,17 +3,55 @@
 from RattleGenerated.Prelude use ThisTarget
 mod ForTests ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Bool, false, inl, inr, refl, true, ◌&&◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, not, refl, true, ⊤, ℕ, ◌&&◌, ◌||◌, ◌≡◌, ◌∷◌
 use Rattle.jobs.crate.needs as needs
 from Rattle.jobs.specs.Lemmas.Mapping use maps_alike, maps_each
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
-from std.Path use ap, sym, ◌∙◌
+from Rattle.jobs.specs use Entities, Entity, IsCalledFor, PairGives, PostOf, RanFor, RunsWhole
+from Rattle.registry.specs use Calls, GivesValue, IsSettled, Lent, Uses, first_some, is_some, part_alive, part_finds, part_has, part_lent
+from RattleOwnership.References use MutValue
+from std.Path use ap, subst
 from Rattle.jobs.crate.closures use
-    tests-together-map_three-closure-1-FnMut-members, tests-together-map_three-closure-2-FnMut-members, tests-together-map_three-closure-3-FnMut-members
+    tests-together-map_three-closure-1-FnMut-members, tests-together-map_three-closure-2-FnMut-members, tests-together-map_three-closure-3-FnMut-members, tests-together-map_split_beside-closure-1-Fn-members, tests-together-map_split_beside-closure-2-FnMut-members
 
 both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
 both true _ it = (refl, it)
 both false _ it = absurd (grind only it)
+
+-- A request with nothing beside the component that it writes runs as that component's own does.
+alone_calls {𝓁} : {T Body Entry : Type 0} (entry : MutValue T × ⊤ → Entry) (post : Body → Entity × Entry → ⊤ → Body → Type 𝓁)
+    (called : List Entity) (old new : (Option (Lent T) × ⊤) × Body)
+    → Calls (Uses (PairGives (λ old _ _ new. new ≡ old)) entry post) old called new
+    → Calls (Uses GivesValue (λ value. entry (value, tt)) post) (old.0.0, old.1) called (new.0.0, new.1)
+alone_calls entry post [] old new same = record { lower = ap (λ it. (it.0.0, it.1)) same.lower }
+alone_calls entry post (entity ∷ rest) old new (item, next, (given, posts), calls) =
+    (item.0, (next.0.0, next.1), (given.0, posts), alone_calls entry post rest next new calls)
+
+and_true : (a : Bool) → (a && true) ≡ a
+and_true true = refl
+and_true false = refl
+
+or_false : (a : Bool) → (a || false) ≡ a
+or_false true = refl
+or_false false = refl
+
+first_or_none : {A : Type 0} (first : Option A) → first_some first None ≡ first
+first_or_none None = refl
+first_or_none (Some _) = refl
+
+alone_ran {𝓁} : {T Body Entry : Type 0} (entry : MutValue T × ⊤ → Entry) (post : Body → Entity × Entry → Type 𝓁) (body : Body) (entities : Entities)
+    (query : Option (Lent T) × ⊤)
+    → RunsWhole (λ old _ _ new. new ≡ old) (λ _ _. true) entry post body (λ _. false) (λ _. false) (λ _ _. true) (λ _. None) (λ _. ⊤) entities query
+    → RanFor (Uses GivesValue (λ value. entry (value, tt)) (PostOf post)) IsSettled query.0 (record { old = body; new = body })
+        (IsCalledFor (λ query. part_has (part_lent query)) (λ query. part_finds (part_lent query)) (λ query. is_some (part_lent query))
+          (λ query. not (is_some (part_lent query))) (λ query. part_alive (part_lent query)) entities query.0 None)
+alone_ran entry post body entities query (called, left, calls, settled, are_called) =
+    ( called, left.0, alone_calls entry (PostOf post) called (query, body) (left, body) calls, settled.0,
+      subst (λ (it : ((ℕ → Bool) × (Entity → Bool)) × (Bool × Bool) × Option Entities).
+          IsCalledFor (λ (_ : ⊤). it.0.0) (λ _. it.0.1) (λ _. it.1.0) (λ _. it.1.1) (λ _. it.2) entities tt None called)
+        (λ i. (((λ member. and_true (part_has (part_lent query.0) member) i), (λ entity. and_true (part_finds (part_lent query.0) entity) i)),
+          (or_false (is_some (part_lent query.0)) i, or_false (not (is_some (part_lent query.0))) i), first_or_none (part_alive (part_lent query.0)) i))
+        are_called )
 
 mod _ {𝓁} ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
   pub tests-together-map_three-returns-clause-first : needs.tests-together-map_three-returns-clause-first-goal {𝓁}
@@ -71,3 +109,29 @@ mod _ {𝓁} ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : regi
           (λ entity. (same entity).1) (one.second on_pool) (other.second on_none) entity,
         maps_alike (λ entity was. generics.H-Fn.post a.third (entity, was)) a.keys.2.now a.others_keys.2.now ends a.one.old a.one.new a.other.old a.other.new only.2
           (λ entity. (same entity).2) (one.third on_pool) (other.third on_none) entity )
+
+  pub tests-together-map_split_beside-returns-clause-second : needs.tests-together-map_split_beside-returns-clause-second-goal {𝓁}
+  tests-together-map_split_beside-returns-clause-second generics known done =
+      let (packed, regrouped, query, filled, ready, ran, leaves) = known.run_together.ensures.ran done in
+      maps_each (λ item. record { field-0 = item })
+        (tests-together-map_split_beside-closure-2-FnMut-members generics.P.Value generics.F.Value generics.G.Value generics.P-Pool generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.F-Clone generics.G-Clone (record {})).post
+        (λ entity was. generics.G-Fn.post known.args.second (entity, was))
+        known.args.keys.1.now known.write-2.result.field-0 known.this-call.ends known.args.registry.old packed known.args.registry.new
+        (record { old = record { second = known.args.second }; new = known.borrow-run_together.new })
+        (ap (λ it. it.field-0) known.write-2.ensures.value) known.requires.1 known.run_together.ensures.keys known.run_together.ensures.entities
+        regrouped (query.1.0, filled.1.0, (both _ _ (both _ _ ready).1).0, ran.1.0, leaves.1.0)
+        λ after entity item did. let (gives, same) = did.lower in ((λ i. record { second = same i }), gives)
+
+  pub tests-together-map_split_beside-returns-clause-first : needs.tests-together-map_split_beside-returns-clause-first-goal {𝓁}
+  tests-together-map_split_beside-returns-clause-first generics known done =
+      let (packed, regrouped, query, filled, ready, ran, leaves) = known.run_together.ensures.ran done in
+      let one = tests-together-map_split_beside-closure-1-Fn-members generics.P.Value generics.F.Value generics.G.Value generics.P-Pool generics.F-Fn generics.F-Drop generics.G-Fn generics.G-Drop generics.F-Clone generics.G-Clone (record {}) in
+      let body : _ = record { first = known.args.first } in
+      maps_each (λ item. record { field-0 = (item, tt) })
+        (PostOf λ body given. one.post body given tt)
+        (λ entity was. generics.F-Fn.post known.args.first (entity, was))
+        known.args.keys.0.now known.write.result.field-0 known.this-call.ends known.args.registry.old packed known.args.registry.new
+        (record { old = body; new = body })
+        (ap (λ it. it.field-0) known.write.ensures.value) known.requires.0 known.run_together.ensures.keys known.run_together.ensures.entities
+        regrouped (query.0.0, filled.0.0, (both _ _ (both _ _ ready).0).0, alone_ran (λ item. record { field-0 = item }) (λ body given. one.post body given tt) body known.args.registry.old.entities.entities query.0 ran.0, leaves.0.0)
+        λ after entity item (gives, same). (same, gives.lower)

@@ -124,6 +124,7 @@ impl<'a> Changing<'a> {
         ensures members { result.0.now ≡ self.members }
         ensures changes { result.1 ≡ self.changes }
         ensures paired { length result.1.old ≡ length result.0.now }
+        ensures distinct { specs.NoneTwice result.0.now }
     {
         let _ = self.positions;
         (self.members, self.changes)

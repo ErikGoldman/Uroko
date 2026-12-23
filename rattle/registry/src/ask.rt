@@ -1104,44 +1104,62 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
 /// A request whose terms only read, so that each of several threads may hold a copy of its query, as the pieces of a
 /// job split across threads do.
 pub trait Shareable: Ask {
-    fn copied<'a>(query: &Self::Query<'a>) -> Self::Query<'a>;
+    /// That giving an item changes nothing of what the query holds.
+    ghost unchanged: { (old : Self-Query) (index : ℕ) (item : Self-Item) (new : Self-Query) → Self-Ask.Gives old index item new → new ≡ old };
+
+    fn copied<'a>(query: &Self::Query<'a>) -> Self::Query<'a>
+        ensures { result ≡ query.now };
 }
 
 impl Shareable for () {
+    ghost unchanged = { λ _ _ _ _ given. given };
+
     fn copied<'a>(_: &()) {}
 }
 
 impl<A: Shareable, B: Shareable> Shareable for (A, B) {
+    ghost unchanged = { λ old index item new given i. (A-Shareable.unchanged old.0 index item.0 new.0 given.0 i, B-Shareable.unchanged old.1 index item.1 new.1 given.1 i) };
+
     fn copied<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> (A::Query<'a>, B::Query<'a>) {
         (A::copied(&query.0), B::copied(&query.1))
     }
 }
 
 impl<T: Send + Sync + 'static> Shareable for Reads<T> {
+    ghost unchanged = { λ _ _ _ _ given. given.1 };
+
     fn copied<'a>(query: &Option<Read<'a, T>>) -> Option<Read<'a, T>> {
         *query
     }
 }
 
 impl<T: Send + Sync + 'static> Shareable for Lookup<Reads<T>> {
+    ghost unchanged = { λ _ _ _ _ given. given.1 };
+
     fn copied<'a>(query: &Option<Read<'a, T>>) -> Option<Read<'a, T>> {
         *query
     }
 }
 
 impl Shareable for Tag {
+    ghost unchanged = { λ _ _ _ _ given. given };
+
     fn copied<'a>(query: &Option<Tagged<'a>>) -> Option<Tagged<'a>> {
         *query
     }
 }
 
 impl<T: Send + Sync + 'static> Shareable for Singleton<T> {
+    ghost unchanged = { λ _ _ _ _ given. given.1 };
+
     fn copied<'a>(query: &Option<&'a T>) -> Option<&'a T> {
         *query
     }
 }
 
 impl<A: Shareable> Shareable for Maybe<A> {
+    ghost unchanged = { λ old index item new given. specs.if_any_unchanged A-Ask.Gives A-Shareable.unchanged old index item new given };
+
     fn copied<'a>(query: &A::Query<'a>) -> A::Query<'a> {
         A::copied(query)
     }

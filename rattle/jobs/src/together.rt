@@ -3,13 +3,14 @@
 
 use core::marker::Unconditional;
 
-use parallel::{Pool, run_beside};
+use parallel::{Pool, run_all, run_beside, run_in_order};
 use registry::{Ask, Entry, Key, Registry, Writes, write};
 use storage::{Entity, EntityStore};
 
 use crate::stage::{EachTurn, Turn};
 
 ghost { from Rattle.jobs.specs.Lemmas.Marked use ran_marked };
+ghost { from native.List use get_elem? };
 
 /// The bodies of a stage's jobs, lent as nested pairs ending in `()`: `(&mut f, (&mut g, ()))`. Each is for the request at its place in
 /// requests that are nested alike.
@@ -25,9 +26,10 @@ pub trait Bodies<'a, level l, A: Ask>: Send logic l {
 
     fn is_empty(&self) -> bool;
 
-    /// Runs the jobs, the first of which has this position: at once, on the pool's threads and this one, if there is a pool.
+    /// Runs the jobs, the first of which has this position: at once, on the pool's threads and this one, if there is a pool. The query
+    /// has to hold each component that the request names.
     fn run<P: Pool>(self, job: usize, entities: &'a EntityStore, query: A::Query<'a>, pool: Option<&P>)
-        ensures { Ran self entities.now.entities query };
+        ensures { A-Ask.ready query ≡ true → Ran self entities.now.entities query };
 }
 
 impl<'a> Bodies<'a, ()> for () {
@@ -71,29 +73,35 @@ where
         let (body, rest) = self;
         let (own, others) = query;
         let turn = EachTurn::<A, F> { job, entities, listed: None, query: own, body };
-        // The last job stays on this thread, which would only wait otherwise.
-        let beside = if rest.is_empty() { None } else { pool };
-        run_two(turn, move || ensures { G-Bodies.Ran rest entities.now.entities others } panics_only_if { ⊤ } {
+        let is_last = rest.is_empty();
+        run_turns(vec![turn], is_last, move || ensures { B-Ask.ready others ≡ true → G-Bodies.Ran rest entities.now.entities others } panics_only_if { ⊤ } {
             rest.run(job.saturating_add(1), entities, others, pool)
-        }, beside);
+        }, pool);
     }
 }
 
-/// Runs the turn on the pool's threads and the rest on this one, or the one after the other if there is no pool. Its contract is the
-/// same either way.
+/// Runs a job's turns on the pool's threads and the jobs after it on this one, or one after the other if there is no pool. The last job has
+/// none after it, so this thread takes one of its turns instead of only waiting. The contract is the same each way.
 #[partial]
-fn run_two<P: Pool, X: Turn + Drop, R: FnOnce() + Unconditional>(turn: X, rest: R, pool: Option<&P>)
-    ensures turn { X-Turn.Did turn }
+pub(crate) fn run_turns<P: Pool, X: Turn + Drop + Send, R: FnOnce() + Unconditional>(turns: Vec<X>, is_last: bool, rest: R, pool: Option<&P>)
+    ensures turns { (place : ℕ) (turn : _) → get_elem? turns place ≡ Some turn → X-Turn.Did turn }
     ensures rest { R-FnOnce.post rest tt tt }
     panics_only_if { ⊤ }
 {
-    let turn = move || ensures { X-Turn.Did turn } panics_only_if { ⊤ } { turn.run() };
+    let mut tasks = Vec::new();
+    for turn in turns {
+        tasks.push(move || ensures { X-Turn.Did turn } panics_only_if { ⊤ } { turn.run() });
+    }
     match pool {
+        Some(pool) if is_last => {
+            let _ = run_all(pool, tasks);
+            rest();
+        }
         Some(pool) => {
-            let _ = run_beside(pool, turn, rest);
+            let _ = run_beside(pool, tasks, rest);
         }
         None => {
-            let _ = turn();
+            let _ = run_in_order(tasks);
             rest();
         }
     }

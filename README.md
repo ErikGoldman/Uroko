@@ -175,7 +175,8 @@ Some design choices:
   Waking threads takes longer than a small stage's work: for the simplest jobs, a pool of 7 threads paid off between
   131,072 and 262,144 values on WSL2. Jobs that do more with each value gain sooner, so measure yours.
 - **A job is split between threads only if it writes what it walks.** `each_split` cuts the written component's values
-  into runs, one per thread, as C++'s `max_threads` does; its other terms may only read. A structural job and the event
+  into runs, one per thread, as C++'s `max_threads` does; its other terms may only read. So does a `Split` body in
+  `run_together`. A structural job and the event
   handlers get the whole registry and run alone.
 
 ## What is formally proved
@@ -224,7 +225,8 @@ crate's `src/`, and the definitions they use are in its `specs/`.
   known as one stage: its contract is the same for every pool and for none, so jobs that each have one result for an entity
   and a value leave the same values on all of them (`a_pool_changes_nothing`, `jobs/src/tests/together.rt`). A body that
   shares state with others, such as an atomic counter, may leave what its contract allows, which can differ from run
-  to run. Bodies split by `each_split` are outside this proof.
+  to run. A job that `run_together` splits across threads (`Split`) is proved to do what one thread does. `each_split` cuts
+  and walks with the same code, but adds its job to `Jobs`, so there it promises only what `run_jobs` does.
 - **Termination:** functions marked `#[partial]` may panic or fail to end. Event handlers that keep causing events
   are one case: nothing bounds them.
 - **Correct contracts:** a proof shows that the code meets its contract, not that the contract is what you

@@ -56,11 +56,6 @@ LentWritesAt old place it new =
         changes = record { old = dirty_at old.changes.old (Some place); new = old.changes.new };
       })
 
--- The value at a position, or nothing past the end.
-abbrev pub WritesAt : {T : Type 0} → (old : Lent T) → ℕ → Option (MutValue T) → (new : Lent T) → Type 0
-WritesAt old place None new = (length old.members ≤ place) × (new ≡ old)
-WritesAt old place (Some it) new = (place < length old.members) × LentWritesAt old place it new
-
 -- What each run has, one run's after another's.
 abbrev pub joined : {Run A : Type 0} → (of : Run → List A) → List Run → List A
 joined _ [] = []

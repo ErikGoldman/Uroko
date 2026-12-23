@@ -2,10 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌++◌, ◌%◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ⊤, ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌++◌, ◌%◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌⊎◌
 use Rattle.parallel.crate.needs as needs
 from Rattle.parallel.specs use Agree, AreEach, IfSome, IsFor
 from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
+from Rattle.parallel.types use Slot
+from Rattle.std.specs.keyed_mutex use FirstValue
 from RattleLanguage.Target use address_space
 from native.List use get_elem?, take
 from native.Nat use mod-eq_of_lt
@@ -114,19 +116,23 @@ results_of-loop-which-preserved generics known =
           (subst (λ task. generics.F-FnOnce.post task tt known.in-Some.field-0) same
             (subst (IfSome (generics.F-FnOnce.post value.old.task.1 tt)) known.in-Some.is ran.lower.given))) )
 
+-- What was found in the tasks' slots is what each task gave.
+each_from_slots {𝓁} : {F T : Type 0} (post : F → ⊤ → T → Type 𝓁) (tasks tasks' : List F) (slots' slots : List (FirstValue (Slot T F))) (results : List T)
+    → tasks' ≡ tasks → slots' ≡ slots → AreEach IsFor tasks' slots → AreEach (λ slot. post slot.first.task.1 tt) slots' results
+    → AreEach (λ task. post task tt) tasks results
+each_from_slots post tasks tasks' slots' slots results same_tasks same_slots (as_many, for_each) (all, given) =
+    ( all ∙ ap length same_slots ∙ as_many ∙ ap length same_tasks,
+      λ place task result at_task at_result.
+        let at : get_elem? tasks' place ≡ Some task = ap (λ it. get_elem? it place) same_tasks ∙ at_task in
+        let (slot, at_slot) = same_place tasks' slots place task as_many at in
+        subst (λ it. post it tt result) (for_each place task slot at at_slot)
+          (given place slot result (ap (λ it. get_elem? it place) same_slots ∙ at_slot) at_result) )
+
 pub run_all-returns {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
     → needs.run_all-returns-goal {𝓁}
 run_all-returns generics known =
-    let (as_many, for_each) = known.slots_for-slots.ensures.value in
-    let (all, given) = known.results_of.ensures.value in
-    let tasks : known.deref.result.now ≡ known.args.tasks = known.deref.ensures.value in
-    let slots : known.deref-3.result.now ≡ known.slots_for-slots.result = known.deref-3.ensures.value in
-    ( all ∙ ap length slots ∙ as_many ∙ ap length tasks,
-      λ place task result at_task at_result.
-        let at : get_elem? known.deref.result.now place ≡ Some task = ap (λ it. get_elem? it place) tasks ∙ at_task in
-        let (slot, at_slot) = same_place known.deref.result.now known.slots_for-slots.result place task as_many at in
-        subst (λ it. generics.F-FnOnce.post it tt result) (for_each place task slot at at_slot)
-          (given place slot result (ap (λ it. get_elem? it place) slots ∙ at_slot) at_result) )
+    each_from_slots generics.F-FnOnce.post known.args.tasks known.deref.result.now known.deref-3.result.now known.slots_for-slots.result known.results_of.result
+      known.deref.ensures.value known.deref-3.ensures.value known.slots_for-slots.ensures.value known.results_of.ensures.value
 
 pub run_into-scope-requires {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
     → needs.run_into-scope-requires-goal {𝓁}
@@ -177,20 +183,9 @@ run_in_order-returns generics known =
     let Gives : generics.F.Value → generics.T.Value → Type 𝓁 = λ task result. generics.F-FnOnce.post task tt result in
     subst (λ it. AreEach Gives it known.loop-task.results) (sym (tasks ∙ ap (λ it. done ++ it) none_left ∙ append-nil done)) each
 
--- The one slot has what the task gave.
-pub run_beside-returns-clause-task {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
-    → needs.run_beside-returns-clause-task-goal {𝓁}
-run_beside-returns-clause-task generics known =
-    let task = known.args.task in
-    let slots = known.slots_for-slots.result in
-    let results = known.results_of.result in
-    let one : known.deref.result.now ≡ task ∷ [] = known.deref.ensures.value ∙ known.vec!from_array-tasks.ensures.value in
-    let first : get_elem? known.deref.result.now 0 ≡ Some task = ap (λ it. get_elem? it 0) one in
-    let (as_many, for_each) = known.slots_for-slots.ensures.value in
-    let (as_many', given) = known.results_of.ensures.value in
-    let (slot, at_slot) = same_place known.deref.result.now slots 0 task as_many first in
-    let count : length results - 1 ≡ 0 = omega only (as_many', ap length known.deref-2.ensures.value, as_many, ap length one) in
-    let at_result : get_elem? results 0 ≡ Some known.in-Some.field-0 =
-      ap (get_elem? results) (sym count) ∙ sym known.pop-result.ensures.last ∙ known.in-Some.is in
-    subst (λ task. generics.F-FnOnce.post task tt known.in-Some.field-0) (for_each 0 task slot first at_slot)
-      (given 0 slot known.in-Some.field-0 (ap (λ it. get_elem? it 0) known.deref-2.ensures.value ∙ at_slot) at_result)
+-- Each slot has what its task gave.
+pub run_beside-returns-clause-tasks {𝓁} : ⦃read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → needs.run_beside-returns-clause-tasks-goal {𝓁}
+run_beside-returns-clause-tasks generics known =
+    each_from_slots generics.F-FnOnce.post known.args.tasks known.deref.result.now known.deref-2.result.now known.slots_for-slots.result known.results_of.result
+      known.deref.ensures.value known.deref-2.ensures.value known.slots_for-slots.ensures.value known.results_of.ensures.value

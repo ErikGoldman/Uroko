@@ -1,22 +1,136 @@
--- The answers to the goals of `split`.
+-- That a job split across threads does what it does on one.
 from RattleGenerated.Prelude use ThisTarget
 mod Split ⦃this_target : ThisTarget⦄ where
 
+from RattleGenerated.Prelude use Option, Some, inl, inr, refl, true, ℕ, ◌+◌, ◌%◌, ◌≡◌
 use Rattle.jobs.crate.needs as needs
+from Rattle.jobs.crate.proofs.Together use both, covers_all, covers_next
+from Rattle.jobs.specs.Lemmas.Splitting use WalkedTo, all_done, on_called, on_left_out, split_runs_whole, whole_rows
+from RattleLanguage.Target use address_space
+from Rattle.jobs.specs use CalledOn, Covers, EachRow, Entities, LeavesEach, RunsWhole
+from Rattle.registry.specs use Lent, Stretch, is_some
+from native.List use get_elem?
 from Rattle.registry.contracts use key-Key-read-Hidden
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, shared-ArcSlice-read-Hidden, string-String-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
 
-pub split-walk-take-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
-    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
-    ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → needs.split-walk-take-requires-goal {𝓁}
-split-walk-take-requires generics known =
-    (_, known.find_lined_up-place.ensures.value known.in-Some-find_lined_up.field-0 known.in-Some-find_lined_up.is)
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, subst, sym, ◌∙◌
 
-pub split-walk-take-2-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
-    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
-    ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → needs.split-walk-take-2-requires-goal {𝓁}
-split-walk-take-2-requires generics known =
-    (_, known.find_held-place.ensures.value known.in-Some-find_held.field-0 known.in-Some-find_held.is)
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃key_read : key-Key-read-Hidden {𝓁}⦄ where
+  pub split-walk-take-requires : needs.split-walk-take-requires-goal {𝓁}
+  split-walk-take-requires generics known =
+      ( known.walked-entity.result.1.index,
+        elim known.if-lined_up.branch [
+          | inl way ↦ way.find_lined_up-place.ensures.value known.in-Some.field-0 (sym way.place-is ∙ known.in-Some.is)
+          | inr way ↦ way.find_held-place.ensures.value known.in-Some.field-0 (sym way.place-is ∙ known.in-Some.is)
+        ] )
+
+  pub split-walk-loop-position-preserved : needs.split-walk-loop-position-preserved-goal {𝓁}
+  split-walk-loop-position-preserved generics known =
+      let first = known.args.run.old in
+      let now = known.loop-position.run in
+      let rest = known.args.rest.old in
+      let rest' = known.loop-position.rest in
+      let lined_up = known.count_lined_up-known.result in
+      let which = known.loop-position.position in
+      let entity = known.walked-entity.result.0 in
+      let keeps = generics.B-Ask.keeps in
+      let (ends, ready, so_far) = known.loop-position.invariant in
+      let here = known.walked-entity.ensures.value in
+      let then : (which + 1) % address_space known.target ≡ which + 1 =
+        mod-eq_of_lt (omega only (known.loop-position-test.is, known.ranges-end.end)) in
+      let index_is : known.walked-entity.result.1.index ≡ entity.index = ap (λ it. it.index) known.walked-entity.ensures.walked in
+      let found : is_some known.if-lined_up.place ≡ keeps rest' entity.index = elim known.if-lined_up.branch [
+          | inl way ↦ ap is_some way.place-is ∙ way.find_lined_up-place.ensures.found ∙ ap (keeps rest') index_is
+          | inr way ↦ ap is_some way.place-is ∙ way.find_held-place.ensures.found ∙ ap (keeps rest') index_is
+        ] in
+      let is_place : (place : generics.B-Place.Value) → known.if-lined_up.place ≡ Some place → generics.B-Ask.is_at rest' entity.index place =
+        λ place is. subst (λ index. generics.B-Ask.is_at rest' index place) index_is (elim known.if-lined_up.branch [
+            | inl way ↦ way.find_lined_up-place.ensures.value place (sym way.place-is ∙ is)
+            | inr way ↦ way.find_held-place.ensures.value place (sym way.place-is ∙ is)
+          ]) in
+      let To = WalkedTo generics.B-Ask.Gives keeps (λ entity value item. generics.F-Fn.post known.args.body.now (entity, record { field-0 = (value, item) }) tt)
+            generics.B-Ask.LinesUp first in
+      let Next = λ (run : _) (query : generics.B-Query.Value). (generics.B-Ask.ready query ≡ true) × To run rest query lined_up (which + 1) in
+      let result : Next known.after-match-place.run known.after-match-place.rest = elim known.after-match-place.branch [
+          | inl way ↦
+              let next : Next way.borrow-write_at.new way.borrow-take.new =
+                ( way.take.ensures.held ∙ ready,
+                  on_called _ _ _ _ first now rest rest' lined_up which so_far entity here way.write_at-value.result way.take.result way.borrow-write_at.new way.borrow-take.new
+                    (sym found ∙ ap is_some way.in-Some.is) way.write_at-value.ensures.value way.write_at-value.ensures.start generics.B-Shareable.unchanged
+                    (way.take.ensures.gives entity.index (is_place way.in-Some.field-0 way.in-Some.is)) way.body.ensures.value ) in
+              subst (λ run. Next run known.after-match-place.rest) (sym way.run-is) (subst (Next way.borrow-write_at.new) (sym way.rest-is) next)
+          | inr way ↦
+              let next : Next now rest' = (ready, on_left_out _ _ _ _ first now rest rest' lined_up which so_far entity here (sym found ∙ ap is_some way.in-None.is)) in
+              subst (λ run. Next run known.after-match-place.rest) (sym way.run-is) (subst (Next now) (sym way.rest-is) next)
+        ] in
+      (ends, result.0, subst (To known.after-match-place.run rest known.after-match-place.rest lined_up) (sym then) result.1)
+
+  pub split-walk-returns-clause-each : needs.split-walk-returns-clause-each-goal {𝓁}
+  split-walk-returns-clause-each generics known ready =
+      let (_, _, so_far) = known.loop-start.invariant in
+      let first = known.args.run.old.lent in
+      let last = known.loop-start.run.lent in
+      let Holds = CalledOn generics.B-Ask.Gives generics.B-Ask.keeps (λ entity value item. generics.F-Fn.post known.args.body.now (entity, record { field-0 = (value, item) }) tt)
+            first.alive known.args.rest.old in
+      subst (λ (run : Stretch generics.T.Value). EachRow Holds first.members first.values.old run.lent.values.old first.changes.old run.lent.changes.old) (sym known.end-run)
+        (all_done Holds known.loop-start.start first.members first.values.old last.values.old first.changes.old last.changes.old so_far.done
+          (omega only (known.loop-start-test.is, known.len-count.ensures.value)))
+
+-- ---- The pieces
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+  pub split-cut-loop-run-preserved : needs.split-cut-loop-run-preserved-goal {𝓁}
+  split-cut-loop-run-preserved generics known =
+      covers_next (λ run piece. (piece.run ≡ run) × (piece.rest ≡ known.args.rest.now) × (piece.body.now ≡ known.args.body.now)) known.into_iter.result
+        known.loop-run.run-iterator known.borrow-next.new known.loop-run.pieces known.borrow-push.new known.in-Some.field-0
+        (record { job = known.args.job; run = known.in-Some.field-0; rest = known.copied.result; body = known.args.body })
+        (let gives = known.next.ensures.value in grind only (gives, known.in-Some.is)) known.push.ensures.value (refl, known.copied.ensures.value, refl)
+        known.loop-run.invariant
+
+  pub split-cut-returns : needs.split-cut-returns-goal {𝓁}
+  split-cut-returns generics known =
+      ( known.into_runs.result, known.into_runs.ensures.cuts,
+        subst (λ runs. Covers (λ run piece. (piece.run ≡ run) × (piece.rest ≡ known.args.rest.now) × (piece.body.now ≡ known.args.body.now)) runs known.loop-run.pieces) known.into_iter.ensures.value
+          (covers_all _ known.into_iter.result known.loop-run.run-iterator known.loop-run.pieces
+            (let gives = known.next.ensures.value in grind only (gives, known.in-None.is)) known.loop-run.invariant) )
+
+-- ---- The whole job
+
+mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃key_read : key-Key-read-Hidden {𝓁}⦄ where
+  pub split-impl-Bodies-a-Writes-T-B-C-for-Split-a-F-G-run-returns : needs.split-impl-Bodies-a-Writes-T-B-C-for-Split-a-F-G-run-returns-goal {𝓁}
+  split-impl-Bodies-a-Writes-T-B-C-for-Split-a-F-G-run-returns generics known ready =
+      let whole = known.in-Some.field-0 in
+      let rest = known.args.query.0.1 in
+      let body = known.args.self.0.body.now in
+      let (own_ready, others_ready) = both _ _ ready in
+      let rest_ready = (both _ _ own_ready).1 in
+      let Gives = generics.B-Ask.Gives in
+      let keeps = generics.B-Ask.keeps in
+      let post : generics.F.Value → _ → Type 𝓁 = λ body given. generics.F-Fn.post body given tt in
+      let Leaves = λ (alive : Entities) (rest : generics.B-Query.Value) (body : generics.F.Value) (run : Stretch generics.T.Value).
+            LeavesEach (CalledOn Gives keeps (λ entity value item. post body (entity, record { field-0 = (value, item) })) alive rest) run.lent in
+      let (runs, cut, covers) = known.cut-pieces.ensures.value in
+      let leave : (place : ℕ) (run : Stretch generics.T.Value) → get_elem? runs place ≡ Some run → Leaves whole.alive rest body run =
+        λ place run at.
+          let (found, piece, at_piece, (is_run, is_rest, is_body)) = covers place run at in
+          let did = known.run_turns.ensures.turns found piece at_piece (ap generics.B-Ask.ready is_rest ∙ rest_ready) in
+          let alive : piece.run.lent.alive ≡ whole.alive = ap (λ (run : Stretch generics.T.Value). run.lent.alive) is_run ∙ cut.alive place run at in
+          subst (λ (it : (Entities × generics.B-Query.Value) × (generics.F.Value × Stretch generics.T.Value)). Leaves it.0.0 it.0.1 it.1.0 it.1.1)
+            (λ i. ((alive i, is_rest i), (is_body i, is_run i))) did in
+      let ran = split_runs_whole Gives keeps (λ item. record { field-0 = item }) post body rest generics.B-Ask.walks_members generics.B-Ask.is_called_once
+            generics.B-Ask.finds generics.B-Ask.lent_with generics.B-Ask.Settled known.args.entities.now.entities whole known.cut-pieces.ensures.distinct
+            known.finish.ensures.value (whole_rows _ whole runs cut leave) in
+      ( subst (λ (first : Option (Lent generics.T.Value)). RunsWhole Gives keeps (λ item. record { field-0 = item }) post body generics.B-Ask.walks_members
+            generics.B-Ask.is_called_once generics.B-Ask.finds generics.B-Ask.lent_with generics.B-Ask.Settled known.args.entities.now.entities (first, rest))
+          (sym known.in-Some.is) ran,
+        known.run_turns.ensures.rest.lower others_ready )

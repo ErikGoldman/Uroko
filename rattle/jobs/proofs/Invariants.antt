@@ -3,16 +3,17 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use ⊤, List, None, Some, [], false, true, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.jobs.crate.given use
-    split-walk-given, receipt-are_of-given,
+    split-cut-given, split-walk-given, together-run_turns-given, receipt-are_of-given,
     access-lists-given, access-impl-Access-structural_of-given, access-impl-Access-has_writes-given, structural-are_allowed-given, structural-make_all-given, structural-count_of-given,
     structural-impl-Structural-A-F-2-run_until_edited-given, structural-impl-Structural-A-F-2-run_for-given, stage-impl-Borrower-a-for-Takers-a-offer-given, stage-run_stage-given,
     runner-dispatch-given, runner-impl-Handlers-H-handle_all-given, runner-impl-Handlers-H-handle_each-given,
     runner-impl-Jobs-run_jobs_with-given, runner-job_accesses-given, runner-impl-Jobs-access_of-given, runner-entities_by_stage-given, runner-entities_at-given, runner-impl-Jobs-schedule_of-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
-from Rattle.registry.specs use IsIn, indices_of, no_filter, with_terms
+from Rattle.jobs.specs.Lemmas.Splitting use WalkedTo
+from Rattle.registry.specs use IsIn, Stretch, indices_of, no_filter, with_terms
 from Rattle.registry.types use Current
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
-from Rattle.jobs.specs use IsRunLinedUp, AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
+from Rattle.jobs.specs use AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.jobs.types use runner-Stage as Stage, structural-Edit as Edit
@@ -192,7 +193,24 @@ abbrev pub split-walk {𝓁} : ⦃the-string-String-read : string-String-read-Hi
     ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → (generics : _) → split-walk-given {𝓁, _} generics
 split-walk generics = record {
-  loop-position = λ now. (generics.B-Ask.ready now.rest.old ≡ true)
-      × IsRunLinedUp (generics.B-Ask.LinesUp now.rest.old) now.run.old now.lined_up;
-  loop-position-2 = λ now. generics.B-Ask.ready now.rest.old ≡ true;
+  loop-start = λ now. (now.start ≤ now.count) × (generics.B-Ask.ready now.rest.old ≡ true)
+      × WalkedTo generics.B-Ask.Gives generics.B-Ask.keeps (λ entity value item. generics.F-Fn.post now.args.body.now (entity, record { field-0 = (value, item) }) tt)
+          generics.B-Ask.LinesUp now.args.run.old now.run.old now.args.rest.old now.rest.old now.known now.start;
+  loop-position = λ now. (now.lined_up ≡ true → now.end ≡ now.known) × (generics.B-Ask.ready now.rest.old ≡ true)
+      × WalkedTo generics.B-Ask.Gives generics.B-Ask.keeps (λ entity value item. generics.F-Fn.post now.args.body.now (entity, record { field-0 = (value, item) }) tt)
+          generics.B-Ask.LinesUp now.args.run.old now.run.old now.args.rest.old now.rest.old now.known now.position;
+}
+
+abbrev pub split-cut {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ → (generics : _) → split-cut-given {𝓁, _} generics
+split-cut generics = record {
+  loop-run = λ now. (done : List (Stretch generics.T.Value)) × (now.run-iterator-initial ≡ done ++ now.run-iterator)
+      × Covers (λ run piece. (piece.run ≡ run) × (piece.rest ≡ now.args.rest.now) × (piece.body.now ≡ now.args.body.now)) done now.pieces;
+}
+
+abbrev pub together-run_turns {𝓁} : (generics : _) → together-run_turns-given {𝓁, _} generics
+together-run_turns generics = record {
+  loop-turn = λ now. (done : List generics.X.Value) × (now.args.turns ≡ done ++ now.turn-iterator)
+      × Covers (λ turn task. task.turn ≡ turn) done now.tasks;
 }

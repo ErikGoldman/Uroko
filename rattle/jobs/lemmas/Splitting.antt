@@ -1,0 +1,450 @@
+-- That a job split across threads does what it does on one: each run of the members is left as the calls for them leave it, the
+-- runs are the whole component between them, and so there is one list of calls, in the members' order, that leaves the whole so.
+
+mod Splitting where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌≡◌, ◌∷◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.jobs.specs.Lemmas.Mapping use index_in
+from Rattle.jobs.specs.Lemmas.Marked use ran_marked
+from Rattle.jobs.specs.Turns use AllOf, CalledOn, EachRow, LeavesEach, PairGives, PostOf, Row, RunsWhole, SameLoan
+from Rattle.registry.specs use AreCutFrom, FindsAt, IsRunLinedUp, LentWritesAt, Calls, Entity, IsIn, Lent, NoneTwice, Stretch, Uses, indices_of, is_alive, is_some, joined, place_of
+from Rattle.registry.specs.Lemmas.Marks use gives_marked, wrote_nothing
+from Rattle.registry.specs.Lemmas.Worlds use one_alive
+from Rattle.registry.specs.Marks use WroteMarked
+from Rattle.registry.specs.Lending use dirty_at
+from Rattle.registry.specs.Queries use IsSettled
+from Rattle.storage.specs.Handles use Entities
+from Rattle.storage.specs.Lemmas.Lists use is_in_if_placed, place_of_at, place_of_in
+from Rattle.storage.specs.Lists use changed_at
+from Rattle.storage.types use sparse_set-Changes as Changes
+from RattleOwnership.References use MutValue
+from native.List use get_elem?, length-append, length-map, set
+from std.List use append_assoc, append-nil, map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Lists
+
+mapped_too : {A B : Type 0} (f : A → B) (list more : List A) → map f (list ++ more) ≡ map f list ++ map f more
+mapped_too f [] more = refl
+mapped_too f (first ∷ rest) more = ap (λ them. f first ∷ them) (mapped_too f rest more)
+
+all_too {𝓁} : {A : Type 0} (Holds : A → Type 𝓁) (list more : List A) → AllOf Holds list → AllOf Holds more → AllOf Holds (list ++ more)
+all_too Holds [] more _ all = all
+all_too Holds (_ ∷ rest) more (one, others) all = (one, all_too Holds rest more others all)
+
+at_rest : {A : Type 0} (list rest : List A) (item : A) → get_elem? (list ++ rest) (length list) ≡ Some item
+    → (others : List A) × (rest ≡ item ∷ others)
+at_rest [] [] item never = absurd (grind only never)
+at_rest [] (first ∷ others) item at = (others, (let same : first ≡ item = grind only at in ap (λ it. it ∷ others) same))
+at_rest (_ ∷ list) rest item at = at_rest list rest item at
+
+first_after : {A : Type 0} (list : List A) (item : A) (rest : List A) → get_elem? (list ++ (item ∷ rest)) (length list) ≡ Some item
+first_after [] item rest = refl
+first_after (_ ∷ list) item rest = first_after list item rest
+
+set_next : {A : Type 0} (list rest : List A) (was now : A) → set (list ++ (was ∷ rest)) (length list) now ≡ (list ++ [ now ]) ++ rest
+set_next [] rest was now = refl
+set_next (first ∷ list) rest was now = ap (λ them. first ∷ them) (set_next list rest was now)
+
+changed_next : {A : Type 0} (list rest : List A) (was : A) (f : A → A) → changed_at (list ++ (was ∷ rest)) (length list) f ≡ (list ++ [ f was ]) ++ rest
+changed_next [] rest was f = refl
+changed_next (first ∷ list) rest was f = ap (λ them. first ∷ them) (changed_next list rest was f)
+
+-- ---- One run, a member at a time
+
+mod _ {𝓁} {T : Type 0} (Holds : Row T → Type 𝓁) where
+  -- What the lists have once the first `count` members are done.
+  pub record UpTo (count : ℕ) (members : List ℕ) (was now : List T) (flags left : List Changes) : Type 𝓁 where
+    pub rows : List (Row T)
+    pub counted : length rows ≡ count
+    pub members_after : List ℕ
+    pub values_after : List T
+    pub flags_after : List Changes
+    pub members_are : members ≡ map (λ (row : Row T). row.index) rows ++ members_after
+    pub was_are : was ≡ map (λ (row : Row T). row.was) rows ++ values_after
+    pub now_are : now ≡ map (λ (row : Row T). row.now) rows ++ values_after
+    pub flags_are : flags ≡ map (λ (row : Row T). row.flags) rows ++ flags_after
+    pub left_are : left ≡ map (λ (row : Row T). row.left) rows ++ flags_after
+    pub values_paired : length values_after ≡ length members_after
+    pub flags_paired : length flags_after ≡ length members_after
+    pub each : AllOf Holds rows
+
+  pub none_done : (members : List ℕ) (values : List T) (flags : List Changes) → length values ≡ length members → length flags ≡ length members
+      → UpTo 0 members values values flags flags
+  none_done members values flags values_paired flags_paired = record {
+    values_paired = values_paired; flags_paired = flags_paired;
+    rows = []; counted = refl; members_after = members; values_after = values; flags_after = flags;
+    members_are = refl; was_are = refl; now_are = refl; flags_are = refl; left_are = refl; each = tt;
+  }
+
+  next_in : {A : Type 0} (of : Row T → A) (rows : List (Row T)) (after : List A) (list : List A) (count : ℕ) (item : A) → length rows ≡ count
+      → list ≡ map of rows ++ after → get_elem? list count ≡ Some item → (others : List A) × (after ≡ item ∷ others)
+  next_in of rows after list count item counted is at = at_rest (map of rows) after item
+    (ap (get_elem? (map of rows ++ after)) (length-map rows of ∙ counted) ∙ ap (λ them. get_elem? them count) (sym is) ∙ at)
+
+  with_one : {A : Type 0} (of : Row T → A) (rows : List (Row T)) (row : Row T) (others : List A)
+      → map of rows ++ (of row ∷ others) ≡ map of (rows ++ [ row ]) ++ others
+  with_one of rows row others = sym (append_assoc (map of rows) [ of row ] others) ∙ ap (λ them. them ++ others) (sym (mapped_too of rows [ row ]))
+
+  mod _ (count : ℕ) (members : List ℕ) (was now : List T) (flags left : List Changes) (done : UpTo count members was now flags left)
+      (index : ℕ) (at : get_elem? members count ≡ Some index) where
+    members_next : (others : List ℕ) × (done.members_after ≡ index ∷ others)
+    members_next = next_in (λ row. row.index) done.rows done.members_after members count index done.counted done.members_are at
+
+    has_first : {A : Type 0} (list : List A) → length list ≡ length done.members_after → (first : A) × (others : List A) × (list ≡ first ∷ others)
+    has_first [] paired = absurd (omega only (paired, ap length members_next.1))
+    has_first (first ∷ others) _ = (first, others, refl)
+
+    paired_after : {A : Type 0} (list : List A) (first : A) (others : List A) → list ≡ first ∷ others → length list ≡ length done.members_after
+        → length others ≡ length members_next.0
+    paired_after list first others is paired = omega only (paired, ap length is, ap length members_next.1)
+
+    -- The body was called for the member.
+    pub one_called : (value : MutValue T) → get_elem? now count ≡ Some value.old
+        → ((flags : Changes) → Holds (record { index = index; was = value.old; now = value.new; flags = flags; left = record { dirty = true; added = flags.added } }))
+        → UpTo (count + 1) members was (set now count value.new) flags (dirty_at left (Some count))
+    one_called value there holds =
+        let (members_others, members_are) = members_next in
+        let (values_others, values_are) = next_in (λ row. row.now) done.rows done.values_after now count value.old done.counted done.now_are there in
+        let (it, flags_others, flags_are) = has_first done.flags_after done.flags_paired in
+        let marked : Changes = record { dirty = true; added = it.added } in
+        let row : Row T = record { index = index; was = value.old; now = value.new; flags = it; left = marked } in
+        let rows = done.rows in
+        record {
+          rows = rows ++ [ row ];
+          counted = length-append rows [ row ] ∙ ap (λ n. n + 1) done.counted;
+          members_after = members_others;
+          values_after = values_others;
+          flags_after = flags_others;
+          values_paired = paired_after done.values_after _ values_others values_are done.values_paired;
+          flags_paired = paired_after done.flags_after _ flags_others flags_are done.flags_paired;
+          members_are = done.members_are ∙ ap (λ them. map (λ (row : Row T). row.index) rows ++ them) members_are ∙ with_one (λ row. row.index) rows row members_others;
+          was_are = done.was_are ∙ ap (λ them. map (λ (row : Row T). row.was) rows ++ them) values_are ∙ with_one (λ row. row.was) rows row values_others;
+          now_are = (λ i. set ((done.now_are ∙ ap (λ them. map (λ (row : Row T). row.now) rows ++ them) values_are) i) (sym (length-map rows (λ (row : Row T). row.now) ∙ done.counted) i) value.new)
+            ∙ set_next (map (λ (row : Row T). row.now) rows) values_others value.old value.new
+            ∙ ap (λ them. them ++ values_others) (sym (mapped_too (λ (row : Row T). row.now) rows [ row ]));
+          flags_are = done.flags_are ∙ ap (λ them. map (λ (row : Row T). row.flags) rows ++ them) flags_are ∙ with_one (λ row. row.flags) rows row flags_others;
+          left_are = (λ i. changed_at ((done.left_are ∙ ap (λ them. map (λ (row : Row T). row.left) rows ++ them) flags_are) i) (sym (length-map rows (λ (row : Row T). row.left) ∙ done.counted) i)
+              (λ (it : Changes). record { dirty = true; added = it.added }))
+            ∙ changed_next (map (λ (row : Row T). row.left) rows) flags_others it (λ (it : Changes). record { dirty = true; added = it.added })
+            ∙ ap (λ them. them ++ flags_others) (sym (mapped_too (λ (row : Row T). row.left) rows [ row ]));
+          each = all_too Holds rows [ row ] done.each (holds it, tt);
+        }
+
+    -- The rest of the query left the member out.
+    pub one_left_out : ((value : T) (flags : Changes) → Holds (record { index = index; was = value; now = value; flags = flags; left = flags }))
+        → UpTo (count + 1) members was now flags left
+    one_left_out holds =
+        let (members_others, members_are) = members_next in
+        let (value, values_others, values_are) = has_first done.values_after done.values_paired in
+        let (it, flags_others, flags_are) = has_first done.flags_after done.flags_paired in
+        let row : Row T = record { index = index; was = value; now = value; flags = it; left = it } in
+        let rows = done.rows in
+        record {
+          rows = rows ++ [ row ];
+          counted = length-append rows [ row ] ∙ ap (λ n. n + 1) done.counted;
+          members_after = members_others;
+          values_after = values_others;
+          flags_after = flags_others;
+          values_paired = paired_after done.values_after _ values_others values_are done.values_paired;
+          flags_paired = paired_after done.flags_after _ flags_others flags_are done.flags_paired;
+          members_are = done.members_are ∙ ap (λ them. map (λ (row : Row T). row.index) rows ++ them) members_are ∙ with_one (λ row. row.index) rows row members_others;
+          was_are = done.was_are ∙ ap (λ them. map (λ (row : Row T). row.was) rows ++ them) values_are ∙ with_one (λ row. row.was) rows row values_others;
+          now_are = done.now_are ∙ ap (λ them. map (λ (row : Row T). row.now) rows ++ them) values_are ∙ with_one (λ row. row.now) rows row values_others;
+          flags_are = done.flags_are ∙ ap (λ them. map (λ (row : Row T). row.flags) rows ++ them) flags_are ∙ with_one (λ row. row.flags) rows row flags_others;
+          left_are = done.left_are ∙ ap (λ them. map (λ (row : Row T). row.left) rows ++ them) flags_are ∙ with_one (λ row. row.left) rows row flags_others;
+          each = all_too Holds rows [ row ] done.each (holds value it, tt);
+        }
+
+  is_empty : {A : Type 0} (list : List A) → length list ≡ 0 → list ≡ []
+  is_empty [] _ = refl
+  is_empty (_ ∷ _) never = absurd (omega only never)
+
+  all_of_them : {A : Type 0} (of : Row T → A) (rows : List (Row T)) (after list : List A) → list ≡ map of rows ++ after → length after ≡ 0 → map of rows ≡ list
+  all_of_them of rows after list is none = sym (is ∙ ap (λ them. map of rows ++ them) (is_empty after none) ∙ append-nil (map of rows))
+
+  pub all_done : (count : ℕ) (members : List ℕ) (was now : List T) (flags left : List Changes) → UpTo count members was now flags left
+      → length members ≤ count → EachRow Holds members was now flags left
+  all_done count members was now flags left done enough =
+      let none : length done.members_after ≡ 0 =
+        omega only (enough, ap length done.members_are, length-append (map (λ (row : Row T). row.index) done.rows) done.members_after,
+          length-map done.rows (λ (row : Row T). row.index), done.counted) in
+      record {
+        rows = done.rows;
+        members_are = all_of_them (λ row. row.index) done.rows done.members_after members done.members_are none;
+        was_are = all_of_them (λ row. row.was) done.rows done.values_after was done.was_are (done.values_paired ∙ none);
+        now_are = all_of_them (λ row. row.now) done.rows done.values_after now done.now_are (done.values_paired ∙ none);
+        flags_are = all_of_them (λ row. row.flags) done.rows done.flags_after flags done.flags_are (done.flags_paired ∙ none);
+        left_are = all_of_them (λ row. row.left) done.rows done.flags_after left done.left_are (done.flags_paired ∙ none);
+        each = done.each;
+      }
+
+  -- ---- The runs, one after another
+
+  joined_rows : (runs : List (Stretch T)) → ((place : ℕ) (run : Stretch T) → get_elem? runs place ≡ Some run → LeavesEach Holds run.lent)
+      → EachRow Holds (joined (λ (run : Stretch T). run.lent.members) runs) (joined (λ (run : Stretch T). run.lent.values.old) runs)
+          (joined (λ (run : Stretch T). run.lent.values.new) runs) (joined (λ (run : Stretch T). run.lent.changes.old) runs)
+          (joined (λ (run : Stretch T). run.lent.changes.new) runs)
+  joined_rows [] _ = record { rows = []; members_are = refl; was_are = refl; now_are = refl; flags_are = refl; left_are = refl; each = tt }
+  joined_rows (run ∷ runs) leave =
+      let one = leave 0 run refl in
+      let others = joined_rows runs (λ place. leave (suc place)) in
+      record {
+        rows = one.rows ++ others.rows;
+        members_are = mapped_too (λ row. row.index) one.rows others.rows ∙ (λ i. one.members_are i ++ others.members_are i);
+        was_are = mapped_too (λ row. row.was) one.rows others.rows ∙ (λ i. one.was_are i ++ others.was_are i);
+        now_are = mapped_too (λ row. row.now) one.rows others.rows ∙ (λ i. one.now_are i ++ others.now_are i);
+        flags_are = mapped_too (λ row. row.flags) one.rows others.rows ∙ (λ i. one.flags_are i ++ others.flags_are i);
+        left_are = mapped_too (λ row. row.left) one.rows others.rows ∙ (λ i. one.left_are i ++ others.left_are i);
+        each = all_too Holds one.rows others.rows one.each others.each;
+      }
+
+  pub whole_rows : (whole : Lent T) (runs : List (Stretch T)) → AreCutFrom whole runs
+      → ((place : ℕ) (run : Stretch T) → get_elem? runs place ≡ Some run → LeavesEach Holds run.lent) → LeavesEach Holds whole
+  whole_rows whole runs cut leave =
+      let all = joined_rows runs leave in record {
+        rows = all.rows;
+        members_are = all.members_are ∙ cut.members;
+        was_are = all.was_are ∙ cut.values;
+        now_are = all.now_are ∙ cut.values_left;
+        flags_are = all.flags_are ∙ cut.changes;
+        left_are = all.left_are ∙ cut.changes_left;
+        each = all.each;
+      }
+
+-- ---- A walk of one run
+
+mod _ {𝓁} {T Rest Item : Type 0} (Gives : Rest → (index : ℕ) → Item → Rest → Type 0) (keeps : Rest → ℕ → Bool)
+    (post : Entity → MutValue T → Item → Type 𝓁) (LinesUp : Rest → (index position : ℕ) → Type 0) where
+  -- What the run and the rest of the query have once the first `count` members were walked.
+  pub record WalkedTo (first now : Stretch T) (rest rest' : Rest) (known count : ℕ) : Type 𝓁 where
+    pub loan : SameLoan first.lent now.lent
+    pub same_rest : rest' ≡ rest
+    pub lined_up : IsRunLinedUp (LinesUp rest) now known
+    pub done : UpTo (CalledOn Gives keeps post first.lent.alive rest) count first.lent.members first.lent.values.old now.lent.values.old
+        first.lent.changes.old now.lent.changes.old
+
+  pub walk_starts : (run : Stretch T) (rest : Rest) (known : ℕ) → IsRunLinedUp (LinesUp rest) run known
+      → length run.lent.values.old ≡ length run.lent.members → length run.lent.changes.old ≡ length run.lent.members → WalkedTo run run rest rest known 0
+  walk_starts run rest known lined_up values changes = record {
+    loan = (refl, refl, refl, refl);
+    same_rest = refl;
+    lined_up = lined_up;
+    done = none_done _ run.lent.members run.lent.values.old run.lent.changes.old values changes;
+  }
+
+  mod _ (first now : Stretch T) (rest rest' : Rest) (known count : ℕ) (walked : WalkedTo first now rest rest' known count) (entity : Entity)
+      (here : FindsAt now.lent.alive (get_elem? now.lent.members count) (Some entity)) where
+    at_first : get_elem? first.lent.members count ≡ Some entity.index
+    at_first = ap (λ members. get_elem? members count) (sym walked.loan.1) ∙ here.0
+
+    pub on_called : (value : MutValue T) (item : Item) (now' : Stretch T) (rest'' : Rest) → keeps rest' entity.index ≡ true
+        → LentWritesAt now.lent count value now'.lent → now'.start ≡ now.start → ((old : Rest) (index : ℕ) (item : Item) (new : Rest) → Gives old index item new → new ≡ old)
+        → Gives rest' entity.index item rest'' → post entity value item → WalkedTo first now' rest rest'' known (count + 1)
+    on_called value item now' rest'' kept (there, is) same_start unchanged gives posts =
+        let same : rest'' ≡ rest = unchanged rest' entity.index item rest'' gives ∙ walked.same_rest in
+        record {
+          loan = subst (SameLoan first.lent) (sym is) walked.loan;
+          same_rest = same;
+          lined_up =
+            ( subst (λ (lent : Lent T). known ≤ length lent.members) (sym is) walked.lined_up.0,
+              λ position index before at.
+                subst (λ start. LinesUp rest index (start + position)) (sym same_start)
+                  (walked.lined_up.1 position index before (ap (λ (lent : Lent T). get_elem? lent.members position) (sym is) ∙ at)) );
+          done = subst (λ (lent : Lent T). UpTo _ (count + 1) first.lent.members first.lent.values.old lent.values.old first.lent.changes.old lent.changes.old) (sym is)
+            (one_called _ count first.lent.members first.lent.values.old now.lent.values.old first.lent.changes.old now.lent.changes.old walked.done
+              entity.index at_first value there
+              λ flags.
+                ( λ _.
+                    ( entity, item, refl, subst (λ alive. is_alive alive entity ≡ true) walked.loan.0 here.1,
+                      subst (λ (them : Rest × Rest). Gives them.0 entity.index item them.1) (λ i. (walked.same_rest i, same i)) gives, posts, refl ),
+                  λ left_out. absurd (let kept' = ap (λ rest. keeps rest entity.index) (sym walked.same_rest) ∙ kept in grind only (kept', left_out)) ));
+        }
+
+    pub on_left_out : keeps rest' entity.index ≡ false → WalkedTo first now rest rest' known (count + 1)
+    on_left_out left_out = record {
+      loan = walked.loan;
+      same_rest = walked.same_rest;
+      lined_up = walked.lined_up;
+      done = one_left_out _ count first.lent.members first.lent.values.old now.lent.values.old first.lent.changes.old now.lent.changes.old walked.done
+        entity.index at_first
+        λ value flags.
+          ( λ kept. absurd (let out = ap (λ rest. keeps rest entity.index) (sym walked.same_rest) ∙ left_out in grind only (kept, out)),
+            λ _. (refl, refl) );
+    }
+
+-- ---- The calls
+
+abbrev no_index : {T : Type 0} (rows : List (Row T)) (index : ℕ) → Type 0
+no_index rows index = IsIn index (map (λ row. row.index) rows) → ⊥
+
+mod _ {𝓁} {T Rest Item Body Entry : Type 0} (Gives : Rest → (index : ℕ) → Item → Rest → Type 0) (keeps : Rest → ℕ → Bool)
+    (entry : MutValue T × Item → Entry) (post : Body → Entity × Entry → Type 𝓁) (body : Body) (rest : Rest) where
+  abbrev pub On : Entities → Row T → Type 𝓁
+  On alive = CalledOn Gives keeps (λ entity value item. post body (entity, entry (value, item))) alive rest
+
+  mod _ (whole : Lent T) (distinct : NoneTwice whole.members) where
+    abbrev holding : List T → List Changes → Lent T
+    holding values changes = record whole {
+      values = record { old = values; new = whole.values.new };
+      changes = record { old = changes; new = whole.changes.new };
+    }
+
+    abbrev CallsFrom : List T → List Changes → List Entity → List T → List Changes → Type 𝓁
+    CallsFrom values changes called values' changes' =
+        Calls (Uses (PairGives Gives) entry (PostOf post)) ((Some (holding values changes), rest), body) called ((Some (holding values' changes'), rest), body)
+
+    -- The entities of these rows that the body was called for.
+    record Those (rows : List (Row T)) (called : List Entity) : Type 0 where
+      found : (place : ℕ) (entity : Entity) → get_elem? called place ≡ Some entity
+          → (is_alive whole.alive entity ≡ true) × (keeps rest entity.index ≡ true)
+      inside : (index : ℕ) → IsIn index (indices_of called) → IsIn index (map (λ (row : Row T). row.index) rows)
+      all : (entity : Entity) → is_alive whole.alive entity ≡ true → keeps rest entity.index ≡ true
+          → IsIn entity.index (map (λ (row : Row T). row.index) rows) → (place : ℕ) × (get_elem? called place ≡ Some entity)
+      once : NoneTwice (indices_of called)
+
+    with_called : (row : Row T) (rows : List (Row T)) (called : List Entity) (entity : Entity) → entity.index ≡ row.index
+        → is_alive whole.alive entity ≡ true → keeps rest row.index ≡ true → no_index rows row.index → Those rows called → Those (row ∷ rows) (entity ∷ called)
+    with_called row rows called entity is_index live kept apart those = record {
+      found = found;
+      inside = λ index is_in. elim is_in [ inl same ↦ inl (same ∙ is_index) | inr later ↦ inr (those.inside index later) ];
+      all = λ other other_live other_kept is_in. elim is_in [
+        | inl same ↦ (0, ap Some (one_alive whole.alive entity other (is_index ∙ sym same) live other_live))
+        | inr later ↦ let (place, at) = those.all other other_live other_kept later in (suc place, at)
+      ];
+      once = ((λ is_in. apart (subst (λ index. IsIn index (map (λ (row : Row T). row.index) rows)) is_index (those.inside entity.index is_in))), those.once);
+    }
+      where
+        found : (place : ℕ) (one : Entity) → get_elem? (entity ∷ called) place ≡ Some one → (is_alive whole.alive one ≡ true) × (keeps rest one.index ≡ true)
+        found zero one at =
+            let same : entity ≡ one = grind only at in
+            subst (λ (one : Entity). (is_alive whole.alive one ≡ true) × (keeps rest one.index ≡ true)) same (live, ap (keeps rest) is_index ∙ kept)
+        found (suc place) one at = those.found place one at
+
+    without : (row : Row T) (rows : List (Row T)) (called : List Entity) → keeps rest row.index ≡ false → Those rows called → Those (row ∷ rows) called
+    without row rows called left_out those = record {
+      found = those.found;
+      inside = λ index is_in. inr (those.inside index is_in);
+      all = λ other live kept is_in. elim is_in [
+        | inl same ↦ absurd (let kept' = ap (keeps rest) (sym same) ∙ kept in grind only (left_out, kept'))
+        | inr later ↦ those.all other live kept later
+      ];
+      once = those.once;
+    }
+
+    calls_from : (indices : List ℕ) (values : List T) (changes : List Changes) (rows : List (Row T))
+        → whole.members ≡ indices ++ map (λ (row : Row T). row.index) rows → length values ≡ length indices → length changes ≡ length indices
+        → NoneTwice (map (λ (row : Row T). row.index) rows) → AllOf (On whole.alive) rows
+        → (called : List Entity)
+          × CallsFrom (values ++ map (λ (row : Row T). row.was) rows) (changes ++ map (λ (row : Row T). row.flags) rows) called
+              (values ++ map (λ (row : Row T). row.now) rows) (changes ++ map (λ (row : Row T). row.left) rows)
+          × Those rows called
+    calls_from indices values changes [] members _ _ _ _ =
+        ( [], record { lower = refl },
+          record { found = λ _ _ never. absurd (grind only never); inside = λ _ never. never; all = λ _ _ _ never. absurd never; once = record {} } )
+    calls_from indices values changes (row ∷ rows) members as_many as_many_flags (apart, distinct_rows) ((called_if, else_same), each) =
+        by_kept (calls_from (indices ++ [ row.index ]) (values ++ [ row.now ]) (changes ++ [ row.left ]) rows
+            (members ∙ sym (append_assoc indices [ row.index ] (map (λ (row : Row T). row.index) rows)))
+            (length-append values [ row.now ] ∙ ap (λ n. n + 1) as_many ∙ sym (length-append indices [ row.index ]))
+            (length-append changes [ row.left ] ∙ ap (λ n. n + 1) as_many_flags ∙ sym (length-append indices [ row.index ]))
+            distinct_rows each)
+          (keeps rest row.index) refl
+      where
+        Was : List T
+        Was = map (λ (row : Row T). row.was) rows
+        Now : List T
+        Now = map (λ (row : Row T). row.now) rows
+        Flags : List Changes
+        Flags = map (λ (row : Row T). row.flags) rows
+        Left : List Changes
+        Left = map (λ (row : Row T). row.left) rows
+        Later : Type 𝓁
+        Later = (called : List Entity)
+            × CallsFrom ((values ++ [ row.now ]) ++ Was) ((changes ++ [ row.left ]) ++ Flags) called ((values ++ [ row.now ]) ++ Now) ((changes ++ [ row.left ]) ++ Left)
+            × Those rows called
+        here : get_elem? whole.members (length indices) ≡ Some row.index
+        here = ap (λ members. get_elem? members (length indices)) members ∙ first_after indices row.index (map (λ (row : Row T). row.index) rows)
+        by_kept : Later → (kept : Bool) → keeps rest row.index ≡ kept → (called : List Entity)
+            × CallsFrom (values ++ (row.was ∷ Was)) (changes ++ (row.flags ∷ Flags)) called (values ++ (row.now ∷ Now)) (changes ++ (row.left ∷ Left))
+            × Those (row ∷ rows) called
+        by_kept later false left_out =
+            let (called, calls, those) = later in
+            let (same, same_flags) = else_same left_out in
+            ( called,
+              subst (λ (them : (List T × List Changes) × (List T × List Changes)). CallsFrom them.0.0 them.0.1 called them.1.0 them.1.1)
+                (λ i. ((append_assoc values [ same i ] Was i, append_assoc changes [ same_flags i ] Flags i),
+                  (append_assoc values [ row.now ] Now i, append_assoc changes [ row.left ] Left i))) calls,
+              without row rows called left_out those )
+        by_kept later true kept =
+            let (called, calls, those) = later in
+            let (entity, item, is_index, live, gives, posts, marked) = called_if kept in
+            let value : MutValue T = record { old = row.was; new = row.now } in
+            let placed : place_of whole.members entity.index ≡ Some (length indices) =
+              ap (place_of whole.members) is_index ∙ place_of_at whole.members row.index (length indices) distinct here in
+            let was_there : get_elem? (values ++ (row.was ∷ Was)) (length indices) ≡ Some row.was =
+              ap (get_elem? (values ++ (row.was ∷ Was))) (sym as_many) ∙ first_after values row.was Was in
+            let writes : (values ++ [ row.now ]) ++ Was ≡ set (values ++ (row.was ∷ Was)) (length indices) row.now =
+              sym (set_next values Was row.was row.now) ∙ ap (λ place. set (values ++ (row.was ∷ Was)) place row.now) as_many in
+            let marks : (changes ++ [ row.left ]) ++ Flags ≡ dirty_at (changes ++ (row.flags ∷ Flags)) (Some (length indices)) =
+              ap (λ left. (changes ++ [ left ]) ++ Flags) marked
+                ∙ sym (changed_next changes Flags row.flags (λ (it : Changes). record { dirty = true; added = it.added }))
+                ∙ ap (λ place. dirty_at (changes ++ (row.flags ∷ Flags)) (Some place)) as_many_flags in
+            ( entity ∷ called,
+              ( (value, item), ((Some (holding ((values ++ [ row.now ]) ++ Was) ((changes ++ [ row.left ]) ++ Flags)), rest), body),
+                ( ( ( length indices, (at_bound whole.members (length indices) here, placed),
+                      (was_there, λ i. holding (writes i) (marks i)) ),
+                    subst (λ index. Gives rest index item rest) (sym is_index) gives ),
+                  (posts, refl) ),
+                subst (λ (them : List T × List Changes). CallsFrom ((values ++ [ row.now ]) ++ Was) ((changes ++ [ row.left ]) ++ Flags) called them.0 them.1)
+                  (λ i. (append_assoc values [ row.now ] Now i, append_assoc changes [ row.left ] Left i)) calls ),
+              with_called row rows called entity is_index live kept apart those )
+
+  -- So the threads do between them what one does.
+  pub split_runs_whole : (walks once : Rest → Bool) (finds : Rest → Entity → Bool) (lent_with : Rest → Option Entities) (Settled : Rest → Type 0)
+      → (entities : Entities) (whole : Lent T) → NoneTwice whole.members → Settled rest → LeavesEach (On whole.alive) whole
+      → RunsWhole Gives keeps entry post body walks once finds lent_with Settled entities (Some whole, rest)
+  split_runs_whole walks once finds lent_with Settled entities whole distinct settled leaves =
+      let rows = leaves.rows in
+      let (called, calls, those) = calls_from whole distinct [] [] [] rows (sym leaves.members_are) refl refl (subst NoneTwice (sym leaves.members_are) distinct) leaves.each in
+      let last = holding whole distinct whole.values.new whole.changes.new in
+      ( called, (Some last, rest),
+        subst (λ (them : (List T × List Changes) × (List T × List Changes)). CallsFrom whole distinct them.0.0 them.0.1 called them.1.0 them.1.1)
+          (λ i. ((leaves.was_are i, leaves.flags_are i), (leaves.now_are i, leaves.left_are i))) calls,
+        ( (refl, refl, sym (ap length leaves.left_are) ∙ length-map rows (λ (row : Row T). row.left) ∙ sym (length-map rows (λ (row : Row T). row.index)) ∙ ap length leaves.members_are),
+          settled ),
+        record {
+          found = λ place entity at.
+            let (live, kept) = those.found place entity at in
+            let is_in = subst (IsIn entity.index) leaves.members_are (those.inside entity.index (index_in called place entity at)) in
+            (live, both_hold (placed_if_in entity.index is_in) kept);
+          all = λ entity (live, keep).
+            let (has, kept) = both (is_some (place_of whole.members entity.index)) (keeps rest entity.index) keep in
+            those.all entity live kept (subst (IsIn entity.index) (sym leaves.members_are) (is_in_if_placed whole.members entity.index has));
+          once = those.once;
+        } )
+    where
+      both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+      both true _ it = (refl, it)
+      both false _ it = absurd (grind only it)
+      both_hold : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+      both_hold a b = λ i. a i && b i
+      placed_if_in : (index : ℕ) → IsIn index whole.members → is_some (place_of whole.members index) ≡ true
+      placed_if_in index is_in = let (place, at) = place_of_in whole.members index is_in in ap is_some (place_of_at whole.members index place distinct at)
+
+-- So everything that they wrote is marked, as what one thread writes is.
+pub split_marked {𝓁} : {T Rest Item Body Entry : Type 0} (Gives : Rest → (index : ℕ) → Item → Rest → Type 0) (keeps : Rest → ℕ → Bool)
+    (entry : MutValue T × Item → Entry) (post : Body → Entity × Entry → Type 𝓁) (body : Body)
+    (walks once : Rest → Bool) (finds : Rest → Entity → Bool) (lent_with : Rest → Option Entities) (Settled : Rest → Type 0) (Wrote : (first now : Rest) → Type 0)
+    → ((rest : Rest) → Wrote rest rest)
+    → ((first old new : Rest) (index : ℕ) (item : Item) → Gives old index item new → Wrote first old → Wrote first new)
+    → (entities : Entities) (query : Option (Lent T) × Rest) → RunsWhole Gives keeps entry post body walks once finds lent_with Settled entities query
+    → (last : Option (Lent T) × Rest) × (WroteMarked query.0 last.0 × Wrote query.1 last.1) × (IsSettled last.0 × Settled last.1)
+split_marked Gives keeps entry post body walks once finds lent_with Settled Wrote starts gives entities query ran =
+    ran_marked (PairGives Gives) entry (PostOf post) (λ (query : _). IsSettled query.0 × Settled query.1) (λ first now. WroteMarked first.0 now.0 × Wrote first.1 now.1)
+      (λ query. (wrote_nothing query.0, starts query.1))
+      (λ first old new index item ((position, _, given), rest_given) (wrote, rest_wrote).
+        (gives_marked first.0 old.0 new.0 position item.0 given wrote, gives first.1 old.1 new.1 index item.1 rest_given rest_wrote))
+      query (record { old = body; new = body }) _ ran

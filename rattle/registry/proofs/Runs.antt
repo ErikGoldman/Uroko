@@ -80,25 +80,18 @@ rewritten alive members values changes values_now changes_now = record {
 }
 
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
-  pub view-impl-Run-a-T-walked-returns-then-position-len : needs.view-impl-Run-a-T-walked-returns-then-position-len-goal {𝓁}
-  view-impl-Run-a-T-walked-returns-then-position-len generics known index at =
-      absurd (let past = past_end known.args.self.now.lent.members known.args.position
-        (subst (λ members. length members ≤ known.args.position) (sym (ap (λ (it : Stretch generics.T.Value). it.lent.members) known.fields_of-self.is))
-          (grind only (known.len.ensures.value, known.if-position-len.is))) in grind only (past, at))
-
   pub view-impl-Run-a-T-write_at-returns : needs.view-impl-Run-a-T-write_at-returns-goal {𝓁}
   view-impl-Run-a-T-write_at-returns generics known =
       let T = generics.T.Value in
       let is = known.fields_of-self.is in
       let place = known.args.position in
       let marked = changed_at_is known.fields_of-self.changes.old place (λ it. record { dirty = true; added = it.added }) known.element-self-changes.value known.element-self-changes.is in
-      (subst (λ members. place < length members) (sym (ap (λ (it : Stretch generics.T.Value). it.lent.members) is)) (grind only (known.if-position-len.is, known.len.ensures.value)),
-        (ap (λ (it : Stretch T). get_elem? it.lent.values.old place) is ∙ known.element-self-values.is,
-          ap (λ (it : Stretch T). it.lent) known.end-self
+      (ap (λ (it : Stretch T). get_elem? it.lent.values.old place) is ∙ known.element-self-values.is,
+        ap (λ (it : Stretch T). it.lent) known.end-self
             ∙ ap (λ changes. rewritten known.fields_of-self.entities.now.entities known.fields_of-self.members.now
                 known.fields_of-self.values known.fields_of-self.changes (set known.fields_of-self.values.old place known.borrow-values.new) changes) (sym marked)
             ∙ sym (ap (λ (it : Stretch T). rewritten it.lent.alive it.lent.members it.lent.values it.lent.changes
-                (set it.lent.values.old place known.borrow-values.new) (dirty_at it.lent.changes.old (Some place))) is)))
+                (set it.lent.values.old place known.borrow-values.new) (dirty_at it.lent.changes.old (Some place))) is))
 
   pub view-impl-Run-a-T-split-returns-clause-cuts : needs.view-impl-Run-a-T-split-returns-clause-cuts-goal {𝓁}
   view-impl-Run-a-T-split-returns-clause-cuts generics known =

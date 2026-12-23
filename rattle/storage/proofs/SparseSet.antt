@@ -45,6 +45,12 @@ sparse_set-impl-Changing-a-lent_members-returns-clause-distinct known =
     let self = known.fields_of-self in
     inverse_distinct self.members.now self.positions.now known.invariant_of-self.placed
 
+pub sparse_set-impl-Changing-a-into_parts-returns-clause-distinct {𝓁}
+    : needs.sparse_set-impl-Changing-a-into_parts-returns-clause-distinct-goal {𝓁}
+sparse_set-impl-Changing-a-into_parts-returns-clause-distinct known =
+    let self = known.fields_of-self in
+    inverse_distinct self.members.now self.positions.now known.invariant_of-self.placed
+
 pub sparse_set-impl-SparseSet-position-returns {𝓁} : needs.sparse_set-impl-SparseSet-position-returns-goal {𝓁}
 sparse_set-impl-SparseSet-position-returns known =
     let self = known.fields_of-self in

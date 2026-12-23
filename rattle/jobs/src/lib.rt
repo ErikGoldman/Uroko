@@ -19,6 +19,8 @@ pub use access::Access;
 pub use job::{Job, MIN_ENTITIES_PER_THREAD};
 pub use receipt::Receipt;
 pub use registry::Reach;
+pub use schedule::Threading;
 pub use structural::Edits;
 pub use runner::{Dispatch, Dispatched, Handler, Handlers, Jobs, Ran, RunOptions, Stage, dispatch};
+pub use split::Split;
 pub use together::{Bodies, map_both, run_together};

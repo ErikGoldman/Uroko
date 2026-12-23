@@ -38,7 +38,7 @@ mod _ {T : Type 0} (members : List ℕ) where
         apart (let found = at_place_of members index place at in
           let other_found = at_place_of members other there is in grind only (found, other_found, same))
 
-index_in : (list : List Entity) (place : ℕ) (entity : Entity) → get_elem? list place ≡ Some entity → IsIn entity.index (indices_of list)
+pub index_in : (list : List Entity) (place : ℕ) (entity : Entity) → get_elem? list place ≡ Some entity → IsIn entity.index (indices_of list)
 index_in [] _ _ never = absurd (grind only never)
 index_in (first ∷ _) zero entity is = inl (ap (λ (it : Entity). it.index) (sym (let same : first ≡ entity = grind only is in same)))
 index_in (_ ∷ rest) (suc place) entity is = inr (index_in rest place entity is)

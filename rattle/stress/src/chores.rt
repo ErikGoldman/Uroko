@@ -3,9 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use jobs::{Handler, Handlers, Job, Jobs, Reach, RunOptions};
+use jobs::{Handler, Handlers, Job, Jobs, Reach, RunOptions, Split, Threading, run_together};
 use parallel::Workers;
-use registry::{ComponentEvent, Entry, lookup, optional, read, singleton, with, without, write, write_singleton};
+use registry::{
+    ComponentEvent, Entry, Maybe, Reads, WritesSingleton, Writes, lookup, optional, read, singleton, with, without, write, write_singleton,
+};
 use storage::Entity;
 
 use crate::model::Model;
@@ -82,7 +84,32 @@ impl Chores {
         let options = RunOptions { single_threaded: random.one_in(4), ..RunOptions::default() };
         let _ = self.jobs.run_jobs_with(&mut world.registry, &mut self.handlers, &self.pool, &options);
         apply(&mut world.model, place);
+        self.settle(world);
     }
+
+    /// Runs two jobs of one stage without `Jobs`, the first split across threads.
+    fn settle(&self, world: &mut World) {
+        let (registry, keys) = (&mut world.registry, &world.keys);
+        let settle = |_: Entity, entry: Entry<(Writes<u64>, (Maybe<Reads<u32>>, ()))>| {
+            let Entry((score, (height, ()))) = entry;
+            *score = settled(*score, height.copied());
+        };
+        let mut tick = |_: Entity, entry: Entry<WritesSingleton<u32>>| {
+            let Entry(clock) = entry;
+            *clock = clock.wrapping_add(1);
+        };
+        let asks = ((write(&keys.score), (optional(read(&keys.height)), ())), (write_singleton(&keys.clock), ()));
+        let split = Split { body: &settle, threading: Threading::new(4, 1) };
+        assert!(run_together(registry, &asks, (split, (&mut tick, ())), Some(&self.pool)));
+        for thing in world.model.things.iter_mut() {
+            thing.score = thing.score.map(|score| settled(score, thing.height));
+        }
+        world.model.clock = world.model.clock.wrapping_add(1);
+    }
+}
+
+fn settled(score: u64, height: Option<u32>) -> u64 {
+    score.rotate_left(7) ^ height.unwrap_or(11) as u64
 }
 
 fn grown(height: u32) -> u32 {

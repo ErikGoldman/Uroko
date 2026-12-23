@@ -202,3 +202,9 @@ abbrev pub GivesIfAny : {Query Item : Type 0} → (Gives : Query → (index : �
     → Query → (index : ℕ) → Option Item → Query → Type 0
 GivesIfAny Gives old index None new = new ≡ old
 GivesIfAny Gives old index (Some item) new = Gives old index item new
+
+pub if_any_unchanged : {Query Item : Type 0} (Gives : Query → (index : ℕ) → Item → Query → Type 0)
+    → ((old : Query) (index : ℕ) (item : Item) (new : Query) → Gives old index item new → new ≡ old)
+    → (old : Query) (index : ℕ) (item : Option Item) (new : Query) → GivesIfAny Gives old index item new → new ≡ old
+if_any_unchanged Gives unchanged old index None new given = given
+if_any_unchanged Gives unchanged old index (Some item) new given = unchanged old index item new given

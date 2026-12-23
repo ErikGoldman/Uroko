@@ -76,10 +76,6 @@ entities_if_some (Some store) = Some store.now.entities
 abbrev pub AreLive : Entities → (members : List ℕ) → Type 0
 AreLive entities members = (member : ℕ) → IsIn member members → (entities member).is_live ≡ true
 
-abbrev pub entity_of : Option (Entity × Walked) → Option Entity
-entity_of None = None
-entity_of (Some (entity, _)) = Some entity
-
 -- ---- What the walk's entities are given to
 
 -- That giving out an item doesn't change what the query keeps.

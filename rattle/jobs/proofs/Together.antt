@@ -3,16 +3,93 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Together ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use Bool, Some, false, refl, true, ◌&&◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, Some, [], false, inl, inr, length, refl, true, ℕ, ◌&&◌, ◌++◌, ◌≡◌, ◌∷◌
 use Rattle.jobs.crate.needs as needs
-from Rattle.registry.specs use Entity
 from Rattle.storage.specs.Handles use Entities
+from Rattle.jobs.crate.proofs.Runs use pushed_at
+from Prim.Native.Nat use suc, zero
+from Rattle.jobs.specs use Covers
 from Rattle.jobs.specs.Lemmas.Mapping use maps_each
 from Rattle.jobs.crate.closures use together-map_both-closure-1-FnMut-members, together-map_both-closure-2-FnMut-members
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
-from std.Path use ap, subst, ◌∙◌
+from native.List use get_elem?
+from std.List use append_assoc, append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ it = absurd (grind only it)
+
+-- ---- What a loop over a list makes of each of its items
+
+at_end : {A : Type 0} (list : List A) (x : A) → get_elem? (list ++ [ x ]) (length list) ≡ Some x
+at_end [] _ = refl
+at_end (_ ∷ list) x = at_end list x
+
+still_at : {A : Type 0} (list : List A) (x y : A) (place : ℕ) → get_elem? list place ≡ Some y → get_elem? (list ++ [ x ]) place ≡ Some y
+still_at [] _ _ _ never = absurd (grind only never)
+still_at (_ ∷ _) _ _ zero at = at
+still_at (_ ∷ list) x y (suc place) at = still_at list x y place at
+
+pub covers_pushed : {A B : Type 0} (Is : A → B → Type 0) (items : List A) (others : List B) (item : A) (other : B)
+    → Covers Is items others → Is item other → Covers Is (items ++ [ item ]) (others ++ [ other ])
+covers_pushed Is items others item other covers is place found at = elim (pushed_at items item found place at) [
+  | inl before ↦ let (where_at, it, there, is_it) = covers place found before in (where_at, it, still_at others other it where_at there, is_it)
+  | inr (_, last) ↦ (length others, other, at_end others other, subst (λ item. Is item other) (sym last) is)
+]
+
+-- What is done and what is left is the whole list, and so when nothing is left, all is done.
+pub covers_next : {A B : Type 0} (Is : A → B → Type 0) (whole left left' : List A) (others others' : List B) (item : A) (other : B)
+    → left ≡ item ∷ left' → others' ≡ others ++ [ other ] → Is item other
+    → (done : List A) × (whole ≡ done ++ left) × Covers Is done others → (done : List A) × (whole ≡ done ++ left') × Covers Is done others'
+covers_next Is whole left left' others others' item other next pushed is (done, all, covers) =
+    ( done ++ [ item ], all ∙ ap (λ them. done ++ them) next ∙ sym (append_assoc done [ item ] left'),
+      subst (Covers Is (done ++ [ item ])) (sym pushed) (covers_pushed Is done others item other covers is) )
+
+pub covers_all : {A B : Type 0} (Is : A → B → Type 0) (whole left : List A) (others : List B) → left ≡ []
+    → (done : List A) × (whole ≡ done ++ left) × Covers Is done others → Covers Is whole others
+covers_all Is whole left others none (done, all, covers) =
+    subst (λ items. Covers Is items others) (sym (all ∙ ap (λ them. done ++ them) none ∙ append-nil done)) covers
+
+pub together-run_turns-loop-turn-preserved {𝓁} : needs.together-run_turns-loop-turn-preserved-goal {𝓁}
+together-run_turns-loop-turn-preserved generics known =
+    covers_next (λ turn task. task.turn ≡ turn) known.args.turns known.loop-turn.turn-iterator known.borrow-next.new known.loop-turn.tasks known.borrow-push.new
+      known.in-Some.field-0 (record { turn = known.in-Some.field-0 })
+      (let gives = known.next.ensures.value in grind only (gives, known.in-Some.is)) known.push.ensures.value refl known.loop-turn.invariant
+
+same_place : {A B : Type 0} (items : List A) (others : List B) (place : ℕ) (item : A) → length others ≡ length items
+    → get_elem? items place ≡ Some item → (other : B) × (get_elem? others place ≡ Some other)
+same_place [] _ _ _ _ never = absurd (grind only never)
+same_place (_ ∷ _) [] _ _ never _ = absurd (omega only never)
+same_place (_ ∷ _) (other ∷ _) zero _ _ _ = (other, refl)
+same_place (_ ∷ items) (_ ∷ others) (suc place) item same at = same_place items others place item (omega only same) at
+
+-- Every task ran, so every turn did.
+pub together-run_turns-returns-clause-turns {𝓁} : needs.together-run_turns-returns-clause-turns-goal {𝓁}
+together-run_turns-returns-clause-turns generics known place turn at =
+    let gives = known.next.ensures.value in
+    let (found, task, at_task, is) = covers_all (λ turn task. task.turn ≡ turn) known.args.turns known.loop-turn.turn-iterator known.loop-turn.tasks
+          (grind only (gives, known.in-None.is)) known.loop-turn.invariant place turn at in
+    subst generics.X-Turn.Did is (elim known.after-match-pool.branch [
+      | inl way ↦
+          let (as_many, each) = way.run_all.ensures.value in
+          let (receipt, there) = same_place known.loop-turn.tasks way.run_all.result found task as_many at_task in (each found task receipt at_task there).lower
+      | inr (inl way) ↦
+          let (as_many, each) = way.run_beside.ensures.tasks in
+          let (receipt, there) = same_place known.loop-turn.tasks way.run_beside.result.0 found task as_many at_task in (each found task receipt at_task there).lower
+      | inr (inr way) ↦
+          let (as_many, each) = way.run_in_order.ensures.value in
+          let (receipt, there) = same_place known.loop-turn.tasks way.run_in_order.result found task as_many at_task in (each found task receipt at_task there).lower
+    ])
+
+pub together-impl-Bodies-a-A-B-for-a-mut-F-G-run-returns {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.together-impl-Bodies-a-A-B-for-a-mut-F-G-run-returns-goal {𝓁}
+together-impl-Bodies-a-A-B-for-a-mut-F-G-run-returns generics known ready =
+    ( known.run_turns.ensures.turns 0 _ (ap (λ turns. get_elem? turns 0) known.vec!from_array.ensures.value),
+      known.run_turns.ensures.rest.lower (both _ _ ready).1 )
 
 -- What running the jobs leaves in the registry that they were lent parts of.
 pub together-run_together-returns-clause-ran {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
@@ -25,7 +102,8 @@ together-run_together-returns-clause-ran generics known done =
     let (lent, queries) = known.into_parts-entities.ensures.value in
     let same : known.into_parts-entities.result.0.now.entities ≡ known.args.registry.old.entities.entities = ap (λ it. it.now.entities) lent ∙ entities in
     ( packed, regrouped, view.query, filled, ready,
-      subst (λ (on : Entities × _). generics.F-Bodies.Ran known.args.bodies on.0 on.1) (λ i. (same i, queries i)) known.run.ensures.value,
+      subst (λ (on : Entities × _). generics.F-Bodies.Ran known.args.bodies on.0 on.1) (λ i. (same i, queries i))
+        (known.run.ensures.value (ap generics.A-Ask.ready queries ∙ ready)),
       known.view-view.ensures.leaves view known.in-Some.is )
 
 pub together-run_together-returns-clause-marks {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
@@ -34,12 +112,9 @@ pub together-run_together-returns-clause-marks {𝓁} : ⦃string_read : string-
 together-run_together-returns-clause-marks generics known done =
     let view = known.in-Some.field-0 in
     let queries = known.into_parts-entities.ensures.value.1 in
-    let (last, wrote, settled) = generics.F-Bodies.marked known.args.bodies _ _ known.run.ensures.value in
+    let (ready, _, _, _) = known.view-view.ensures.holds view known.in-Some.is in
+    let (last, wrote, settled) = generics.F-Bodies.marked known.args.bodies _ _ (known.run.ensures.value (ap generics.A-Ask.ready queries ∙ ready)) in
     known.view-view.ensures.marks view last known.in-Some.is (subst (λ first. generics.A-Ask.Wrote first last) queries wrote) settled
-
-both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
-both true _ it = (refl, it)
-both false _ it = absurd (grind only it)
 
 pub together-map_both-returns-clause-first {𝓁} : ⦃key_read : key-Key-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
     → needs.together-map_both-returns-clause-first-goal {𝓁}

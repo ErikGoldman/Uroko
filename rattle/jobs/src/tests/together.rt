@@ -2,10 +2,10 @@
 
 use parallel::{CallingThread, Pool, Workers};
 use core::marker::Unconditional;
-use registry::{Entry, Key, Registry, Writes, write};
+use registry::{Entry, Key, Reads, Registry, Tag, Writes, read, with, write};
 use storage::Entity;
 
-use crate::{map_both, run_together};
+use crate::{Split, Threading, map_both, run_together};
 
 /// `map_both` with two functions that have one result each, so every pool is proved to leave the same values.
 #[partial]
@@ -104,6 +104,34 @@ where
     on_pool && on_none
 }
 
+/// `map_both`, but several threads share the first job. Its contract says no more than one thread's does.
+#[partial]
+#[must_use]
+fn map_split_beside<P, F, G>(registry: &mut Registry, keys: (&Key<u32>, &Key<u32>), first: F, second: G, threading: Threading, pool: Option<&P>) -> bool
+where
+    P: Pool,
+    F: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + Sync + 'static,
+    G: Fn(Entity, u32) -> u32 + Unconditional + Copy + Drop + Send + 'static,
+    requires { specs.IsKeyOf registry.old keys.0.now × specs.IsKeyOf registry.old keys.1.now }
+    ensures first { result ≡ true → specs.MapsEach (λ entity was. F-Fn.post first (entity, was)) keys.0.now this-call.ends registry.old registry.new }
+    ensures second { result ≡ true → specs.MapsEach (λ entity was. G-Fn.post second (entity, was)) keys.1.now this-call.ends registry.old registry.new }
+    ensures marks { result ≡ true → specs.MarksWrites keys.0.now this-call.ends registry.old registry.new }
+    panics_only_if { ⊤ }
+{
+    let one = move |entity: Entity, entry: Entry<(Writes<u32>, ())>|
+        ensures { F-Fn.post first (entity, entry.field-0.0.old) entry.field-0.0.new }
+    {
+        let Entry((value, ())) = entry;
+        *value = first(entity, *value);
+    };
+    let mut two = move |entity: Entity, entry: Entry<Writes<u32>>| ensures { G-Fn.post second (entity, entry.field-0.old) entry.field-0.new } {
+        let Entry(value) = entry;
+        *value = second(entity, *value);
+    };
+    let asks = ((write(keys.0), ()), (write(keys.1), ()));
+    run_together(registry, &asks, (Split { body: &one, threading }, (&mut two, ())), pool)
+}
+
 const ENTITIES: u32 = 100;
 
 #[partial]
@@ -190,5 +218,65 @@ fn three_jobs_leave_the_same_on_a_pool_as_on_none() {
             assert!(one.get(&keys.1, entity).is_some() && one.get(&keys.1, entity) == other.get(&others_keys.1, entity));
             assert!(one.get(&keys.2, entity).is_some() && one.get(&keys.2, entity) == other.get(&others_keys.2, entity));
         }
+    }
+}
+
+#[test]
+#[partial]
+fn a_split_job_beside_another_leaves_what_the_functions_give() {
+    let by_entity = |entity: Entity, n: u32| -> u32 { n.wrapping_mul(3) ^ entity.index() };
+    let one_more = |_: Entity, n: u32| -> u32 { n.wrapping_add(1) };
+    let check = |pool: Option<&Workers>, threads: usize| {
+        let mut registry = Registry::new();
+        let keys = (registry.register::<u32>("a").unwrap(), registry.register::<u32>("b").unwrap());
+        let mut entities = Vec::new();
+        for n in 0..ENTITIES {
+            let entity = registry.create();
+            assert!(registry.owns(&keys.0) && registry.add(&keys.0, entity, n).is_ok());
+            assert!(registry.owns(&keys.1) && registry.add(&keys.1, entity, n).is_ok());
+            entities.push((entity, n));
+        }
+        assert!(registry.owns(&keys.0) && registry.owns(&keys.1));
+        assert!(map_split_beside(&mut registry, (&keys.0, &keys.1), by_entity, one_more, Threading::new(threads, 1), pool));
+        for (entity, n) in entities {
+            assert!(registry.owns(&keys.0) && registry.get(&keys.0, entity) == Some(&by_entity(entity, n)));
+            assert!(registry.owns(&keys.1) && registry.get(&keys.1, entity) == Some(&one_more(entity, n)));
+        }
+    };
+    for threads in 1..5 {
+        check(None, threads);
+        check(Some(&Workers::new(0)), threads);
+        check(Some(&Workers::new(3)), threads);
+    }
+}
+
+#[test]
+#[partial]
+fn a_split_job_leaves_out_what_its_request_does() {
+    let mut registry = Registry::new();
+    let total = registry.register::<u32>("total").unwrap();
+    let step = registry.register::<u32>("step").unwrap();
+    let chosen = registry.register_tag("chosen").unwrap();
+    let mut entities = Vec::new();
+    for n in 0..ENTITIES {
+        let entity = registry.create();
+        assert!(registry.owns(&total) && registry.add(&total, entity, n).is_ok());
+        if n % 3 != 0 {
+            assert!(registry.owns(&step) && registry.add(&step, entity, n.wrapping_add(1000)).is_ok());
+        }
+        if n % 2 == 0 {
+            assert!(registry.is_tag(chosen) && registry.add_tag(chosen, entity));
+        }
+        entities.push((entity, n));
+    }
+    let add = |_: Entity, entry: Entry<(Writes<u32>, (Reads<u32>, (Tag, ())))>| {
+        let Entry((total, (step, _))) = entry;
+        *total = total.wrapping_add(*step);
+    };
+    let asks = ((write(&total), (read(&step), (with(chosen), ()))), ());
+    assert!(run_together(&mut registry, &asks, (Split { body: &add, threading: Threading::new(4, 1) }, ()), Some(&Workers::new(3))));
+    for (entity, n) in entities {
+        let expected = if n % 2 == 0 && n % 3 != 0 { n.wrapping_add(n.wrapping_add(1000)) } else { n };
+        assert!(registry.owns(&total) && registry.get(&total, entity) == Some(&expected));
     }
 }
