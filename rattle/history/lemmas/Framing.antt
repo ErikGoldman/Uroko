@@ -73,9 +73,6 @@ mod _ (has : Entity → Bool) (world : World) (ids tags : List Entity) where
 
 -- ---- Sets restored one by one
 
-pub no_sets : (world : World) (tags : List Entity) (sets : List SetBlocks) → AreTagSets world tags sets 0
-no_sets world tags sets place tag set below _ _ = absurd (omega only below)
-
 pub set_of_component : (world : World) (id : Entity) (set : Set) → Some set ≡ members_at world id → HasSet world id set
 set_of_component world id set is = go (component_at world id) refl is
   where

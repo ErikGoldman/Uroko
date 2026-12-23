@@ -4,24 +4,24 @@ use super::{Registry, component_mut};
 use crate::component::{Component, Role};
 use crate::{Key, SingletonKey};
 
-/// Why a snapshot can't be installed.
+/// Why a recorded frame can't be installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreError {
     /// The slots and free list are no entity store's.
     NotAStore,
-    /// The snapshot has destroyed a component's entity, the holder of singletons, or an entity that a singleton
+    /// The frame has destroyed a component's entity, the holder of singletons, or an entity that a singleton
     /// is on.
     Kills,
 }
 
-/// A snapshot's member of a component, and its changes. Its value, if it has one, comes separately.
+/// A recorded frame's member of a component, and its changes. Its value, if it has one, comes separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     pub index: u32,
     pub changes: Changes,
 }
 
-/// Why a snapshot's rows of a component can't be installed.
+/// Why a recorded frame's rows of a component can't be installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowError {
     /// A row's entity isn't alive.
@@ -35,7 +35,7 @@ pub enum RowError {
 }
 
 impl Registry {
-    /// Installs the entities of a snapshot. Every component that isn't a singleton is emptied, for `restore_rows`
+    /// Installs the entities of a recorded frame. Every component that isn't a singleton is emptied, for `restore_rows`
     /// to fill again; singletons and every registration stay as they are.
     #[partial]
     pub fn restore_entities(&mut self, slots: Vec<Entity>, first_free: u32) -> Result<(), RestoreError>
@@ -68,7 +68,7 @@ impl Registry {
         Ok(())
     }
 
-    /// Installs a snapshot's members, values and removals of a component, after `restore_entities`. The members
+    /// Installs a recorded frame's members, values and removals of a component, after `restore_entities`. The members
     /// keep the rows' order and changes.
     pub fn restore_rows<T: Drop>(&mut self, key: &Key<T>, rows: &[Row], values: Vec<T>, removals: &[Removal])
         -> Result<(), (RowError, Vec<T>)>
@@ -117,7 +117,7 @@ impl Registry {
         Ok(())
     }
 
-    /// Installs a snapshot's value of a singleton, and its changes. A singleton always has its one member, so there is
+    /// Installs a recorded frame's value of a singleton, and its changes. A singleton always has its one member, so there is
     /// nothing to refuse.
     pub fn restore_singleton<T: Drop>(&mut self, key: &SingletonKey<T>, value: T, changes: Changes)
         requires { specs.IsSingletonOf self.old key.now }
@@ -136,7 +136,7 @@ impl Registry {
     }
 }
 
-/// The set that a snapshot's rows and removals give, if each row's entity is alive and no index repeats.
+/// The set that a recorded frame's rows and removals give, if each row's entity is alive and no index repeats.
 fn restored_set(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> Result<SparseSet, RowError>
     ensures built {
         (set : _) → result ≡ Ok set → specs.Restored rows.now removals.now set

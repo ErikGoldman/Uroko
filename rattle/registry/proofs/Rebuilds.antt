@@ -36,14 +36,6 @@ pub record RemovalsSoFar (removals : List Removal) (next : ℕ) (set : Set) : Ty
   pub only : (index : ℕ) (removal : Removal) → set.removals index ≡ Some removal
       → (place : ℕ) × (place < next) × (get_elem? removals place ≡ Some removal)
 
-pub no_removals : (removals : List Removal) (set : Set) → ((index : ℕ) → set.removals index ≡ None)
-    → RemovalsSoFar removals 0 set
-no_removals removals set none = record {
-  bound = omega;
-  recorded = λ place _ below _. absurd (omega only below);
-  only = λ index removal found. absurd (grind only (none index, found));
-}
-
 pub live_of : (store : Store) (index : ℕ) (entity : Entity) → entity_at store.entities index ≡ Some entity
     → (store.entities index).is_live ≡ true
 live_of store index entity found = go (store.entities index).is_live refl

@@ -167,15 +167,6 @@ mod _ {T : Type 0} (key : KeyValue T) (ends : Ends) where
       ∙ ap (λ values. values.value entity.index) changes.holds.1
       ∙ updated_same (values_in changes.old).value entity.index (Some written.new)
 
-  pub removed_is : {world : MutValue World} (entity : Entity)
-      → (changes : Changes world key.id λ old new. values_in new ≡ without_value (values_in old) entity false)
-      → alive world.old entity ≡ true
-      → value_of key ends world.new entity ≡ None
-  removed_is {world} entity changes live =
-      value_is changes entity live
-      ∙ ap (λ values. values.value entity.index) changes.holds
-      ∙ updated_same (values_in changes.old).value entity.index None
-
   -- Adding a value for one entity leaves every other entity's.
   pub others_values_kept : {world : MutValue World} {value : T} (entity other : Entity)
       → (changes : Changes world key.id λ old new. values_in new ≡ with_value (values_in old) entity value)
@@ -290,7 +281,7 @@ kind_with_same world id other old new found same = elim (same_or_not other.index
         ∙ ap (λ it. Some (record { values = kind_of old.values; role = it })) same.role
     by_test false = refl
 
--- ---- What emptying components for a snapshot leaves
+-- ---- What emptying components for a recorded frame leaves
 
 pub cleared_kinds : (old new : World) → AllCleared old.components new.components → SameKinds old new
 cleared_kinds old new cleared id = go (old.components id.index) refl (cleared id.index)

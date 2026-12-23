@@ -52,7 +52,7 @@ fn restores_entities_rows_and_removals() {
 
 #[test]
 #[partial]
-fn refuses_bad_snapshots() {
+fn refuses_bad_frames() {
     let mut registry = Registry::new();
     let position = registered::<Position>(&mut registry, "position");
     let entity = registry.create();
@@ -105,7 +105,7 @@ fn record(name: &str) -> JobRecord {
 
 #[test]
 #[partial]
-fn keeps_jobs_and_refuses_snapshots_without_them() {
+fn keeps_jobs_and_refuses_frames_without_them() {
     // Taken before the job was created, so it lacks the job.
     let mut registry = Registry::new();
     let before = registry.entity_slots().to_vec();

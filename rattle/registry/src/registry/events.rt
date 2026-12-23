@@ -57,7 +57,7 @@ impl Registry {
         &self.events
     }
 
-    /// Replaces the events that wait with a snapshot's.
+    /// Replaces the events that wait with a recorded frame's.
     pub fn restore_events(&mut self, events: Vec<ComponentEvent>)
         ensures { self.new ≡ record self.old { events = events } }
         ensures keys { specs.Kept self.old self.new }

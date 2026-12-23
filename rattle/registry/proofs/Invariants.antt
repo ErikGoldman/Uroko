@@ -12,7 +12,7 @@ from Rattle.registry.crate.given use
     registry-views-impl-Registry-kept_by-given, registry-views-impl-Registry-walk_of-given, registry-views-impl-Registry-matching-given, registry-views-impl-Registry-smallest-given,
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, view-Run-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
-    registry-restore-restored_set-given, registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
+    registry-restore-restored_set-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given, registry-listing-impl-Registry-ids_by_index-given,
     registry-listing-clear_each-size-type, registry-listing-impl-Registry-changed_entities-given, registry-groups-impl-Registry-pack-given,
     query-each_listed-given, query-each_member-given, query-each_of-given, query-impl-View-a-A-each_reverse-given, query-impl-View-a-A-entities-given,
@@ -160,7 +160,7 @@ registry-restore-restored_set = record {
   loop-next-measure = λ now. length now.removals - now.next;
 }
 
--- ---- Applying a delta
+-- ---- Listing what a registry has
 
 abbrev pub registry-listing-impl-Registry-changed_entities {𝓁} : registry-listing-impl-Registry-changed_entities-given {𝓁, _}
 registry-listing-impl-Registry-changed_entities = record {
@@ -170,11 +170,6 @@ registry-listing-impl-Registry-changed_entities = record {
 abbrev pub registry-listing-impl-Registry-ids_by_index {𝓁} : registry-listing-impl-Registry-ids_by_index-given {𝓁, _}
 registry-listing-impl-Registry-ids_by_index = record {
   loop-index = λ now. now.ids ≡ ids_below now.args.self.now now.index;
-}
-
-abbrev pub registry-listing-impl-Registry-component_ids {𝓁} : registry-listing-impl-Registry-component_ids-given {𝓁, _}
-registry-listing-impl-Registry-component_ids = record {
-  loop-id = λ now. (place : ℕ) (id : _) → get_elem? now.found place ≡ Some id → IsComponent now.args.self.now id;
 }
 
 abbrev pub registry-listing-impl-Registry-components {𝓁} : registry-listing-impl-Registry-components-given {𝓁, _}

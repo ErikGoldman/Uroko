@@ -1,4 +1,4 @@
--- The answers to the goals of restoring a snapshot's entities.
+-- The answers to the goals of restoring a recorded frame's entities.
 
 from Rattle.registry.specs.Components use is_internal, is_singleton
 from RattleGenerated.Prelude use ◌||◌, ThisTarget

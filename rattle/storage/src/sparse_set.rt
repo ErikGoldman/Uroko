@@ -19,7 +19,7 @@ pub struct Changes {
 }
 
 /// The first position from `from` on that is dirty, or the end if none is. Most of a large set's members are clean
-/// between snapshots, so it looks at eight at once.
+/// at any time, so it looks at eight at once.
 pub fn next_dirty(changes: &[Changes], from: usize) -> usize
     requires { from ≤ length changes.now }
     ensures within { (from ≤ result) × (result ≤ length changes.now) }
@@ -272,8 +272,8 @@ impl SparseSet {
         self.reshapes = self.reshapes.wrapping_add(1);
     }
 
-    /// Adds a member at the last position with the changes that a snapshot gives it. Unlike `insert`, it leaves
-    /// removals alone, since a snapshot gives those too.
+    /// Adds a member at the last position with the changes that a recorded frame gives it. Unlike `insert`, it leaves
+    /// removals alone, since a recorded frame gives those too.
     pub fn push_restored(&mut self, index: u32, changes: Changes)
         requires { (¬ specs.IsIn index self.old.members) × (index < types.NO_INDEX) }
         ensures { self.new ≡ specs.with_restored self.old index changes }
@@ -284,7 +284,7 @@ impl SparseSet {
         self.reshapes = self.reshapes.wrapping_add(1);
     }
 
-    /// Records a snapshot's removal, unless its index has one already. Returns whether it did.
+    /// Records a recorded frame's removal, unless its index has one already. Returns whether it did.
     pub fn restore_removal(&mut self, removal: Removal) -> bool
         requires { removal.entity.index < types.NO_INDEX }
         ensures recorded {

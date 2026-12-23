@@ -269,7 +269,7 @@ abbrev pub id_if_some : Option Component → Option Entity
 id_if_some None = None
 id_if_some (Some component) = Some component.id
 
--- The component whose entity has this index, as a snapshot walks them.
+-- The component whose entity has this index, if there is one.
 abbrev pub id_at : World → (index : ℕ) → Option Entity
 id_at world index = id_if_some (world.components index)
 
@@ -410,7 +410,7 @@ abbrev pub IsWithout : Entity → (old new : Component) → Type 0
 IsWithout entity old new = (new ≡ without_row old entity true) × (¬ IsIn entity.index new.entities.members)
     × OthersStay old.entities new.entities entity.index
 
--- ---- Restoring a snapshot
+-- ---- Restoring a recorded frame
 
 -- Whether `restore_entities` keeps a component as it is: a singleton, or the registry's own component of jobs.
 abbrev pub keeps : Component → Bool
@@ -437,7 +437,7 @@ abbrev pub AllKept : (old new : Store) → List ℕ → Type 0
 AllKept old new members = (member : ℕ) (entity : Entity) → IsIn member members → entity_at old.entities member ≡ Some entity
     → is_alive new.entities entity ≡ true
 
--- What must still be alive in a snapshot's store: the holder, each component's entity, each entity that a singleton
+-- What must still be alive in a recorded frame's store: the holder, each component's entity, each entity that a singleton
 -- is on, and each job, as it was.
 abbrev pub Survive : (old store : Store) → Entity → List Component → Type 0
 Survive old store holder components =
@@ -446,14 +446,14 @@ Survive old store holder components =
         → (is_alive store.entities component.id ≡ true) × (is_singleton component.role ≡ true → AllLive store component.entities.members)
           × (is_internal component.role ≡ true → AllKept old store component.entities.members))
 
--- What must still be alive in a snapshot's store for `restore_entities` to take it.
+-- What must still be alive in a recorded frame's store for `restore_entities` to take it.
 abbrev pub Survives : Store → World → Type 0
 Survives store world = (is_alive store.entities world.holder ≡ true)
     × ((index : ℕ) (component : Component) → world.components index ≡ Some component
         → (is_alive store.entities component.id ≡ true) × (is_singleton component.role ≡ true → AllLive store component.entities.members)
           × (is_internal component.role ≡ true → AllKept world.entities store component.entities.members))
 
--- The set that a snapshot's rows and removals give: its members are the rows' indices in their order, with
+-- The set that a recorded frame's rows and removals give: its members are the rows' indices in their order, with
 -- their changes, and its removals are the given ones, whose indices differ.
 pub record Restored (rows : List Row) (removals : List Removal) (set : Set) : Type 0 where
   pub lengths : length set.members ≡ length rows

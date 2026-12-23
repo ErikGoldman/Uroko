@@ -22,7 +22,6 @@ from Rattle.registry.crate.needs use
     registry-listing-impl-Registry-ids_by_index-returns-clause-components-goal,
     registry-listing-impl-Registry-ids_by_index-returns-clause-once-goal,
     registry-listing-impl-Registry-ids_by_index-returns-clause-all-goal,
-    registry-listing-impl-Registry-component_ids-loop-id-preserved-goal,
     registry-listing-impl-Registry-components-loop-id-preserved-goal,
     registry-listing-impl-Registry-singleton_components-loop-id-preserved-goal,
     registry-listing-impl-Registry-tags-loop-id-preserved-goal
@@ -96,16 +95,6 @@ registry-listing-impl-Registry-ids_by_index-returns-clause-all known id is =
       ] in
     let (place, at) = has_each world known.loop-index.index id.index id there below in
     (place, ap (λ them. get_elem? them place) known.loop-index.invariant ∙ at)
-
-pub registry-listing-impl-Registry-component_ids-loop-id-preserved {𝓁} : registry-listing-impl-Registry-component_ids-loop-id-preserved-goal {𝓁}
-registry-listing-impl-Registry-component_ids-loop-id-preserved known = elim known.if-is_component.branch [
-    inl way ↦ λ place id found.
-      each_pushed (λ c. IsComponent known.args.self.now c) known.loop-id.found known.in-Some.field-0.now
-        known.loop-id.invariant (known.is_component.ensures.value.0 way.if-is_component.is) place id
-        (subst (λ l. get_elem? l place ≡ Some id) (way.found-is ∙ way.push.ensures.value) found)
-  | inr way ↦ λ place id found.
-      known.loop-id.invariant place id (subst (λ l. get_elem? l place ≡ Some id) way.found-is found)
-  ]
 
 pub registry-listing-impl-Registry-components-loop-id-preserved {𝓁} : registry-listing-impl-Registry-components-loop-id-preserved-goal {𝓁}
 registry-listing-impl-Registry-components-loop-id-preserved known = elim known.if-has_ordinary.branch [

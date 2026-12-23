@@ -117,7 +117,7 @@ impl Component {
         self.entities.contains(index)
     }
 
-    /// Whether restoring a snapshot keeps it as it is: a singleton, or the registry's own component of jobs.
+    /// Whether restoring a recorded frame keeps it as it is: a singleton, or the registry's own component of jobs.
     pub(crate) fn is_kept(&self) -> bool
         ensures { result ≡ specs.keeps self.now }
     {
@@ -197,7 +197,7 @@ impl Component {
     /// Lends the values and their changes, but not which entities have them.
     ///
     /// Whatever gives out a `&mut` of one of these values has to mark it as dirty first, as `Write` and `Run` do: a value that
-    /// changed unmarked is in no delta, so a client keeps the old one. No contract says so of all that is written, since none can
+    /// changed unmarked is missed by whoever sends the changes on. No contract says so of all that is written, since none can
     /// say what a borrower will do with a loan. So prove it of each method that does, and have `stress` write through it.
     pub(crate) fn lend<'a, T>(&'a mut self, key: &TypeKey<T>) -> (&'a mut [T], Changing<'a>)
         requires { specs.kind_of self.old.values ≡ Some key.now.component }
@@ -370,7 +370,7 @@ impl Component {
         self.entities = SparseSet::new();
     }
 
-    /// Replaces every member and value with a snapshot's.
+    /// Replaces every member and value with a recorded frame's.
     pub(crate) fn restore<T: Drop>(&mut self, key: &TypeKey<T>, set: SparseSet, values: Vec<T>)
         requires {
             (specs.kind_of self.old.values ≡ Some key.now.component) × (length values ≡ length set.members)
@@ -387,7 +387,7 @@ impl Component {
         self.entities = set;
     }
 
-    /// Replaces every member of a tag with a snapshot's.
+    /// Replaces every member of a tag with a recorded frame's.
     pub(crate) fn restore_tag(&mut self, set: SparseSet)
         requires { (self.old.values ≡ None) × specs.NoneTwice set.members }
         ensures same { specs.IsSame self.old self.new }

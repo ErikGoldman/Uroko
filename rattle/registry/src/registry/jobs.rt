@@ -128,7 +128,7 @@ impl Registry {
         self.entities_with(self.jobs.id)
     }
 
-    /// Whether only the registry may change the component, so that a snapshot leaves it out.
+    /// Whether only the registry may change the component, so that a recorded frame leaves it out.
     pub fn is_internal(&self, id: Entity) -> bool
         requires { specs.IsComponent self.now id }
         ensures { result ≡ specs.internal_at self.now id }

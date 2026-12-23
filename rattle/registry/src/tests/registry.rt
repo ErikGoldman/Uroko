@@ -256,14 +256,14 @@ fn a_registry_built_alike_owns_the_same_keys() {
     let position = registered::<Position>(&mut registry, "Position");
     let count = singleton(&mut registry, "Count", 3u32);
 
-    let mut baseline = Registry::new();
-    assert!(!baseline.owns(&position));
-    let Ok(alike) = baseline.register_like("Position", &position) else { panic!() };
-    let Ok(count_alike) = baseline.register_singleton_like("Count", &count, 5u32) else { panic!() };
+    let mut other_registry = Registry::new();
+    assert!(!other_registry.owns(&position));
+    let Ok(alike) = other_registry.register_like("Position", &position) else { panic!() };
+    let Ok(count_alike) = other_registry.register_singleton_like("Count", &count, 5u32) else { panic!() };
     assert!(alike.id() == position.id());
     assert!(count_alike.id() == count.id());
-    assert!(baseline.owns(&position));
-    assert!(baseline.owns_singleton(&count));
-    assert_eq!(*baseline.singleton(&count_alike), 5);
-    assert!(baseline.register_like("Position", &position).is_err());
+    assert!(other_registry.owns(&position));
+    assert!(other_registry.owns_singleton(&count));
+    assert_eq!(*other_registry.singleton(&count_alike), 5);
+    assert!(other_registry.register_like("Position", &position).is_err());
 }
