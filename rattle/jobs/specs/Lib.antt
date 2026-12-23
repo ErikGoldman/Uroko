@@ -9,7 +9,7 @@ pub from Hooks use *
 pub from Stages use *
 pub from Effects use *
 pub from Turns use *
-pub from Rattle.registry.specs use ChangesOnly, ChangesTwo, Changes, Component, IsEach, IsIn, IsKeyOf, Keeps, IsTag, Kept, LentEach, MarksWrites, Regrouped, StaysLent, World, value_of, TouchesOnly, Uses, chosen, indices_of, is_structural, no_filter, with_terms
+pub from Rattle.registry.specs use IsRunLinedUp, ChangesOnly, ChangesTwo, Changes, Component, IsEach, IsIn, IsKeyOf, Keeps, IsTag, Kept, LentEach, MarksWrites, Regrouped, StaysLent, World, value_of, TouchesOnly, Uses, chosen, indices_of, is_structural, no_filter, with_terms
 pub from Rattle.registry.types use Current, Typed, Structural
 pub from Rattle.storage.specs.Handles use Entities, IsFull
 pub from Rattle.schedule.specs use Earliest, EachOnce, Ordered, member

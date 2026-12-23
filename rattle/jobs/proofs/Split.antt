@@ -12,4 +12,11 @@ pub split-walk-take-requires {𝓁} : ⦃the-string-String-read : string-String-
     ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → needs.split-walk-take-requires-goal {𝓁}
 split-walk-take-requires generics known =
+    (_, known.find_lined_up-place.ensures.value known.in-Some-find_lined_up.field-0 known.in-Some-find_lined_up.is)
+
+pub split-walk-take-2-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
+    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
+    ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → needs.split-walk-take-2-requires-goal {𝓁}
+split-walk-take-2-requires generics known =
     (_, known.find_held-place.ensures.value known.in-Some-find_held.field-0 known.in-Some-find_held.is)

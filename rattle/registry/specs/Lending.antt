@@ -66,14 +66,22 @@ abbrev pub joined : {Run A : Type 0} → (of : Run → List A) → List Run → 
 joined _ [] = []
 joined of (run ∷ rest) = of run ++ joined of rest
 
+-- Some of the members of a component that is lent: those that follow one another from a position on.
+pub record Stretch (T : Type 0) : Type 0 where
+  pub start : ℕ
+  pub lent : Lent T
+
+abbrev pub all_of : {T : Type 0} → Lent T → Stretch T
+all_of lent = record { start = 0; lent = lent }
+
 -- The runs have what was lent between them, in order and nothing twice, and it ends with what they leave.
-pub record AreCutFrom {T : Type 0} (whole : Lent T) (runs : List (Lent T)) : Type 0 where
-  pub alive : (place : ℕ) (run : Lent T) → get_elem? runs place ≡ Some run → run.alive ≡ whole.alive
-  pub members : joined (λ (run : Lent T). run.members) runs ≡ whole.members
-  pub values : joined (λ (run : Lent T). run.values.old) runs ≡ whole.values.old
-  pub changes : joined (λ (run : Lent T). run.changes.old) runs ≡ whole.changes.old
-  pub values_left : joined (λ (run : Lent T). run.values.new) runs ≡ whole.values.new
-  pub changes_left : joined (λ (run : Lent T). run.changes.new) runs ≡ whole.changes.new
+pub record AreCutFrom {T : Type 0} (whole : Lent T) (runs : List (Stretch T)) : Type 0 where
+  pub alive : (place : ℕ) (run : Stretch T) → get_elem? runs place ≡ Some run → run.lent.alive ≡ whole.alive
+  pub members : joined (λ (run : Stretch T). run.lent.members) runs ≡ whole.members
+  pub values : joined (λ (run : Stretch T). run.lent.values.old) runs ≡ whole.values.old
+  pub changes : joined (λ (run : Stretch T). run.lent.changes.old) runs ≡ whole.changes.old
+  pub values_left : joined (λ (run : Stretch T). run.lent.values.new) runs ≡ whole.values.new
+  pub changes_left : joined (λ (run : Stretch T). run.lent.changes.new) runs ≡ whole.changes.new
 
 -- As many as each of `count` runs has, or one more.
 abbrev pub IsShare : (total count share : ℕ) → Type 0

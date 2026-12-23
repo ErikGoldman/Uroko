@@ -102,6 +102,7 @@ where
     }
 }
 
+/// Gives the body each of the run's members that the job keeps.
 #[partial]
 fn walk<'a, T, B, F>(run: &mut registry::Run<'a, T>, rest: &mut B::Query<'a>, body: &F)
 where
@@ -114,7 +115,14 @@ where
     if !B::is_ready(rest) {
         return;
     }
-    for position in 0..run.len() {
+    let lined_up = run.count_lined_up::<B>(rest);
+    for position in 0..lined_up {
+        let Some((entity, walked)) = run.walked(position) else { continue };
+        let Some(place) = B::find_lined_up(rest, walked) else { continue };
+        let Some(value) = run.write_at(position) else { continue };
+        body(entity, Entry((value, B::take(rest, place))));
+    }
+    for position in lined_up..run.len() {
         let Some((entity, walked)) = run.walked(position) else { continue };
         let Some(place) = B::find_held(rest, B::owns_none(), walked) else { continue };
         let Some(value) = run.write_at(position) else { continue };

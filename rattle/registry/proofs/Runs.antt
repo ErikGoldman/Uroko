@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use List, Some, [], true, inl, inr, length, max, re
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
 use Rattle.registry.crate.needs as needs
-from Rattle.registry.specs use AreCutFrom, Lent, dirty_at, joined
+from Rattle.registry.specs use AreCutFrom, Lent, Stretch, dirty_at, joined
 from Rattle.registry.specs.Lemmas.Lists use in_first, in_second
 from Rattle.storage.specs.Handles use Entities
 from Rattle.storage.specs.Lists use IsIn
@@ -17,7 +17,8 @@ from RattleOwnership.References use MutValue
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.storage.specs.Lemmas.Lists use at_pushed, changed_at_is, is_in_at, past_end
 from RattleLanguage.Target use address_space
-from native.Nat use mod-eq_of_lt
+from native.Nat use mod-eq_of_lt, suc-add, zero-add
+from Prim.Native.Nat use suc, zero
 from native.List use drop, get_elem?, length-append, length-drop, length-take, set, take, take-append-drop
 from std.List use append-nil
 from std.Path use ap, subst, sym, ◌∙◌
@@ -28,42 +29,47 @@ joined_cut : {Run A : Type 0} (of : Run → List A) (runs : List Run) (rest fron
 joined_cut of [] rest front back same = same ∙ sym (append-nil (of rest))
 joined_cut of (run ∷ runs) rest front back same = ap (λ all. of run ++ all) (joined_cut of runs rest front back same)
 
-cut_again : {T : Type 0} (whole : Lent T) (runs : List (Lent T)) (rest front back : Lent T)
-    → AreCutFrom whole (runs ++ [ rest ]) → AreCutFrom rest [ front, back ] → AreCutFrom whole ((runs ++ [ front ]) ++ [ back ])
+cut_again : {T : Type 0} (whole : Lent T) (runs : List (Stretch T)) (rest front back : Stretch T)
+    → AreCutFrom whole (runs ++ [ rest ]) → AreCutFrom rest.lent [ front, back ] → AreCutFrom whole ((runs ++ [ front ]) ++ [ back ])
 cut_again {T} whole runs rest front back cut again =
-    let of_rest : (run : Lent T) → run.alive ≡ rest.alive → run.alive ≡ whole.alive =
+    let of_rest : (run : Stretch T) → run.lent.alive ≡ rest.lent.alive → run.lent.alive ≡ whole.alive =
       λ run same. same ∙ cut.alive (length runs) rest (at_end runs rest) in
     record {
       alive = λ place run at. elim (at_pushed (runs ++ [ front ]) back place run at) [
-        | inl last ↦ of_rest run (ap (λ (it : Lent T). it.alive) last.1 ∙ again.alive 1 back refl)
+        | inl last ↦ of_rest run (ap (λ (it : Stretch T). it.lent.alive) last.1 ∙ again.alive 1 back refl)
         | inr before ↦ elim (at_pushed runs front place run before) [
-          | inl last ↦ of_rest run (ap (λ (it : Lent T). it.alive) last.1 ∙ again.alive 0 front refl)
+          | inl last ↦ of_rest run (ap (λ (it : Stretch T). it.lent.alive) last.1 ∙ again.alive 0 front refl)
           | inr earlier ↦ cut.alive place run (at_front runs [ rest ] place (at_bound runs place earlier) ∙ earlier)
         ]
       ];
-      members = joined_cut (λ (run : Lent T). run.members) runs rest front back again.members ∙ cut.members;
-      values = joined_cut (λ (run : Lent T). run.values.old) runs rest front back again.values ∙ cut.values;
-      changes = joined_cut (λ (run : Lent T). run.changes.old) runs rest front back again.changes ∙ cut.changes;
-      values_left = joined_cut (λ (run : Lent T). run.values.new) runs rest front back again.values_left ∙ cut.values_left;
-      changes_left = joined_cut (λ (run : Lent T). run.changes.new) runs rest front back again.changes_left ∙ cut.changes_left;
+      members = joined_cut (λ (run : Stretch T). run.lent.members) runs rest front back again.members ∙ cut.members;
+      values = joined_cut (λ (run : Stretch T). run.lent.values.old) runs rest front back again.values ∙ cut.values;
+      changes = joined_cut (λ (run : Stretch T). run.lent.changes.old) runs rest front back again.changes ∙ cut.changes;
+      values_left = joined_cut (λ (run : Stretch T). run.lent.values.new) runs rest front back again.values_left ∙ cut.values_left;
+      changes_left = joined_cut (λ (run : Stretch T). run.lent.changes.new) runs rest front back again.changes_left ∙ cut.changes_left;
     }
 
-uncut : {T : Type 0} (whole : Lent T) → AreCutFrom whole [ whole ]
+uncut : {T : Type 0} (whole : Stretch T) → AreCutFrom whole.lent [ whole ]
 uncut {T} whole = record {
   alive = λ place run at. elim (at_pushed [] whole place run at) [
-    | inl it ↦ ap (λ (it : Lent T). it.alive) it.1
+    | inl it ↦ ap (λ (it : Stretch T). it.lent.alive) it.1
     | inr never ↦ absurd (grind only never)
   ];
-  members = append-nil whole.members;
-  values = append-nil whole.values.old;
-  changes = append-nil whole.changes.old;
-  values_left = append-nil whole.values.new;
-  changes_left = append-nil whole.changes.new;
+  members = append-nil whole.lent.members;
+  values = append-nil whole.lent.values.old;
+  changes = append-nil whole.lent.changes.old;
+  values_left = append-nil whole.lent.values.new;
+  changes_left = append-nil whole.lent.changes.new;
 }
 
 halves : {A : Type 0} (list front back : List A) (middle : ℕ) → front ≡ take middle list → back ≡ drop middle list → front ++ (back ++ []) ≡ list
 halves list front back middle is_front is_back =
     ap (λ it. front ++ it) (append-nil back) ∙ (λ i. is_front i ++ is_back i) ∙ take-append-drop middle list
+
+dropped_at : {A : Type 0} (count : ℕ) (list : List A) (place : ℕ) → get_elem? (drop count list) place ≡ get_elem? list (count + place)
+dropped_at zero list place = rw zero-add
+dropped_at (suc count) [] place = refl
+dropped_at (suc count) (_ ∷ list) place = rw suc-add (dropped_at count list place)
 
 abbrev rewritten : {T : Type 0} → Entities → List ℕ → MutValue (List T) → MutValue (List Changes) → List T → List Changes → Lent T
 rewritten alive members values changes values_now changes_now = record {
@@ -73,11 +79,11 @@ rewritten alive members values changes values_now changes_now = record {
   changes = record { old = changes_now; new = changes.new };
 }
 
-mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub view-impl-Run-a-T-walked-returns-then-position-len : needs.view-impl-Run-a-T-walked-returns-then-position-len-goal {𝓁}
   view-impl-Run-a-T-walked-returns-then-position-len generics known index at =
-      absurd (let past = past_end known.args.self.now.members known.args.position
-        (subst (λ members. length members ≤ known.args.position) (sym (ap (λ (it : Lent generics.T.Value). it.members) known.fields_of-self.is))
+      absurd (let past = past_end known.args.self.now.lent.members known.args.position
+        (subst (λ members. length members ≤ known.args.position) (sym (ap (λ (it : Stretch generics.T.Value). it.lent.members) known.fields_of-self.is))
           (grind only (known.len.ensures.value, known.if-position-len.is))) in grind only (past, at))
 
   pub view-impl-Run-a-T-write_at-returns : needs.view-impl-Run-a-T-write_at-returns-goal {𝓁}
@@ -86,13 +92,13 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
       let is = known.fields_of-self.is in
       let place = known.args.position in
       let marked = changed_at_is known.fields_of-self.changes.old place (λ it. record { dirty = true; added = it.added }) known.element-self-changes.value known.element-self-changes.is in
-      (subst (λ members. place < length members) (sym (ap (λ (it : Lent T). it.members) is)) (grind only (known.if-position-len.is, known.len.ensures.value)),
-        (ap (λ (it : Lent T). get_elem? it.values.old place) is ∙ known.element-self-values.is,
-          known.end-self
+      (subst (λ members. place < length members) (sym (ap (λ (it : Stretch generics.T.Value). it.lent.members) is)) (grind only (known.if-position-len.is, known.len.ensures.value)),
+        (ap (λ (it : Stretch T). get_elem? it.lent.values.old place) is ∙ known.element-self-values.is,
+          ap (λ (it : Stretch T). it.lent) known.end-self
             ∙ ap (λ changes. rewritten known.fields_of-self.entities.now.entities known.fields_of-self.members.now
                 known.fields_of-self.values known.fields_of-self.changes (set known.fields_of-self.values.old place known.borrow-values.new) changes) (sym marked)
-            ∙ sym (ap (λ (it : Lent T). rewritten it.alive it.members it.values it.changes
-                (set it.values.old place known.borrow-values.new) (dirty_at it.changes.old (Some place))) is)))
+            ∙ sym (ap (λ (it : Stretch T). rewritten it.lent.alive it.lent.members it.lent.values it.lent.changes
+                (set it.lent.values.old place known.borrow-values.new) (dirty_at it.lent.changes.old (Some place))) is)))
 
   pub view-impl-Run-a-T-split-returns-clause-cuts : needs.view-impl-Run-a-T-split-returns-clause-cuts-goal {𝓁}
   view-impl-Run-a-T-split-returns-clause-cuts generics known =
@@ -103,24 +109,24 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
       let values = known.split_at_mut-front_values in
       let changes = known.split_at_mut-front_changes in record {
         alive = λ place run at. elim (at_pushed [ _ ] _ place run at) [
-          | inl last ↦ ap (λ (it : Lent T). it.alive) last.1 ∙ sym (ap (λ (it : Lent T). it.alive) is)
+          | inl last ↦ ap (λ (it : Stretch generics.T.Value). it.lent.alive) last.1 ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.alive) is)
           | inr before ↦ elim (at_pushed [] _ place run before) [
-            | inl first ↦ ap (λ (it : Lent T). it.alive) first.1 ∙ sym (ap (λ (it : Lent T). it.alive) is)
+            | inl first ↦ ap (λ (it : Stretch generics.T.Value). it.lent.alive) first.1 ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.alive) is)
             | inr never ↦ absurd (grind only never)
           ]
         ];
         members = halves known.fields_of-self.members.now members.result.0.now members.result.1.now middle members.ensures.front members.ensures.rest
-          ∙ sym (ap (λ (it : Lent T). it.members) is);
+          ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.members) is);
         values = halves known.fields_of-self.values.old values.result.0.old values.result.1.old middle values.ensures.front values.ensures.rest
-          ∙ sym (ap (λ (it : Lent T). it.values.old) is);
+          ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.values.old) is);
         changes = halves known.fields_of-self.changes.old changes.result.0.old changes.result.1.old middle changes.ensures.front changes.ensures.rest
-          ∙ sym (ap (λ (it : Lent T). it.changes.old) is);
+          ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.changes.old) is);
         values_left = ap (λ it. known.borrow-front_values.new ++ it) (append-nil known.borrow-back_values.new)
           ∙ (λ i. sym known.end-front_values i ++ sym known.end-back_values i) ∙ sym values.ensures.writes_back ∙ sym known.end-self-values
-          ∙ sym (ap (λ (it : Lent T). it.values.new) is);
+          ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.values.new) is);
         changes_left = ap (λ it. known.borrow-front_changes.new ++ it) (append-nil known.borrow-back_changes.new)
           ∙ (λ i. sym known.end-front_changes i ++ sym known.end-back_changes i) ∙ sym changes.ensures.writes_back ∙ sym known.end-self-changes
-          ∙ sym (ap (λ (it : Lent T). it.changes.new) is);
+          ∙ sym (ap (λ (it : Stretch generics.T.Value). it.lent.changes.new) is);
       }
 
 mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄
@@ -129,7 +135,7 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
   view-impl-Write-a-T-2-into_runs-loop-which-init generics known =
       let rest = known.into_run-rest.result in
       let none : known.new-runs.result ≡ [] = known.new-runs.ensures.value in
-      (grind (known.len.ensures.value, known.len-2.ensures.value, known.max-count.ensures.value, auto), ap length none, subst (λ (runs : List (Lent generics.T.Value)). AreCutFrom rest (runs ++ [ rest ])) (sym none) (uncut rest),
+      (grind (known.len.ensures.value, known.len-2.ensures.value, known.max-count.ensures.value, auto), ap length none, subst (λ (runs : List (Stretch generics.T.Value)). AreCutFrom rest.lent (runs ++ [ rest ])) (sym none) (uncut rest),
         λ place run at. absurd (grind only (none, at)))
 
   pub view-impl-Write-a-T-2-into_runs-loop-which-preserved : needs.view-impl-Write-a-T-2-into_runs-loop-which-preserved-goal {𝓁}
@@ -139,7 +145,7 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
       let pushed = known.push.ensures.value in
       let front = known.split-front.result.0 in
       let back = known.split-front.result.1 in
-      let share : (known.len.result / known.max-count.result ≤ length front.members) × (length front.members ≤ known.len.result / known.max-count.result + 1) =
+      let share : (known.len.result / known.max-count.result ≤ length front.lent.members) × (length front.lent.members ≤ known.len.result / known.max-count.result + 1) =
         elim known.if-which-longer.branch [
           | inl way ↦ grind only (known.split-front.ensures.front, way.length-is, way.length.is)
           | inr way ↦ grind only (known.split-front.ensures.front, way.length-is)
@@ -151,33 +157,33 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
           | inr way ↦ grind (next, was.0, known.split-front.ensures.back, way.length-is, way.if-which-longer.is, known.loop-which-test.is, known.loop-which.is-between, auto)
         ],
         ap length pushed ∙ grind (next, was.1, known.loop-which.is-between, length-append known.loop-which.runs [ front ]),
-        subst (λ (runs : List (Lent T)). AreCutFrom known.into_run-rest.result (runs ++ [ back ])) (sym pushed)
-          (cut_again known.into_run-rest.result known.loop-which.runs known.loop-which.rest front back was.2 known.split-front.ensures.cuts),
+        subst (λ (runs : List (Stretch T)). AreCutFrom known.into_run-rest.result.lent (runs ++ [ back ])) (sym pushed)
+          (cut_again known.into_run-rest.result.lent known.loop-which.runs known.loop-which.rest front back was.2 known.split-front.ensures.cuts),
         λ place run at. elim (at_pushed known.loop-which.runs front place run (ap (λ list. get_elem? list place) (sym pushed) ∙ at)) [
-          | inl last ↦ subst (λ (it : Lent T). (known.len.result / known.max-count.result ≤ length it.members) × (length it.members ≤ known.len.result / known.max-count.result + 1)) (sym last.1) share
+          | inl last ↦ subst (λ (it : Stretch T). (known.len.result / known.max-count.result ≤ length it.lent.members) × (length it.lent.members ≤ known.len.result / known.max-count.result + 1)) (sym last.1) share
           | inr before ↦ was.3 place run before
         ])
 
   pub view-impl-Write-a-T-2-into_runs-returns-clause-cuts : needs.view-impl-Write-a-T-2-into_runs-returns-clause-cuts-goal {𝓁}
   view-impl-Write-a-T-2-into_runs-returns-clause-cuts generics known =
       let T = generics.T.Value in
-      subst (λ (it : Lent T). AreCutFrom it known.borrow-push-2.new) known.into_run-rest.ensures.value
-        (subst (λ (runs : List (Lent T)). AreCutFrom known.into_run-rest.result runs) (sym known.push-2.ensures.value) known.loop-which.invariant.2)
+      subst (λ (it : Lent T). AreCutFrom it known.borrow-push-2.new) (ap (λ (it : Stretch T). it.lent) known.into_run-rest.ensures.value)
+        (subst (λ (runs : List (Stretch T)). AreCutFrom known.into_run-rest.result.lent runs) (sym known.push-2.ensures.value) known.loop-which.invariant.2)
 
   pub view-impl-Write-a-T-2-into_runs-returns-clause-evenly : needs.view-impl-Write-a-T-2-into_runs-returns-clause-evenly-goal {𝓁}
   view-impl-Write-a-T-2-into_runs-returns-clause-evenly generics known place run at =
       let T = generics.T.Value in
       let was = known.loop-which.invariant in
       let shortest = known.len.result / known.max-count.result in
-      let share : (shortest ≤ length run.members) × (length run.members ≤ shortest + 1) =
+      let share : (shortest ≤ length run.lent.members) × (length run.lent.members ≤ shortest + 1) =
         elim (at_pushed known.loop-which.runs known.loop-which.rest place run (ap (λ list. get_elem? list place) (sym known.push-2.ensures.value) ∙ at)) [
-          | inl last ↦ subst (λ (it : Lent T). (shortest ≤ length it.members) × (length it.members ≤ shortest + 1)) (sym last.1)
+          | inl last ↦ subst (λ (it : Stretch T). (shortest ≤ length it.lent.members) × (length it.lent.members ≤ shortest + 1)) (sym last.1)
               (grind (was.0, known.loop-which-test.is, known.loop-which.is-between, known.len.ensures.value, known.len-2.ensures.value, known.max-count.ensures.value, auto))
           | inr before ↦ was.3 place run before
         ] in
       let same : shortest ≡ length known.args.self.members / max known.args.count 1 =
-        λ i. (known.len.ensures.value ∙ ap (λ (it : Lent T). length it.members) known.into_run-rest.ensures.value) i / known.max-count.ensures.value i in
-      subst (λ shortest. (shortest ≤ length run.members) × (length run.members ≤ shortest + 1)) same share
+        λ i. (known.len.ensures.value ∙ ap (λ (it : Stretch T). length it.lent.members) known.into_run-rest.ensures.value) i / known.max-count.ensures.value i in
+      subst (λ shortest. (shortest ≤ length run.lent.members) × (length run.lent.members ≤ shortest + 1)) same share
 
 -- ---- Each member of a run, and of a lent component, is alive
 
@@ -189,7 +195,7 @@ dropped_alike : {A B : Type 0} (middle : ℕ) (one : List A) (other : List B) �
     → length (drop middle one) ≡ length (drop middle other)
 dropped_alike middle one other same = grind only (length-drop middle one, length-drop middle other, same)
 
-mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub view-impl-Run-a-T-split-invariant_of-result : needs.view-impl-Run-a-T-split-invariant_of-result-goal {𝓁}
   view-impl-Run-a-T-split-invariant_of-result generics known =
       let members = known.split_at-front_members in
@@ -204,6 +210,9 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
         fits = omega only (known.invariant_of-self.fits, ap length members.ensures.front, length-take middle known.fields_of-self.members.now, known.requires);
         alive = λ member is_in. known.invariant_of-self.alive member
           (subst (IsIn member) whole (in_first member members.result.0.now _ is_in));
+        led = known.invariant_of-self.led;
+        within = λ position index at. known.invariant_of-self.within position index
+          (ap (λ list. get_elem? list position) (sym whole) ∙ at_front members.result.0.now _ position (at_bound members.result.0.now position at) ∙ at);
       }
 
   pub view-impl-Run-a-T-split-invariant_of-result-2 : needs.view-impl-Run-a-T-split-invariant_of-result-2-goal {𝓁}
@@ -217,12 +226,18 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
             ∙ sym (ap length members.ensures.rest),
             ap length known.split_at_mut-front_changes.ensures.rest ∙ dropped_alike middle known.fields_of-self.changes.old known.fields_of-self.members.now known.invariant_of-self.paired.1
             ∙ sym (ap length members.ensures.rest));
-        fits = omega only (known.invariant_of-self.fits, known.back_start.is, ap length members.ensures.rest, length-drop middle known.fields_of-self.members.now, known.requires, ap (λ (it : Lent generics.T.Value). length it.members) known.fields_of-self.is);
+        fits = omega only (known.invariant_of-self.fits, known.back_start.is, ap length members.ensures.rest, length-drop middle known.fields_of-self.members.now, known.requires, ap (λ (it : Stretch generics.T.Value). length it.lent.members) known.fields_of-self.is);
         alive = λ member is_in. known.invariant_of-self.alive member
           (subst (IsIn member) whole (in_second member members.result.0.now _ (in_first member members.result.1.now [] is_in)));
+        led = known.invariant_of-self.led;
+        within = λ position index at.
+          let further_on : known.fields_of-self.start + (middle + position) ≡ known.back_start.result + position = omega only known.back_start.is in
+          subst (λ place. get_elem? known.fields_of-self.whole.now place ≡ Some index) further_on
+            (known.invariant_of-self.within (middle + position) index
+              (sym (dropped_at middle known.fields_of-self.members.now position) ∙ ap (λ list. get_elem? list position) (sym members.ensures.rest) ∙ at));
       }
 
-mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub view-impl-Run-a-T-walked-live_at-entity-requires : needs.view-impl-Run-a-T-walked-live_at-entity-requires-goal {𝓁}
   view-impl-Run-a-T-walked-live_at-entity-requires generics known =
       known.invariant_of-self.alive known.element-self-members.value

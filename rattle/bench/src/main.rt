@@ -489,6 +489,28 @@ fn run_jobs_parallel(n: usize) {
     });
 }
 
+/// A job that adds two components to a third, on up to four threads. The three are a group or, if not, aren't.
+#[unconfined]
+fn run_jobs_parallel_reading(n: usize, name: &str, grouped: bool) {
+    let mut jobs = Jobs::sharing_from(0);
+    let mut registry = Registry::new();
+    let keys = register_all(&mut registry);
+    let entities = create_entities(&mut registry, n);
+    add_first(&mut registry, &keys, &entities, 3);
+    if grouped && registry.declare_owned_group(&[keys.c0.id(), keys.c1.id(), keys.c2.id()]).is_err() {
+        panic!("group");
+    }
+    let ask = (write(&keys.c0), (read(&keys.c1), (read(&keys.c2), ())));
+    let _ = jobs.each_split(&mut registry, split_job("sum"), ask, |_, Entry((it, (one, (two, ()))))| {
+        it.value = it.value.wrapping_add(one.value).wrapping_add(two.value);
+    });
+    let mut handlers: Handlers<Unused> = Handlers::new();
+    let pool = Workers::new(SPLIT_WORKERS);
+    measure(&format!("BM_RunJobsParallelReading/{n}/{name}"), n as u64, || {
+        let _ = jobs.run_jobs(&mut registry, &mut handlers, &pool);
+    });
+}
+
 /// As C++'s: one stage of four jobs, each adding one to every value of its own component on up to four threads.
 #[unconfined]
 fn run_jobs_parallel_overlapping(n: usize) {
@@ -542,6 +564,8 @@ fn main() {
         if wants(&format!("BM_RunStructuralEdits/{n}")) { run_structural_edits(n); }
         if wants(&format!("BM_RunJobsParallelThreadPool/{n}")) { run_jobs_parallel(n); }
         if wants(&format!("BM_RunJobsParallelOverlappingWritesThreadPool/{n}")) { run_jobs_parallel_overlapping(n); }
+        if wants(&format!("BM_RunJobsParallelReading/{n}/ungrouped")) { run_jobs_parallel_reading(n, "ungrouped", false); }
+        if wants(&format!("BM_RunJobsParallelReading/{n}/grouped")) { run_jobs_parallel_reading(n, "grouped", true); }
         if wants(&format!("BM_HistoryRecordFirst/{n}")) { history_record_first(n); }
         if wants(&format!("BM_HistoryRecordUnchanged/{n}")) { history_record("BM_HistoryRecordUnchanged", n, |_, _, _| {}); }
         if wants(&format!("BM_HistoryRecordDirtyValues/{n}")) { history_record("BM_HistoryRecordDirtyValues", n, change_values); }

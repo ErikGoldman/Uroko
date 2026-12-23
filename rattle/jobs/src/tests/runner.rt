@@ -506,9 +506,23 @@ fn a_job_lists_the_entities_that_its_request_matches_and_a_subset_has_its_own_sc
 #[test]
 #[partial]
 fn a_split_job_walks_its_written_component_on_several_threads_and_marks_each_value_dirty() {
+    split_job_moves_what_has_a_velocity(false);
+}
+
+#[test]
+#[partial]
+fn a_split_job_of_a_group_also_gives_each_member_its_own_values() {
+    split_job_moves_what_has_a_velocity(true);
+}
+
+#[partial]
+fn split_job_moves_what_has_a_velocity(grouped: bool) {
     let mut registry = Registry::new();
     let Ok(position) = registry.register::<Position>("Position") else { panic!() };
     let Ok(velocity) = registry.register::<Velocity>("Velocity") else { panic!() };
+    if grouped {
+        assert!(registry.declare_owned_group(&[position.id(), velocity.id()]).is_ok());
+    }
     let mut all = Vec::new();
     let mut moving = Vec::new();
     let mut expected = Vec::new();
@@ -520,9 +534,9 @@ fn a_split_job_walks_its_written_component_on_several_threads_and_marks_each_val
         if which == 3 {
             expected.push(which);
         } else {
-            assert!(registry.add(&velocity, entity, Velocity { dx: 100 }).is_ok());
+            assert!(registry.add(&velocity, entity, Velocity { dx: 100 * which }).is_ok());
             moving.push(entity);
-            expected.push(which + 100);
+            expected.push(which + 100 * which);
         }
     }
     assert!(registry.is_component(position.id()));

@@ -3,7 +3,7 @@ use std::sync::ArcSlice;
 
 use storage::{Changes, Changing, Entity, EntityStore, SparseSet};
 
-use crate::Walked;
+use crate::{Ask, Walked};
 
 ghost { from native.List use get_elem? };
 
@@ -157,7 +157,7 @@ impl<'a, T> Write<'a, T> {
         self.changes.position(entity.index())
     }
 
-    /// `position_of`, for an index that a walk is at: it looks first at the walk's position.
+    /// `position_of`, for an index that a walk is at.
     pub fn position_walked(&self, walked: Walked) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members walked.index }
         ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
@@ -192,7 +192,7 @@ impl<'a, T> Write<'a, T> {
         ensures as_many { length result ≡ max count 1 }
         ensures evenly {
             (place : ℕ) (run : _) → get_elem? result place ≡ Some run
-              → specs.IsShare (length self.members) (max count 1) (length run.members)
+              → specs.IsShare (length self.members) (max count 1) (length run.lent.members)
         }
     {
         let mut rest = self.into_run();
@@ -211,10 +211,11 @@ impl<'a, T> Write<'a, T> {
 
     /// All of the members as one run.
     fn into_run(self) -> Run<'a, T>
-        ensures { result ≡ self }
+        ensures { result ≡ specs.all_of self }
     {
+        let front = self.front();
         let (members, changes) = self.changes.into_parts();
-        Run { entities: self.entities, start: 0, members, values: self.values, changes }
+        Run { entities: self.entities, whole: members, front, start: 0, members, values: self.values, changes }
     }
 }
 
@@ -223,6 +224,9 @@ impl<'a, T> Write<'a, T> {
 #[derive_where(Drop)]
 pub struct Run<'a, T> {
     entities: &'a EntityStore,
+    /// All of the component's members, and the list that they share with those of others, if they do.
+    whole: &'a [u32],
+    front: Option<&'a ArcSlice<u32>>,
     /// Its first member's position among all of the component's members.
     start: usize,
     members: &'a [u32],
@@ -230,31 +234,40 @@ pub struct Run<'a, T> {
     changes: &'a mut [Changes],
     ghost paired: { (length values.old ≡ length members.now) × (length changes.old ≡ length members.now) },
     ghost fits: { start + length members.now < 2 ^ usize_bits },
+    ghost led: { specs.IsLedBy whole.now (specs.now_of front) },
+    ghost within: { (position index : ℕ) → get_elem? members.now position ≡ Some index → get_elem? whole.now (start + position) ≡ Some index },
     ghost alive: { specs.AreLive entities.now.entities members.now },
 }
 
 impl<'a, T> Model for Run<'a, T> {
-    ghost Value = { specs.Lent T };
+    ghost Value = { specs.Stretch T };
     ghost Run = {
-        λ entities _ members values changes. record {
-          alive = entities.now.entities;
-          members = members.now;
-          values = values;
-          changes = changes;
+        λ entities _ _ start members values changes. record {
+          start = start;
+          lent = record { alive = entities.now.entities; members = members.now; values = values; changes = changes };
         }
     };
 }
 
 impl<'a, T> Run<'a, T> {
     pub fn len(&self) -> usize
-        ensures { result ≡ length self.now.members }
+        ensures { result ≡ length self.now.lent.members }
     {
         self.members.len()
     }
 
+    /// How many of its members, from the first, line up with what the query holds.
+    pub fn count_lined_up<A: Ask>(&self, query: &A::Query<'a>) -> usize
+        ensures { specs.IsRunLinedUp (A-Ask.LinesUp query.now) self.now result }
+    {
+        let lined_up = A::count_lined_up(query, self.whole, self.front);
+        lined_up.saturating_sub(self.start).min(self.members.len())
+    }
+
     /// The live entity at the position, and where a walk of all of the component's members is there.
     pub fn walked(&self, position: usize) -> Option<(Entity, Walked)>
-        ensures { specs.FindsAt self.now.alive (get_elem? self.now.members position) (specs.entity_of result) }
+        ensures { specs.FindsAt self.now.lent.alive (get_elem? self.now.lent.members position) (specs.entity_of result) }
+        ensures walked { (it : _) → result ≡ Some it → it.1 ≡ record { index = it.0.index; position = self.now.start + position } }
     {
         if position >= self.members.len() {
             return None;
@@ -265,7 +278,8 @@ impl<'a, T> Run<'a, T> {
 
     /// The value at the position, which is marked dirty.
     pub fn write_at(&mut self, position: usize) -> Option<&mut T>
-        ensures { specs.WritesAt self.old position result self.new }
+        ensures { specs.WritesAt self.old.lent position result self.new.lent }
+        ensures start { self.new.start ≡ self.old.start }
     {
         if position >= self.members.len() {
             return None;
@@ -275,18 +289,34 @@ impl<'a, T> Run<'a, T> {
     }
 
     fn split(self, middle: usize) -> (Run<'a, T>, Run<'a, T>)
-        requires { middle ≤ length self.members }
-        ensures cuts { specs.AreCutFrom self [ result.0, result.1 ] }
-        ensures front { length result.0.members ≡ middle }
-        ensures back { length result.1.members ≡ length self.members - middle }
+        requires { middle ≤ length self.lent.members }
+        ensures cuts { specs.AreCutFrom self.lent [ result.0, result.1 ] }
+        ensures front { length result.0.lent.members ≡ middle }
+        ensures back { length result.1.lent.members ≡ length self.lent.members - middle }
     {
         let (front_members, back_members) = self.members.split_at(middle);
         let (front_values, back_values) = self.values.split_at_mut(middle);
         let (front_changes, back_changes) = self.changes.split_at_mut(middle);
         let back_start = self.start + middle;
         (
-            Run { entities: self.entities, start: self.start, members: front_members, values: front_values, changes: front_changes },
-            Run { entities: self.entities, start: back_start, members: back_members, values: back_values, changes: back_changes },
+            Run {
+                entities: self.entities,
+                whole: self.whole,
+                front: self.front,
+                start: self.start,
+                members: front_members,
+                values: front_values,
+                changes: front_changes,
+            },
+            Run {
+                entities: self.entities,
+                whole: self.whole,
+                front: self.front,
+                start: back_start,
+                members: back_members,
+                values: back_values,
+                changes: back_changes,
+            },
         )
     }
 }
@@ -354,7 +384,7 @@ impl<'a, T> Read<'a, T> {
         Some(&self.values[position])
     }
 
-    /// The value of the index that a walk is at, if it is a member: it looks first at the walk's position.
+    /// The value of the index that a walk is at, if it is a member.
     pub fn get_walked(&self, walked: Walked) -> Option<&'a T>
         ensures { specs.is_some result ≡ specs.is_some (specs.place_of self.now.members walked.index) }
         ensures gives { specs.now_of result ≡ specs.value_in self.now.members self.now.values walked.index }

@@ -12,7 +12,7 @@ from Rattle.registry.specs use IsIn, indices_of, no_filter, with_terms
 from Rattle.registry.types use Current
 from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
-from Rattle.jobs.specs use AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
+from Rattle.jobs.specs use IsRunLinedUp, AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.jobs.types use runner-Stage as Stage, structural-Edit as Edit
@@ -192,5 +192,7 @@ abbrev pub split-walk {𝓁} : ⦃the-string-String-read : string-String-read-Hi
     ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄ → (generics : _) → split-walk-given {𝓁, _} generics
 split-walk generics = record {
-  loop-position = λ now. generics.B-Ask.ready now.rest.old ≡ true;
+  loop-position = λ now. (generics.B-Ask.ready now.rest.old ≡ true)
+      × IsRunLinedUp (generics.B-Ask.LinesUp now.rest.old) now.run.old now.lined_up;
+  loop-position-2 = λ now. generics.B-Ask.ready now.rest.old ≡ true;
 }
