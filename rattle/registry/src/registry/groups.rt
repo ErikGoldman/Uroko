@@ -1,5 +1,7 @@
 //! Owned groups, as C++'s `declare_owned_group`: a layout of members that walks use, and that changes no result.
 
+use std::sync::ArcSlice;
+
 use storage::Entity;
 
 use super::{Registry, component_mut};
@@ -18,12 +20,11 @@ pub enum GroupError {
     Overlaps(Entity),
 }
 
-/// Components whose shared members are kept, after packing, at the same positions from the first in each.
+/// Components whose shared members are, once packed, at the same positions from the first in each. Their sets then
+/// share the list of those, until a member of one is added, removed or moved.
 #[derive(Drop)]
 pub(crate) struct Group {
     owned: Vec<Entity>,
-    /// How many times each owned component's members had changed when it was last packed, if it was.
-    packed_at: Option<Vec<u64>>,
 }
 
 impl Registry {
@@ -57,7 +58,7 @@ impl Registry {
                 }
             }
         }
-        self.groups.push(Group { owned: owned.to_vec(), packed_at: None });
+        self.groups.push(Group { owned: owned.to_vec() });
         Ok(())
     }
 
@@ -74,21 +75,23 @@ impl Registry {
         }
     }
 
-    /// Whether the group's components' members changed since it was last packed. Views ask this of every group, so
-    /// it allocates nothing.
+    /// Whether the group's components don't all share one front, as they do once packed. Views ask this of every group,
+    /// so it allocates nothing. A group that has lost a component is never walked, so it isn't stale.
     fn is_stale(&self, which: usize) -> bool {
         let Some(group) = self.groups.get(which) else { return false };
-        let Some(packed_at) = &group.packed_at else { return true };
-        for (id, &packed) in group.owned.iter().zip(packed_at.iter()) {
-            let now = match self.component_at(*id) {
-                Some(component) => component.entities().reshapes(),
-                None => 0,
+        let Some(&first) = group.owned.first() else { return false };
+        let Some(first) = self.component_at(first) else { return false };
+        let front = first.entities().front();
+        let mut is_stale = false;
+        for id in group.owned.iter() {
+            let Some(component) = self.component_at(*id) else { return false };
+            let shares = match front {
+                Some(front) => component.entities().shares_front(front),
+                None => false,
             };
-            if now != packed {
-                return true;
-            }
+            is_stale = is_stale || !shares;
         }
-        false
+        is_stale
     }
 
     #[partial]
@@ -98,23 +101,22 @@ impl Registry {
     {
         let Some(group) = self.groups.get(which) else { return };
         let owned = group.owned.clone();
-        self.pack(&owned);
-        let shapes = self.reshapes_of(&owned);
-        if let Some(group) = self.groups.get_mut(which) {
-            group.packed_at = Some(shapes);
+        let front = self.pack(&owned);
+        for id in owned.iter() {
+            self.share_front(*id, &front);
         }
     }
 
     /// Moves each member that every owned component has to the next position from the first, in the order of the
-    /// first component's members.
+    /// first component's members. Gives those members in that order.
     #[partial]
-    fn pack(&mut self, owned: &[Entity])
+    fn pack(&mut self, owned: &[Entity]) -> ArcSlice<u32>
         ensures { specs.Regrouped self.old self.new }
         panics_only_if { ⊤ }
     {
-        let Some(&driver) = owned.first() else { return };
-        let Some(count) = self.member_count(driver) else { return };
-        let mut packed = 0;
+        let Some(&driver) = owned.first() else { return ArcSlice::default() };
+        let Some(count) = self.member_count(driver) else { return ArcSlice::default() };
+        let mut front = Vec::new();
         for position in 0..count {
             let Some(index) = self.member_at(driver, position) else { continue };
             if !self.all_have(owned, index) {
@@ -122,12 +124,23 @@ impl Registry {
             }
             for id in owned.iter() {
                 if let Some(at) = self.position_in(*id, index) {
-                    if at != packed {
-                        self.swap_rows(*id, at, packed);
+                    if at != front.len() {
+                        self.swap_rows(*id, at, front.len());
                     }
                 }
             }
-            packed += 1;
+            front.push(index);
+        }
+        ArcSlice::from(front)
+    }
+
+    /// Shares the list with the component if its members start with it, which it checks: a walk that finds the list shared
+    /// relies on that, and not on `pack`.
+    fn share_front(&mut self, id: Entity, front: &ArcSlice<u32>)
+        ensures { specs.Regrouped self.old self.new }
+    {
+        if self.component_at(id).is_some() {
+            component_mut(&mut self.components, id).share_front(front);
         }
     }
 
@@ -171,18 +184,6 @@ impl Registry {
             }
         }
         true
-    }
-
-    /// How many times each component's members have changed, or 0 for one that isn't a component.
-    fn reshapes_of(&self, owned: &[Entity]) -> Vec<u64> {
-        let mut shapes = Vec::new();
-        for id in owned.iter() {
-            shapes.push(match self.component_at(*id) {
-                Some(component) => component.entities().reshapes(),
-                None => 0,
-            });
-        }
-        shapes
     }
 }
 

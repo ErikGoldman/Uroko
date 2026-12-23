@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Column ⦃this_target : ThisTarget⦄ where
 
+from Rattle.std.contracts use shared-ArcSlice-read-Hidden
 from RattleGenerated.Prelude use List, Some, inl, inr, length, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_take
 from Rattle.storage.crate.proofs.Pairs use set_swapped, split_written
@@ -72,7 +73,7 @@ placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ 
 placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
 
 pub column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses {𝓁} :
-    needs.column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses-goal {𝓁}
+    ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses-goal {𝓁}
 column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses _ known _ =
     let members = known.fields_of-self.entities.members in
     let one = sym known.position-one.ensures.value ∙ known.in_ok-one.is in
@@ -81,7 +82,7 @@ column-impl-Column-T-write_pair-returns-then-one-other-clause-refuses _ known _ 
     let at_other = at_place_of members known.args.second known.in_ok-other.field-0 other in
     inl (grind only (at_one, at_other, known.if-one-other.is))
 
-pub column-impl-Column-T-write_pair-pair_mut-requires {𝓁} : needs.column-impl-Column-T-write_pair-pair_mut-requires-goal {𝓁}
+pub column-impl-Column-T-write_pair-pair_mut-requires {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.column-impl-Column-T-write_pair-pair_mut-requires-goal {𝓁}
 column-impl-Column-T-write_pair-pair_mut-requires _ known =
     let members = known.fields_of-self.entities.members in
     let lengths : length known.as_mut_slice.result.old ≡ length members =
@@ -92,7 +93,7 @@ column-impl-Column-T-write_pair-pair_mut-requires _ known =
         (sym known.position-other.ensures.value ∙ known.in_ok-other.is), lengths),
       known.if-one-other.is)
 
-pub column-impl-Column-T-write_pair-returns-clause-pair {𝓁} : needs.column-impl-Column-T-write_pair-returns-clause-pair-goal {𝓁}
+pub column-impl-Column-T-write_pair-returns-clause-pair {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.column-impl-Column-T-write_pair-returns-clause-pair-goal {𝓁}
 column-impl-Column-T-write_pair-returns-clause-pair _ known =
     let self = known.fields_of-self in
     let members = self.entities.members in

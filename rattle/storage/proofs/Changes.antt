@@ -304,6 +304,7 @@ sparse_set-impl-SparseSet-record_removal-invariant_of-self known =
       removals_placed = records.placed;
       in_range = valid.in_range;
       removals_in_range = records.in_range;
+      led = valid.led;
     }
 
 pub sparse_set-impl-SparseSet-record_removal-returns {𝓁} : needs.sparse_set-impl-SparseSet-record_removal-returns-goal {𝓁}
@@ -422,6 +423,7 @@ sparse_set-impl-SparseSet-forget_removal-invariant_of-self known =
       removals_in_range = subst AreIndices (sym indices)
             (stay_indices (indices_of self.removals) self.removal_positions index place valid.removals_placed found
               valid.removals_in_range);
+      led = valid.led;
     }
 
 pub sparse_set-impl-SparseSet-forget_removal-returns {𝓁} : needs.sparse_set-impl-SparseSet-forget_removal-returns-goal {𝓁}

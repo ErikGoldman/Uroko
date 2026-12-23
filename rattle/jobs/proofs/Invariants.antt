@@ -10,7 +10,7 @@ from Rattle.jobs.crate.given use
     runner-impl-Jobs-run_jobs_with-given, runner-job_accesses-given, runner-impl-Jobs-access_of-given, runner-entities_by_stage-given, runner-entities_at-given, runner-impl-Jobs-schedule_of-given, runner-impl-Jobs-skipped-given, runner-has_structural-given
 from Rattle.registry.specs use IsIn, indices_of, no_filter, with_terms
 from Rattle.registry.types use Current
-from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.jobs.specs use AreAt, AreNamed, AreOf, AreOn, Covers, chosen, chosen_jobs, declared_as, is_among, ChangesOnly, Entity, NoneHandled, NoneWhole, RunsFor, TouchesOnly, may_write, written_by, After, Framed, as_jobs, is_structural, dispatched, dispatched_rounds, handled_by, has_structural, LentEach, NoneOf, NoneStructural, NoneWrites, NoneWritesIn, shared_accesses_of
 from Rattle.schedule.specs use member
@@ -129,7 +129,7 @@ receipt-are_of = record {
 abbrev pub structural-impl-Structural-A-F-2-run_for {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _)
-    → structural-impl-Structural-A-F-2-run_for-given {𝓁, _} generics
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → structural-impl-Structural-A-F-2-run_for-given {𝓁, _} generics
 structural-impl-Structural-A-F-2-run_for generics = record {
   loop-next = λ now. ((member : ℕ) → IsIn member (indices_of now.targets) → RunsFor now.args.registry.old
             (with_terms no_filter (generics.A-Ask.required now.args.self.old.ask) (generics.A-Ask.excluded now.args.self.old.ask) (generics.A-Ask.singletons now.args.self.old.ask))
@@ -146,7 +146,7 @@ structural-impl-Structural-A-F-2-run_for generics = record {
 abbrev pub structural-impl-Structural-A-F-2-run_until_edited {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → (generics : _)
-    → structural-impl-Structural-A-F-2-run_until_edited-given {𝓁, _} generics
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → structural-impl-Structural-A-F-2-run_until_edited-given {𝓁, _} generics
 structural-impl-Structural-A-F-2-run_until_edited generics = record {
   loop-which = λ now. AreOf now.args.access.now.writes now.self.old.waiting
       × (now.args.self.old.reach ≡ Current → AreOn (indices_of now.args.targets.now) now.self.old.waiting);
@@ -182,7 +182,7 @@ access-impl-Access-has_writes = record {
 abbrev pub access-impl-Access-structural_of {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-rc-object-RcDyn-read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
     → (generics : _)
-    → access-impl-Access-structural_of-given {𝓁, _} generics
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → access-impl-Access-structural_of-given {𝓁, _} generics
 access-impl-Access-structural_of generics = record {
   loop-which = λ now. now.writes ≡ may_write (generics.A-Ask.written now.args.ask.now) (take now.which now.args.declared.now);
 }

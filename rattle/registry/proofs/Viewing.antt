@@ -16,7 +16,7 @@ from Rattle.registry.specs.Worlds use LentEach
 from Rattle.registry.specs.Lemmas.Framing use only_lent, only_regrouped, only_then
 from Rattle.registry.specs.Lemmas.Marks use lent_removals
 from Rattle.registry.specs.Lemmas.Worlds use is_itself
-from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.storage.specs.Handles use Entities, Store
 from Rattle.storage.specs.Lemmas.Lists use has_place, is_in_if_placed
@@ -134,7 +134,7 @@ walks_own (Some _) entities same = same
 pub registry-views-impl-Registry-3-view-returns-clause-keeps {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
     ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    → needs.registry-views-impl-Registry-3-view-returns-clause-keeps-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.registry-views-impl-Registry-3-view-returns-clause-keeps-goal {𝓁}
 registry-views-impl-Registry-3-view-returns-clause-keeps generics known view is =
     let old = known.args.self.old in
     let packed = known.borrow-pack_groups.new in
@@ -172,7 +172,7 @@ registry-views-impl-Registry-3-view-returns-clause-keeps generics known view is 
 pub registry-views-impl-Registry-3-view-returns-clause-frames {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
     ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    → needs.registry-views-impl-Registry-3-view-returns-clause-frames-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.registry-views-impl-Registry-3-view-returns-clause-frames-goal {𝓁}
 registry-views-impl-Registry-3-view-returns-clause-frames generics known =
     only_packed_and_lent (generics.A-Ask.written known.args.ask.now) known.args.self.old known.borrow-pack_groups.new known.args.self.new
       known.pack_groups.ensures.value known.lend_each-entities.ensures.valid known.lend_each-entities.ensures.value
@@ -180,6 +180,7 @@ registry-views-impl-Registry-3-view-returns-clause-frames generics known =
 pub registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
     ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄
     → needs.registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames-goal {𝓁}
 registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames generics known =
     only_packed_and_lent (generics.A-Ask.written known.args.ask.now) known.args.self.old known.borrow-pack_groups.new known.args.self.new
@@ -188,7 +189,7 @@ registry-views-impl-Registry-3-view-returns-then-not-is_ready-clause-frames gene
 pub registry-views-impl-Registry-3-view-returns-clause-marks {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄
     ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄ ⦃key_read : key-TypeKey-read-Hidden {𝓁}⦄ ⦃column_read : column-Column-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    → needs.registry-views-impl-Registry-3-view-returns-clause-marks-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.registry-views-impl-Registry-3-view-returns-clause-marks-goal {𝓁}
 registry-views-impl-Registry-3-view-returns-clause-marks generics known view last is wrote settled =
     let packed = known.borrow-pack_groups.new in
     let new = known.args.self.new in

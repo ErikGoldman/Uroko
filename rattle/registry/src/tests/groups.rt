@@ -91,3 +91,44 @@ fn a_view_of_an_owned_group_finds_its_shared_members_at_the_same_positions_with_
         assert!(x.is_some() && x == xs.get(which).copied() && Some(&dx) == speeds.get(which));
     }
 }
+
+#[partial]
+fn share_a_front_of(registry: &Registry, one: Entity, other: Entity, count: usize) -> bool {
+    assert!(registry.is_component(one) && registry.is_component(other));
+    match registry.entities_with(one).front() {
+        Some(front) => front.len() == count && registry.entities_with(other).shares_front(front),
+        None => false,
+    }
+}
+
+#[test]
+#[partial]
+fn a_group_shares_a_front_from_a_view_until_a_member_is_added_or_removed() {
+    let mut registry = Registry::new();
+    let position: Key<Position> = registered(&mut registry, "Position");
+    let velocity: Key<Velocity> = registered(&mut registry, "Velocity");
+    let mut all: Vec<Entity> = Vec::new();
+    for x in 0..4 {
+        let entity = registry.create();
+        all.push(entity);
+        assert!(registry.owns(&position) && registry.add(&position, entity, Position { x }).is_ok());
+        assert!(registry.owns(&velocity) && registry.add(&velocity, entity, Velocity { dx: x }).is_ok());
+    }
+    let Some(&first) = all.first() else { panic!() };
+    assert!(registry.declare_owned_group(&[position.id(), velocity.id()]).is_ok());
+    let ask = (read(&position), (read(&velocity), ()));
+    assert!(!share_a_front_of(&registry, position.id(), velocity.id(), 4));
+
+    assert!(registry.view(&ask).is_some());
+    assert!(share_a_front_of(&registry, position.id(), velocity.id(), 4));
+
+    assert!(registry.owns(&velocity) && registry.remove(&velocity, first).is_some());
+    assert!(!share_a_front_of(&registry, position.id(), velocity.id(), 4));
+    assert!(registry.view(&ask).is_some());
+    assert!(share_a_front_of(&registry, position.id(), velocity.id(), 3));
+
+    assert!(registry.owns(&velocity) && registry.add(&velocity, first, Velocity { dx: 9 }).is_ok());
+    assert!(!share_a_front_of(&registry, position.id(), velocity.id(), 3));
+    assert!(registry.view(&ask).is_some());
+    assert!(share_a_front_of(&registry, position.id(), velocity.id(), 4));
+}

@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ◌-◌, ◌≡◌, ◌∷◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ⊤, ℕ, ◌-◌, ◌≡◌, ◌∷◌, ◌⊎◌
 from native.List use get_elem?, set
 
 abbrev pub is_some : {A : Type 0} → Option A → Bool
@@ -47,3 +47,10 @@ swapped list left right =
 abbrev pub without_place : {A : Type 0} → List A → (place : ℕ) → List A
 without_place list place =
     let last = length list - 1 in take last (set_if_some list place (get_elem? list last))
+
+abbrev pub StartsWith : (front list : List ℕ) → Type 0
+StartsWith front list = (place n : ℕ) → get_elem? front place ≡ Some n → get_elem? list place ≡ Some n
+
+abbrev pub IsLedBy : List ℕ → (front : Option (List ℕ)) → Type 0
+IsLedBy _ None = ⊤
+IsLedBy list (Some front) = StartsWith front list

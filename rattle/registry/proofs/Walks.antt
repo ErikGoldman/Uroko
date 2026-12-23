@@ -42,7 +42,7 @@ mod _ (entities : Entities) (keeps : ℕ → Bool) (at : ℕ → Option ℕ) (wh
 -- ---- A whole walk
 
 pub walk_apart : (walks once : Bool) (keeps : ℕ → Bool) (walk : Walk) (count : ℕ) → Drives walks once keeps walk → AreApart (walk_at walk) count
-walk_apart walks once keeps (Members members) count (_, distinct, _) one other index _ _ at_one at_other =
+walk_apart walks once keeps (Members members _ _) count (_, distinct, _, _) one other index _ _ at_one at_other =
     one_place members.now (place_of members.now) (place_of_inverts members.now distinct) index one other at_one at_other
 walk_apart walks once keeps Once count _ one other index _ _ at_one _ = absurd (grind only at_one)
 walk_apart walks once keeps Every count _ one other index _ _ at_one at_other = grind only (at_one, at_other)
@@ -50,7 +50,7 @@ walk_apart walks once keeps Every count _ one other index _ _ at_one at_other = 
 -- Every entity that the query keeps is at one of the positions.
 pub gets_to_all : (entities : Entities) (walks once : Bool) (keeps : ℕ → Bool) (walk : Walk) (count : ℕ) → Drives walks once keeps walk
     → HasPositions entities walk count → (entity : Entity) → IsKept entities keeps entity → InPrefix (walk_at walk) count entity.index
-gets_to_all entities walks once keeps (Members members) count (_, _, has) counts entity (_, keep) =
+gets_to_all entities walks once keeps (Members members _ _) count (_, _, has, _) counts entity (_, keep) =
     let (place, there) = place_of_in members.now entity.index (has entity.index keep) in
     (place, omega only (at_bound members.now place there, counts), there)
 gets_to_all entities walks once keeps Once count _ never _ _ = absurd never
@@ -59,7 +59,7 @@ gets_to_all entities walks once keeps Every count _ (_, reaches) entity (live, _
 
 pub walks_if_counted : (entities : Entities) (walks once : Bool) (keeps : ℕ → Bool) (walk : Walk) (count : ℕ) → Drives walks once keeps walk
     → HasPositions entities walk count → is_walk walks once ≡ true
-walks_if_counted entities walks once keeps (Members _) count (is, _, _) _ = grind only is
+walks_if_counted entities walks once keeps (Members _ _ _) count (is, _, _, _) _ = grind only is
 walks_if_counted entities walks once keeps Once count _ never = absurd never
 walks_if_counted entities walks once keeps Every count (_, is) _ = grind only is
 

@@ -5,7 +5,8 @@ from RattleGenerated.Prelude use
 from Rattle.registry.specs.Views use indices_of
 from Rattle.registry.types use query-Walk as Walk, query-Walked as Walked, Members, Once, Every
 from Rattle.storage.specs.Handles use Entities, Store, entity_at, is_alive
-from Rattle.storage.specs.Lists use IsIn, NoneTwice
+from Rattle.storage.specs.Lists use IsIn, IsLedBy, NoneTwice
+from Rattle.storage.specs.Columns use now_of
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
 from RattleOwnership.References use RefValue
 from native.List use get_elem?
@@ -13,26 +14,41 @@ from std.Logic use Lift
 
 -- What a walk goes through: every member that the query keeps, no one twice, or once for none, or every entity.
 abbrev pub Drives : (walks_members is_called_once : Bool) → (keeps : ℕ → Bool) → Walk → Type 0
-Drives walks_members is_called_once keeps (Members members) =
+Drives walks_members is_called_once keeps (Members members front _) =
     (walks_members ≡ true) × NoneTwice members.now × ((member : ℕ) → keeps member ≡ true → IsIn member members.now)
+      × IsLedBy members.now (now_of front)
 Drives walks_members is_called_once keeps Once = (walks_members ≡ false) × (is_called_once ≡ true)
 Drives walks_members is_called_once keeps Every = (walks_members ≡ false) × (is_called_once ≡ false)
 
+-- A walk of members that says nothing else of them.
+abbrev pub only_members : (members : RefValue (List ℕ)) → Walk
+only_members members = Members members None 0
+
+-- That so many members, from the first, line up.
+abbrev pub AreLinedUp : (LinesUp : (index position : ℕ) → Type 0) → (members : List ℕ) → (count : ℕ) → Type 0
+AreLinedUp LinesUp members count =
+    (count ≤ length members) × ((position index : ℕ) → position < count → get_elem? members position ≡ Some index → LinesUp index position)
+
+abbrev pub IsLinedUp : (LinesUp : (index position : ℕ) → Type 0) → Walk → Type 0
+IsLinedUp LinesUp (Members members _ lined_up) = AreLinedUp LinesUp members.now lined_up
+IsLinedUp _ Once = ⊤
+IsLinedUp _ Every = ⊤
+
 -- The entity index at each of the walk's positions.
 abbrev pub walk_at : Walk → (position : ℕ) → Option ℕ
-walk_at (Members members) position = get_elem? members.now position
+walk_at (Members members _ _) position = get_elem? members.now position
 walk_at Once _ = None
 walk_at Every position = Some position
 
 -- How many positions it has. A walk of every entity gets to each live one.
 abbrev pub HasPositions : Entities → Walk → ℕ → Type 0
-HasPositions entities (Members members) count = count ≡ length members.now
+HasPositions entities (Members members _ _) count = count ≡ length members.now
 HasPositions entities Once count = ⊥
 HasPositions entities Every count = (count ≤ NO_INDEX) × ((index : ℕ) → (entities index).is_live ≡ true → index < count)
 
 -- That a walk gets to each entity that `Keeps` says, at one position at most.
 abbrev pub WalksAll : (Keeps : Entity → Type 0) → Walk → Type 0
-WalksAll Keeps (Members members) = NoneTwice members.now × ((entity : Entity) → Keeps entity → IsIn entity.index members.now)
+WalksAll Keeps (Members members _ _) = NoneTwice members.now × ((entity : Entity) → Keeps entity → IsIn entity.index members.now)
 WalksAll Keeps Once = (entity : Entity) → Keeps entity → ⊥
 WalksAll Keeps Every = ⊤
 

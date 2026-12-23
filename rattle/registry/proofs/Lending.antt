@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Lending ⦃this_target : ThisTarget⦄ where
 
+from Rattle.std.contracts use shared-ArcSlice-read-Hidden
 from RattleGenerated.Prelude use List, Some, length, ℕ, ◌<◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.storage.specs.Lemmas.Lists use at_place_of
@@ -14,7 +15,8 @@ from std.Path use ap, sym, ◌∙◌
 placed_inside : (members : List ℕ) (n place : ℕ) → place_of members n ≡ Some place → place < length members
 placed_inside members n place placed = at_bound members place (at_place_of members n place placed)
 
-mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub view-impl-Write-a-T-get-in_bounds-self-values : needs.view-impl-Write-a-T-get-in_bounds-self-values-goal {𝓁}
   view-impl-Write-a-T-get-in_bounds-self-values _ known =
       let inside = placed_inside known.fields_of-self.changes.members known.index.result known.in_ok-position.field-0

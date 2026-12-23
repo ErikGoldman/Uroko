@@ -1,5 +1,7 @@
 use core::marker::Model;
 
+use std::sync::ArcSlice;
+
 ghost { from native.List use get_elem? };
 
 use crate::index_map::IndexMap;
@@ -58,13 +60,16 @@ pub struct SparseSet {
     positions: IndexMap,
     removals: Vec<Removal>,
     removal_positions: IndexMap,
-    /// How many times a member was added, removed or moved, so that a layout of the members can be known current.
-    reshapes: u64,
+    /// What the members start with, if that was shared since a member was last added, removed or moved. Sets that share one
+    /// list have the same members at its positions, and whoever holds them knows that from its being one list. A count of
+    /// the changes wouldn't say it, since a rewind makes the set anew and could come to an earlier count with other members.
+    front: Option<ArcSlice<u32>>,
     ghost paired: { length changes ≡ length members },
     ghost placed: { specs.AreInverse members positions },
     ghost removals_placed: { specs.AreInverse (specs.indices_of removals) removal_positions },
     ghost in_range: { specs.AreIndices members },
     ghost removals_in_range: { specs.AreIndices (specs.indices_of removals) },
+    ghost led: { specs.IsLedBy members front },
 }
 
 impl Model for SparseSet {
@@ -84,13 +89,15 @@ pub struct Changing<'a> {
     members: &'a [u32],
     positions: &'a IndexMap,
     changes: &'a mut [Changes],
+    front: Option<&'a ArcSlice<u32>>,
     ghost placed: { specs.AreInverse members.now positions.now },
     ghost paired: { length changes.old ≡ length members.now },
+    ghost led: { specs.IsLedBy members.now (specs.now_of front) },
 }
 
 impl<'a> Model for Changing<'a> {
     ghost Value = { specs.Changing };
-    ghost Changing = { λ members _ changes. record { members = members.now; changes = changes } };
+    ghost Changing = { λ members _ changes _. record { members = members.now; changes = changes } };
 }
 
 impl<'a> Changing<'a> {
@@ -109,7 +116,7 @@ impl<'a> Changing<'a> {
         ensures lends { result.changes.old ≡ self.old.changes.old }
         ensures writes_back { self.new ≡ record self.old { changes = record self.old.changes { old = result.changes.new } } }
     {
-        Changing { members: self.members, positions: self.positions, changes: &mut *self.changes }
+        Changing { members: self.members, positions: self.positions, changes: &mut *self.changes, front: self.front }
     }
 
     /// The members and their changes, to be cut into runs by position, as a job split across threads walks them.
@@ -130,23 +137,29 @@ impl<'a> Changing<'a> {
         self.members
     }
 
+    /// The list that the set shares, if it has one.
+    pub fn front(&self) -> Option<&'a ArcSlice<u32>>
+        ensures { specs.IsLedBy self.now.members (specs.now_of result) }
+    {
+        let _ = &self.members;
+        self.front
+    }
+
+    /// Whether the set shares that very list.
+    pub fn shares_front(&self, front: &ArcSlice<u32>) -> bool
+        ensures { result ≡ true → specs.StartsWith front.now self.now.members }
+        ensures distinct { specs.NoneTwice self.now.members }
+    {
+        let _ = &self.positions;
+        is_same_front(self.front, front)
+    }
+
     pub fn position(&self, index: u32) -> Option<usize>
         ensures { result ≡ specs.place_of self.now.members index }
     {
         let _ = &self.members;
         let _ = &self.changes;
         self.positions.get(index)
-    }
-
-    /// `position`, looking first at `hint`, as a walk of the members gives it, which saves a lookup.
-    pub fn position_hinted(&self, index: u32, hint: usize) -> Option<usize>
-        ensures { result ≡ specs.place_of self.now.members index }
-    {
-        let members = self.members();
-        if hint < members.len() && members[hint] == index {
-            return Some(hint);
-        }
-        self.position(index)
     }
 
     pub fn mark_dirty(&mut self, position: usize)
@@ -160,6 +173,21 @@ impl<'a> Changing<'a> {
     }
 }
 
+fn starts_with(members: &[u32], front: &[u32]) -> bool
+    ensures { result ≡ true → specs.StartsWith front.now members.now }
+{
+    front.len() <= members.len() && members[..front.len()] == *front
+}
+
+fn is_same_front(own: Option<&ArcSlice<u32>>, front: &ArcSlice<u32>) -> bool
+    ensures { result ≡ true → specs.now_of own ≡ Some front.now }
+{
+    match own {
+        Some(own) => ArcSlice::ptr_eq(own, front),
+        None => false,
+    }
+}
+
 impl SparseSet {
     pub fn new() -> SparseSet
         ensures { result ≡ specs.empty_set }
@@ -170,13 +198,34 @@ impl SparseSet {
             positions: IndexMap::new(),
             removals: Vec::new(),
             removal_positions: IndexMap::new(),
-            reshapes: 0,
+            front: None,
         }
     }
 
-    /// Changes whenever a member is added, removed or moved.
-    pub fn reshapes(&self) -> u64 {
-        self.reshapes
+    /// Shares a list that the members start with. It does nothing if they don't.
+    pub fn share_front(&mut self, front: &ArcSlice<u32>)
+        ensures { self.new ≡ self.old }
+    {
+        if starts_with(&self.members, front) {
+            self.front = Some(front.clone());
+        }
+    }
+
+    /// The list that was shared, if no member was added, removed or moved since.
+    pub fn front(&self) -> Option<&ArcSlice<u32>>
+        ensures { specs.IsLedBy self.now.members (specs.now_of result) }
+    {
+        let _ = &self.members;
+        self.front.as_ref()
+    }
+
+    /// Whether this set shares that very list.
+    pub fn shares_front(&self, front: &ArcSlice<u32>) -> bool
+        ensures { result ≡ true → specs.StartsWith front.now self.now.members }
+        ensures distinct { specs.NoneTwice self.now.members }
+    {
+        let _ = &self.positions;
+        is_same_front(self.front.as_ref(), front)
     }
 
     /// Lends the changes, for `Changing::mark_dirty`.
@@ -185,7 +234,7 @@ impl SparseSet {
         ensures lends { result.changes.old ≡ self.old.changes }
         ensures writes_back { self.new ≡ record self.old { changes = result.changes.new } }
     {
-        Changing { members: &self.members, positions: &self.positions, changes: &mut self.changes }
+        Changing { members: &self.members, positions: &self.positions, changes: &mut self.changes, front: self.front.as_ref() }
     }
 
     pub fn len(&self) -> usize
@@ -231,17 +280,6 @@ impl SparseSet {
         self.positions.end()
     }
 
-    /// `position`, looking first at `hint`, as a walk of the members gives it, which saves a lookup.
-    pub fn position_hinted(&self, index: u32, hint: usize) -> Option<usize>
-        ensures { result ≡ specs.place_of self.now.members index }
-    {
-        let members = self.members();
-        if hint < members.len() && members[hint] == index {
-            return Some(hint);
-        }
-        self.position(index)
-    }
-
     pub fn contains(&self, index: u32) -> bool
         ensures { result ≡ specs.is_some (specs.place_of self.now.members index) }
     {
@@ -269,7 +307,7 @@ impl SparseSet {
         self.positions.set(index, self.members.len());
         self.members.push(index);
         self.changes.push(Changes { dirty: true, added: true });
-        self.reshapes = self.reshapes.wrapping_add(1);
+        self.front = None;
     }
 
     /// Adds a member at the last position with the changes that a recorded frame gives it. Unlike `insert`, it leaves
@@ -281,7 +319,7 @@ impl SparseSet {
         self.positions.set(index, self.members.len());
         self.members.push(index);
         self.changes.push(changes);
-        self.reshapes = self.reshapes.wrapping_add(1);
+        self.front = None;
     }
 
     /// Records a recorded frame's removal, unless its index has one already. Returns whether it did.
@@ -311,7 +349,7 @@ impl SparseSet {
             return None;
         };
         self.positions.clear(index);
-        self.reshapes = self.reshapes.wrapping_add(1);
+        self.front = None;
         self.members.swap_remove(position);
         self.changes.swap_remove(position);
         if position < self.members.len() {
@@ -330,7 +368,7 @@ impl SparseSet {
         self.changes.swap(left, right);
         self.positions.set(self.members[left], left);
         self.positions.set(self.members[right], right);
-        self.reshapes = self.reshapes.wrapping_add(1);
+        self.front = None;
     }
 
     pub fn mark_dirty(&mut self, position: usize)

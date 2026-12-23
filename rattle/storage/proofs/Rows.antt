@@ -2,6 +2,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Rows ⦃this_target : ThisTarget⦄ where
 
+from Rattle.std.contracts use shared-ArcSlice-read-Hidden
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], inl, inr, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌∷◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.storage.specs.Lemmas.Flags use others_stay_with, others_stay_without
@@ -77,24 +78,24 @@ mod _ {T : Type 0} (entities : Set) (values : List T) (paired : ArePaired entiti
 
 -- ---- `get` and `write`
 
-pub rows-get-in_bounds-values {𝓁} : needs.rows-get-in_bounds-values-goal {𝓁}
+pub rows-get-in_bounds-values {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-get-in_bounds-values-goal {𝓁}
 rows-get-in_bounds-values _ known =
     let inside = placed_inside known.args.entities.now.members known.args.index known.in-Some.field-0
           (sym known.position.ensures.value ∙ known.in-Some.is) in
     omega only (inside, known.requires.lengths)
 
-pub rows-write-mark_dirty-requires {𝓁} : needs.rows-write-mark_dirty-requires-goal {𝓁}
+pub rows-write-mark_dirty-requires {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-write-mark_dirty-requires-goal {𝓁}
 rows-write-mark_dirty-requires _ known =
     placed_inside known.args.entities.old.members known.args.index known.in-Some.field-0
       (sym known.position-position.ensures.value ∙ known.in-Some.is)
 
-pub rows-write-in_bounds-value {𝓁} : needs.rows-write-in_bounds-value-goal {𝓁}
+pub rows-write-in_bounds-value {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-write-in_bounds-value-goal {𝓁}
 rows-write-in_bounds-value _ known =
     let inside = placed_inside known.args.entities.old.members known.args.index known.in-Some.field-0
           (sym known.position-position.ensures.value ∙ known.in-Some.is) in
     omega only (inside, known.requires.lengths, ap length known.deref_mut.ensures.before)
 
-pub rows-write-returns-clause-writes {𝓁} : needs.rows-write-returns-clause-writes-goal {𝓁}
+pub rows-write-returns-clause-writes {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-write-returns-clause-writes-goal {𝓁}
 rows-write-returns-clause-writes _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -116,18 +117,18 @@ rows-write-returns-clause-writes _ known =
 
 -- ---- `insert`
 
-pub rows-insert-mark_dirty-requires {𝓁} : needs.rows-insert-mark_dirty-requires-goal {𝓁}
+pub rows-insert-mark_dirty-requires {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-insert-mark_dirty-requires-goal {𝓁}
 rows-insert-mark_dirty-requires _ known =
     placed_inside known.args.entities.old.members known.index.result known.in-Some.field-0
       (sym known.position.ensures.value ∙ known.in-Some.is)
 
-pub rows-insert-in_bounds-value {𝓁} : needs.rows-insert-in_bounds-value-goal {𝓁}
+pub rows-insert-in_bounds-value {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-insert-in_bounds-value-goal {𝓁}
 rows-insert-in_bounds-value _ known =
     let inside = placed_inside known.args.entities.old.members known.index.result known.in-Some.field-0
           (sym known.position.ensures.value ∙ known.in-Some.is) in
     omega only (inside, known.requires.lengths, ap length known.deref_mut.ensures.before)
 
-pub rows-insert-insert-allowed {𝓁} : needs.rows-insert-insert-allowed-goal {𝓁}
+pub rows-insert-insert-allowed {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-insert-insert-allowed-goal {𝓁}
 rows-insert-insert-allowed _ known cause = elim cause [
       | inl is_in ↦
           let members = known.args.entities.old.members in
@@ -138,7 +139,7 @@ rows-insert-insert-allowed _ known cause = elim cause [
       | inr reserved ↦ reserved
     ]
 
-pub rows-insert-returns-clause-paired {𝓁} : needs.rows-insert-returns-clause-paired-goal {𝓁}
+pub rows-insert-returns-clause-paired {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-insert-returns-clause-paired-goal {𝓁}
 rows-insert-returns-clause-paired _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -163,7 +164,7 @@ rows-insert-returns-clause-paired _ known =
       ] in
     rows.still_paired
 
-pub rows-insert-returns-clause-column {𝓁} : needs.rows-insert-returns-clause-column-goal {𝓁}
+pub rows-insert-returns-clause-column {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-insert-returns-clause-column-goal {𝓁}
 rows-insert-returns-clause-column _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -190,13 +191,13 @@ rows-insert-returns-clause-column _ known =
 
 -- ---- `remove`
 
-pub rows-remove-swap_remove-allowed {𝓁} : needs.rows-remove-swap_remove-allowed-goal {𝓁}
+pub rows-remove-swap_remove-allowed {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-remove-swap_remove-allowed-goal {𝓁}
 rows-remove-swap_remove-allowed _ known past =
     let inside = placed_inside known.args.entities.old.members known.args.entity.index known.in-Some.field-0
           (sym known.swap_remove-position.ensures.position ∙ known.in-Some.is) in
     absurd (omega only (past, inside, known.requires.lengths))
 
-pub rows-remove-returns-clause-paired {𝓁} : needs.rows-remove-returns-clause-paired-goal {𝓁}
+pub rows-remove-returns-clause-paired {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-remove-returns-clause-paired-goal {𝓁}
 rows-remove-returns-clause-paired _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -215,7 +216,7 @@ rows-remove-returns-clause-paired _ known =
         (removed entities values known.requires entity destroyed place placed) in
     rows.still_paired
 
-pub rows-remove-returns-clause-column {𝓁} : needs.rows-remove-returns-clause-column-goal {𝓁}
+pub rows-remove-returns-clause-column {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-remove-returns-clause-column-goal {𝓁}
 rows-remove-returns-clause-column _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -236,7 +237,7 @@ rows-remove-returns-clause-column _ known =
 
 -- ---- `swap`
 
-pub rows-swap-returns-clause-paired {𝓁} : needs.rows-swap-returns-clause-paired-goal {𝓁}
+pub rows-swap-returns-clause-paired {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-swap-returns-clause-paired-goal {𝓁}
 rows-swap-returns-clause-paired _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -256,7 +257,7 @@ rows-swap-returns-clause-paired _ known =
       distinct = subst NoneTwice (sym members) (swapped_distinct entities.members left right in_left in_right valid.distinct);
     }
 
-pub rows-swap-returns-clause-same_values {𝓁} : needs.rows-swap-returns-clause-same_values-goal {𝓁}
+pub rows-swap-returns-clause-same_values {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-swap-returns-clause-same_values-goal {𝓁}
 rows-swap-returns-clause-same_values _ known =
     let entities = known.args.entities.old in
     let values = known.args.values.old in
@@ -275,7 +276,7 @@ rows-swap-returns-clause-same_values _ known =
 
 -- ---- The other members
 
-pub rows-insert-returns-clause-others {𝓁} : needs.rows-insert-returns-clause-others-goal {𝓁}
+pub rows-insert-returns-clause-others {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-insert-returns-clause-others-goal {𝓁}
 rows-insert-returns-clause-others generics known =
     let old = known.args.entities.old in
     let entity = known.args.entity in
@@ -290,7 +291,7 @@ rows-insert-returns-clause-others generics known =
       | inr way ↦ from_place None way.in-None.is way.insert.ensures.value
     ]
 
-pub rows-remove-returns-clause-others {𝓁} : needs.rows-remove-returns-clause-others-goal {𝓁}
+pub rows-remove-returns-clause-others {𝓁} : ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.rows-remove-returns-clause-others-goal {𝓁}
 rows-remove-returns-clause-others generics known =
     let removed = known.swap_remove-position.ensures in
     subst (λ set. OthersStay known.args.entities.old set known.args.entity.index) (sym removed.set)

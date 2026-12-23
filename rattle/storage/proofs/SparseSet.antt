@@ -8,7 +8,9 @@ from RattleGenerated.Prelude use
 from Rattle.alloc.specs.Vec use swap_remove
 
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
 from Rattle.storage.specs.Columns use AreTracked
 from Rattle.storage.specs.Lemmas.Lists use
     among_swapped, at_place_of, changed_at_is, gone, has_room, has_small_places, inverse_after_push, inverse_after_swap,
@@ -20,9 +22,9 @@ from Rattle.storage.crate.proofs.Removals use
 use Rattle.storage.crate.needs as needs
 from Rattle.storage.specs.Lists use IsIn, NoneTwice, changed_at, is_some, place_of, updated, without_place
 from Rattle.storage.specs.Sets use
-    AreIndices, AreInverse, IndexMap, Set, indices_of, latest_in, with_changes_at, with_removal, without_place_in
+    AreIndices, AreInverse, Changing, IndexMap, Set, indices_of, latest_in, with_changes_at, with_removal, without_place_in
 from Rattle.storage.types use NO_INDEX, sparse_set-Changes as Changes, sparse_set-Removal as Removal
-from native.List use get_elem?, length-append, length-set, replicate, set
+from native.List use get_elem?, length-append, length-set, replicate, set, take
 from std.List use map
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -30,23 +32,6 @@ pub sparse_set-impl-SparseSet-members-returns-clause-distinct {𝓁} : needs.spa
 sparse_set-impl-SparseSet-members-returns-clause-distinct known =
     let self = known.fields_of-self in
     subst NoneTwice (sym known.deref.ensures.value) (inverse_distinct self.members self.positions known.invariant_of-self.placed)
-
--- A member at the hint is where the index is, since no index is a member twice.
-pub sparse_set-impl-SparseSet-position_hinted-returns-then-members-index {𝓁}
-    : needs.sparse_set-impl-SparseSet-position_hinted-returns-then-members-index-goal {𝓁}
-sparse_set-impl-SparseSet-position_hinted-returns-then-members-index known =
-    let members = known.members-members in
-    sym (subst (λ it. place_of it known.args.index ≡ Some known.args.hint) members.ensures.value
-      (place_of_at members.result.now known.args.index known.args.hint members.ensures.distinct
-        (known.element-members.is ∙ ap Some known.if-members-index.is)))
-
-pub sparse_set-impl-Changing-a-position_hinted-returns-then-members-index {𝓁}
-    : needs.sparse_set-impl-Changing-a-position_hinted-returns-then-members-index-goal {𝓁}
-sparse_set-impl-Changing-a-position_hinted-returns-then-members-index known =
-    let members = known.members-members in
-    sym (subst (λ it. place_of it known.args.index ≡ Some known.args.hint) members.ensures.value
-      (place_of_at members.result.now known.args.index known.args.hint members.ensures.distinct
-        (known.element-members.is ∙ ap Some known.if-members-index.is)))
 
 pub sparse_set-impl-Changing-a-members-returns-clause-distinct {𝓁}
     : needs.sparse_set-impl-Changing-a-members-returns-clause-distinct-goal {𝓁}
@@ -153,6 +138,7 @@ sparse_set-impl-SparseSet-insert-invariant_of-self known =
       in_range = subst AreIndices (sym members)
             (pushed_indices self.members index below known.invariant_of-self.in_range);
       removals_in_range = known.invariant_of-self.removals_in_range;
+      led = tt;
     }
 
 -- ---- `push_restored`
@@ -186,6 +172,7 @@ sparse_set-impl-SparseSet-push_restored-invariant_of-self known =
       in_range = subst AreIndices (sym members)
             (pushed_indices self.members index known.requires.1 known.invariant_of-self.in_range);
       removals_in_range = known.invariant_of-self.removals_in_range;
+      led = tt;
     }
 
 -- ---- `swap_remove`
@@ -262,6 +249,7 @@ sparse_set-impl-SparseSet-swap_remove-invariant_of-self known =
       in_range = subst AreIndices (sym members)
             (stay_indices self.members self.positions entity.index place valid.placed found valid.in_range);
       removals_in_range = valid.removals_in_range;
+      led = tt;
     }
 
 pub sparse_set-impl-SparseSet-swap_remove-record_removal-requires {𝓁} : needs.sparse_set-impl-SparseSet-swap_remove-record_removal-requires-goal {𝓁}
@@ -346,6 +334,7 @@ sparse_set-impl-SparseSet-swap-invariant_of-self known =
       in_range = subst AreIndices (sym members)
             (λ n is_in. valid.in_range n (among_swapped self.members left right x y n old_left old_right is_in));
       removals_in_range = valid.removals_in_range;
+      led = tt;
     }
 
 -- ---- `Changing`
@@ -366,3 +355,29 @@ sparse_set-impl-Changing-a-mark_dirty-returns-clause-changes known =
     ap (λ lent. lent.changes.old) known.end-self
     ∙ sym (changed_at_is self.changes.old known.args.position marked it known.element-self-changes.is)
     ∙ ap (λ lent. changed_at lent.changes.old known.args.position marked) (sym self.is)
+
+-- ---- Fronts
+
+pub sparse_set-impl-SparseSet-shares_front-returns-clause-distinct {𝓁} : needs.sparse_set-impl-SparseSet-shares_front-returns-clause-distinct-goal {𝓁}
+sparse_set-impl-SparseSet-shares_front-returns-clause-distinct known =
+    let self = known.fields_of-self in
+    subst (λ (it : Set). NoneTwice it.members) (sym self.is) (inverse_distinct self.members self.positions known.invariant_of-self.placed)
+
+pub sparse_set-impl-Changing-a-shares_front-returns-clause-distinct {𝓁} : needs.sparse_set-impl-Changing-a-shares_front-returns-clause-distinct-goal {𝓁}
+sparse_set-impl-Changing-a-shares_front-returns-clause-distinct known =
+    let self = known.fields_of-self in
+    subst (λ (it : Changing). NoneTwice it.members) (sym self.is) (inverse_distinct self.members.now self.positions.now known.invariant_of-self.placed)
+
+pub sparse_set-starts_with-returns {𝓁} : needs.sparse_set-starts_with-returns-goal {𝓁}
+sparse_set-starts_with-returns known is place n there = elim known.after-if-len-len.branch [
+    | inl way ↦
+        let members = known.args.members.now in
+        let front = known.args.front.now in
+        let same : way.index.result.now ≡ front =
+          same_if_list_eq (λ x y. is_eq (nat_cmp x y)) _ _ (sym way.eq.ensures.value ∙ way.if-eq.is) (λ x y same. grind only same) in
+        let taken : take way.len-then-len-len.result members ≡ front = sym way.index.ensures.value ∙ same in
+        sym (at_take members way.len-then-len-len.result place
+            (omega only (at_bound front place there, way.len-then-len-len.ensures.value)))
+          ∙ ap (λ list. get_elem? list place) taken ∙ there
+    | inr way ↦ absurd (grind only (is, way.value-is))
+  ]

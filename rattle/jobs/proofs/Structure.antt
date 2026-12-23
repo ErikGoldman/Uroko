@@ -19,7 +19,7 @@ from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-H
 from Rattle.registry.specs use Visits, World, no_filter, with_terms
 from Rattle.registry.specs.Lemmas.Framing use only_for_live, only_itself, only_then, only_these, touches_if_only, touches_nothing, touches_then, touches_these
 from Rattle.registry.specs.Lemmas.Lists use in_first, in_second, indices_pushed
-from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-Entity-impl-PartialEq-members, entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from RattleLanguage.Target use address_space
 from Rattle.jobs.crate.proofs.Stage use is_in_if_member
@@ -98,7 +98,8 @@ written_next written declared which entity at =
     ∙ ap (λ indices. written ++ indices) (sym (ap indices_of (take_next declared which at) ∙ indices_pushed (take which declared) entity))
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
-    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub access-impl-Access-structural_of-loop-which-init : needs.access-impl-Access-structural_of-loop-which-init-goal {𝓁}
   access-impl-Access-structural_of-loop-which-init generics known =
       known.declare.ensures.value ∙ ap (λ writes. writes ++ generics.A-Ask.written known.args.ask.now) known.new-writes.ensures.value
@@ -237,7 +238,8 @@ structural-make_all-returns-clause-touches known members are =
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
-    ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄ where
+    ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-allowed : needs.structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-allowed-goal {𝓁}
   structural-impl-Structural-A-F-2-run_until_edited-returns-then-len-most-clause-allowed generics known =
       let waiting = known.borrow-settle.new in

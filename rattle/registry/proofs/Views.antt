@@ -25,7 +25,7 @@ use Rattle.registry.crate.needs as needs
 from Rattle.storage.contracts use column-Column-read-Hidden, entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden,
     sparse_set-SparseSet-read-Hidden
 from Rattle.storage.specs.Lemmas.Lists use at_place_of
-from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.erased.contracts use key-TypeKey-read-Hidden
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -168,7 +168,7 @@ view-impl-Read-a-T-position_of-returns-clause-inside generics known place is =
 
 pub view-impl-Write-a-T-position_of-returns-clause-inside {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
     → ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄
-    → needs.view-impl-Write-a-T-position_of-returns-clause-inside-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.view-impl-Write-a-T-position_of-returns-clause-inside-goal {𝓁}
 view-impl-Write-a-T-position_of-returns-clause-inside generics known place is =
     let members = known.fields_of-self.changes.members in
     let placed = at_place_of members known.args.index place (grind only (known.position.ensures.value, is)) in
@@ -176,7 +176,7 @@ view-impl-Write-a-T-position_of-returns-clause-inside generics known place is =
 
 pub view-impl-Write-a-T-position_of_live-returns-clause-inside {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
     → ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄
-    → needs.view-impl-Write-a-T-position_of_live-returns-clause-inside-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.view-impl-Write-a-T-position_of_live-returns-clause-inside-goal {𝓁}
 view-impl-Write-a-T-position_of_live-returns-clause-inside generics known place is =
     let members = known.fields_of-self.changes.members in
     let placed = at_place_of members known.index.result place (grind only (known.position.ensures.value, is)) in
@@ -184,10 +184,10 @@ view-impl-Write-a-T-position_of_live-returns-clause-inside generics known place 
 
 pub view-impl-Write-a-T-position_walked-returns-clause-inside {𝓁} : ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄
     → ⦃the-index_map-IndexMap-read : index_map-IndexMap-read-Hidden {𝓁}⦄
-    → needs.view-impl-Write-a-T-position_walked-returns-clause-inside-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.view-impl-Write-a-T-position_walked-returns-clause-inside-goal {𝓁}
 view-impl-Write-a-T-position_walked-returns-clause-inside generics known place is =
     let members = known.fields_of-self.changes.members in
-    let placed = at_place_of members known.index.result place (grind only (known.position_hinted.ensures.value, is)) in
+    let placed = at_place_of members known.index.result place (grind only (known.position.ensures.value, is)) in
     grind only (at_bound members place placed, known.fields_of-self.is)
 
 -- A component's members are alive, as `IsRegistry` says.
@@ -225,7 +225,7 @@ view-impl-Read-a-T-get_walked-in_bounds-self-values generics known =
     let members = known.fields_of-self.members.now.members in
     let place = known.in_ok-position.field-0 in
     let placed = at_place_of members known.index.result place
-          (grind only (known.position_hinted-position.ensures.value, known.in_ok-position.is)) in
+          (grind only (known.position-position.ensures.value, known.in_ok-position.is)) in
     grind only (at_bound members place placed, known.invariant_of-self.paired)
 
 -- ---- `kept_by`
@@ -253,14 +253,14 @@ registry-views-impl-Registry-walk_of-loop-which-preserved known =
     ]
 
 walk_apart : (Wanted : Entity → Type 0) (walk : Walk) (count : ℕ) → WalksAll Wanted walk → AreApart (walk_at walk) count
-walk_apart _ (Members members) _ (distinct, _) one other index _ _ at_one at_other =
+walk_apart _ (Members members _ _) _ (distinct, _) one other index _ _ at_one at_other =
     one_place members.now (place_of members.now) (place_of_inverts members.now distinct) index one other at_one at_other
 walk_apart _ Once _ _ one other index _ _ at_one _ = absurd (grind only at_one)
 walk_apart _ Every _ _ one other index _ _ at_one at_other = grind only (at_one, at_other)
 
 gets_to_all : (world : World) (Wanted : Entity → Type 0) (walk : Walk) (count : ℕ) → WalksAll Wanted walk → HasPositions world.entities.entities walk count
     → (entity : Entity) → alive world entity ≡ true → Wanted entity → InPrefix (walk_at walk) count entity.index
-gets_to_all world _ (Members members) count (_, all) counts entity _ wanted =
+gets_to_all world _ (Members members _ _) count (_, all) counts entity _ wanted =
     let (place, there) = place_of_in members.now entity.index (all entity wanted) in
     (place, omega only (at_bound members.now place there, counts), there)
 gets_to_all _ _ Once _ _ never _ _ _ = absurd never

@@ -10,14 +10,14 @@ from Rattle.storage.specs.Handles use Entities
 from Rattle.jobs.specs.Lemmas.Mapping use maps_each
 from Rattle.jobs.crate.closures use together-map_both-closure-1-FnMut-members, together-map_both-closure-2-FnMut-members
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
-from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from std.Path use ap, subst, ◌∙◌
 
 -- What running the jobs leaves in the registry that they were lent parts of.
 pub together-run_together-returns-clause-ran {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.together-run_together-returns-clause-ran-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.together-run_together-returns-clause-ran-goal {𝓁}
 together-run_together-returns-clause-ran generics known done =
     let view = known.in-Some.field-0 in
     let (ready, packed, regrouped, filled) = known.view-view.ensures.holds view known.in-Some.is in
@@ -30,7 +30,7 @@ together-run_together-returns-clause-ran generics known done =
 
 pub together-run_together-returns-clause-marks {𝓁} : ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
     ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ ⦃registry_read : registry-Registry-read-Hidden {𝓁}⦄
-    → needs.together-run_together-returns-clause-marks-goal {𝓁}
+    → ⦃the-shared-ArcSlice-read : shared-ArcSlice-read-Hidden {𝓁}⦄ → needs.together-run_together-returns-clause-marks-goal {𝓁}
 together-run_together-returns-clause-marks generics known done =
     let view = known.in-Some.field-0 in
     let queries = known.into_parts-entities.ensures.value.1 in

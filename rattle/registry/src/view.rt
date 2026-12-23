@@ -1,4 +1,5 @@
 use std::marker::Model;
+use std::sync::ArcSlice;
 
 use storage::{Changes, Changing, Entity, EntityStore, SparseSet};
 
@@ -69,6 +70,21 @@ impl<'a, T> Write<'a, T> {
         ensures distinct { specs.NoneTwice result.now }
     {
         self.changes.lent_members()
+    }
+
+    /// The list that the component's members share with those of others, if they do.
+    pub(crate) fn front(&self) -> Option<&'a ArcSlice<u32>>
+        ensures { specs.IsLedBy self.now.members (specs.now_of result) }
+    {
+        self.changes.front()
+    }
+
+    /// Whether the component's members share that very list.
+    pub(crate) fn shares_front(&self, front: &ArcSlice<u32>) -> bool
+        ensures { result ≡ true → specs.StartsWith front.now self.now.members }
+        ensures distinct { specs.NoneTwice self.now.members }
+    {
+        self.changes.shares_front(front)
     }
 
     /// Lends the same values again, for a shorter time.
@@ -146,7 +162,7 @@ impl<'a, T> Write<'a, T> {
         ensures { result ≡ specs.place_of self.now.members walked.index }
         ensures inside { (place : _) → result ≡ Some place → place < length self.now.members }
     {
-        self.changes.position_hinted(walked.index(), walked.position())
+        self.changes.position(walked.index())
     }
 
     /// `position_walked`, for a member that lines up with the walk.
@@ -343,8 +359,23 @@ impl<'a, T> Read<'a, T> {
         ensures { specs.is_some result ≡ specs.is_some (specs.place_of self.now.members walked.index) }
         ensures gives { specs.now_of result ≡ specs.value_in self.now.members self.now.values walked.index }
     {
-        let position = self.members.position_hinted(walked.index(), walked.position())?;
+        let position = self.members.position(walked.index())?;
         Some(&self.values[position])
+    }
+
+    /// The list that the component's members share with those of others, if they do.
+    pub(crate) fn front(&self) -> Option<&'a ArcSlice<u32>>
+        ensures { specs.IsLedBy self.now.members (specs.now_of result) }
+    {
+        self.members.front()
+    }
+
+    /// Whether the component's members share that very list.
+    pub(crate) fn shares_front(&self, front: &ArcSlice<u32>) -> bool
+        ensures { result ≡ true → specs.StartsWith front.now self.now.members }
+        ensures distinct { specs.NoneTwice self.now.members }
+    {
+        self.members.shares_front(front)
     }
 
     /// `get_walked`, for a member that lines up with the walk.

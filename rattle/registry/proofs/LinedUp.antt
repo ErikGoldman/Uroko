@@ -4,59 +4,48 @@ from RattleGenerated.Prelude use ThisTarget
 mod LinedUp ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use
-    List, None, Option, Some, [], cond, false, inl, inr, length, not, refl, true, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
+from RattleGenerated.Prelude use List, None, Some, [], cond, inl, inr, length, not, refl, true, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≡◌, ◌∷◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.core.specs.Sequences.Slice use between
-from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 use Rattle.registry.crate.needs as needs
 from Rattle.registry.crate.proofs.Iterating use fits_next
 from Rattle.registry.crate.proofs.Visits use Visited, at_is_alive
 from Rattle.registry.crate.proofs.Walks use Called, finished, gets_to_all, on_past_kept, on_past_left_out, walk_apart
-from Rattle.registry.specs use AreLive, Calls, IfSome, FindsAt, IsKept, NoneTwice, Uses, is_some, part_alive, part_has, part_lent, part_lines_up, part_shown, place_of,
-    entities_if_some, tag_alive, tag_has
+from Rattle.registry.specs use
+    AreLive, Calls, IfSome, FindsAt, IsKept, AreLinedUp, IsLedBy, NoneTwice, StartsWith, Uses, is_some, now_of, part_alive, part_has, part_lent, part_lines_up, part_shown, place_of, entities_if_some, tag_alive, tag_has
 from Rattle.registry.types use Members
-from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden
+from Rattle.std.contracts use rc-object-RcDyn-read-Hidden, string-String-read-Hidden, shared-ArcSlice-read-Hidden
 from Rattle.storage.contracts use entity-EntityStore-read-Hidden, index_map-IndexMap-read-Hidden, sparse_set-SparseSet-read-Hidden
-from Rattle.storage.specs.Handles use Entities, entity_at
+from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lemmas.Lists use at_place_of, is_in_if_placed, place_of_at
 from RattleLanguage.Target use address_space
-from native.List use drop, get_elem?, take
+from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
 
--- ---- Parts of two lists that are the same
+-- ---- A list that another starts with
 
-at_drop : (list : List ℕ) (start place : ℕ) → start ≤ place → get_elem? (drop start list) (place - start) ≡ get_elem? list place
-at_drop list zero place _ = let same : place - 0 ≡ place = omega in ap (get_elem? list) same
-at_drop [] (suc _) _ _ = refl
-at_drop (_ ∷ _) (suc _) zero never = absurd (omega only never)
-at_drop (_ ∷ rest) (suc start) (suc place) before =
-    let same : suc place - suc start ≡ place - start = omega in
-    ap (get_elem? (drop start rest)) same ∙ at_drop rest start place (omega only before)
+no_longer : (front list : List ℕ) → StartsWith front list → length front ≤ length list
+no_longer [] _ _ = omega
+no_longer (first ∷ _) [] starts = absurd (grind only (starts 0 first refl))
+no_longer (_ ∷ front) (_ ∷ list) starts = let rest = no_longer front list (λ place. starts (suc place)) in omega only rest
 
-at_take : (list : List ℕ) (end place : ℕ) → place < end → get_elem? (take end list) place ≡ get_elem? list place
-at_take _ zero _ never = absurd (omega only never)
-at_take [] (suc _) _ _ = refl
-at_take (_ ∷ _) (suc _) zero _ = refl
-at_take (_ ∷ rest) (suc end) (suc place) before = at_take rest end place (omega only before)
+at_front : (front list : List ℕ) (place : ℕ) → StartsWith front list → place < length front → get_elem? list place ≡ get_elem? front place
+at_front [] _ _ _ never = absurd (omega only never)
+at_front (first ∷ _) _ zero starts _ = starts 0 first refl
+at_front (first ∷ _) [] (suc _) starts _ = absurd (grind only (starts 0 first refl))
+at_front (_ ∷ front) (_ ∷ list) (suc place) starts before = at_front front list place (λ place. starts (suc place)) (omega only before)
 
-at_between : (list : List ℕ) (start end place : ℕ) → start ≤ place → place < end
-    → get_elem? (between list start end) (place - start) ≡ get_elem? list place
-at_between list start end place from before = at_drop (take end list) start place from ∙ at_take list end place before
+front_lines_up : (members own front : List ℕ) → StartsWith front members → StartsWith front own → NoneTwice own
+    → AreLinedUp (λ index position. place_of own index ≡ Some position) members (length front)
+front_lines_up members own front starts own_starts distinct =
+    (no_longer front members starts,
+      λ position index before there. place_of_at own index position distinct
+        (own_starts position index (sym (at_front front members position starts before) ∙ there)))
 
-pub ask-have_same-returns {𝓁} : needs.ask-have_same-returns-goal {𝓁}
-ask-have_same-returns known is place index from before there = elim known.after-if-end-len.branch [
-    | inl way ↦
-        let same : way.index.result.now ≡ way.index-then-end-len.result.now =
-          same_if_list_eq (λ x y. is_eq (nat_cmp x y)) _ _ (sym way.eq.ensures.value ∙ way.if-eq.is) (λ x y same. grind only same) in
-        let parts : between known.args.own.now known.args.start known.args.end ≡ between known.args.members.now known.args.start known.args.end =
-          sym way.index.ensures.value ∙ same ∙ way.index-then-end-len.ensures.value in
-        sym (at_between known.args.own.now known.args.start known.args.end place from before)
-          ∙ ap (λ part. get_elem? part (place - known.args.start)) parts
-          ∙ at_between known.args.members.now known.args.start known.args.end place from before ∙ there
-    | inr way ↦ absurd (grind only (is, way.value-is))
-  ]
+pub own_line_up : (members own : List ℕ) → members ≡ own → NoneTwice members
+    → AreLinedUp (λ index position. place_of own index ≡ Some position) members (length members)
+own_line_up members own same distinct =
+    (omega, λ position index _ there. place_of_at own index position (subst NoneTwice same distinct)
+      (ap (λ list. get_elem? list position) (sym same) ∙ there))
 
 -- ---- A component's own part of a request
 
@@ -81,18 +70,24 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_rea
             (known.entities.ensures.alive member (is_in_if_placed known.in_ok-as_ref.field-0.now.members member kept));
       }
 
-  pub ask-impl-Ask-for-Reads-T-lines_up-returns : needs.ask-impl-Ask-for-Reads-T-lines_up-returns-goal {𝓁}
-  ask-impl-Ask-for-Reads-T-lines_up-returns generics known is place index from before there = elim known.match-query.branch [
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
+  pub ask-impl-Ask-for-Reads-T-count_lined_up-returns : needs.ask-impl-Ask-for-Reads-T-count_lined_up-returns-goal {𝓁}
+  ask-impl-Ask-for-Reads-T-count_lined_up-returns generics known = elim known.after-match.branch [
       | inl way ↦
-          let members = way.in-Some.field-0.members in
-          let own = subst (λ own. get_elem? own place ≡ Some index) way.indices.ensures.value
-                (way.have_same.ensures.value (sym way.value-is ∙ is) place index from before there) in
-          subst (λ query. part_lines_up (part_shown query) index place) (sym way.in-Some.is)
-            (place_of_at members index place (subst NoneTwice way.indices.ensures.value way.indices.ensures.distinct) own)
-      | inr way ↦ absurd (grind only (is, way.value-is))
+          let members = known.args.members.now in
+          let front = way.in-Some-2.field-0.now in
+          let starts = subst (λ front. IsLedBy members (now_of front)) way.in-Some-2.is known.requires in
+          subst (λ count. AreLinedUp (part_lines_up (part_shown known.args.query.now)) members count)
+            (sym (way.value-is ∙ way.len.ensures.value ∙ ap length way.deref.ensures.value))
+            (subst (λ query. AreLinedUp (part_lines_up (part_shown query)) members (length front)) (sym way.in-Some.is)
+              (front_lines_up members way.in-Some.field-0.members front starts (way.shares_front.ensures.value way.if-shares_front.is)
+                way.shares_front.ensures.distinct))
+      | inr way ↦ (omega only way.value-is, λ position index before _. absurd (omega only (before, way.value-is)))
     ]
 
-mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub view-impl-Write-a-T-position_lined_up-returns-clause-inside : needs.view-impl-Write-a-T-position_lined_up-returns-clause-inside-goal {𝓁}
   view-impl-Write-a-T-position_lined_up-returns-clause-inside generics known =
       let members = known.args.self.now.members in
@@ -113,15 +108,18 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_rea
             (known.entities.ensures.alive member (is_in_if_placed known.in_ok-as_ref.field-0.now.members member kept));
       }
 
-  pub ask-impl-Ask-for-Writes-T-lines_up-returns : needs.ask-impl-Ask-for-Writes-T-lines_up-returns-goal {𝓁}
-  ask-impl-Ask-for-Writes-T-lines_up-returns generics known is place index from before there = elim known.match-query.branch [
+  pub ask-impl-Ask-for-Writes-T-count_lined_up-returns : needs.ask-impl-Ask-for-Writes-T-count_lined_up-returns-goal {𝓁}
+  ask-impl-Ask-for-Writes-T-count_lined_up-returns generics known = elim known.after-match.branch [
       | inl way ↦
-          let members = way.in-Some.field-0.members in
-          let own = subst (λ own. get_elem? own place ≡ Some index) way.indices.ensures.value
-                (way.have_same.ensures.value (sym way.value-is ∙ is) place index from before there) in
-          subst (λ query. part_lines_up (part_lent query) index place) (sym way.in-Some.is)
-            (place_of_at members index place (subst NoneTwice way.indices.ensures.value way.indices.ensures.distinct) own)
-      | inr way ↦ absurd (grind only (is, way.value-is))
+          let members = known.args.members.now in
+          let front = way.in-Some-2.field-0.now in
+          let starts = subst (λ front. IsLedBy members (now_of front)) way.in-Some-2.is known.requires in
+          subst (λ count. AreLinedUp (part_lines_up (part_lent known.args.query.now)) members count)
+            (sym (way.value-is ∙ way.len.ensures.value ∙ ap length way.deref.ensures.value))
+            (subst (λ query. AreLinedUp (part_lines_up (part_lent query)) members (length front)) (sym way.in-Some.is)
+              (front_lines_up members way.in-Some.field-0.members front starts (way.shares_front.ensures.value way.if-shares_front.is)
+                way.shares_front.ensures.distinct))
+      | inr way ↦ (omega only way.value-is, λ position index before _. absurd (omega only (before, way.value-is)))
     ]
 
 pub ask-impl-Ask-for-Tag-entities_lent_with-returns {𝓁} : needs.ask-impl-Ask-for-Tag-entities_lent_with-returns-goal {𝓁}
@@ -143,7 +141,8 @@ ask-impl-Ask-for-Tag-entities_lent_with-returns known =
 -- ---- `each_member`
 
 mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : rc-object-RcDyn-read-Hidden {𝓁}⦄
-    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ where
+    ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃set_read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub query-each_member-loop-position-preserved : needs.query-each_member-loop-position-preserved-goal {𝓁}
   query-each_member-loop-position-preserved generics known =
       let query = known.args.query.old in
@@ -156,25 +155,26 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let index = known.element-members.value in
       let keeps = generics.A-Ask.keeps in
       let On = Called (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body.old in
-      let (so_far, lines) = known.loop-position.invariant in
+      let (so_far, ends, held, shared) = known.loop-position.invariant in
       let there : at which ≡ Some index = known.element-members.is in
       let inside : which < count = at_bound members which there in
       let then : (which + 1) % address_space known.target ≡ which + 1 =
         fits_next which count (address_space known.target) inside (omega only known.ranges.members-length) in
-      let apart = walk_apart true true (keeps query) (Members known.args.members) count (refl, known.requires.distinct, known.requires.all) in
+      let apart = walk_apart true true (keeps query) (Members known.args.members None 0) count (refl, known.requires.distinct, known.requires.all, tt) in
       let index_is : known.new-walked.result.index ≡ index = ap (λ it. it.index) known.new-walked.ensures.value in
       let found : is_some known.if-lined_up.place ≡ keeps now index = elim known.if-lined_up.branch [
           | inl way ↦ ap is_some way.place-is ∙ way.find_lined_up-place.ensures.found ∙ ap (keeps now) index_is
-          | inr way ↦ ap is_some way.place-is ∙ way.find_walked-place.ensures.found ∙ ap (keeps now) index_is
+          | inr way ↦ ap is_some way.place-is ∙ way.find_held-place.ensures.found ∙ ap (keeps now) index_is
         ] in
       let is_place : (place : generics.A-Place.Value) → known.if-lined_up.place ≡ Some place → generics.A-Ask.is_at now index place =
         λ place is. subst (λ index. generics.A-Ask.is_at now index place) index_is (elim known.if-lined_up.branch [
             | inl way ↦ way.find_lined_up-place.ensures.value place (sym way.place-is ∙ is)
-            | inr way ↦ way.find_walked-place.ensures.value place (sym way.place-is ∙ is)
+            | inr way ↦ way.find_held-place.ensures.value place (sym way.place-is ∙ is)
           ]) in
       let Next = λ (body : generics.F.Value) (query' : generics.A-Query.Value). On body query query' entities at (which + 1)
-            × (known.lines_up-lined_up.result ≡ true → (position index : ℕ) → known.loop-start.start ≤ position → position < known.end.result
-                → at position ≡ Some index → generics.A-Ask.LinesUp query' index position) in
+            × (known.if-start-known.value-field-1 ≡ true → known.if-start-known.value-field-0 ≡ known.args.known)
+            × (generics.A-Ask.ready query' ≡ true)
+            × ((position index : ℕ) → position < known.args.known → at position ≡ Some index → generics.A-Ask.LinesUp query' index position) in
       let result : Next known.after-match-place.body known.after-match-place.query = elim known.after-match-place.branch [
           | inl way ↦
               let entity = way.live_at-entity.result in
@@ -187,16 +187,17 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
                 ( on_past_kept (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body.old known.loop-position.body query now entities at which so_far count entity way.take.result
                     way.borrow-take.new way.borrow-body.new inside apart here (ap (keeps now) own ∙ keep) way.take.ensures.same
                     (subst (λ index. generics.A-Ask.Gives now index way.take.result way.borrow-take.new) (sym own) gave, way.body.ensures.value),
-                  λ lined_up position index from before is. way.take.ensures.lined_up index position (lines lined_up position index from before is) ) in
+                  ends, way.take.ensures.held ∙ held,
+                  λ position index before is. way.take.ensures.lined_up index position (shared position index before is) ) in
               subst (λ body. Next body known.after-match-place.query) (sym way.body-is) (subst (Next way.borrow-body.new) (sym way.query-is) next)
           | inr way ↦
               let next : Next known.loop-position.body now =
                 ( on_past_left_out (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) generics.A-Ask.keeps generics.A-Ask.finds generics.A-Ask.walks_members generics.A-Ask.is_called_once generics.A-Ask.lent_with known.args.body.old known.loop-position.body query now entities at which so_far index now there
                     (sym found ∙ ap is_some way.in-None.is) refl,
-                  lines ) in
+                  ends, held, shared ) in
               subst (λ body. Next body known.after-match-place.query) (sym way.body-is) (subst (Next known.loop-position.body) (sym way.query-is) next)
         ] in
-      ( subst (On known.after-match-place.body query known.after-match-place.query entities at) (sym then) result.0, result.1 )
+      ( subst (On known.after-match-place.body query known.after-match-place.query entities at) (sym then) result.0, result.1, result.2, result.3 )
 
   pub query-each_member-returns-clause-calls : needs.query-each_member-returns-clause-calls-goal {𝓁}
   query-each_member-returns-clause-calls generics known =
@@ -204,7 +205,7 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
       let entities = known.args.entities.now.entities in
       let members = known.args.members.now in
       let keeps = generics.A-Ask.keeps query in
-      let (within, so_far) = known.loop-start.invariant in
+      let (within, _, _, so_far) = known.loop-start.invariant in
       let (_, called, calls, visited) = so_far in
       let all : known.loop-start.start ≡ length members = omega only (within, known.loop-start-test.is, known.len.ensures.value) in
       (called,
@@ -212,5 +213,5 @@ mod _ {𝓁} ⦃string_read : string-String-read-Hidden {𝓁}⦄ ⦃rc_read : r
           (subst (λ body. Calls (Uses generics.A-Ask.Gives (λ item. record { field-0 = item }) generics.F-FnMut.post) (query, known.args.body.old) called (known.loop-start.query, body)) (sym known.end-body) calls),
         finished (IsKept entities keeps) (get_elem? members) (length members) called
           (subst (λ which. Visited (IsKept entities keeps) (get_elem? members) which called) all visited)
-          (gets_to_all entities true true keeps (Members known.args.members) (length members)
-            (refl, known.requires.distinct, known.requires.all) refl))
+          (gets_to_all entities true true keeps (Members known.args.members None 0) (length members)
+            (refl, known.requires.distinct, known.requires.all, tt) refl))

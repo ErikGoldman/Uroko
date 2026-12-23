@@ -20,7 +20,7 @@ pub from Lending use *
 pub mod Marks
 pub from Marks use *
 pub from Views use *
-pub from Rattle.storage.specs.Lists use IsIn, NoneTwice, is_some, place_of, updated
+pub from Rattle.storage.specs.Lists use IsIn, IsLedBy, NoneTwice, StartsWith, is_some, place_of, updated
 pub from Rattle.storage.specs.Columns use AreTracked, OthersStay, Values, Writes, no_values, now_of, value_in, with_value, without_value
 pub from Rattle.storage.specs.Sets use AreIndices, empty_set, has_record, without_added, without_changes, without_dirty
 pub from Rattle.storage.specs.Handles use Creates, Entities, IsFull, IsImage, empty_store, entities_in, first_or, is_alive, store_in

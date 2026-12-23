@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Runs ⦃this_target : ThisTarget⦄ where
 
+from Rattle.std.contracts use shared-ArcSlice-read-Hidden
 from RattleGenerated.Prelude use List, Some, [], true, inl, inr, length, max, refl, ℕ, ◌++◌, ◌%◌, ◌+◌, ◌/◌, ◌≡◌, ◌<◌, ◌≤◌, ◌∷◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
@@ -122,7 +123,8 @@ mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ where
           ∙ sym (ap (λ (it : Lent T). it.changes.new) is);
       }
 
-mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄ where
+mod _ {𝓁} ⦃store_read : entity-EntityStore-read-Hidden {𝓁}⦄ ⦃map_read : index_map-IndexMap-read-Hidden {𝓁}⦄
+    ⦃arc_read : shared-ArcSlice-read-Hidden {𝓁}⦄ where
   pub view-impl-Write-a-T-2-into_runs-loop-which-init : needs.view-impl-Write-a-T-2-into_runs-loop-which-init-goal {𝓁}
   view-impl-Write-a-T-2-into_runs-loop-which-init generics known =
       let rest = known.into_run-rest.result in

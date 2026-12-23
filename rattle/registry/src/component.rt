@@ -1,4 +1,5 @@
 use std::marker::Model;
+use std::sync::ArcSlice;
 
 use erased::{ErasedColumn, TypeKey};
 use storage::{Changing, Entity, SparseSet, rows};
@@ -351,6 +352,13 @@ impl Component {
         if let Some(values) = &mut self.values {
             values.swap(left, right);
         }
+    }
+
+    /// Shares a list that the members start with, for walks. It does nothing if they don't.
+    pub(crate) fn share_front(&mut self, front: &ArcSlice<u32>)
+        ensures { self.new ≡ self.old }
+    {
+        self.entities.share_front(front);
     }
 
     /// Drops every value and member, and every record of a removal.

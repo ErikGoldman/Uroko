@@ -7,6 +7,8 @@ ghost {
 ghost { from native.List use get_elem? };
 ghost { from Rattle.registry.specs.Lemmas.Marks use maybe_marks, nothing_marked, pair_marks, single_marks, value_marks };
 
+use std::sync::ArcSlice;
+
 use storage::{Entity, EntityStore, SparseSet};
 
 use crate::query::{Ask, Walk};
@@ -74,8 +76,8 @@ impl Ask for () {
         None
     }
 
-    fn lines_up<'a>(_: &(), _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &(), members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut (), _: ()) {}
@@ -166,13 +168,23 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
 
     /// The cheapest walk that finds every entity that both keep: the shorter of two member lists, then once, for
     /// singletons, then every live entity, which a term that requires nothing leaves.
+    // As a call, it takes the query's address, and the walk then loads each column from memory for every entity: a walk of
+    // two grouped components was three times slower.
+    #[inline(always)]
     fn driver<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Walk<'a> {
         match (A::driver(&query.0), B::driver(&query.1)) {
-            (Walk::Members(first), Walk::Members(second)) => {
-                Walk::Members(if second.len() < first.len() { second } else { first })
+            (Walk::Members { members: first, .. }, Walk::Members { members, front, lined_up }) if members.len() < first.len() => {
+                let lined_up = lined_up.min(A::count_lined_up(&query.0, members, front));
+                Walk::Members { members, front, lined_up }
             }
-            (Walk::Members(first), _) => Walk::Members(first),
-            (_, Walk::Members(second)) => Walk::Members(second),
+            (Walk::Members { members, front, lined_up }, _) => {
+                let lined_up = lined_up.min(B::count_lined_up(&query.1, members, front));
+                Walk::Members { members, front, lined_up }
+            }
+            (_, Walk::Members { members, front, lined_up }) => {
+                let lined_up = lined_up.min(A::count_lined_up(&query.0, members, front));
+                Walk::Members { members, front, lined_up }
+            }
             (Walk::Once, _) | (_, Walk::Once) => Walk::Once,
             (Walk::Every, Walk::Every) => Walk::Every,
         }
@@ -186,6 +198,10 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         Some((A::find_walked(&query.0, walked)?, B::find_walked(&query.1, walked)?))
     }
 
+    fn find_held<'a>(query: &(A::Query<'a>, B::Query<'a>), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
+        Some((A::find_held(&query.0, walked)?, B::find_held(&query.1, walked)?))
+    }
+
     fn entities_lent_with<'a>(query: &(A::Query<'a>, B::Query<'a>)) -> Option<&'a EntityStore> {
         match A::entities_lent_with(&query.0) {
             Some(entities) => Some(entities),
@@ -193,8 +209,8 @@ impl<A: Ask, B: Ask> Ask for (A, B) {
         }
     }
 
-    fn lines_up<'a>(query: &(A::Query<'a>, B::Query<'a>), members: &[u32], start: usize, end: usize) -> bool {
-        A::lines_up(&query.0, members, start, end) && B::lines_up(&query.1, members, start, end)
+    fn count_lined_up<'a>(query: &(A::Query<'a>, B::Query<'a>), members: &[u32], front: Option<&ArcSlice<u32>>) -> usize {
+        A::count_lined_up(&query.0, members, front).min(B::count_lined_up(&query.1, members, front))
     }
 
     fn find_lined_up<'a>(query: &(A::Query<'a>, B::Query<'a>), walked: Walked) -> Option<(A::Place<'a>, B::Place<'a>)> {
@@ -293,7 +309,10 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
 
     fn driver<'a>(query: &Option<Read<'a, T>>) -> Walk<'a> {
         match query {
-            Some(column) => Walk::Members(column.indices()),
+            Some(column) => {
+                let members = column.indices();
+                Walk::Members { members, front: column.front(), lined_up: members.len() }
+            }
             None => Walk::Once,
         }
     }
@@ -306,19 +325,24 @@ impl<T: Send + Sync + 'static> Ask for Reads<T> {
         query.as_ref()?.get_walked(walked)
     }
 
+    fn find_held<'a>(query: &Option<Read<'a, T>>, walked: Walked) -> Option<&'a T> {
+        unsafe { query.as_ref().unwrap_unchecked() }.get_walked(walked)
+    }
+
     fn entities_lent_with<'a>(query: &Option<Read<'a, T>>) -> Option<&'a EntityStore> {
         Some(query.as_ref()?.entities())
     }
 
-    fn lines_up<'a>(query: &Option<Read<'a, T>>, members: &[u32], start: usize, end: usize) -> bool {
-        match query {
-            Some(column) => have_same(column.indices(), members, start, end),
-            None => false,
+    fn count_lined_up<'a>(query: &Option<Read<'a, T>>, members: &[u32], front: Option<&ArcSlice<u32>>) -> usize {
+        let _ = members;
+        match (query, front) {
+            (Some(column), Some(front)) if column.shares_front(front) => front.len(),
+            _ => 0,
         }
     }
 
     fn find_lined_up<'a>(query: &Option<Read<'a, T>>, walked: Walked) -> Option<&'a T> {
-        Some(query.as_ref()?.get_lined_up(walked))
+        Some(unsafe { query.as_ref().unwrap_unchecked() }.get_lined_up(walked))
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, value: &'a T) -> &'r T {
@@ -391,7 +415,10 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
 
     fn driver<'a>(query: &Option<Write<'a, T>>) -> Walk<'a> {
         match query {
-            Some(column) => Walk::Members(column.indices()),
+            Some(column) => {
+                let members = column.indices();
+                Walk::Members { members, front: column.front(), lined_up: members.len() }
+            }
             None => Walk::Once,
         }
     }
@@ -404,36 +431,30 @@ impl<T: Send + Sync + 'static> Ask for Writes<T> {
         query.as_ref()?.position_walked(walked)
     }
 
+    fn find_held<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<usize> {
+        unsafe { query.as_ref().unwrap_unchecked() }.position_walked(walked)
+    }
+
     fn entities_lent_with<'a>(query: &Option<Write<'a, T>>) -> Option<&'a EntityStore> {
         Some(query.as_ref()?.entities())
     }
 
-    fn lines_up<'a>(query: &Option<Write<'a, T>>, members: &[u32], start: usize, end: usize) -> bool {
-        match query {
-            Some(column) => have_same(column.indices(), members, start, end),
-            None => false,
+    fn count_lined_up<'a>(query: &Option<Write<'a, T>>, members: &[u32], front: Option<&ArcSlice<u32>>) -> usize {
+        let _ = members;
+        match (query, front) {
+            (Some(column), Some(front)) if column.shares_front(front) => front.len(),
+            _ => 0,
         }
     }
 
     fn find_lined_up<'a>(query: &Option<Write<'a, T>>, walked: Walked) -> Option<usize> {
-        Some(query.as_ref()?.position_lined_up(walked))
+        Some(unsafe { query.as_ref().unwrap_unchecked() }.position_lined_up(walked))
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, position: usize) -> &'r mut T {
         let Some(column) = query else { unreachable!() };
         column.write_at(position)
     }
-}
-
-/// Whether a component has the same members as a walk from one position to another.
-fn have_same(own: &[u32], members: &[u32], start: usize, end: usize) -> bool
-    requires { (start ≤ end) × (end ≤ length members.now) }
-    ensures {
-        result ≡ true → (position index : ℕ) → start ≤ position → position < end
-        → get_elem? members.now position ≡ Some index → get_elem? own.now position ≡ Some index
-    }
-{
-    end <= own.len() && own[start..end] == members[start..end]
 }
 
 // ---- Tags and singletons
@@ -547,7 +568,10 @@ impl Ask for Tag {
 
     fn driver<'a>(query: &Option<Tagged<'a>>) -> Walk<'a> {
         match *query {
-            Some(tagged) if tagged.keeps_members() => Walk::Members(tagged.members.members()),
+            Some(tagged) if tagged.keeps_members() => {
+                let members = tagged.members.members();
+                Walk::Members { members, front: tagged.members.front(), lined_up: members.len() }
+            }
             Some(_) => Walk::Every,
             None => Walk::Once,
         }
@@ -567,8 +591,8 @@ impl Ask for Tag {
         (*query)?.lent_with()
     }
 
-    fn lines_up<'a>(_: &Option<Tagged<'a>>, _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &Option<Tagged<'a>>, members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut Option<Tagged<'a>>, _: ()) {}
@@ -654,8 +678,8 @@ impl<T: Send + Sync + 'static> Ask for Singleton<T> {
         None
     }
 
-    fn lines_up<'a>(_: &Option<&'a T>, _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &Option<&'a T>, members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut Option<&'a T>, value: &'a T) -> &'r T {
@@ -755,8 +779,8 @@ impl<T: Send + Sync + 'static> Ask for WritesSingleton<T> {
         None
     }
 
-    fn lines_up<'a>(_: &Option<Write<'a, T>>, _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &Option<Write<'a, T>>, members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> &'r mut T {
@@ -845,8 +869,8 @@ impl<A: Ask> Ask for Maybe<A> {
         None
     }
 
-    fn lines_up<'a>(_: &A::Query<'a>, _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &A::Query<'a>, members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut A::Query<'a>, place: Option<A::Place<'a>>) -> Option<A::Item<'r>> {
@@ -937,8 +961,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Reads<T>> {
         None
     }
 
-    fn lines_up<'a>(_: &Option<Read<'a, T>>, _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &Option<Read<'a, T>>, members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(_: &'r mut Option<Read<'a, T>>, column: Read<'a, T>) -> Read<'r, T> {
@@ -1017,8 +1041,8 @@ impl<T: Send + Sync + 'static> Ask for Lookup<Writes<T>> {
         None
     }
 
-    fn lines_up<'a>(_: &Option<Write<'a, T>>, _: &[u32], _: usize, _: usize) -> bool {
-        true
+    fn count_lined_up<'a>(_: &Option<Write<'a, T>>, members: &[u32], _: Option<&ArcSlice<u32>>) -> usize {
+        members.len()
     }
 
     fn take<'a: 'r, 'r>(query: &'r mut Option<Write<'a, T>>, _: ()) -> Write<'r, T> {
