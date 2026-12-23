@@ -104,6 +104,9 @@ loaded.rewind(&mut elsewhere, 3).unwrap();
   inputs, time steps and random seeds that they had.
 - **Register components before you record.** Once one is registered or unregistered, `rewind` refuses the frames from
   before that. A component that no key was given for is an error when you record, not a gap in the frame.
+- **What it costs:** a frame of 16,384 entities with eight `u64`s each takes about 0.1 ms to record, 0.2 ms if entities and components
+  came and went, and 0.5 ms to rewind to. Changing 2,048 scattered values a frame, 60 frames are 17 MB, where 60 copies would be 63 MB
+  of values alone. (`BM_HistoryRecordDirtyValues/16384` and the other `BM_History` cases, best of three on a busy machine.)
 - **A file is for the build that saved it.** It has the components' names but not their types, so load it with the same recorders.
 
 ### Change tracking

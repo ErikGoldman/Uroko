@@ -30,7 +30,8 @@ writes is proved to mark what it writes, but no contract says that every write i
 
 The C++ reference library is at commit `d5cca47` of this repository's history. The differential test (`rattle/difftest`) and the
 debug server comparison (`rattle/debug_server/cpp`) build it from `d5cca47`, as their first lines say. Run the differential
-test in both modes, plain and `rewind`, after changing registry or history behaviour.
+test in both modes, plain and `rewind`, after changing registry or history behaviour. CI runs both comparisons on
+every push.
 
 After a rewind the two give new entities different indices. C++ sorts its free indices when it restores a snapshot, while
 a `History` keeps their order, so that a replay makes the same entities.

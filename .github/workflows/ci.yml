@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # The C++ reference library is in the history.
 
       - name: Check out Rattle and install its compiler
         run: |
@@ -61,6 +63,24 @@ jobs:
       - name: Prove and test
         working-directory: rattle
         run: bazel test --disk_cache="$HOME/.cache/bazel-disk" //...
+
+      - name: Compare with the C++ reference
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/reference"
+          mkdir -p "$out/source"
+          git archive d5cca47 | tar -x -C "$out/source"
+          cmake -S "$out/source" -B "$out/build" -DASHIATO_ENABLE_DEBUG_SERVER=ON -DASHIATO_BUILD_TESTING=OFF
+          cmake --build "$out/build" --target ashiato --parallel
+          for program in difftest/cpp/driver debug_server/cpp/compare_server; do
+            g++ -std=c++17 -O1 -DASHIATO_ENABLE_DEBUG_SERVER=1 -I"$out/source/include" "rattle/$program.cpp" \
+              "$out/build/libashiato.a" -lpthread -o "$out/$(basename "$program")"
+          done
+          cd rattle
+          bazel build --disk_cache="$HOME/.cache/bazel-disk" //difftest //debug_server/example:compare_server
+          python3 difftest/run.py bazel-bin/difftest/difftest "$out/driver" 500 400
+          python3 difftest/run.py bazel-bin/difftest/difftest "$out/driver" 500 400 rewind
+          python3 debug_server/cpp/compare.py "$out/compare_server" bazel-bin/debug_server/example/compare_server
 
   debugger:
     name: Build and test the debugger
