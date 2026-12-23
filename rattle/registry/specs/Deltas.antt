@@ -25,22 +25,26 @@ abbrev pub pruned_by : (old new : Entities) → Component → List ℕ → Compo
 pruned_by _ _ component [] = component
 pruned_by old new component (index ∷ rest) = pruned_by old new (pruned_at old new component index) rest
 
-abbrev pub pruned : (old new : Entities) → Component → Component
-pruned old new component = pruned_by old new component component.entities.members
+-- The entity is one of the old store's that isn't alive in the new one.
+abbrev pub HasDied : (old new : Entities) → Entity → Type 0
+HasDied old new entity = (entity_at old entity.index ≡ Some entity) × (is_alive new entity ≡ false)
 
-abbrev pub IsPruned : (old new : Entities) → (before after : Component) → Type 0
-IsPruned old new before after = after ≡ pruned old new before
+-- The index of each entity that has died is one of these.
+abbrev pub HasEachDead : (old new : Entities) → (dead : List ℕ) → Type 0
+HasEachDead old new dead = (entity : Entity) → HasDied old new entity → IsIn entity.index dead
 
 -- And what is left of it is alive in the new store.
-abbrev pub IsPrunedLive : (old new : Store) → (before after : Component) → Type 0
-IsPrunedLive old new before after = IsPruned old.entities new.entities before after × AllLive new after.entities.members
+abbrev pub IsPrunedLive : (old new : Store) → (dead : List ℕ) → (before after : Component) → Type 0
+IsPrunedLive old new dead before after = (after ≡ pruned_by old.entities new.entities before dead) × AllLive new after.entities.members
 
-abbrev pub pruned_if_some : (old new : Entities) → Option Component → Option Component
-pruned_if_some _ _ None = None
-pruned_if_some old new (Some component) = Some (pruned old new component)
+abbrev pub pruned_if_some : (old new : Entities) → (dead : List ℕ) → Option Component → Option Component
+pruned_if_some _ _ _ None = None
+pruned_if_some old new dead (Some component) = Some (pruned_by old new component dead)
 
+-- Every component is pruned by the one list of the dead.
 abbrev pub AllPruned : (old new : Entities) → (before after : ℕ → Option Component) → Type 0
-AllPruned old new before after = (index : ℕ) → after index ≡ pruned_if_some old new (before index)
+AllPruned old new before after =
+    (dead : List ℕ) × HasEachDead old new dead × ((index : ℕ) → after index ≡ pruned_if_some old new dead (before index))
 
 -- ---- `apply_rows` and `apply_tag_rows`
 

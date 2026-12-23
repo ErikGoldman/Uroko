@@ -5,7 +5,7 @@ from Rattle.persist.types use body-Removal as Saved
 from Rattle.registry.specs use DeltaFits, HasName, IsTag, name_at, is_internal, is_singleton, RestoreFits, Survives, singleton_at
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.snapshot.types use receiver-Held as Held
-from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, HasEntitiesOf, IsLoaded, IsRowOf, IsSame, IsSlot, Pairwise, Removal, Storage, World, component_at, persisted
+from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, HasEdited, HasEntitiesOf, HasSlots, IsLoaded, IsRowOf, IsSame, Pairwise, SlotEdits, advanced, head_after, nothing_sent, slots_after, Removal, Storage, World, component_at, persisted
 from Rattle.storage.specs.Handles use IsImage, store_in
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], true, false, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌↔◌
 from native.List use get_elem?
@@ -49,22 +49,24 @@ pub record IsLike (world now : World) : Type 0 where
   pub each : (index : ℕ) → IsLikeAt (world.components index) (now.components index)
   pub holder : now.holder ≡ world.holder
 
--- The body's entities are a store's, in which everything that the registry has to keep is alive.
+-- The slots are a store's, in which everything that the registry has to keep is alive.
+abbrev pub CanTakeSlots : World → List Entity → (free_head : ℕ) → Type 0
+CanTakeSlots world slots free_head = IsImage slots free_head × Survives (store_in slots free_head) world
+
 abbrev pub CanTakeEntities : World → Body → Type 0
-CanTakeEntities world body = (slots : List Entity) → Pairwise IsSlot slots body.entities
-    → IsImage slots body.free_head × Survives (store_in slots body.free_head) world
+CanTakeEntities world body = (was : List Entity) (head : ℕ) → HasSlots was head world
+    → CanTakeSlots world (slots_after was body.entities) (head_after head body.entities)
 
 pub record CanRestore (CanLoad : Entity → World → Storage → List Removal → Type 0) (world : World) (body : Body) : Type 0 where
   pub baseline_token : body.baseline_token ≡ 0
-  pub has_entities : body.has_entities ≡ true
-  pub entities : CanTakeEntities world body
+  pub edits : (edits : SlotEdits) × (body.entities ≡ Some edits)
+  pub entities : let sent = advanced nothing_sent body in CanTakeSlots world sent.slots sent.free_head
   pub storages : CanTakeAll RestoreFits CanLoad (λ now. IsLike world now × HasEntitiesOf body now) body
 
 pub record CanApplyDelta (CanApply : Entity → World → Storage → List Removal → Type 0) (world : World) (token : ℕ) (body : Body) : Type 0 where
   pub follows : body.baseline_token ≡ token
-  pub entities : body.has_entities ≡ true → CanTakeEntities world body
-  pub storages : CanTakeAll DeltaFits CanApply (λ now. IsLike world now × (body.has_entities ≡ true → HasEntitiesOf body now)
-      × (body.has_entities ≡ false → now.entities ≡ world.entities)) body
+  pub entities : CanTakeEntities world body
+  pub storages : CanTakeAll DeltaFits CanApply (λ now. IsLike world now × HasEdited body world now) body
 
 -- ---- What a schema has to have
 

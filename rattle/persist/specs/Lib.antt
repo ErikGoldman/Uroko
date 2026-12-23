@@ -9,7 +9,7 @@ from Rattle.core.specs.Text.Utf8 use IsUtf8
 pub from Rattle.bit_buffer.specs use Buffer, append, low_bits
 from Rattle.bit_buffer.specs use slice
 pub from RattleOwnership.Ends use Ends
-pub from Rattle.persist.types use rows-Row as Row
+pub from Rattle.persist.types use rows-Row as Row, slots-SlotChange as SlotChange, slots-SlotEdits as SlotEdits
 pub from Rattle.codec.specs use IsNext, past
 from native.List use get_elem?, get_or
 from Rattle.core.specs.Numbers.Bits use little_endian
@@ -24,7 +24,7 @@ abbrev pub MAGIC : ℕ
 MAGIC = 1347633989
 
 abbrev pub VERSION : ℕ
-VERSION = 1
+VERSION = 2
 
 -- What comes before the size.
 abbrev pub starts : (kind : ℕ) → List ℕ
@@ -79,6 +79,15 @@ mod _ {A C : Type 0} where
   pub record AreValid (Valid : C → A → Type 0) (context : C) (items : List A) : Type 0 where
     pub few : length items < 2 ^ 32
     pub each : (place : ℕ) (item : A) → get_elem? items place ≡ Some item → Valid context item
+
+  -- One that may be missing.
+  abbrev pub option_bits : (bits : C → A → List Bool) → C → Option A → List Bool
+  option_bits _ _ None = [ false ]
+  option_bits bits context (Some item) = [ true ] ++ bits context item
+
+  abbrev pub IsOptionValid : (Valid : C → A → Type 0) → C → Option A → Type 0
+  IsOptionValid _ _ None = ⊤
+  IsOptionValid Valid context (Some item) = Valid context item
 
 -- ---- The body
 
@@ -144,16 +153,28 @@ slot_bits _ slot = low_bits 64 slot
 abbrev pub SlotValid : ⊤ → ℕ → Type 0
 SlotValid _ slot = slot < 2 ^ 64
 
+abbrev pub slot_change_bits : ⊤ → SlotChange → List Bool
+slot_change_bits _ change = low_bits 32 change.place ++ low_bits 64 change.slot
+
+abbrev pub SlotChangeValid : ⊤ → SlotChange → Type 0
+SlotChangeValid _ change = (change.place < 2 ^ 32) × (change.slot < 2 ^ 64)
+
+abbrev pub slot_edits_bits : ⊤ → SlotEdits → List Bool
+slot_edits_bits _ edits = low_bits 32 edits.free_head ++ (low_bits 32 edits.kept
+    ++ (list_bits slot_change_bits tt edits.changed ++ list_bits slot_bits tt edits.added))
+
+abbrev pub SlotEditsValid : ⊤ → SlotEdits → Type 0
+SlotEditsValid _ edits = (edits.free_head < 2 ^ 32) × (edits.kept < 2 ^ 32)
+    × AreValid SlotChangeValid tt edits.changed × AreValid SlotValid tt edits.added
+
 abbrev pub body_bits : Body → List Bool
-body_bits body = low_bits 64 body.state_token ++ (low_bits 64 body.baseline_token ++ ([ body.has_entities ]
-    ++ (low_bits 32 body.free_head ++ (list_bits slot_bits tt body.entities
-    ++ (names_bits body.names ++ list_bits storage_bits (length body.names) body.storages)))))
+body_bits body = low_bits 64 body.state_token ++ (low_bits 64 body.baseline_token ++ (option_bits slot_edits_bits tt body.entities
+    ++ (names_bits body.names ++ list_bits storage_bits (length body.names) body.storages)))
 
 pub record BodyFits (body : Body) : Type 0 where
   pub state_token : body.state_token < 2 ^ 64
   pub baseline_token : body.baseline_token < 2 ^ 64
-  pub free_head : body.free_head < 2 ^ 32
-  pub entities : AreValid SlotValid tt body.entities
+  pub entities : IsOptionValid SlotEditsValid tt body.entities
   pub storages : AreValid StorageValid (length body.names) body.storages
 
 -- A write that either appends these bits, when what it needs holds, or writes nothing, when it doesn't.

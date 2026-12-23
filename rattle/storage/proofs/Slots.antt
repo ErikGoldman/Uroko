@@ -9,22 +9,15 @@ from RattleGenerated.Prelude use
 
 from Rattle.core.specs.Lemmas.Unsafe.Elements use
     at_bound, at_end, at_front, at_set, at_set_other, at_set_same, same_or_not
-from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_apart, eqb_itself, past_the_end, pigeonhole
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_apart, eqb_itself, past_the_end
+from Rattle.storage.specs.Lemmas.Images use linked_in_range
 from Rattle.storage.specs.Lists use IsIn, NoneTwice, updated
 from Rattle.storage.specs.Handles use
-    Creates, Entities, FreeList, Index, Links, OthersKept, Store, entities_in, freed_from, index_in, is_alive, linked_from
+    Creates, Entities, FreeList, Index, Links, OthersKept, Store, entities_in, index_in, is_alive
 from Rattle.storage.types use NO_INDEX, entity-Entity as Entity
 from native.Bool use eqb-eq-true_iff
 from native.List use get_elem?, length-append, set
 from std.Path use ap, fun_ext, subst, sym, ◌∙◌
-
-linked_in_range : (slots : List Entity) (head : ℕ) (free : List ℕ) (index : ℕ)
-    → Links slots head free → IsIn index free → index < length slots
-linked_in_range _ _ [] _ _ is_in = absurd is_in
-linked_in_range slots _ (first ∷ rest) index (_, slot, found, _) (inl is) =
-    subst (λ i. i < length slots) (sym is) (at_bound slots first found)
-linked_in_range slots _ (_ ∷ rest) index (_, slot, _, later) (inr is_in) =
-    linked_in_range slots slot.index rest index later is_in
 
 linked_after_set : (slots : List Entity) (head : ℕ) (free : List ℕ) (index : ℕ) (new : Entity)
     → ¬ IsIn index free → Links slots head free → Links (set slots index new) head free
@@ -40,29 +33,6 @@ linked_after_push _ _ [] _ is_last = is_last
 linked_after_push slots _ (first ∷ rest) new (is_first, slot, found, later) =
     (is_first, slot, at_front slots [ new ] first (at_bound slots first found) ∙ found,
       linked_after_push slots slot.index rest new later)
-
-pub none_from : (slots : List Entity) (most head : ℕ) → length slots ≤ head → linked_from most slots head ≡ []
-none_from _ zero _ _ = refl
-none_from slots (suc most) head past =
-    ap (λ it. freed_from head it (linked_from most slots)) (past_the_end slots head past)
-
--- The model's free list is the one that the invariant has.
-pub free_is : (slots : List Entity) (first_free : ℕ)
-    → length slots ≤ NO_INDEX
-    → (list : FreeList slots first_free)
-    → linked_from (length slots) slots first_free ≡ list.free
-free_is slots first_free fits list =
-    go (length slots) first_free list.free list.linked
-      (pigeonhole (length slots) list.free list.acyclic
-        λ index is_in. linked_in_range slots first_free list.free index list.linked is_in)
-  where
-    go : (most head : ℕ) (free : List ℕ) → Links slots head free → length free ≤ most
-        → linked_from most slots head ≡ free
-    go most head [] is_none _ = none_from slots most head (omega only (is_none, fits))
-    go zero _ (_ ∷ _) _ short = absurd (omega only short)
-    go (suc most) head (first ∷ rest) (is_first, slot, found, later) short =
-        ap (λ it. freed_from head it (linked_from most slots)) (ap (get_elem? slots) is_first ∙ found)
-        ∙ λ i. is_first i ∷ go most slot.index rest later (omega only short) i
 
 -- A free list that starts at a slot starts with that slot.
 pub reused_in_bounds : (slots : List Entity) (first_free : ℕ)

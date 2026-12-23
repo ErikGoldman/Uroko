@@ -1,0 +1,36 @@
+-- What a receiver has of the entities, once it has made a snapshot's edits.
+
+mod Slots where
+
+from Rattle.persist.specs use Body
+from Rattle.registry.specs use World
+from Rattle.snapshot.specs.Bodies use Entity, HasEdited, HasSent, HasSlots, MakesSlots, Sent, advanced, head_after, slots_after
+from Rattle.storage.specs.Handles use IsImage, store_in
+from Rattle.storage.specs.Lemmas.Images use one_image
+from RattleGenerated.Prelude use List, ℕ, ◌≡◌
+from std.Path use subst, sym, ◌∙◌
+
+pub moved_slots : (slots : List Entity) (head : ℕ) (world now : World) → HasSlots slots head world → now.entities ≡ world.entities
+    → HasSlots slots head now
+moved_slots slots head world now has same = record { image = has.image; store = has.store ∙ sym same }
+
+pub same_slots : (slots slots' : List Entity) (head head' : ℕ) (world : World) → HasSlots slots head world → HasSlots slots' head' world
+    → (slots ≡ slots') × (head ≡ head')
+same_slots slots slots' head head' world one other = one_image slots slots' head head' one.image other.image (one.store ∙ sym other.store)
+
+-- A receiver that has what was last sent still does once it has made the edits: so along a chain, each delta finds the
+-- entities that it left out.
+pub sent_after : (last : Sent) (body : Body) (world now : World) → HasSent last world → HasEdited body world now → HasSent (advanced last body) now
+sent_after last body world now has edited =
+    let (slots, head) = same_slots edited.was last.slots edited.head last.free_head world edited.before has in
+    record {
+      image = subst (λ (it : List Entity × ℕ). IsImage (slots_after it.0 body.entities) (head_after it.1 body.entities)) (λ i. (slots i, head i)) edited.after.image;
+      store = subst (λ (it : List Entity × ℕ). store_in (slots_after it.0 body.entities) (head_after it.1 body.entities) ≡ now.entities)
+        (λ i. (slots i, head i)) edited.after.store;
+    }
+
+-- So whether or not a delta has edits, its entities end as the sender's.
+pub edits_bring : (last : Sent) (body : Body) (slots : List Entity) (head : ℕ) (world lagging now : World) → HasSlots slots head world
+    → MakesSlots last slots head body.entities → HasSent last lagging → HasEdited body lagging now → now.entities ≡ world.entities
+edits_bring last body slots head world lagging now has makes took edited =
+    sym (sent_after last body lagging now took edited).store ∙ (λ i. store_in (makes.0 i) (makes.1 i)) ∙ has.store

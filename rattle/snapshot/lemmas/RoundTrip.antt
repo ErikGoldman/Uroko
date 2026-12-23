@@ -11,32 +11,20 @@ from Rattle.registry.specs use
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, same_entity
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.snapshot.specs.Bodies use
-    Ends, Entity, Entry, Excludes, HasEntitiesOf, IsCaptureOf, IsInstalled, IsInstalledIn, IsRestoreOf, IsRow, IsSlot, IsStorageOf, Pairwise,
-    Removal, components_below, every_row, listed, serializer_if
+    Ends, Entity, Entry, Excludes, HasEntitiesOf, IsCaptureOf, IsInstalled, IsInstalledIn, IsRestoreOf, IsRow, IsStorageOf, Pairwise,
+    Removal, advanced, components_below, every_row, listed, nothing_sent, serializer_if
 from Rattle.snapshot.specs.Copies use IsCopyOf, LoadsCopies, SameSet, Sides
-from Rattle.snapshot.specs.Lemmas.Copying use same_bits_same_entity, same_lists, same_removals, set_copied
+from Rattle.snapshot.specs.Lemmas.Copying use same_removals, set_copied
 from Rattle.snapshot.specs.Lemmas.Pairs use at_end, before_end, inside_of, listed_saved, same_entity as entity_is
-from Rattle.storage.specs.Handles use entities_in, index_in, store_in
+from Rattle.storage.specs.Handles use entities_in, index_in
 from Rattle.storage.specs.Sets use latest_in
 from native.List use get_elem?, length-append
 from native.Decide use dec_lt
 use std.Logic.Dec
 from std.Path use ap, subst, sym, ◌∙◌
 
--- ---- Entities
 
-pub same_slots : (left right : List Entity) (bits : List ℕ) → Pairwise IsSlot left bits → Pairwise IsSlot right bits → left ≡ right
-same_slots left right bits lefts rights = same_lists left right (sym lefts.count ∙ rights.count) (λ place slot at.
-    let (bit, at_bit, (is, small)) = rights.each place slot at in
-    let (slot', at_slot') = there left place (omega only (inside_of bits place bit at_bit, lefts.count)) in
-    let (bit', at_bit', (is', small')) = lefts.each place slot' at_slot' in
-    let same : bit' ≡ bit = grind only (at_bit, at_bit') in
-    at_slot' ∙ ap Some (same_bits_same_entity slot' slot (sym is' ∙ same ∙ is) small' small))
-  where
-    there : (list : List Entity) (place : ℕ) → place < length list → (slot : Entity) × (get_elem? list place ≡ Some slot)
-    there [] place never = absurd (omega only never)
-    there (slot ∷ _) zero _ = (slot, refl)
-    there (_ ∷ rest) (suc place) inside = there rest place (omega only inside)
+-- ---- Entities
 
 -- A component's entity has a slot.
 pub slot_of : (slots : List Entity) (entity : Entity) → (entities_in slots entity.index).is_live ≡ true → entity.index < length slots
@@ -143,18 +131,16 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
       → IsRegistry world → IsRegistry restored → ArePairedAll world → Matches sides.sender sides.receiver world restored
       → IsCopyOf (λ id. Copies sides id) selected world restored
   round_trip sides world schema restored selected token body captured are_names has restores valid valid' pairs matches = record {
-    entities = has.store
-        ∙ (λ i. store_in (same_slots has.slots captured.slots.0 body.entities has.bits captured.slots.2 i) body.free_head)
-        ∙ captured.slots.1;
+    entities = sym has.store ∙ captured.has.store;
     each = λ component found external selects.
       let (there, _) = found_at world component.id component found in
       let live : (world.entities.entities component.id.index).is_live ≡ true =
         Rattle.registry.specs.Lemmas.Worlds.is_live_of world.entities.entities component.id (valid.registered component.id.index component there).1 in
-      let inside : component.id.index < length body.entities =
-        omega only (slot_of captured.slots.0 component.id
-            (subst (λ (store : Rattle.storage.specs.Handles.Store). (store.entities component.id.index).is_live ≡ true) (sym captured.slots.1) live),
-          captured.slots.2.count) in
-      let (place, at) = listed_at selected world component (length body.entities) there (grind only (external, selects)) inside in
+      let slots = (advanced nothing_sent body).slots in
+      let inside : component.id.index < length slots =
+        slot_of slots component.id
+          (subst (λ (store : Rattle.storage.specs.Handles.Store). (store.entities component.id.index).is_live ≡ true) (sym captured.has.store) live) in
+      let (place, at) = listed_at selected world component (length slots) there (grind only (external, selects)) inside in
       let (name, at_name, name_is) = captured.names.each place component at in
       let (storage, at_storage, stored) = captured.storages.each place component at in
       let (id, _, inst) = restores.installed.each place storage at_storage in

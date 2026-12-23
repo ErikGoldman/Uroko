@@ -7,6 +7,8 @@ pub mod Lists
 pub mod Fields
 pub mod RowLists
 pub mod Rows
+pub mod Slots
+pub from Slots use *
 pub from Rows use *
 
 from RattleGenerated.Prelude use ◌⊎◌, Err, List, Ok, Option, Result, Some, false, inl, inr, refl, true, ◌<◌, drop, length, take, ℕ, ◌++◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≡◌
@@ -37,7 +39,7 @@ from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from std.List use append-nil, append_assoc
 from Rattle.bit_buffer.specs.Lemmas.Views use length-slice
 from Rattle.bit_buffer.specs use Read, slice
-from Rattle.persist.specs use BodyFits, Decides, SlotValid, Writes, slot_bits, storage_bits, AreValid, HasPayload, RemovalValid, RowValid, StorageValid, list_bits, payload_bits, removal_bits, row_bits
+from Rattle.persist.specs use BodyFits, Decides, SlotChangeValid, SlotEditsValid, SlotValid, Writes, IsOptionValid, option_bits, slot_bits, slot_change_bits, slot_edits_bits, storage_bits, AreValid, HasPayload, RemovalValid, RowValid, StorageValid, list_bits, payload_bits, removal_bits, row_bits
 from RattleGenerated.Prelude use None, [], ◌∷◌
 from std.Path use ap, subst, sym, ◌∙◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
@@ -495,8 +497,8 @@ wire-read_list-returns-clause-checked generics known items is_ok =
 
 -- ---- The body's parts
 
-pub body-impl-Wire-for-u64-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-impl-Wire-for-u64-read-returns-goal {𝓁}
-body-impl-Wire-for-u64-read-returns known =
+pub slots-impl-Wire-for-u64-read-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.slots-impl-Wire-for-u64-read-returns-goal {𝓁}
+slots-impl-Wire-for-u64-read-returns known =
     let read = known.in_ok-read_unsigned_bits.field-0 in
     record {
       reads_back = λ slot fits next.
@@ -679,7 +681,7 @@ body-impl-Wire-for-Storage-read-returns known =
 pub body-write_body-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-write_body-returns-goal {𝓁}
 body-write_body-returns known =
     let body = known.args.body.now in
-    let entities = list_bits slot_bits tt body.entities in
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
     let (written, fit) = subst (λ it. Writes (names_bits known.deref-2.result.now) (AreNames known.deref-2.result.now)
@@ -687,182 +689,130 @@ body-write_body-returns known =
     let names_are : known.borrow-write_names.new.bits ≡ names =
       ap (λ it. it.bits) (written ∙ ap (λ it. append it (names_bits known.deref-2.result.now)) known.new-names.ensures.value)
       ∙ ap names_bits known.deref-2.ensures.value in
-    let entities_valid = subst (AreValid SlotValid tt) known.deref.ensures.value
-          (subst (Decides (AreValid SlotValid tt known.deref.result.now)) known.if-not-are_valid.is known.are_valid.ensures.value) in
+    let entities_valid = subst (Decides (IsOptionValid SlotEditsValid tt body.entities)) known.if-not-is_option_valid.is known.is_option_valid.ensures.value in
     let storages_valid = subst (λ it. AreValid StorageValid it body.storages) known.len.ensures.value
-          (subst (AreValid StorageValid known.len.result) known.deref-else-not-are_valid.ensures.value
-            (subst (Decides (AreValid StorageValid known.len.result known.deref-else-not-are_valid.result.now))
-              known.if-not-are_valid-else-not-are_valid.is known.are_valid-else-not-are_valid.ensures.value)) in
+          (subst (AreValid StorageValid known.len.result) known.deref.ensures.value
+            (subst (Decides (AreValid StorageValid known.len.result known.deref.result.now)) known.if-not-are_valid.is known.are_valid.ensures.value)) in
     let fits : BodyFits body = record {
       state_token = known.ranges.body-state_token;
       baseline_token = known.ranges.body-baseline_token;
-      free_head = known.ranges.body-free_head;
       entities = entities_valid;
       storages = storages_valid;
     } in
-    let storages_are = ap (λ it. append known.borrow-write_buffer_bits.new (list_bits storage_bits known.len-2.result it)) known.deref-4.ensures.value
+    let storages_are = ap (λ it. append known.borrow-write_buffer_bits.new (list_bits storage_bits known.len-2.result it)) known.deref-3.ensures.value
       ∙ ap (λ it. append known.borrow-write_buffer_bits.new (list_bits storage_bits it body.storages)) known.len-2.ensures.value in
-    (known.write_list-2.ensures.value ∙ storages_are
-      ∙ ap (λ it. append it (storages)) (known.write_buffer_bits.ensures.value ∙ ap (append known.borrow-write_list.new) names_are)
-      ∙ append_twice known.borrow-write_list.new (names) (storages)
-      ∙ ap (λ it. append it (names ++ (storages))) (known.write_list.ensures.value ∙ ap (λ it. append known.borrow-write_unsigned_bits-3.new (list_bits slot_bits tt it)) known.deref-3.ensures.value)
-      ∙ append_twice known.borrow-write_unsigned_bits-3.new (entities) (names ++ (storages))
-      ∙ ap (λ it. append it (entities ++ (names ++ (storages)))) (known.write_unsigned_bits-3.ensures.appends)
-      ∙ append_twice known.borrow-write_bool.new (low_bits 32 body.free_head) (entities ++ (names ++ (storages)))
-      ∙ ap (λ it. append it (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) (known.write_bool.ensures.value)
-      ∙ append_twice known.borrow-write_unsigned_bits-2.new ([ body.has_entities ]) (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))
-      ∙ ap (λ it. append it ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) (known.write_unsigned_bits-2.ensures.appends)
-      ∙ append_twice known.borrow-write_unsigned_bits.new (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))
-      ∙ ap (λ it. append it (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))))) (known.write_unsigned_bits.ensures.appends)
-      ∙ append_twice known.args.out.old (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))),
+    (known.write_list.ensures.value ∙ storages_are
+      ∙ ap (λ it. append it (storages)) (known.write_buffer_bits.ensures.value ∙ ap (append known.borrow-write_option.new) names_are)
+      ∙ append_twice known.borrow-write_option.new (names) (storages)
+      ∙ ap (λ it. append it (names ++ (storages))) known.write_option.ensures.value
+      ∙ append_twice known.borrow-write_unsigned_bits-2.new (entities) (names ++ (storages))
+      ∙ ap (λ it. append it (entities ++ (names ++ (storages)))) (known.write_unsigned_bits-2.ensures.appends)
+      ∙ append_twice known.borrow-write_unsigned_bits.new (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages)))
+      ∙ ap (λ it. append it (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages))))) (known.write_unsigned_bits.ensures.appends)
+      ∙ append_twice known.args.out.old (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))),
       (fits, subst AreNames known.deref-2.ensures.value fit))
 
 -- Each early return of read_body: the step there would have read its field, had the bits been a body's.
 
 pub body-read_body-returns-in_err-state_token-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in_err-state_token-clause-reads_back-goal {𝓁}
 body-read_body-returns-in_err-state_token-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
               (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
         absurd (never_both _ known.in_err-state_token.field-0 st_ok known.in_err-state_token.is)
 
 pub body-read_body-returns-in_err-baseline_token-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in_err-baseline_token-clause-reads_back-goal {𝓁}
 body-read_body-returns-in_err-baseline_token-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
               (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
               (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
         absurd (never_both _ known.in_err-baseline_token.field-0 bt_ok known.in_err-baseline_token.is)
 
 pub body-read_body-returns-in-Err-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-clause-reads_back-goal {𝓁}
 body-read_body-returns-in-Err-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
               (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
               (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
-        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
-        absurd (never_both _ known.in-Err.field-0 he_ok known.in-Err.is)
-
-pub body-read_body-returns-in_err-read_number-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in_err-read_number-clause-reads_back-goal {𝓁}
-body-read_body-returns-in_err-read_number-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
-    let names = names_bits body.names in
-    let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
-              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
-              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
-        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
-        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
-              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
-        absurd (never_both _ known.in_err-read_number.field-0 fh_ok known.in_err-read_number.is)
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-2.new known.borrow-read_option.new known.read_option.result body.entities bt_next
+              (known.read_option.ensures.reads_back body.entities fits.entities) in
+        absurd (never_both _ known.in-Err.field-0 en_ok known.in-Err.is)
 
 pub body-read_body-returns-in-Err-2-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-2-clause-reads_back-goal {𝓁}
 body-read_body-returns-in-Err-2-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
               (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
               (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
-        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
-        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
-              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
-        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
-              (known.read_list.ensures.reads_back body.entities fits.entities) in
-        absurd (never_both _ known.in-Err-read_list.field-0 en_ok known.in-Err-read_list.is)
-
-pub body-read_body-returns-in-Err-3-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-3-clause-reads_back-goal {𝓁}
-body-read_body-returns-in-Err-3-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
-    let names = names_bits body.names in
-    let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
-              (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
-              (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
-        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
-        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
-              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
-        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
-              (known.read_list.ensures.reads_back body.entities fits.entities) in
-        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_list.new known.borrow-read_names.new known.read_names.result body.names en_next
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-2.new known.borrow-read_option.new known.read_option.result body.entities bt_next
+              (known.read_option.ensures.reads_back body.entities fits.entities) in
+        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_option.new known.borrow-read_names.new known.read_names.result body.names en_next
               (known.read_names.ensures.reads_back body.names are_names) in
         absurd (never_both _ known.in-Err-read_names.field-0 na_ok known.in-Err-read_names.is)
 
-pub body-read_body-returns-in-Err-4-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-4-clause-reads_back-goal {𝓁}
-body-read_body-returns-in-Err-4-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
+pub body-read_body-returns-in-Err-3-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-in-Err-3-clause-reads_back-goal {𝓁}
+body-read_body-returns-in-Err-3-clause-reads_back known body fits are_names next =
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
               (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
               (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
-        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
-        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
-              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
-        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
-              (known.read_list.ensures.reads_back body.entities fits.entities) in
-        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_list.new known.borrow-read_names.new known.read_names.result body.names en_next
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-2.new known.borrow-read_option.new known.read_option.result body.entities bt_next
+              (known.read_option.ensures.reads_back body.entities fits.entities) in
+        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_option.new known.borrow-read_names.new known.read_names.result body.names en_next
               (known.read_names.ensures.reads_back body.names are_names) in
         let same_count : known.len.result ≡ length body.names = known.len.ensures.value ∙ ap length (same_ok known.in-Ok-read_names.field-0 body.names known.in-Ok-read_names.is na_ok) in
-        let (so_ok, so_end) = known.read_list-2.ensures.reads_back body.storages
+        let (so_ok, so_end) = known.read_list.ensures.reads_back body.storages
               (subst (λ it. AreValid StorageValid it body.storages) (sym same_count) fits.storages)
               (subst (λ it. IsNext (list_bits storage_bits it body.storages) known.borrow-read_names.new) (sym same_count) na_next) in
-        absurd (never_both _ known.in-Err-read_list-2.field-0 so_ok known.in-Err-read_list-2.is)
+        absurd (never_both _ known.in-Err-read_list.field-0 so_ok known.in-Err-read_list.is)
 
 pub body-read_body-returns-clause-reads_back {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.body-read_body-returns-clause-reads_back-goal {𝓁}
 body-read_body-returns-clause-reads_back known body fits are_names next =
-    let entities = list_bits slot_bits tt body.entities in
+    let entities = option_bits slot_edits_bits tt body.entities in
     let names = names_bits body.names in
     let storages = list_bits storage_bits (length body.names) body.storages in
-        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
+        let (st_ok, st_is, st_next) = step (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old known.borrow-read_number.new known.read_number-state_token.result body.state_token next
               (known.read_number-state_token.ensures.reads_back body.state_token fits.state_token) in
-        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
+        let (bt_ok, bt_is, bt_next) = step (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages))) known.borrow-read_number.new known.borrow-read_number-2.new known.read_number-baseline_token.result body.baseline_token st_next
               (known.read_number-baseline_token.ensures.reads_back body.baseline_token fits.baseline_token) in
-        let (he_ok, he_is, he_next) = bool_then body.has_entities (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new known.borrow-read_bool.new known.read_bool.result bt_next known.read_bool.ensures.value in
-        let (fh_ok, fh_is, fh_next) = step (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new known.borrow-read_number-3.new known.read_number.result body.free_head he_next
-              (known.read_number.ensures.reads_back body.free_head fits.free_head) in
-        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-3.new known.borrow-read_list.new known.read_list.result body.entities fh_next
-              (known.read_list.ensures.reads_back body.entities fits.entities) in
-        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_list.new known.borrow-read_names.new known.read_names.result body.names en_next
+        let (en_ok, en_is, en_next) = step (entities) (names ++ (storages)) known.borrow-read_number-2.new known.borrow-read_option.new known.read_option.result body.entities bt_next
+              (known.read_option.ensures.reads_back body.entities fits.entities) in
+        let (na_ok, na_is, na_next) = step (names) (storages) known.borrow-read_option.new known.borrow-read_names.new known.read_names.result body.names en_next
               (known.read_names.ensures.reads_back body.names are_names) in
         let same_count : known.len.result ≡ length body.names = known.len.ensures.value ∙ ap length (same_ok known.in-Ok-read_names.field-0 body.names known.in-Ok-read_names.is na_ok) in
-        let (so_ok, so_end) = known.read_list-2.ensures.reads_back body.storages
+        let (so_ok, so_end) = known.read_list.ensures.reads_back body.storages
               (subst (λ it. AreValid StorageValid it body.storages) (sym same_count) fits.storages)
               (subst (λ it. IsNext (list_bits storage_bits it body.storages) known.borrow-read_names.new) (sym same_count) na_next) in
         let same_st = same_ok known.in_ok-state_token.field-0 body.state_token known.in_ok-state_token.is st_ok in
         let same_bt = same_ok known.in_ok-baseline_token.field-0 body.baseline_token known.in_ok-baseline_token.is bt_ok in
-        let same_he = same_ok known.in-Ok.field-0 body.has_entities known.in-Ok.is he_ok in
-        let same_fh = known.free_head.is ∙ same_ok known.in_ok-read_number.field-0 body.free_head known.in_ok-read_number.is fh_ok in
-        let same_en = same_ok known.in-Ok-read_list.field-0 body.entities known.in-Ok-read_list.is en_ok in
+        let same_en = same_ok known.in-Ok.field-0 body.entities known.in-Ok.is en_ok in
         let same_na = same_ok known.in-Ok-read_names.field-0 body.names known.in-Ok-read_names.is na_ok in
-        let same_so = same_ok known.in-Ok-read_list-2.field-0 body.storages known.in-Ok-read_list-2.is so_ok in
-        ((λ i. Ok (record { state_token = same_st i; baseline_token = same_bt i; has_entities = same_he i; free_head = same_fh i;
-            entities = same_en i; names = same_na i; storages = same_so i; })),
+        let same_so = same_ok known.in-Ok-read_list.field-0 body.storages known.in-Ok-read_list.is so_ok in
+        ((λ i. Ok (record { state_token = same_st i; baseline_token = same_bt i; entities = same_en i; names = same_na i; storages = same_so i; })),
           so_end ∙ ap (λ it. past (list_bits storage_bits it body.storages) known.borrow-read_names.new) same_count
           ∙ ap (past (storages)) na_is
-          ∙ past_both (names) (storages) known.borrow-read_list.new
+          ∙ past_both (names) (storages) known.borrow-read_option.new
           ∙ ap (past (names ++ (storages))) en_is
-          ∙ past_both (entities) (names ++ (storages)) known.borrow-read_number-3.new
-          ∙ ap (past (entities ++ (names ++ (storages)))) fh_is
-          ∙ past_both (low_bits 32 body.free_head) (entities ++ (names ++ (storages))) known.borrow-read_bool.new
-          ∙ ap (past (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) he_is
-          ∙ past_both ([ body.has_entities ]) (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))) known.borrow-read_number-2.new
-          ∙ ap (past ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) bt_is
-          ∙ past_both (low_bits 64 body.baseline_token) ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))) known.borrow-read_number.new
-          ∙ ap (past (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages))))))) st_is
-          ∙ past_both (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ ([ body.has_entities ] ++ (low_bits 32 body.free_head ++ (entities ++ (names ++ (storages)))))) known.args.input.old)
+          ∙ past_both (entities) (names ++ (storages)) known.borrow-read_number-2.new
+          ∙ ap (past (entities ++ (names ++ (storages)))) bt_is
+          ∙ past_both (low_bits 64 body.baseline_token) (entities ++ (names ++ (storages))) known.borrow-read_number.new
+          ∙ ap (past (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages))))) st_is
+          ∙ past_both (low_bits 64 body.state_token) (low_bits 64 body.baseline_token ++ (entities ++ (names ++ (storages)))) known.args.input.old)
 
 pub wire-are_valid-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → needs.wire-are_valid-returns-goal {𝓁}
 wire-are_valid-returns generics known = record {

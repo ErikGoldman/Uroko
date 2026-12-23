@@ -28,10 +28,12 @@ one of them.
 
 ## Parity with the C++ reference
 
-The C++ reference library is at commit `d5cca47` of this repository's history. The differential test (`rattle/difftest`), the
-debug server comparison (`rattle/debug_server/cpp`) and the snapshot fixtures (`rattle/persist/cpp`) build it from
-`d5cca47`, as their first lines say. Run the differential test in all three modes after changing registry or
-snapshot behaviour.
+The C++ reference library is at commit `d5cca47` of this repository's history. The differential test (`rattle/difftest`) and the
+debug server comparison (`rattle/debug_server/cpp`) build it from `d5cca47`, as their first lines say. Run the differential
+test in all three modes after changing registry or snapshot behaviour.
+
+The two agree on what a registry holds, not on a snapshot's bytes: since version 2 of the format, a delta has only the entity
+slots that changed, so neither library can read the other's snapshots.
 
 ## Benchmarks
 

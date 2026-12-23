@@ -5,7 +5,8 @@ use registry::Registry;
 use storage::Entity;
 
 use crate::Serializers;
-use crate::restore::{RestoreError, component_named, removals_of, rows_of, slots_of};
+use crate::restore::{RestoreError, component_named, removals_of, rows_of};
+use crate::slots::edit;
 
 /// The registry after the delta: its entities if the delta has them, which drops the members of every entity that is no
 /// longer alive, then each storage's removals and rows merged into the component of its name, with values read
@@ -28,11 +29,7 @@ pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, 
     if body.baseline_token != token {
         return Err(RestoreError::NotNext);
     }
-    if body.has_entities {
-        if let Err(error) = registry.apply_entities(slots_of(&body), body.free_head) {
-            return Err(RestoreError::Entities(error));
-        }
-    }
+    take_entities(&mut registry, &body)?;
     let mut applied: Vec<Entity> = Vec::new();
     for place in 0..body.storages.len() {
         let name = body.storages[place].name;
@@ -44,6 +41,22 @@ pub fn apply_delta<T: Serializers>(mut registry: Registry, baseline: &Registry, 
         applied.push(id);
     }
     Ok(registry)
+}
+
+#[partial]
+fn take_entities(registry: &mut Registry, body: &Body) -> Result<(), RestoreError>
+    ensures takes { result ≡ Ok tt → specs.TakesEntities body.now registry.old registry.new }
+    ensures accepts { specs.CanTakeEntities registry.old body.now → result ≡ Ok tt }
+    panics_only_if { ⊤ }
+{
+    let current = registry.entity_slots();
+    let Some(edits) = &body.entities else { return Ok(()) };
+    let mut slots = current.to_vec();
+    edit(&mut slots, edits);
+    match registry.apply_entities(slots, edits.free_head) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(RestoreError::Entities(error)),
+    }
 }
 
 #[partial]

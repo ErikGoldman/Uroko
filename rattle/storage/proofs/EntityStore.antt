@@ -8,10 +8,11 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, has_some
 from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_apart, eqb_itself, past_the_end
 from Rattle.storage.crate.proofs.Slots use
-    created, destroyed, entities_after_push, entities_after_set, first_free_is_not_live, first_is_free, free_is, freed,
-    grown, never_used, none_free, none_from, reused, reused_in_bounds, slot_of_live
+    created, destroyed, entities_after_push, entities_after_set, first_free_is_not_live, first_is_free, freed,
+    grown, never_used, none_free, reused, reused_in_bounds, slot_of_live
 use Rattle.storage.crate.needs as needs
 from Rattle.storage.specs.Lists use updated
+from Rattle.storage.specs.Lemmas.Images use free_is, none_from
 from Rattle.storage.specs.Handles use
     FreeList, Links, OthersKept, Store, entities_in, first_or, entity_at, free_after_create, index_in, is_alive, next_index, next_version,
     store_in, used_after_create, without_live

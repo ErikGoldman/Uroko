@@ -6,6 +6,7 @@ use persist::{Body, Span, Storage};
 use registry::{Registry, Row, RowError};
 use storage::{Entity, Removal};
 
+use crate::slots::edit;
 use crate::{SerializerError, Serializers};
 
 ghost { from native.List use get_elem? };
@@ -52,10 +53,13 @@ pub fn restore<T: Serializers>(mut registry: Registry, body: Body, serializers: 
     }
     panics_only_if { ⊤ }
 {
-    if body.baseline_token != 0 || !body.has_entities {
+    if body.baseline_token != 0 {
         return Err(RestoreError::NotFull);
     }
-    if let Err(error) = registry.restore_entities(slots_of(&body), body.free_head) {
+    let Some(edits) = &body.entities else { return Err(RestoreError::NotFull) };
+    let mut slots: Vec<Entity> = Vec::new();
+    edit(&mut slots, edits);
+    if let Err(error) = registry.restore_entities(slots, edits.free_head) {
         return Err(RestoreError::Entities(error));
     }
     let mut restored: Vec<Entity> = Vec::new();
@@ -69,17 +73,6 @@ pub fn restore<T: Serializers>(mut registry: Registry, body: Body, serializers: 
         restored.push(id);
     }
     Ok(registry)
-}
-
-/// The entities that a body's slots stand for.
-pub(crate) fn slots_of(body: &Body) -> Vec<Entity>
-    ensures { specs.Pairwise specs.IsSlot result body.now.entities }
-{
-    let mut slots: Vec<Entity> = Vec::new();
-    for index in 0..body.entities.len() {
-        slots.push(Entity::from_bits(body.entities[index]));
-    }
-    slots
 }
 
 pub(crate) fn component_named(registry: &Registry, names: &[String], name: u32) -> Result<Entity, RestoreError>

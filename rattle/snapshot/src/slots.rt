@@ -1,0 +1,64 @@
+//! The entities' slots as a snapshot sends them: what makes the sender's out of the receiver's.
+
+use persist::{SlotChange, SlotEdits};
+use storage::Entity;
+
+ghost { from Rattle.storage.types use NO_INDEX };
+
+/// What makes `now` out of `was`: only the slots that differ, and those that `was` doesn't have.
+pub(crate) fn edits_between(was: &[Entity], now: &[Entity], free_head: u32) -> SlotEdits
+    requires { length now.now ≤ NO_INDEX }
+    ensures makes { specs.edited was.now result ≡ now.now }
+    ensures head { result.free_head ≡ free_head }
+    ensures kept { result.kept ≡ min (length was.now) (length now.now) }
+    ensures nothing { was.now ≡ now.now → (result.changed ≡ []) × (result.added ≡ []) }
+{
+    let kept = was.len().min(now.len());
+    let mut changed: Vec<SlotChange> = Vec::new();
+    let mut place = 0;
+    while place < kept {
+        let slot = now[place].to_bits();
+        if was[place].to_bits() != slot {
+            changed.push(SlotChange { place: place as u32, slot });
+        }
+        place += 1;
+    }
+    let mut added: Vec<u64> = Vec::with_capacity(now.len() - kept);
+    while place < now.len() {
+        added.push(now[place].to_bits());
+        place += 1;
+    }
+    SlotEdits { free_head, kept: kept as u32, changed, added }
+}
+
+/// Whether the edits leave these slots, and this free list's head, as they are.
+pub(crate) fn change_nothing(edits: &SlotEdits, slots: &[Entity], free_head: u32) -> bool
+    ensures {
+        result ≡ true ↔ (edits.now.changed ≡ []) × (edits.now.added ≡ []) × (edits.now.kept ≡ length slots.now) × (edits.now.free_head ≡ free_head)
+    }
+{
+    edits.changed.is_empty() && edits.added.is_empty() && edits.kept as usize == slots.len() && edits.free_head == free_head
+}
+
+/// Makes the edits. A change of a slot that isn't kept does nothing: a body may be from anywhere, and the slots that come
+/// out are checked as a whole.
+pub(crate) fn edit(slots: &mut Vec<Entity>, edits: &SlotEdits)
+    ensures { slots.new ≡ specs.edited slots.old edits.now }
+{
+    slots.truncate(edits.kept as usize);
+    let mut next = 0;
+    while next < edits.changed.len() {
+        let change = edits.changed[next];
+        let place = change.place as usize;
+        if place < slots.len() {
+            slots[place] = Entity::from_bits(change.slot);
+        }
+        next += 1;
+    }
+    slots.reserve(edits.added.len());
+    let mut more = 0;
+    while more < edits.added.len() {
+        slots.push(Entity::from_bits(edits.added[more]));
+        more += 1;
+    }
+}

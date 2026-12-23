@@ -13,7 +13,7 @@ from Rattle.registry.crate.given use
     registry-remove_from_all-given, view-Write-is_parametric-goal, view-Read-is_parametric-goal, view-Run-is_parametric-goal, component-impl-Component-3-clear-given,
     registry-restore-all_live-given, registry-restore-all_kept-given, registry-restore-survive-given, registry-restore-clear_ordinary-given,
     registry-restore-restored_set-given, registry-delta-check-given, registry-delta-prune_all-given,
-    registry-delta-prune-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
+    registry-delta-prune-given, registry-delta-died-given, registry-delta-remove_values-given, registry-delta-insert_values-given,
     registry-delta-remove_tags-given, registry-delta-insert_tags-given,
     registry-listing-impl-Registry-component_ids-given, registry-listing-impl-Registry-components-given,
     registry-listing-impl-Registry-singleton_components-given, registry-listing-impl-Registry-tags-given,
@@ -22,7 +22,7 @@ from Rattle.registry.crate.given use
     registry-groups-impl-Registry-pack_groups-given, view-impl-Write-a-T-2-into_runs-given
 from Rattle.registry.specs use AreTracked, IsPaired
 from Rattle.registry.specs use
-    AllAlive, AreCutFrom, IsComponent, has_at, IsIn, IsTag, Keeps, Kept, Lent, Regrouped, IsPrunedLive, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
+    AllAlive, AreCutFrom, IsComponent, has_at, IsIn, IsTag, Keeps, Kept, Lent, Regrouped, HasDied, IsPrunedLive, indices_of, contains, singleton_at, IsSame, kind_of, pruned_by, typed, with_rows, with_tag_rows, without_removals,
     without_tag_removals
 from Rattle.storage.specs.Handles use entity_at
 from Rattle.storage.specs.Lists use is_some
@@ -183,20 +183,26 @@ registry-delta-check = record {
   loop-next-measure = λ now. length now.removals - now.next;
 }
 
+abbrev pub registry-delta-died {𝓁} : registry-delta-died-given {𝓁, _}
+registry-delta-died = record {
+  loop-index = λ now. ((place : ℕ) (entity : Entity) → get_elem? now.died place ≡ Some entity → HasDied now.old.now.entities now.new.now.entities entity)
+      × ((entity : Entity) → HasDied now.old.now.entities now.new.now.entities entity → entity.index < now.index → IsIn entity.index (indices_of now.died));
+  loop-index-measure = λ now. length now.slots - now.index;
+}
+
 abbrev pub registry-delta-prune_all {𝓁} : registry-delta-prune_all-given {𝓁, _}
 registry-delta-prune_all = record {
   loop-which = λ now. (place : ℕ) (was is : Component)
       → get_elem? now.args.components.old place ≡ Some was → get_elem? now.components.old place ≡ Some is
-      → (place < now.which → IsPrunedLive now.old.now now.new.now was is) × (now.which ≤ place → is ≡ was);
+      → (place < now.which → IsPrunedLive now.old.now now.new.now (indices_of now.died.now) was is) × (now.which ≤ place → is ≡ was);
 }
 
 abbrev pub registry-delta-prune {𝓁} : registry-delta-prune-given {𝓁, _}
 registry-delta-prune = record {
-  loop-which = λ now. (now.members ≡ now.args.component.old.entities.members)
-      × (now.component.old ≡ pruned_by now.old.now.entities now.new.now.entities now.args.component.old (take now.which now.members))
+  loop-which = λ now. (now.component.old
+          ≡ pruned_by now.old.now.entities now.new.now.entities now.args.component.old (take now.which (indices_of now.died.now)))
       × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n now.args.component.old.entities.members)
-      × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n (take now.which now.members)
-          → (now.new.now.entities n).is_live ≡ true);
+      × ((n : ℕ) → IsIn n now.component.old.entities.members → IsIn n (take now.which (indices_of now.died.now)) → ⊥);
 }
 
 abbrev pub registry-delta-remove_tags {𝓁} : registry-delta-remove_tags-given {𝓁, _}

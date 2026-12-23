@@ -128,16 +128,21 @@ registry-views-impl-Registry-matching-returns-clause-all known entity matches =
     known.loop-which.invariant.found_all entity matches
       (place, omega only (at_bound members place at_members, known.loop-which-test.is, known.len.ensures.value), at_members)
 
--- ---- `member_entity`
+-- ---- Members, which are alive
+
+pub registry-impl-Registry-4-entities_with-returns-clause-alive {𝓁} : needs.registry-impl-Registry-4-entities_with-returns-clause-alive-goal {𝓁}
+registry-impl-Registry-4-entities_with-returns-clause-alive known member is_member =
+    let world = known.args.self.now in
+    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+    let set = known.entities.result.now in
+    let of_id : members_at world known.args.id ≡ Some set = grind only (known.component_at.ensures.value, known.in-Some.is, known.entities.ensures.value) in
+    member_is_live world valid known.args.id set of_id member is_member
 
 pub registry-impl-Registry-2-member_entity-live_at-requires {𝓁} : needs.registry-impl-Registry-2-member_entity-live_at-requires-goal {𝓁}
 registry-impl-Registry-2-member_entity-live_at-requires known =
-    let world = known.args.self.now in
-    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
     let set = known.entities_with.result.now in
-    let is_member = is_in_at set.members known.args.position (sym (ap (λ it. get_elem? it known.args.position) known.members.ensures.value) ∙ known.element-value.is) in
-    subst (λ (it : World). (it.entities.entities known.element-value.value).is_live ≡ true) known.fields_of-self.is
-      (member_is_live world valid known.args.id set (sym known.entities_with.ensures.value) known.element-value.value is_member)
+    known.entities_with.ensures.alive known.element-value.value
+      (is_in_at set.members known.args.position (sym (ap (λ it. get_elem? it known.args.position) known.members.ensures.value) ∙ known.element-value.is))
 
 -- ---- `Read`
 

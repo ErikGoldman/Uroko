@@ -458,7 +458,16 @@ impl Registry {
         ensures alive { specs.alive self.now result ≡ true }
         ensures member { specs.IsMemberAt self.now id position result.index }
     {
-        self.entities.live_at(self.entities_with(id).members()[position])
+        self.live_at(self.entities_with(id).members()[position])
+    }
+
+    /// The entity that is alive at this index, as every member of a component is.
+    pub fn live_at(&self, index: u32) -> Entity
+        requires { (self.now.entities.entities index).is_live ≡ true }
+        ensures { specs.entity_at self.now.entities.entities index ≡ Some result }
+        ensures alive { specs.alive self.now result ≡ true }
+    {
+        self.entities.live_at(index)
     }
 
     /// Each entity index's slot: a live entity's own handle, or what `EntityStore` keeps in a free one.
@@ -680,7 +689,9 @@ impl Registry {
     pub fn entities_with(&self, id: Entity) -> &SparseSet
         requires { specs.IsComponent self.now id }
         ensures { Some result.now ≡ specs.members_at self.now id }
+        ensures alive { specs.AreLive self.now.entities.entities result.now.members }
     {
+        let _ = &self.components;
         match self.component_at(id) {
             Some(component) => component.entities(),
             None => unreachable!(),

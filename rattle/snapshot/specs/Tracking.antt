@@ -5,7 +5,7 @@ pub from Rattle.core.specs.Traits.Calls use EachCall, Reaches
 from Rattle.persist.specs use AreNames, Body
 from Rattle.registry.specs use ArePairedAll, IsRegistry
 from Rattle.snapshot.specs.Accepting use CanRestore, IsLike
-from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasEntitiesOf, IsCaptureOf, IsDeltaApplyOf, IsDeltaOf, IsRestoreOf, Removal, Sent, Storage, World, advanced, name_at, selects
+from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasEntitiesOf, IsCaptureOf, IsDeltaApplyOf, IsDeltaOf, IsRestoreOf, Removal, Sent, Storage, World, advanced, name_at, nothing_sent, selects
 from Rattle.snapshot.types use SerializerError, Delta, Full, Restore, Serializer, WrongSerializer, tracker-DirtySnapshotTracker as DirtySnapshotTracker, tracker-FrameKind as FrameKind, tracker-Tracked as Tracked, tracker-TrackerError as TrackerError
 from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Err, Lift, List, None, Ok, Option, Result, Some, [], ⊤, ℕ, ◌++◌, ◌≡◌, ◌⊎◌, ◌∷◌
@@ -29,10 +29,6 @@ Chain {State = State} Step old (item ∷ rest) new = (next : State) × Step item
 abbrev pub Written {𝓁} : {W : Type 0} → (post : W → Result (FrameKind × RefValue Body) TrackerError → ⊤ → W → Type 𝓁) → W → List Frame → W → Type 𝓁
 Written post = Chain (λ frame old new. post old (lent frame) tt new)
 
--- What a receiver that restores this full snapshot has been sent.
-abbrev pub sent_by : Body → Sent
-sent_by full = record { state_token = full.state_token; free_head = full.free_head; entities = full.entities }
-
 -- A schema into which this full snapshot was restored.
 pub record IsRestored (Installs : Entity → Ends → Storage → List Removal → (old new : Component) → Type 0) (ends : Ends) (schema : World) (body : Body)
     (restored : World) : Type 0 where
@@ -48,7 +44,7 @@ mod _ {𝓁} (IsSchema : World → Type 𝓁) (IsFull : Body → Type 0) (IsDelt
     (IsBaseline : (schema : World) → Body → World → Type 0) (CanBe : (schema : World) → Body → Type 0) (was now : Option Tracked) (written : List Frame) where
   abbrev pub WritesFull : Type 𝓁
   WritesFull = (body : Body) × (schema : World) × (next : Tracked) × (written ≡ [ Ok (Full, body) ]) × IsFull body × IsSchema schema
-      × IsBaseline schema body next.baseline × (next.sent ≡ sent_by body) × (now ≡ Some next)
+      × IsBaseline schema body next.baseline × (next.sent ≡ advanced nothing_sent body) × (now ≡ Some next)
 
   abbrev pub WritesDelta : Type 0
   WritesDelta = (body : Body) × (last : Tracked) × (written ≡ [ Ok (Delta, body) ]) × (was ≡ Some last) × IsDelta last body

@@ -108,7 +108,7 @@ where
         match capture_delta(registry, &self.serializers, &self.selection, &baseline, &sent, self.frames) {
             Ok(body) => {
                 (self.write)(Ok((FrameKind::Delta, &body)));
-                sent.advance(body);
+                sent.advance(&body);
                 self.tracked = Some(Tracked { baseline, sent });
             }
             Err(error) => (self.write)(Err(TrackerError::Serializer(error))),

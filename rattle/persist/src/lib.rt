@@ -1,4 +1,5 @@
-//! The frame around a snapshot's bits, byte for byte as the C++ library writes it.
+//! A snapshot's bits, and the frame around them. The frame is laid out as the C++ library's, but for the version: the bodies are
+//! no longer the same.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -6,6 +7,7 @@
 mod body;
 mod names;
 mod rows;
+mod slots;
 mod wire;
 #[cfg(test)]
 mod tests;
@@ -13,13 +15,14 @@ mod tests;
 pub use body::{Body, BodyError, WriteError, Removal, Storage, read_body, write_body};
 pub use names::{NameError, NotNames, read_names, write_names};
 pub use rows::{Head, Payload, Row, Rows, Span};
-pub use wire::{Wire, WireError, are_valid, read_list, write_list};
+pub use slots::{SlotChange, SlotEdits};
+pub use wire::{Wire, WireError, are_valid, is_option_valid, read_list, read_option, write_list, write_option};
 
 use bit_buffer::BitBuffer;
 
 /// "ECSP", read as a little-endian number.
 pub const MAGIC: u32 = 0x5053_4345;
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const FULL: u32 = 1;
 pub const DELTA: u32 = 2;
 

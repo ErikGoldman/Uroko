@@ -7,7 +7,7 @@ from RattleOwnership.References use RefValue
 from Prim.Native.Nat use suc, zero
 from Rattle.persist.specs use AreNames, Body
 from Rattle.registry.specs use ArePairedAll, AreTrackedAll, ClearsChanges, IsRegistry, World, name_at
-from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasSent, IsCaptureOf, IsDeltaOf, Removal, Storage, advanced, selects
+from Rattle.snapshot.specs.Bodies use Component, Ends, Entity, Entry, HasSent, IsCaptureOf, IsDeltaOf, Removal, Storage, advanced, nothing_sent, selects
 from Rattle.snapshot.specs.Copies use
     AllApplySaved, AllClearedMark, AllLoadSaved, AllCopiesAreCurrent, AllCopiesShare, AllMarkedLag, BringAllUpToDate, IsCopyOf, LoadsCopies, MarksChanges, MatchesByName, Sides
 from Rattle.snapshot.specs.Lemmas.Chains use Synced, cleared_first, current_by_copy, names_cleared, shares_since, synced_by_delta, synced_by_full
@@ -18,7 +18,7 @@ from Rattle.snapshot.specs.Accepting use CanHold, CanReceive, CanRestore, IsBare
 from Rattle.snapshot.specs.Lemmas.Pairs use in_either
 from Rattle.snapshot.specs.Linked use Arrives, HasAll, HasServed, History, IsLinked, IsRoomFor, LinkedAt, InSyncAt, IsTurn, Serves, TakesTurn, Turn, Wrote, all_written, last_tracked, last_world
 from Rattle.snapshot.specs.Receiving use TakesBody, TakesDelta, TakesFull
-from Rattle.snapshot.specs.Tracking use Chain, Frame, IsRestored, IsSchemaFor, MakesOnly, SameSchema, TracksFrame, WritesFrame, lent, sent_by
+from Rattle.snapshot.specs.Tracking use Chain, Frame, IsRestored, IsSchemaFor, MakesOnly, SameSchema, TracksFrame, WritesFrame, lent
 from Rattle.snapshot.types use SerializerError, Restore, Serializer, WrongSerializer, Delta, Full, Selection, receiver-Held as Held, tracker-DirtySnapshotTracker as DirtySnapshotTracker, tracker-FrameKind as FrameKind, tracker-Tracked as Tracked, tracker-TrackerError as TrackerError
 from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], inl, inr, length, refl, ⊤, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌∷◌
@@ -205,7 +205,7 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
 
       full_in_sync : (held : Held) → TakesFull (λ id ends. Installs receiver id ends None) (Applies receiver) got (IsSchemaFor (Matches sender receiver) start) body held
           → (last : Tracked) (own_schema : World) → IsSchemaFor (Matches sender sender) start own_schema
-          → IsRestored (λ id ends. Installs sender id ends None) sent own_schema body last.baseline → last.sent ≡ sent_by body
+          → IsRestored (λ id ends. Installs sender id ends None) sent own_schema body last.baseline → last.sent ≡ advanced nothing_sent body
           → Synced Matches Copies SharesBaseline Marks Lags IsUpToDate sides selected last.baseline held.baseline last.sent world held.copy
       full_in_sync held taken last own_schema own_for own is_sent =
           let (schema, for, other) = taken.baseline in
@@ -305,7 +305,7 @@ mod _ {S : Type 0} (Matches : (sender receiver : S) → (world restored : World)
                   let is_next : next ≡ last = grind only (has, is_last) in
                   (full_in_sync turn.world took.valid took.paired took.same (suc (length earlier)) body captured' are_names now full' last schema for
                     (subst (λ (by : Body × Tracked). IsRestored (λ id ends. Installs sender id ends None) sent schema by.0 by.1.baseline) (λ i. (is_body i, is_next i)) own)
-                    (ap (λ (it : Tracked). it.sent) (sym is_next) ∙ is_sent ∙ ap Rattle.snapshot.specs.Tracking.sent_by is_body),
+                    (ap (λ (it : Tracked). it.sent) (sym is_next) ∙ is_sent ∙ ap (advanced nothing_sent) is_body),
                    (full'.copy.2).paired)) full'
               | inr (_, _, delta) ↦ absurd (delta.is_delta captured'.baseline_token)
             ]

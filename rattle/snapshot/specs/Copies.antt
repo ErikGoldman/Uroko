@@ -5,7 +5,7 @@ from Rattle.registry.specs.Lemmas.Merging use members_of
 pub from Rattle.registry.specs.Lemmas.Merging use IsDead, contents_of
 from Rattle.storage.specs.Handles use Entities
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ◌≡◌, ◌≢◌, ◌⊎◌
-from Rattle.registry.specs use ArePairedAll, IsPaired, NoneTwice, pruned, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsSame, IsTag, World, is_internal, is_singleton, component_at, name_at, singleton_at, typed, unmarked
+from Rattle.registry.specs use ArePairedAll, IsPaired, HasEachDead, NoneTwice, pruned_by, removed_indices as indices_of, Reading, Component, Entity, IsRegistry, IsSame, IsTag, World, is_internal, is_singleton, component_at, name_at, singleton_at, typed, unmarked
 from Rattle.snapshot.specs.Bodies use
     DeltaFits, Ends, Entry, HasSent, IsRow, IsRowOf, RestoreFits, Pairwise, Sent, Removal, Storage, dirty_only, entry_of, every_row, first_serializer, kept_rows
 from Rattle.storage.specs.Lists use place_of
@@ -166,12 +166,12 @@ abbrev pub SameContents : {A : Type 0} → (round : A → A) → (contents copy 
 SameContents round contents copy = (index : ℕ) → copy index ≡ mapped round (contents index)
 
 -- What a delta does to a component that lags behind the one it was captured from: nothing, if none of its rows is dirty and it
--- has no removals, or what `Applies` says of its storage. Members whose entity died are dropped first.
-abbrev pub Follows : (Applies : Storage → List Removal → (old new : Component) → Type 0) → (was now : Entities) → (every : List Row)
+-- has no removals, or what `Applies` says of its storage. Members whose entity is among the dead are dropped first.
+abbrev pub Follows : (Applies : Storage → List Removal → (old new : Component) → Type 0) → (was now : Entities) → (dead : List ℕ) → (every : List Row)
     → Storage → List Removal → (lagging new : Component) → Type 0
-Follows Applies was now every storage removals lagging new =
-    ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned was now lagging))
-    ⊎ ((storage.rows ≡ kept_rows dirty_only every) × Applies storage removals (pruned was now lagging) new)
+Follows Applies was now dead every storage removals lagging new =
+    ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned_by was now lagging dead))
+    ⊎ ((storage.rows ≡ kept_rows dirty_only every) × Applies storage removals (pruned_by was now lagging dead) new)
 
 -- That a component's changes since the baseline were saved, and `new` is what applying them made of the receiver's, which lagged.
 pub record HasFollowed (Saves : (component member : Entity) → Type 0) (serializer : Option Entry)
@@ -191,7 +191,9 @@ pub record HasFollowed (Saves : (component member : Entity) → Type 0) (seriali
   pub saved_as : IsSavedAs (Some baseline) sent world Saves dirty_only serializer id saved every
   pub latest : latest_in removals ≡ saved.entities.removals
   pub once : NoneTwice (indices_of removals)
-  pub follows : Follows (Applies baseline') was world.entities.entities every storage removals lagging new
+  pub dead : List ℕ
+  pub each_dead : HasEachDead was world.entities.entities dead
+  pub follows : Follows (Applies baseline') was world.entities.entities dead every storage removals lagging new
 
 -- Applying a serializer's delta to a component that lags behind brings it up to date, if the two sides' serializers match and
 -- have the same baseline.

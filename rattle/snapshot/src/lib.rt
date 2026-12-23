@@ -1,4 +1,4 @@
-//! Snapshots of a registry, laid out as `persist` and the C++ library have them.
+//! Snapshots of a registry, laid out as `persist` has them.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -10,6 +10,7 @@ mod apply;
 mod receiver;
 mod restore;
 mod sent;
+mod slots;
 mod tracker;
 
 pub use apply::apply_delta;
@@ -20,11 +21,12 @@ pub use tracker::{DirtySnapshotTracker, FrameKind, TrackerError};
 
 use bit_buffer::BitBuffer;
 use codec::Codec;
-use persist::{Body, Payload, Removal, Rows, Span, Storage};
-use registry::{Key, Registry, SingletonKey};
+use persist::{Body, Payload, Removal, Rows, SlotEdits, Span, Storage};
+use registry::{Key, Read, Registry, SingletonKey, Walked};
 use storage::{Changes, Entity, next_dirty};
 
 use crate::restore::{decoded, rows_of};
+use crate::slots::{change_nothing, edits_between};
 
 ghost { from Rattle.snapshot.specs.Lemmas.Copying use singleton_loads, typed_loads };
 ghost { from Rattle.snapshot.specs.Lemmas.Applying use singleton_follows, typed_follows };
@@ -33,6 +35,7 @@ ghost { from Rattle.snapshot.specs.Lemmas.Marking use singleton_marked, singleto
 ghost { from Rattle.snapshot.specs.Lemmas.Serializers use no_serializer, pair_applies_saved, pair_brings, pair_cleared, pair_current, pair_loads, pair_loads_saved, pair_marked, pair_shares };
 ghost { from Rattle.snapshot.specs.Lemmas.Encoding use is_single_too, singleton_can_apply, singleton_can_load, typed_can_apply, typed_can_load };
 ghost { from std.Path use sym, ◌∙◌ };
+ghost { from Rattle.storage.types use NO_INDEX };
 
 /// Writes and reads one component's values.
 pub trait Serializer {
@@ -59,9 +62,32 @@ pub trait Serializer {
     fn is_for(&self, registry: &Registry) -> bool
         ensures { result ≡ true → Serves self.now registry.now };
 
-    fn save(&self, registry: &Registry, baseline: Option<&Registry>, entity: Entity, out: &mut BitBuffer)
+    /// What `save` reads the component's values from, looked up once for all of its members.
+    type Values<'a>: Drop
+    where
+        Self: 'a;
+    /// That these are the values in the registry, and in the baseline if there is one.
+    ghost Shows: { Self → specs.Ends → Option specs.World → specs.World → Self-Values → Type 0 };
+
+    fn values<'a>(&self, registry: &'a Registry, baseline: Option<&'a Registry>) -> Self::Values<'a>
         requires { Serves self.now registry.now }
         requires baseline { specs.IfSome (Serves self.now) (specs.now_of baseline) }
+        ensures { Shows self.now this-call.ends (specs.now_of baseline) registry.now result };
+
+    /// Writes the entity's value. Its position among the component's members is where to look first.
+    fn save(
+        &self,
+        registry: &Registry,
+        baseline: Option<&Registry>,
+        values: &Self::Values<'_>,
+        entity: Entity,
+        position: usize,
+        out: &mut BitBuffer,
+    )
+        requires { Serves self.now registry.now }
+        requires baseline { specs.IfSome (Serves self.now) (specs.now_of baseline) }
+        requires shows { Shows self.now this-call.ends (specs.now_of baseline) registry.now values.now }
+        requires alive { specs.alive registry.now entity ≡ true }
         ensures saves {
             out.new ≡ specs.append out.old (payload self.now this-call.ends (specs.now_of baseline) registry.now entity)
         }
@@ -141,6 +167,13 @@ pub trait Serializer {
 pub struct Typed<T, C> {
     pub key: Key<T>,
     pub codec: C,
+}
+
+/// A component's values in the registry, and in the baseline if there is one.
+#[derive_where(Drop)]
+pub struct TypedValues<'a, T> {
+    now: Read<'a, T>,
+    was: Option<Read<'a, T>>,
 }
 
 impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
@@ -231,7 +264,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
     ghost brings_up_to_date = {
         λ sides world saved new matches followed.
           typed_follows C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
-            sides.sent sides.got world saved followed.lagging new followed.was followed.baseline followed.baseline' matches
+            sides.sent sides.got world saved followed.lagging new followed.was followed.dead followed.each_dead followed.baseline followed.baseline' matches
             followed.saved_as.valid followed.saved_as.found followed.paired followed.removals followed.every followed.latest followed.once
             followed.saved_as.pairs followed.shares followed.lags followed.saved_as.rows_of followed.storage.rows followed.follows
     };
@@ -265,10 +298,36 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Typed<T, C> {
         registry.owns(&self.key)
     }
 
-    fn save(&self, registry: &Registry, baseline: Option<&Registry>, entity: Entity, out: &mut BitBuffer) {
-        if let Some(value) = registry.get(&self.key, entity) {
+    type Values<'a> = TypedValues<'a, T>
+    where
+        Self: 'a;
+    ghost Shows = {
+        λ serializer ends baseline world values.
+          ((index : ℕ) → specs.shown_at (Some values.now) index ≡ specs.value_at_index serializer.key ends world index)
+          × ((index : ℕ) → specs.shown_at values.was index ≡ specs.baseline_value serializer.key ends baseline index)
+    };
+
+    fn values<'a>(&self, registry: &'a Registry, baseline: Option<&'a Registry>) -> TypedValues<'a, T> {
+        let was = match baseline {
+            Some(baseline) => Some(baseline.read(&self.key)),
+            None => None,
+        };
+        TypedValues { now: registry.read(&self.key), was }
+    }
+
+    fn save(
+        &self,
+        _: &Registry,
+        _: Option<&Registry>,
+        values: &TypedValues<'_, T>,
+        entity: Entity,
+        position: usize,
+        out: &mut BitBuffer,
+    ) {
+        let walked = Walked::new(entity.index(), position);
+        if let Some(value) = values.now.get_walked(walked) {
             let quantized = self.codec.quantize(value);
-            serialize_against(&self.codec, quantized_at(&self.codec, &self.key, baseline, entity.index()), &quantized, out);
+            serialize_against(&self.codec, quantized_walked(&self.codec, values.was, walked), &quantized, out);
         }
     }
 
@@ -426,7 +485,7 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
     ghost brings_up_to_date = {
         λ sides world saved new matches followed.
           singleton_follows C-Codec.quantized C-Codec.Fits C-Codec.encoded C-Codec.restored sides.sender.key sides.receiver.key sides.sender.codec sides.receiver.codec
-            sides.sent sides.got world saved followed.lagging new followed.was followed.baseline followed.baseline' matches
+            sides.sent sides.got world saved followed.lagging new followed.was followed.dead followed.each_dead followed.baseline followed.baseline' matches
             followed.saved_as.valid followed.saved_as.found followed.paired followed.every followed.saved_as.pairs followed.shares
             followed.lags followed.saved_as.rows_of followed.storage.rows followed.removals followed.follows
     };
@@ -455,7 +514,23 @@ impl<T: Drop, C: Codec<Value = T>> Serializer for Singleton<T, C> {
         registry.owns_singleton(&self.key)
     }
 
-    fn save(&self, registry: &Registry, baseline: Option<&Registry>, entity: Entity, out: &mut BitBuffer) {
+    /// There is only one value, so there is nothing to look up ahead.
+    type Values<'a> = ()
+    where
+        Self: 'a;
+    ghost Shows = { λ _ _ _ _ _. ⊤ };
+
+    fn values<'a>(&self, _: &'a Registry, _: Option<&'a Registry>) {}
+
+    fn save(
+        &self,
+        registry: &Registry,
+        baseline: Option<&Registry>,
+        _: &(),
+        entity: Entity,
+        _: usize,
+        out: &mut BitBuffer,
+    ) {
         if entity == registry.holder() {
             let quantized = self.codec.quantize(registry.singleton(&self.key));
             serialize_against(&self.codec, singleton_quantized_at(&self.codec, &self.key, baseline, entity.index()), &quantized, out);
@@ -500,6 +575,17 @@ fn quantized_at<T, C: Codec<Value = T>>(codec: &C, key: &Key<T>, baseline: Optio
 {
     let Some(baseline) = baseline else { return None };
     match baseline.get_at_index(key, index) {
+        Some(value) => Some(codec.quantize(value)),
+        None => None,
+    }
+}
+
+/// The baseline's value at the index that a walk is at, quantized, if there is a baseline and it has one.
+fn quantized_walked<T, C: Codec<Value = T>>(codec: &C, baseline: Option<Read<T>>, walked: Walked) -> Option<C::Quantized>
+    ensures { result ≡ specs.quantized_if C-Codec.quantized codec.now (specs.shown_at baseline walked.index) }
+    ensures fits { specs.IfSome (C-Codec.Fits codec.now) result }
+{
+    match baseline?.get_walked(walked) {
         Some(value) => Some(codec.quantize(value)),
         None => None,
     }
@@ -560,11 +646,9 @@ pub fn capture<T: Serializers>(
     }
 {
     let slots = registry.entity_slots();
-    let mut entities: Vec<u64> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut storages: Vec<Storage> = Vec::new();
     for index in 0..slots.len() {
-        entities.push(slots[index].to_bits());
         if let Some(id) = registry.component_at_index(index as u32) {
             if is_saved(registry, selection, id) {
                 let storage = capture_component(registry, None, serializers, &EveryRow, id, names.len() as u32)?;
@@ -576,9 +660,7 @@ pub fn capture<T: Serializers>(
     Ok(Body {
         state_token,
         baseline_token: 0,
-        has_entities: true,
-        free_head: registry.first_free(),
-        entities,
+        entities: Some(edits_between(&[], slots, registry.first_free())),
         names,
         storages,
     })
@@ -618,8 +700,8 @@ pub fn capture_delta<T: Serializers>(
             }
         }
     }
-    let (has_entities, free_head, entities) = sent_entities(last, slots, registry.first_free());
-    Ok(Body { state_token, baseline_token: last.state_token, has_entities, free_head, entities, names, storages })
+    let entities = slot_edits(last, slots, registry.first_free());
+    Ok(Body { state_token, baseline_token: last.state_token, entities, names, storages })
 }
 
 /// Which components a snapshot saves, as C++'s `SnapshotComponentOptions`: those included, or every one if none is,
@@ -664,28 +746,14 @@ fn is_saved(registry: &Registry, selection: &Selection, id: Entity) -> bool
     !registry.is_internal(id) && selection.selects(id)
 }
 
-/// Whether a delta has the entities, the free list's head it has, and the slots' bits it has: none if the same ones
-/// were last sent.
-fn sent_entities(last: &Sent, slots: &[Entity], free_head: u32) -> (bool, u32, Vec<u64>)
-    ensures {
-        (bits : List ℕ) × specs.Pairwise specs.IsSlot slots.now bits
-          × specs.SendsEntities last.now bits free_head result.0 result.2 result.1
-    }
+/// What a delta has of the entities: nothing if they are as last sent.
+fn slot_edits(last: &Sent, slots: &[Entity], free_head: u32) -> Option<SlotEdits>
+    requires { length slots.now ≤ NO_INDEX }
+    ensures makes { specs.MakesSlots last.now slots.now free_head result }
+    ensures unsent { last.now.slots ≡ slots.now → last.now.free_head ≡ free_head → result ≡ None }
 {
-    if are_bits_of(slots, &last.entities) {
-        return (false, last.free_head, Vec::new());
-    }
-    (true, free_head, slot_bits(slots))
-}
-
-fn slot_bits(slots: &[Entity]) -> Vec<u64>
-    ensures { specs.Pairwise specs.IsSlot slots.now result }
-{
-    let mut bits: Vec<u64> = Vec::with_capacity(slots.len());
-    for index in 0..slots.len() {
-        bits.push(slots[index].to_bits());
-    }
-    bits
+    let edits = edits_between(&last.slots, slots, free_head);
+    if change_nothing(&edits, &last.slots, last.free_head) { None } else { Some(edits) }
 }
 
 /// Whether a delta has anything of the storage's component.
@@ -693,21 +761,6 @@ fn is_changed(storage: &Storage) -> bool
     ensures { result ≡ specs.is_changed storage.now }
 {
     !storage.rows.is_empty() || !storage.removals.is_empty()
-}
-
-/// Whether these are the slots' bits.
-fn are_bits_of(slots: &[Entity], bits: &[u64]) -> bool
-    ensures { result ≡ true ↔ specs.Pairwise specs.IsSlot slots.now bits.now }
-{
-    if slots.len() != bits.len() {
-        return false;
-    }
-    for index in 0..slots.len() {
-        if slots[index].to_bits() != bits[index] {
-            return false;
-        }
-    }
-    true
 }
 
 /// Which rows of a component a body keeps, by their dirty flags.
@@ -817,12 +870,13 @@ fn rows_saved_by<S: Serializer, K: RowFilter>(registry: &Registry, baseline: Opt
 {
     let set = registry.entities_with(id);
     let members = set.members();
+    let values = serializer.values(registry, baseline);
     let mut rows = Rows::new();
     let mut position = kept.next(set.changes(), 0);
     while position < members.len() {
         let dirty = set.is_dirty_at(position);
-        let entity = registry.member_entity(id, position);
-        rows.push_value(members[position], dirty, &Saved { registry, baseline, serializer, entity });
+        let entity = registry.live_at(members[position]);
+        rows.push_value(members[position], dirty, &Saved { registry, baseline, serializer, values: &values, entity, position });
         position = kept.next(set.changes(), position + 1);
     }
     rows
@@ -830,14 +884,16 @@ fn rows_saved_by<S: Serializer, K: RowFilter>(registry: &Registry, baseline: Opt
 
 /// An entity's value, as its serializer saves it.
 #[derive_where(Drop)]
-struct Saved<'a, S: Serializer> {
+struct Saved<'a, 'v, S: Serializer> {
     registry: &'a Registry,
     baseline: Option<&'a Registry>,
     serializer: &'a S,
+    values: &'v S::Values<'a>,
     entity: Entity,
+    position: usize,
 }
 
-impl<'a, S: Serializer> Payload for Saved<'a, S> {
+impl<'a, 'v, S: Serializer> Payload for Saved<'a, 'v, S> {
     ghost bits = {
         λ saved ends. S-Serializer.payload saved.serializer.now ends (specs.now_of saved.baseline) saved.registry.now saved.entity
     };
@@ -845,12 +901,14 @@ impl<'a, S: Serializer> Payload for Saved<'a, S> {
         λ saved ends. S-Serializer.fits saved.serializer.now ends saved.registry.now saved.entity
     };
     ghost can_write = {
-        λ saved. S-Serializer.Serves saved.serializer.now saved.registry.now
+        λ saved ends. S-Serializer.Serves saved.serializer.now saved.registry.now
           × specs.IfSome (S-Serializer.Serves saved.serializer.now) (specs.now_of saved.baseline)
+          × S-Serializer.Shows saved.serializer.now ends (specs.now_of saved.baseline) saved.registry.now saved.values.now
+          × (specs.alive saved.registry.now saved.entity ≡ true)
     };
 
     fn write(&self, out: &mut BitBuffer) {
-        self.serializer.save(self.registry, self.baseline, self.entity, out);
+        self.serializer.save(self.registry, self.baseline, self.values, self.entity, self.position, out);
     }
 }
 

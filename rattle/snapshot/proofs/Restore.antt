@@ -8,7 +8,7 @@ from Rattle.snapshot.specs.Lemmas.Pairs use
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
 from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
-from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
+from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal
 from Rattle.snapshot.specs.Lemmas.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
     restore-rows_of-loop-place-preserved-goal, restore-rows_of-returns-goal, restore-removals_of-loop-place-preserved-goal,
@@ -43,8 +43,9 @@ from native.List use length-set, set
 from Rattle.snapshot.crate.needs use
     restore-decoded-returns-else-read_against-clause-reads_back-goal, restore-decoded-returns-then-read_offset_bits-end-clause-reads_back-goal,
     restore-decoded-returns-clause-reads_back-goal
-from Rattle.snapshot.specs use HasEntitiesOf
-from Rattle.snapshot.specs use Entry, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
+from Rattle.snapshot.specs use HasEntitiesOf, HasSlots, edited, head_after, slots_after
+from Rattle.storage.types use NO_INDEX
+from Rattle.snapshot.specs use Entry, value_of, IsCaptureOf, IsNamed, IsStored, component_at, components_below, listed
 from Rattle.persist.specs use Body
 from Rattle.registry.specs use id_if_some
 from Prim.Native.Nat use suc
@@ -81,28 +82,9 @@ from Rattle.snapshot.specs.Lemmas.Pairs use inside_of
 from std.Path use ap, subst, sym, ◌∙◌
 
 
-pub restore-slots_of-loop-index-preserved {𝓁} : restore-slots_of-loop-index-preserved-goal {𝓁}
-restore-slots_of-loop-index-preserved known =
-    let entities = known.args.body.now.entities in
-    let index = known.loop-index.index in
-    let bits = known.element-value.value in
-    let entity = known.from_bits.result in
-    let found : get_elem? entities index ≡ Some bits = grind only (known.deref.ensures.value, known.element-value.is) in
-    let wraps : (index + 1) % address_space known.target ≡ index + 1 = grind only (known.loop-index-test.is, known.len.range) in
-    let related : IsSlot (length known.loop-index.slots) entity bits =
-        omega only (known.from_bits.ensures.version, known.from_bits.ensures.index) in
-    let next = paired_next IsSlot known.loop-index.slots (take index entities) entity bits known.loop-index.invariant related in
-    subst (λ k. Pairwise IsSlot known.borrow-push.new (take k entities)) (sym wraps)
-      (subst (λ it. Pairwise IsSlot known.borrow-push.new it) (sym (take_next entities index bits found))
-        (subst (λ it. Pairwise IsSlot it (take index entities ++ [ bits ])) (sym known.push.ensures.value) next))
 
-pub restore-slots_of-returns {𝓁} : restore-slots_of-returns-goal {𝓁}
-restore-slots_of-returns known =
-    let entities = known.args.body.now.entities in
-    let every : known.loop-index.index ≡ length entities =
-        grind only (known.loop-index.is-between, known.loop-index-test.is, known.len.ensures.value) in
-    subst (λ them. Pairwise IsSlot known.loop-index.slots them) (ap (λ k. take k entities) every ∙ take_all entities)
-      known.loop-index.invariant
+
+
 
 pub restore-rows_of-loop-place-preserved {𝓁} : restore-rows_of-loop-place-preserved-goal {𝓁}
 restore-rows_of-loop-place-preserved known =
@@ -378,11 +360,12 @@ pub restore-restore-loop-place-init {𝓁} : ⦃the-string-String-read : string-
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → restore-restore-loop-place-init-goal {𝓁}
 restore-restore-loop-place-init generics known =
     let restored = known.restore_entities.ensures.restores known.in-Ok.field-0 known.in-Ok.is in
-    let has : HasEntitiesOf known.args.body known.borrow-restore_entities.new = record {
-      slots = known.slots_of.result;
-      bits = known.slots_of.ensures.value;
-      store = restored.0;
-    } in
+    let made : known.borrow-edit.new ≡ slots_after [] known.args.body.entities =
+      known.edit.ensures.value ∙ ap (λ slots. edited slots known.in-Some.field-0) known.new-slots.ensures.value ∙ ap (slots_after []) (sym known.in-Some.is) in
+    let head : known.in-Some.field-0.free_head ≡ head_after NO_INDEX known.args.body.entities = ap (head_after NO_INDEX) (sym known.in-Some.is) in
+    let has : HasEntitiesOf known.args.body known.borrow-restore_entities.new =
+      subst (λ (it : List Entity × ℕ). HasSlots it.0 it.1 known.borrow-restore_entities.new) (λ i. (made i, head i))
+        (record { image = (known.restore_entities.ensures.accepts known.in-Ok.field-0 known.in-Ok.is).0; store = sym restored.0 }) in
     let cleared = known.borrow-restore_entities.new in
     let Installed = IsInstalledIn
         (λ id storage. IsInstalled storage (generics.T-Serializers.Installs known.args.serializers.now id known.this-call.ends None storage))
@@ -424,7 +407,7 @@ restore-restore-loop-place-preserved generics known =
     let next = installing_next Installs names original cleared before place restored id storage named.0 changes.old changes.new
         inv at_current (grind only (named.1, known.deref.ensures.value, same_storage)) named.2 fresh changes.found
         (changes.same.id ∙ component_is before id changes.old changes.found) changes.same changes.holds in
-    (record { slots = entities_of.slots; bits = entities_of.bits; store = entities_kept ∙ entities_of.store },
+    (record { image = entities_of.image; store = entities_of.store ∙ sym entities_kept },
      subst (λ n. Progress after n known.borrow-push.new) (sym wraps)
        (subst (λ world. Progress world (place + 1) known.borrow-push.new) (sym changes.world_is)
          (subst (λ ids. Progress (with_component before id changes.new) (place + 1) ids) (sym known.push.ensures.value) next)),

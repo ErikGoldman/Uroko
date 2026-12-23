@@ -1,35 +1,36 @@
-//! What the receiver of a chain of snapshots has of the entities, so that a delta sends them only once they change.
+//! What the receiver of a chain of snapshots has of the entities, so that a delta sends only the slots that changed.
 
 use persist::Body;
+use storage::{Entity, NO_INDEX};
 
-/// The state that the next delta is of, and the entities' slots and free list as last sent, in whichever snapshot that
-/// was. C++ looks only at the snapshot just before, so in a chain of its deltas every other one sends them again.
+use crate::slots::edit;
+
+/// The state that the next delta is of, and the entities' slots and free list as last sent.
 #[derive(Clone, Debug, Drop)]
 pub struct Sent {
     pub state_token: u64,
     pub free_head: u32,
-    pub entities: Vec<u64>,
+    pub slots: Vec<Entity>,
 }
 
 impl Sent {
     /// What a receiver that restores this full snapshot has.
     pub fn of(full: &Body) -> Sent
-        requires { full.now.has_entities ≡ true }
-        ensures token { result.state_token ≡ full.now.state_token }
-        ensures head { result.free_head ≡ full.now.free_head }
-        ensures entities { result.entities ≡ full.now.entities }
+        ensures { result ≡ specs.advanced specs.nothing_sent full.now }
     {
-        Sent { state_token: full.state_token, free_head: full.free_head, entities: full.entities.clone() }
+        let mut sent = Sent { state_token: 0, free_head: NO_INDEX, slots: Vec::new() };
+        sent.advance(full);
+        sent
     }
 
-    /// What it has once it has applied this delta too.
-    pub fn advance(&mut self, delta: Body)
-        ensures { self.new ≡ specs.advanced self.old delta }
+    /// What it has once it has this snapshot too.
+    pub fn advance(&mut self, snapshot: &Body)
+        ensures { self.new ≡ specs.advanced self.old snapshot.now }
     {
-        self.state_token = delta.state_token;
-        if delta.has_entities {
-            self.free_head = delta.free_head;
-            self.entities = delta.entities;
+        self.state_token = snapshot.state_token;
+        if let Some(edits) = &snapshot.entities {
+            edit(&mut self.slots, edits);
+            self.free_head = edits.free_head;
         }
     }
 }

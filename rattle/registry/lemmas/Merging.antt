@@ -10,7 +10,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some, same_or_no
 from Rattle.erased.specs.Raw use Contents, Reading
 from Rattle.registry.specs.Components use Component, IsPaired, IsSame, changed_items, kind_of, typed, typed_items, with_tagged, without_item, without_row
 from Rattle.registry.specs.Deltas use
-    AllAlive, pruned_at, pruned_by, with_row, with_rows, with_tag_row, with_tag_rows, without_removals, without_tag_removals
+    AllAlive, HasEachDead, pruned_at, pruned_by, with_row, with_rows, with_tag_row, with_tag_rows, without_removals, without_tag_removals
 from Rattle.registry.types use registry-restore-Row as Row
 from Rattle.storage.specs.Columns use Values, value_at, value_in, with_value, without_value
 from Rattle.storage.specs.Handles use Entities, entity_at, is_alive
@@ -36,6 +36,19 @@ abbrev pub IsRemovedAt : List Removal → (index : ℕ) → Type 0
 IsRemovedAt removals index = (place : ℕ) × (removal : Removal) × (get_elem? removals place ≡ Some removal)
     × (removal.entity_destroyed ≡ false) × (removal.entity.index ≡ index)
 
+entity_index : (entities : Entities) (index : ℕ) (entity : Entity) → entity_at entities index ≡ Some entity → entity.index ≡ index
+entity_index entities index entity at = go (entities index).is_live at
+  where
+    go : (live : Bool) → cond live (Some (record { version = (entities index).version; index = index })) None ≡ Some entity
+        → entity.index ≡ index
+    go true is = grind only is
+    go false never = absurd (grind only never)
+
+pub dead_listed : (was now : Entities) (dead : List ℕ) → HasEachDead was now dead → (index : ℕ) → IsDead was now index → IsIn index dead
+dead_listed was now dead each index (entity, at, dies) =
+    let here = entity_index was index entity at in
+    subst (λ it. IsIn it dead) here (each entity (ap (entity_at was) here ∙ at, dies))
+
 mod _ {A : Type 0} where
   abbrev pub cull_by : (now : Entities) → (ℕ → Option A) → Option Entity → ℕ → Option A
   cull_by _ contents None = contents
@@ -56,14 +69,6 @@ mod _ {A : Type 0} where
   laid contents [] _ = contents
   laid contents (_ ∷ _) [] = contents
   laid contents (row ∷ rows) (value ∷ values) = laid (updated contents row.index (Some value)) rows values
-
-  entity_index : (entities : Entities) (index : ℕ) (entity : Entity) → entity_at entities index ≡ Some entity → entity.index ≡ index
-  entity_index entities index entity at = go (entities index).is_live at
-    where
-      go : (live : Bool) → cond live (Some (record { version = (entities index).version; index = index })) None ≡ Some entity
-          → entity.index ≡ index
-      go true is = grind only is
-      go false never = absurd (grind only never)
 
   cull_other : (was now : Entities) (contents : ℕ → Option A) (index other : ℕ) → other ≢ index → cull_at was now contents index other ≡ contents other
   cull_other was now contents index other apart = go (entity_at was index) (entity_index was index)
@@ -337,7 +342,7 @@ mod _ {T : Type 0} (reading : Reading T) (ends : Ends) where
   rows_contents entities column (row ∷ rows) [] _ = refl
   rows_contents entities column (row ∷ rows) (value ∷ values) alive =
       rows_contents entities (with_row entities column row.index value) rows values (λ place it at. alive (suc place) it at)
-      ∙ ap (λ contents. laid contents rows values) (go (entity_at entities row.index) (entity_index {A = T} entities row.index) (alive 0 row refl))
+      ∙ ap (λ contents. laid contents rows values) (go (entity_at entities row.index) (entity_index entities row.index) (alive 0 row refl))
     where
       go : (at : Option Entity) → ((entity : Entity) → at ≡ Some entity → entity.index ≡ row.index) → is_some at ≡ true
           → (row_with column value at).value ≡ updated column.value row.index (Some value)
@@ -428,7 +433,7 @@ pub rows_members : (entities : Entities) (component : Component) (rows : List Ro
       × NoneTwice (with_tag_rows entities component rows).entities.members
 rows_members entities component [] _ _ distinct = (refl, distinct)
 rows_members entities component (row ∷ rows) alive tag distinct =
-    let (step, still, is_tag) = go (entity_at entities row.index) (entity_index {A = ℕ} entities row.index) (alive 0 row refl) in
+    let (step, still, is_tag) = go (entity_at entities row.index) (entity_index entities row.index) (alive 0 row refl) in
     let (all, end) = rows_members entities (with_tag_row entities component row.index) rows (λ place it at. alive (suc place) it at) is_tag still in
     (all ∙ ap (λ contents. laid contents rows (indices_in rows)) step, end)
   where
@@ -531,23 +536,35 @@ pub pruned_named : (was now : Entities) (component : Component) (members : List 
     → ((pruned_by was now component members).id ≡ component.id) × ((pruned_by was now component members).name ≡ component.name)
 pruned_named was now component members = let same = pruned_same was now component members in (same.id, same.name)
 
--- With the same entities there is nothing to prune.
-pub pruned_nothing : (entities : Entities) (component : Component) (members : List ℕ) → pruned_by entities entities component members ≡ component
-pruned_nothing entities component [] = refl
-pruned_nothing entities component (index ∷ rest) =
-    ap (λ it. pruned_by entities entities it rest) (go (entity_at entities index) refl) ∙ pruned_nothing entities component rest
+-- A component on no entity stays on none.
+pub pruned_empty : (was now : Entities) (component : Component) (members : List ℕ) → component.entities.members ≡ []
+    → (pruned_by was now component members).entities.members ≡ []
+pruned_empty was now component [] empty = empty
+pruned_empty was now component (index ∷ rest) empty = pruned_empty was now (pruned_at was now component index) rest (go (entity_at was index))
   where
-    lives : (entity : Entity) → entity_at entities index ≡ Some entity → is_alive entities entity ≡ true
-    lives entity at = by_live (entities index).is_live refl
+    go : (at : Option Entity) → (pruned_with now component at).entities.members ≡ []
+    go None = empty
+    go (Some entity) = by_alive (is_alive now entity)
       where
-        there : Bool → Option Entity
-        there live = cond live (Some (record { version = (entities index).version; index = index })) None
-        by_live : (live : Bool) → (entities index).is_live ≡ live → is_alive entities entity ≡ true
-        by_live true live =
-            let same : entity ≡ record { version = (entities index).version; index = index } =
-              grind only (sym at ∙ ap there live) in
-            ap (is_alive entities) same ∙ (λ i. live i && eqb_itself (entities index).version i)
-        by_live false dead = absurd (grind only (sym at ∙ ap there dead))
-    go : (at : Option Entity) → entity_at entities index ≡ at → pruned_with entities component at ≡ component
-    go None _ = refl
-    go (Some entity) at = ap (λ b. cond b component (without_row component entity true)) (lives entity at)
+        set : Set
+        set = component.entities
+        by_alive : (alive : Bool) → (cond alive component (without_row component entity true)).entities.members ≡ []
+        by_alive true = empty
+        by_alive false =
+            ap (λ at. (without_place_in set at entity.index (record { entity = entity; entity_destroyed = true })).members)
+              (ap (λ members. place_of members entity.index) empty)
+            ∙ empty
+
+-- No entity has died since the same entities.
+pub none_dead : (entities : Entities) → HasEachDead entities entities []
+none_dead entities entity (at, dies) = by_live (entities entity.index).is_live refl
+  where
+    there : Bool → Option Entity
+    there live = cond live (Some (record { version = (entities entity.index).version; index = entity.index })) None
+    by_live : (live : Bool) → (entities entity.index).is_live ≡ live → ⊥
+    by_live true live =
+        let same : entity.version ≡ (entities entity.index).version = grind only (sym at ∙ ap there live) in
+        let alive : is_alive entities entity ≡ true =
+          (λ i. live i && eqb (entities entity.index).version (same i)) ∙ (λ i. eqb_itself (entities entity.index).version i) in
+        absurd (grind only (sym alive ∙ dies))
+    by_live false gone = absurd (grind only (sym at ∙ ap there gone))

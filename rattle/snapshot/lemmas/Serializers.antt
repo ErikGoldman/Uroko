@@ -164,7 +164,7 @@ mod _ {Saves Saves' : (component member : Entity) → Type 0} {serializer serial
       → HasFollowed Saves' serializer' Applies' Shares' Lags' sent world id' saved new
   followed_by followed saved_as shares lags applies = record {
     baseline = followed.baseline; baseline' = followed.baseline'; was = followed.was; lagging = followed.lagging; storage = followed.storage;
-    removals = followed.removals; every = followed.every; paired = followed.paired; latest = followed.latest; once = followed.once;
+    removals = followed.removals; every = followed.every; paired = followed.paired; dead = followed.dead; each_dead = followed.each_dead; latest = followed.latest; once = followed.once;
     saved_as = saved_as;
     shares = shares;
     lags = lags;

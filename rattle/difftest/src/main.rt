@@ -69,7 +69,7 @@ fn main() {
             if let Some((_, baseline, sent)) = &mut full {
                 let delta = capture_delta(&registry, &serializers, &Selection::every(), baseline, sent, 2).unwrap();
                 deltas.push(through_bytes(&delta));
-                sent.advance(delta);
+                sent.advance(&delta);
             }
             clear_dirty(&mut registry, &components);
         }

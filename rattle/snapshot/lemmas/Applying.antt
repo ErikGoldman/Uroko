@@ -8,13 +8,13 @@ from RattleGenerated.Prelude use
 from Rattle.codec.specs use mapped
 from Rattle.registry.specs use
     AllAlive, ArePairedAll, Component, IsPaired, IsKeyOf, IsRegistry, IsSingletonOf, KeyValue, RestoresMember, World, alive, component_at, is_entity,
-    pruned, typed, typed_items, value_of, with_rows, with_tag_rows, without_removals, without_tag_removals
+    HasEachDead, pruned_by, typed, typed_items, value_of, with_rows, with_tag_rows, without_removals, without_tag_removals
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_itself, one_alive
 from Rattle.snapshot.specs.Copies use rounded
 from Rattle.snapshot.specs.Lemmas.Copying use member_alive, member_value, value_read
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some
 from Rattle.persist.types use rows-Row as Row
-from Rattle.registry.specs.Lemmas.Merging use IsDead, IsRemovedAt, contents_absent, contents_of, culled, culled_at, erased, erased_at,
+from Rattle.registry.specs.Lemmas.Merging use IsDead, IsRemovedAt, dead_listed, contents_absent, contents_of, culled, culled_at, erased, erased_at,
     index_in, indices_in, indices_length, member_there, pruned_tag, removals_tag, laid, laid_at, member_has_value, members_of, paired_distinct, pruned_contents, pruned_members, removals_contents, removals_members,
     rows_contents, rows_members
 from Rattle.registry.types use registry-restore-Row as MemberRow
@@ -99,19 +99,19 @@ kept_there keeps (first ∷ rest) (suc there) row at wanted = go (keeps first.di
 -- ---- Bringing contents up to date
 
 -- The members that the receiver has are pruned of dead entities, then the removals are made, and then the rows added.
-pub merged : {A : Type 0} (round : A → A) (was now : Entities) (saved : Set) (contents behind : ℕ → Option A) (members : List ℕ)
+pub merged : {A : Type 0} (round : A → A) (was now : Entities) (saved : Set) (contents behind : ℕ → Option A) (dead : List ℕ)
     (removals : List Removal) (rows : List MemberRow) (values : List A)
     → IsBehind round was now saved contents behind
-    → ((index : ℕ) → behind index ≢ None → IsIn index members)
+    → ((index : ℕ) → IsDead was now index → IsIn index dead)
     → latest_in removals ≡ saved.removals → NoneTwice (indices_of removals)
     → length values ≡ length rows
     → ((place : ℕ) (row : MemberRow) (value : A) → get_elem? rows place ≡ Some row → get_elem? values place ≡ Some value
         → (sent : A) × (contents row.index ≡ Some sent) × (value ≡ round sent))
     → ((index : ℕ) (value : A) → contents index ≡ Some value → is_dirty saved index ≡ true
         → (place : ℕ) × (row : MemberRow) × (get_elem? rows place ≡ Some row) × (row.index ≡ index))
-    → SameContents round contents (laid (erased (culled was now behind members) removals) rows values)
-merged {A} round was now saved contents behind members removals rows values lags covers latest once lengths rows_are dirty_there index =
-    elim (laid_at (erased (culled was now behind members) removals) rows values index lengths) [
+    → SameContents round contents (laid (erased (culled was now behind dead) removals) rows values)
+merged {A} round was now saved contents behind dead removals rows values lags listed latest once lengths rows_are dirty_there index =
+    elim (laid_at (erased (culled was now behind dead) removals) rows values index lengths) [
       | inl (value, (place, row, at, at_value, here), same) ↦
           let (sent, has, is) = rows_are place row value at at_value in
           let has : contents index ≡ Some sent = ap contents (sym here) ∙ has in
@@ -120,7 +120,7 @@ merged {A} round was now saved contents behind members removals rows values lags
     ]
   where
     Before : ℕ → Option A
-    Before = culled was now behind members
+    Before = culled was now behind dead
     taken_if : IsRemovedAt removals index → IsTaken (saved.removals index)
     taken_if (place, removal, at, kept, here) =
         (removal, (λ i. sym latest i index) ∙ ap (latest_in removals) (sym here) ∙ latest_is removals place removal once at, kept)
@@ -139,7 +139,7 @@ merged {A} round was now saved contents behind members removals rows values lags
             let (there, lives, stays) = lags.kept index value has is in
             elim (erased_at Before removals index) [
               | inl (removed, _) ↦ absurd (stays (taken_if removed))
-              | inr (_, same) ↦ elim (culled_at was now behind members index) [
+              | inr (_, same) ↦ elim (culled_at was now behind dead index) [
                   | inl (dead, _) ↦ absurd (lives dead)
                   | inr (_, same') ↦ same ∙ same' ∙ there ∙ ap (mapped round) (sym has)
                 ]
@@ -147,20 +147,20 @@ merged {A} round was now saved contents behind members removals rows values lags
     go None absent _ =
         elim (erased_at Before removals index) [
           | inl (_, none) ↦ none ∙ ap (mapped round) (sym absent)
-          | inr (kept, same) ↦ elim (culled_at was now behind members index) [
+          | inr (kept, same) ↦ elim (culled_at was now behind dead index) [
               | inl (_, none) ↦ same ∙ none ∙ ap (mapped round) (sym absent)
               | inr (alive, same') ↦
                   same ∙ same' ∙ nothing kept alive (behind index) refl (lags.gone index absent) ∙ ap (mapped round) (sym absent)
             ]
         ]
       where
-        nothing : (IsRemovedAt removals index → ⊥) → ((IsIn index members × IsDead was now index) → ⊥)
+        nothing : (IsRemovedAt removals index → ⊥) → ((IsIn index dead × IsDead was now index) → ⊥)
             → (value : Option A) → behind index ≡ value
             → (behind index ≡ None) ⊎ (IsDead was now index ⊎ IsTaken (saved.removals index)) → behind index ≡ None
         nothing kept alive None is _ = is
         nothing kept alive (Some value) is lost = elim lost [
           | inl none ↦ none
-          | inr (inl dead) ↦ absurd (alive (covers index (λ none. grind only (is, none)), dead))
+          | inr (inl died) ↦ absurd (alive (listed index died, died))
           | inr (inr taken) ↦ absurd (kept (removed_if taken))
         ]
 
@@ -219,17 +219,9 @@ mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (componen
 
 -- ---- A component with values
 
-covered : {T : Type 0} (to : KeyValue T) (got : Ends) (component : Component) (index : ℕ)
-    → contents_of to.reading got component index ≢ None → IsIn index component.entities.members
-covered to got component index some = go (place_of component.entities.members index) refl
-  where
-    go : (at : Option ℕ) → place_of component.entities.members index ≡ at → IsIn index component.entities.members
-    go None absent = absurd (some (contents_absent to.reading got component index absent))
-    go (Some place) placed = is_in_at component.entities.members place (at_place_of component.entities.members index place placed)
-
 mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool)
     (restored_by : C → Q → T) (key to : KeyValue T) (codec codec' : C) (sent got : Ends) (world : World) (saved lagging new : Component)
-    (was : Entities) (baseline baseline' : World) (same_codec : codec ≡ codec')
+    (was : Entities) (dead : List ℕ) (each_dead : HasEachDead was world.entities.entities dead) (baseline baseline' : World) (same_codec : codec ≡ codec')
     (valid : IsRegistry world) (found : component_at world key.id ≡ Some saved) (paired : IsPaired lagging.entities lagging.values)
     (removals : List Removal) (every : List Row)
     (latest : latest_in removals ≡ saved.entities.removals) (once : NoneTwice (indices_of removals)) where
@@ -270,20 +262,20 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
       → (loaded : List MemberRow) → Pairwise IsRowOf (kept_rows dirty_only every) loaded
       → (values : List T) → Pairwise (IsValueOf Fits encoded restored_by codec' (previous codec')) (kept_rows dirty_only every) values
       → typed to.reading got new
-        ≡ with_rows now (without_removals (typed to.reading got (pruned was now lagging)) removals) loaded values
+        ≡ with_rows now (without_removals (typed to.reading got (pruned_by was now lagging dead)) removals) loaded values
       → SameContents (rounded quantized restored_by codec) (contents_of key.reading sent saved) (contents_of to.reading got new)
   typed_applies pairs same_base lags rows_of loaded loaded_rows values value_rows applied index =
       let alive = sent_alive (Some baseline) sent world typed_saves (Some (record { id = key.id; payload = typed_payload })) saved every loaded rows_of
             loaded_rows key.id valid found in
       let new_is : contents_of to.reading got new
-            ≡ laid (erased (culled was now (contents_of to.reading got lagging) lagging.entities.members) removals) loaded values =
+            ≡ laid (erased (culled was now (contents_of to.reading got lagging) dead) removals) loaded values =
         ap (λ (it : Rattle.storage.specs.Columns.Values T). it.value) applied
-        ∙ rows_contents to.reading got now (without_removals (typed to.reading got (pruned was now lagging)) removals) loaded values alive
-        ∙ ap (λ contents. laid contents loaded values) (removals_contents to.reading got (typed to.reading got (pruned was now lagging)) removals
-            ∙ ap (λ contents. erased contents removals) (pruned_contents to.reading got was now lagging lagging.entities.members paired)) in
+        ∙ rows_contents to.reading got now (without_removals (typed to.reading got (pruned_by was now lagging dead)) removals) loaded values alive
+        ∙ ap (λ contents. laid contents loaded values) (removals_contents to.reading got (typed to.reading got (pruned_by was now lagging dead)) removals
+            ∙ ap (λ contents. erased contents removals) (pruned_contents to.reading got was now lagging dead paired)) in
       (λ i. new_is i index)
       ∙ merged (rounded quantized restored_by codec) was now saved.entities (contents_of key.reading sent saved)
-          (contents_of to.reading got lagging) lagging.entities.members removals loaded values lags (covered to got lagging) latest once
+          (contents_of to.reading got lagging) dead removals loaded values lags (dead_listed was now dead each_dead) latest once
           (value_rows.count ∙ sym loaded_rows.count)
           (λ place row value at at_value.
             let it = sent_row (Some baseline) sent world typed_saves (Some (record { id = key.id; payload = typed_payload })) saved every loaded rows_of
@@ -319,18 +311,18 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
       → IsBehind (rounded quantized restored_by codec) was now saved.entities (contents_of key.reading sent saved)
           (contents_of to.reading got lagging)
       → TypedRows → (sent_rows : List Row)
-      → ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned was now lagging))
+      → ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned_by was now lagging dead))
         ⊎ ((sent_rows ≡ kept_rows dirty_only every) × ((loaded : List MemberRow) × Pairwise IsRowOf sent_rows loaded
             × (values : List T) × Pairwise (IsValueOf Fits encoded restored_by codec' (previous codec')) sent_rows values
             × (typed to.reading got new
-                ≡ with_rows now (without_removals (typed to.reading got (pruned was now lagging)) removals) loaded values)))
+                ≡ with_rows now (without_removals (typed to.reading got (pruned_by was now lagging dead)) removals) loaded values)))
       → SameContents (rounded quantized restored_by codec) (contents_of key.reading sent saved) (contents_of to.reading got new)
   typed_follows pairs same_base lags rows_of sent_rows (inl (none, no_removals, same)) =
       typed_applies pairs same_base lags rows_of [] (subst (λ rows. Pairwise IsRowOf rows []) (sym none) (nothing_yet IsRowOf)) []
         (subst (λ rows. Pairwise (IsValueOf Fits encoded restored_by codec' (previous codec')) rows []) (sym none)
           (nothing_yet (IsValueOf Fits encoded restored_by codec' (previous codec'))))
         (ap (typed to.reading got) same
-          ∙ ap (without_removals (typed to.reading got (pruned was now lagging))) (sym no_removals))
+          ∙ ap (without_removals (typed to.reading got (pruned_by was now lagging dead))) (sym no_removals))
   typed_follows pairs same_base lags rows_of sent_rows (inr (are, (loaded, loaded_rows, values, value_rows, applied))) =
       typed_applies pairs same_base lags rows_of loaded (subst (λ rows. Pairwise IsRowOf rows loaded) are loaded_rows) values
         (subst (λ rows. Pairwise (IsValueOf Fits encoded restored_by codec' (previous codec')) rows values) are value_rows) applied
@@ -339,7 +331,7 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
 
 mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (encoded : C → Option Q → Q → List Bool)
     (restored_by : C → Q → T) (key to : KeyValue T) (codec codec' : C) (sent got : Ends) (world : World) (saved lagging new : Component)
-    (was : Entities) (baseline baseline' : World) (same_codec : codec ≡ codec')
+    (was : Entities) (dead : List ℕ) (each_dead : HasEachDead was world.entities.entities dead) (baseline baseline' : World) (same_codec : codec ≡ codec')
     (valid : IsRegistry world) (found : component_at world key.id ≡ Some saved) (paired : IsPaired lagging.entities lagging.values)
     (every : List Row) (pairs : ArePairedAll world) where
   abbrev holder_payload : Ends → Option World → World → Entity → List Bool
@@ -382,7 +374,7 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
           → (contents_of to.reading got lagging world.holder.index ≡ Some (rounded quantized restored_by codec value))
             × (IsDead was world.entities.entities world.holder.index → ⊥))
       → HolderRows
-      → let old = pruned was world.entities.entities lagging in
+      → let old = pruned_by was world.entities.entities lagging dead in
         ((kept_rows dirty_only every ≡ []) × (new ≡ old))
         ⊎ ((row : Row) × (value : T) × (replaced : T) × (kept_rows dirty_only every ≡ [ row ])
             × IsValueOf Fits encoded restored_by codec' (held codec') 0 row value
@@ -397,7 +389,7 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
       now : Entities
       now = world.entities.entities
       old : Component
-      old = pruned was now lagging
+      old = pruned_by was now lagging dead
       Rounded : T
       Rounded = rounded quantized restored_by codec value
       distinct : NoneTwice saved.entities.members
@@ -453,8 +445,8 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
           by_dirty false clean =
               let (behind, lives) = lags value has (dirty_is place placed ∙ clean) in
               let kept : contents_of to.reading got old holder ≡ Some Rounded =
-                (λ i. pruned_contents to.reading got was now lagging lagging.entities.members paired i holder)
-                ∙ elim (culled_at was now (contents_of to.reading got lagging) lagging.entities.members holder) [
+                (λ i. pruned_contents to.reading got was now lagging dead paired i holder)
+                ∙ elim (culled_at was now (contents_of to.reading got lagging) dead holder) [
                     | inl (dead, _) ↦ absurd (lives dead)
                     | inr (_, same) ↦ same ∙ behind
                   ] in
@@ -481,7 +473,7 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
           → (contents_of to.reading got lagging world.holder.index ≡ Some (rounded quantized restored_by codec value))
             × (IsDead was world.entities.entities world.holder.index → ⊥))
       → HolderRows → (sent_rows : List Row) (removals : List Removal)
-      → let old = pruned was world.entities.entities lagging in
+      → let old = pruned_by was world.entities.entities lagging dead in
         ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ old))
         ⊎ ((sent_rows ≡ kept_rows dirty_only every) × ((row : Row) × (value : T) × (replaced : T) × (sent_rows ≡ [ row ]) × (removals ≡ [])
             × IsValueOf Fits encoded restored_by codec' (held codec') 0 row value
@@ -496,31 +488,31 @@ mod _ {C T Q : Type 0} (quantized : C → T → Q) (Fits : C → Q → Type 0) (
 -- ---- A tag
 
 mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (component member : Entity) → Type 0) (id : Entity)
-    (saved lagging new : Component) (was : Entities) (valid : IsRegistry world) (found : component_at world id ≡ Some saved)
+    (saved lagging new : Component) (was : Entities) (dead : List ℕ) (each_dead : HasEachDead was world.entities.entities dead) (valid : IsRegistry world) (found : component_at world id ≡ Some saved)
     (pairs : ArePairedAll world) (paired : IsPaired lagging.entities lagging.values) (tag : lagging.values ≡ None)
     (removals : List Removal) (every : List Row)
     (latest : latest_in removals ≡ saved.entities.removals) (once : NoneTwice (indices_of removals)) where
   pub tag_applies : IsBehind (λ index. index) was world.entities.entities saved.entities (members_of saved) (members_of lagging)
       → Pairwise (IsRow baseline sent world Saves dirty_only None saved.entities) saved.entities.members every
       → (loaded : List MemberRow) → Pairwise IsRowOf (kept_rows dirty_only every) loaded
-      → new ≡ with_tag_rows world.entities.entities (without_tag_removals (pruned was world.entities.entities lagging) removals) loaded
+      → new ≡ with_tag_rows world.entities.entities (without_tag_removals (pruned_by was world.entities.entities lagging dead) removals) loaded
       → SameContents (λ index. index) (members_of saved) (members_of new)
   tag_applies lags rows_of loaded loaded_rows applied index =
       let now = world.entities.entities in
-      let old = pruned was now lagging in
+      let old = pruned_by was now lagging dead in
       let distinct = paired_distinct saved.entities saved.values (pairs id.index saved (found_at world id saved found).0) in
-      let (pruned_is, still) = pruned_members was now lagging lagging.entities.members paired in
+      let (pruned_is, still) = pruned_members was now lagging dead paired in
       let (removed_is, end) = removals_members old removals still in
-      let still_tag = removals_tag old removals (pruned_tag was now lagging lagging.entities.members tag) in
+      let still_tag = removals_tag old removals (pruned_tag was now lagging dead tag) in
       let alive = sent_alive baseline sent world Saves None saved every loaded rows_of loaded_rows id valid found in
       let (laid_is, _) = rows_members now (without_tag_removals old removals) loaded alive still_tag
             (paired_distinct (without_tag_removals old removals).entities (without_tag_removals old removals).values end) in
-      let new_is : members_of new ≡ laid (erased (culled was now (members_of lagging) lagging.entities.members) removals) loaded (indices_in loaded) =
+      let new_is : members_of new ≡ laid (erased (culled was now (members_of lagging) dead) removals) loaded (indices_in loaded) =
         ap members_of applied ∙ laid_is
         ∙ ap (λ contents. laid contents loaded (indices_in loaded)) (removed_is ∙ ap (λ contents. erased contents removals) pruned_is) in
       (λ i. new_is i index)
-      ∙ merged (λ index. index) was now saved.entities (members_of saved) (members_of lagging) lagging.entities.members removals loaded
-          (indices_in loaded) lags (λ at some. in_members at some (place_of lagging.entities.members at) refl) latest once (indices_length loaded)
+      ∙ merged (λ index. index) was now saved.entities (members_of saved) (members_of lagging) dead removals loaded
+          (indices_in loaded) lags (dead_listed was now dead each_dead) latest once (indices_length loaded)
           (λ place row value at at_value.
             let it = sent_row baseline sent world Saves None saved every loaded rows_of loaded_rows place row at in
             let there = member_there saved it.saved_row.index it.there
@@ -529,10 +521,6 @@ mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (componen
           (λ at value has dirty. sent_place at value has dirty (place_of saved.entities.members at) refl)
           index
     where
-      in_members : (at : ℕ) → members_of lagging at ≢ None → (place : Option ℕ) → place_of lagging.entities.members at ≡ place
-          → IsIn at lagging.entities.members
-      in_members at some None absent = absurd (some (ap (value_at lagging.entities.members) absent))
-      in_members at some (Some place) placed = is_in_at lagging.entities.members place (at_place_of lagging.entities.members at place placed)
       sent_place : (at value : ℕ) → members_of saved at ≡ Some value → is_dirty saved.entities at ≡ true
           → (place : Option ℕ) → place_of saved.entities.members at ≡ place
           → (there : ℕ) × (row : MemberRow) × (get_elem? loaded there ≡ Some row) × (row.index ≡ at)
@@ -542,12 +530,12 @@ mod _ (baseline : Option World) (sent : Ends) (world : World) (Saves : (componen
 
   pub tag_follows : IsBehind (λ index. index) was world.entities.entities saved.entities (members_of saved) (members_of lagging)
       → Pairwise (IsRow baseline sent world Saves dirty_only None saved.entities) saved.entities.members every → (sent_rows : List Row)
-      → ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned was world.entities.entities lagging))
+      → ((kept_rows dirty_only every ≡ []) × (removals ≡ []) × (new ≡ pruned_by was world.entities.entities lagging dead))
         ⊎ ((sent_rows ≡ kept_rows dirty_only every) × ((loaded : List MemberRow) × Pairwise IsRowOf sent_rows loaded
-            × (new ≡ with_tag_rows world.entities.entities (without_tag_removals (pruned was world.entities.entities lagging) removals) loaded)))
+            × (new ≡ with_tag_rows world.entities.entities (without_tag_removals (pruned_by was world.entities.entities lagging dead) removals) loaded)))
       → SameContents (λ index. index) (members_of saved) (members_of new)
   tag_follows lags rows_of sent_rows (inl (none, no_removals, same)) =
       tag_applies lags rows_of [] (subst (λ rows. Pairwise IsRowOf rows []) (sym none) (nothing_yet IsRowOf))
-        (same ∙ ap (without_tag_removals (pruned was world.entities.entities lagging)) (sym no_removals))
+        (same ∙ ap (without_tag_removals (pruned_by was world.entities.entities lagging dead)) (sym no_removals))
   tag_follows lags rows_of sent_rows (inr (are, (loaded, loaded_rows, applied))) =
       tag_applies lags rows_of loaded (subst (λ rows. Pairwise IsRowOf rows loaded) are loaded_rows) applied

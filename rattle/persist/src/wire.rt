@@ -1,4 +1,4 @@
-//! Things that a snapshot's body is made of, each with a proof that it reads back as written, and lists of them.
+//! Things that a snapshot's body is made of, each with a proof that it reads back as written, lists of them, and ones that may be missing.
 
 use bit_buffer::BitBuffer;
 
@@ -83,4 +83,45 @@ pub fn read_list<T: Wire>(context: &T::Context, input: &mut BitBuffer) -> Result
         items.push(T::read(context, input)?);
     }
     Ok(items)
+}
+
+pub fn is_option_valid<T: Wire>(context: &T::Context, item: &Option<T>) -> bool
+    ensures { specs.Decides (specs.IsOptionValid T-Wire.Valid context.now item.now) result }
+{
+    match item {
+        Some(item) => item.is_valid(context),
+        None => true,
+    }
+}
+
+/// Whether there is an item, and then it.
+pub fn write_option<T: Wire>(context: &T::Context, item: &Option<T>, out: &mut BitBuffer)
+    requires { specs.IsOptionValid T-Wire.Valid context.now item.now }
+    ensures { out.new ≡ specs.append out.old (specs.option_bits T-Wire.bits context.now item.now) }
+{
+    match item {
+        Some(item) => {
+            out.write_bool(true);
+            item.write(context, out);
+        }
+        None => out.write_bool(false),
+    }
+}
+
+pub fn read_option<T: Wire>(context: &T::Context, input: &mut BitBuffer) -> Result<Option<T>, WireError>
+    ensures reads_back {
+        (item : Option T) → specs.IsOptionValid T-Wire.Valid context.now item
+        → specs.IsNext (specs.option_bits T-Wire.bits context.now item) input.old
+        → (result ≡ Ok item) × (input.new ≡ specs.past (specs.option_bits T-Wire.bits context.now item) input.old)
+    }
+    ensures checked { (item : _) → result ≡ Ok item → specs.IsOptionValid T-Wire.Valid context.now item }
+{
+    let has_item = match input.read_bool() {
+        Ok(it) => it,
+        Err(_) => return Err(WireError::Truncated),
+    };
+    if !has_item {
+        return Ok(None);
+    }
+    Ok(Some(T::read(context, input)?))
 }

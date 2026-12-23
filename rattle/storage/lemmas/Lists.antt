@@ -451,3 +451,13 @@ gone list n place distinct found is_in =
           absurd (omega only (below, same, one n place (length list - 1) found (at_last ∙ ap Some (sym is_last))))
       | inr (apart, before) ↦ apart (one n p place before found)
     ]
+
+-- Lists that have the same at each place.
+pub same_lists : {A : Type 0} (left right : List A) → length left ≡ length right
+    → ((place : ℕ) (item : A) → get_elem? right place ≡ Some item → get_elem? left place ≡ Some item) → left ≡ right
+same_lists [] [] _ _ = refl
+same_lists [] (_ ∷ _) lengths _ = absurd (omega only lengths)
+same_lists (_ ∷ _) [] lengths _ = absurd (omega only lengths)
+same_lists (x ∷ left) (y ∷ right) lengths each =
+    let first : x ≡ y = grind only (each 0 y refl) in
+    λ i. first i ∷ same_lists left right (omega only lengths) (λ place item at. each (suc place) item at) i

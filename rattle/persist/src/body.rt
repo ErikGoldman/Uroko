@@ -1,38 +1,15 @@
-//! A snapshot's body, field for field as the C++ library lays it out.
+//! A snapshot's body.
 
 use bit_buffer::{BitBuffer, BitBufferError};
 
 use crate::names::{NameError, read_names, write_names};
 use crate::rows::Rows;
-use crate::wire::{Wire, WireError, are_valid, read_list, write_list};
+use crate::slots::SlotEdits;
+use crate::wire::{Wire, WireError, are_valid, is_option_valid, read_list, read_option, write_list, write_option};
 
 impl From<BitBufferError> for WireError {
     fn from(_: BitBufferError) -> WireError {
         WireError::Truncated
-    }
-}
-
-/// An entity's slot, as `Entity::to_bits` gives it.
-impl Wire for u64 {
-    type Context = ();
-
-    ghost bits = { specs.slot_bits };
-    ghost Valid = { specs.SlotValid };
-
-    fn is_valid(&self, _: &()) -> bool {
-        true
-    }
-
-    fn fewest_bits(_: &()) -> usize {
-        64
-    }
-
-    fn write(&self, _: &(), out: &mut BitBuffer) {
-        out.write_unsigned_bits(*self, 64);
-    }
-
-    fn read(_: &(), input: &mut BitBuffer) -> Result<u64, WireError> {
-        Ok(input.read_unsigned_bits(64)?)
     }
 }
 
@@ -128,9 +105,8 @@ impl Wire for Storage {
 pub struct Body {
     pub state_token: u64,
     pub baseline_token: u64,
-    pub has_entities: bool,
-    pub free_head: u32,
-    pub entities: Vec<u64>,
+    /// None in a delta if the receiver's slots are the sender's already.
+    pub entities: Option<SlotEdits>,
     pub names: Vec<String>,
     pub storages: Vec<Storage>,
 }
@@ -142,8 +118,6 @@ impl Clone for Body {
         Body {
             state_token: self.state_token,
             baseline_token: self.baseline_token,
-            has_entities: self.has_entities,
-            free_head: self.free_head,
             entities: self.entities.clone(),
             names: self.names.clone(),
             storages: self.storages.clone(),
@@ -167,7 +141,7 @@ pub enum WriteError {
 pub fn write_body(body: &Body, out: &mut BitBuffer) -> Result<(), WriteError>
     ensures { specs.Writes (specs.body_bits body.now) (specs.BodyFits body.now × specs.AreNames body.now.names) out.old out.new result }
 {
-    if !are_valid(&(), &body.entities) || !are_valid(&body.names.len(), &body.storages) {
+    if !is_option_valid(&(), &body.entities) || !are_valid(&body.names.len(), &body.storages) {
         return Err(WriteError::Invalid);
     }
     // The names go first, though they come later in the bits, so that a failure writes nothing.
@@ -177,9 +151,7 @@ pub fn write_body(body: &Body, out: &mut BitBuffer) -> Result<(), WriteError>
     }
     out.write_unsigned_bits(body.state_token, 64);
     out.write_unsigned_bits(body.baseline_token, 64);
-    out.write_bool(body.has_entities);
-    out.write_unsigned_bits(body.free_head as u64, 32);
-    write_list(&(), &body.entities, out);
+    write_option(&(), &body.entities, out);
     out.write_buffer_bits(&names);
     write_list(&body.names.len(), &body.storages, out);
     Ok(())
@@ -194,12 +166,7 @@ pub fn read_body(input: &mut BitBuffer) -> Result<Body, BodyError>
 {
     let state_token = read_number(input, 64)?;
     let baseline_token = read_number(input, 64)?;
-    let has_entities = match input.read_bool() {
-        Ok(it) => it,
-        Err(_) => return Err(BodyError::Wire(WireError::Truncated)),
-    };
-    let free_head = read_number(input, 32)? as u32;
-    let entities = match read_list(&(), input) {
+    let entities = match read_option(&(), input) {
         Ok(it) => it,
         Err(error) => return Err(BodyError::Wire(error)),
     };
@@ -211,7 +178,7 @@ pub fn read_body(input: &mut BitBuffer) -> Result<Body, BodyError>
         Ok(it) => it,
         Err(error) => return Err(BodyError::Wire(error)),
     };
-    Ok(Body { state_token, baseline_token, has_entities, free_head, entities, names, storages })
+    Ok(Body { state_token, baseline_token, entities, names, storages })
 }
 
 fn read_number(input: &mut BitBuffer, bits: usize) -> Result<u64, BodyError>

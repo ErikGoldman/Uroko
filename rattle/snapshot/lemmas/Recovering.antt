@@ -10,20 +10,21 @@ from Rattle.registry.specs use
 from Rattle.registry.specs.Lemmas.Worlds use found_at
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.snapshot.specs.Accepting use AreRemovals, CanApplyDelta, CanHold, CanRestore, CanTake, IsLike
+from Rattle.snapshot.specs.Bodies use advanced, head_after, nothing_sent, slots_after
 from Rattle.snapshot.specs.Bodies use
-    Component, DeltaFits, Ends, Entity, Entry, HasEntitiesOf, HasSent, Sent, IsCaptureOf, IsDeltaOf, IsKeptStorageOf, IsLoaded, IsRow, IsRowOf, IsSaved, IsSlot, IsStorageOf, Pairwise, Removal,
+    Component, DeltaFits, Ends, Entity, Entry, HasEdited, HasEntitiesOf, HasSent, Sent, IsCaptureOf, IsDeltaOf, IsKeptStorageOf, IsLoaded, IsRow, IsRowOf, IsSaved, IsStorageOf, Pairwise, Removal,
     RestoreFits, Storage, World, component_at, components_below, dirty_only, every_row, has_any, is_changed, first_serializer, is_internal, is_singleton, serializer_if
 from Rattle.snapshot.specs.Copies use AllApplySaved, AllLoadSaved, AllShare, Sides
 from Rattle.snapshot.specs.Lemmas.Accepting use like_kinds, like_names, like_singletons
 from Rattle.snapshot.specs.Lemmas.Copying use member_alive, same_removals
 from Rattle.snapshot.specs.Lemmas.Pairs use below_is, inside_of
-from Rattle.snapshot.specs.Lemmas.RoundTrip use same_slots
+from Rattle.snapshot.specs.Lemmas.Slots use edits_bring, same_slots
 from Rattle.snapshot.specs.Lemmas.Encoding use kept_from
 from Rattle.snapshot.specs.Lemmas.Syncing use changed_from
 from Rattle.persist.types use body-Removal as Saved
 from Rattle.snapshot.specs.Lemmas.Serializers use named, same_name
 from Rattle.snapshot.specs.Tracking use IsSchemaFor
-from Rattle.storage.specs.Handles use entities_in, entity_at, store_in
+from Rattle.storage.specs.Handles use entity_at, store_in
 from Rattle.storage.specs.Lemmas.Lists use is_in_at
 from Rattle.storage.specs.Lists use NoneTwice, is_some
 from Rattle.storage.specs.Sets use AreIndices, latest_in
@@ -111,6 +112,9 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
     (captured : IsCaptureOf None sides.sent world (Saves sides.sender sides.sent world) (entries sides.sender) selected token body)
     (are_names : AreNames body.names) (valid : IsRegistry world) (pairs : ArePairedAll world) (tracked : AreTrackedAll world)
     (valid' : IsRegistry schema) (holds : CanHold selected world schema) (for : IsSchemaFor (Matches sides.sender sides.receiver) world schema) where
+  abbrev slots : List Entity
+  slots = (advanced nothing_sent body).slots
+
   -- What the storage at a place is of.
   record IsAt (place : ℕ) (storage : Storage) : Type 0 where
     component : Component
@@ -123,9 +127,9 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
 
   is_at : (place : ℕ) (storage : Storage) → get_elem? body.storages place ≡ Some storage → IsAt place storage
   is_at place storage at =
-      let (component, at_component, stored) = paired_back (components_below selected world (length body.entities)) body.storages captured.storages place storage at in
+      let (component, at_component, stored) = paired_back (components_below selected world (length slots)) body.storages captured.storages place storage at in
       let (name, at_name, name_is) = captured.names.each place component at_component in
-      let (found, saved) = below_is selected world valid (length body.entities) place component at_component in
+      let (found, saved) = below_is selected world valid (length slots) place component at_component in
       record {
         component = component;
         found = found;
@@ -137,11 +141,8 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
   pub captured_can_restore : CanRestore (λ id world storage removals. CanLoad sides.receiver id sides.got None world storage removals) schema body
   captured_can_restore = record {
     baseline_token = captured.baseline_token;
-    has_entities = captured.has_entities;
-    entities = λ slots bits.
-      let same = same_slots slots captured.slots.0 body.entities bits captured.slots.2 in
-      ( subst (λ slots. IsImage slots body.free_head) (sym same) captured.image,
-        subst (λ store. Survives store schema) (sym (ap (λ slots. store_in slots body.free_head) same ∙ captured.slots.1)) holds.survives );
+    edits = captured.edits;
+    entities = (captured.has.image, subst (λ store. Survives store schema) (sym captured.has.store) holds.survives);
     storages = record {
       are_names = are_names;
       distinct = λ one two storage storage' at at' same.
@@ -170,8 +171,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
                 (has_it.1, has_it.2, has_it.3) in
           let kinds = like_kinds schema now like id in
           let entities : now.entities.entities ≡ world.entities.entities =
-            ap (λ it. it.entities) (has.store ∙ ap (λ slots. store_in slots body.free_head) (same_slots has.slots captured.slots.0 body.entities has.bits captured.slots.2)
-              ∙ captured.slots.1) in
+            ap (λ it. it.entities) (sym has.store ∙ captured.has.store) in
           let single_now = like_singletons schema now like id ∙ single in
           let rows_fit : (rows : List MemberRow) (removals : List Removal) → Pairwise IsRowOf storage.rows rows → Pairwise IsLoaded storage.removals removals
                 → RestoreFits now rows removals =
@@ -236,7 +236,7 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
     (valid' : IsRegistry lagging) (holds : CanHold selected world lagging) (matches : Matches sides.sender sides.receiver world lagging)
     (holder : lagging.holder ≡ world.holder) (shares : AllShare (λ id holder. SharesBaseline sides id holder baseline baseline') selected world) where
   abbrev IsDuring : World → Type 0
-  IsDuring now = IsLike lagging now × (body.has_entities ≡ true → HasEntitiesOf body now) × (body.has_entities ≡ false → now.entities ≡ lagging.entities)
+  IsDuring now = IsLike lagging now × HasEdited body lagging now
 
   -- What the storage at a place is of.
   record IsChange (place : ℕ) (storage : Storage) : Type 0 where
@@ -252,13 +252,13 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
 
   is_change : (place : ℕ) (storage : Storage) → get_elem? body.storages place ≡ Some storage → IsChange place storage
   is_change place storage at =
-      let below = components_below selected world (length delta.bits) in
+      let below = components_below selected world (length delta.slots) in
       let every = delta.changes.every in
       let (place', component, one, at_component, at_one, changed, at_changed, same) = changed_from below every 0 place storage (sym delta.changes.each.count)
             (ap (λ them. get_elem? them place) (sym delta.changes.storages_are) ∙ at) in
       let (one', at_one', kept) = delta.changes.each.each place' component at_component in
       let (name, at_name, name_is) = delta.changes.names_are.each place component at_changed in
-      let (found, saved) = below_is selected world valid (length delta.bits) place' component at_component in
+      let (found, saved) = below_is selected world valid (length delta.slots) place' component at_component in
       let kept_one : IsKeptStorageOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only (entries sides.sender) component one =
         subst (IsKeptStorageOf (Some baseline) sides.sent world (Saves sides.sender sides.sent world) dirty_only (entries sides.sender) component)
           (grind only (at_one, at_one')) kept in
@@ -277,28 +277,18 @@ mod _ {S : Type 0} (entries : S → List Entry) (Saves : S → Ends → World �
 
   -- Whether or not the delta has them, the entities are the world's.
   entities_during : (now : World) → IsDuring now → now.entities.entities ≡ world.entities.entities
-  entities_during now (_, has, lacks) = elim delta.entities [
-    | inl (some, bits_are, _, _) ↦
-        let mine = has some in
-        ap (λ it. it.entities) mine.store
-        ∙ ap entities_in (same_slots mine.slots delta.slots delta.bits (subst (Pairwise IsSlot mine.slots) bits_are mine.bits) delta.slot_bits)
-        ∙ ap (λ it. it.entities) delta.store
-    | inr (none, _, _, bits_are) ↦
-        ap (λ it. it.entities) (lacks none ∙ took.store)
-        ∙ ap entities_in (same_slots took.slots delta.slots delta.bits (subst (Pairwise IsSlot took.slots) bits_are took.bits) delta.slot_bits)
-        ∙ ap (λ it. it.entities) delta.store
-  ]
+  entities_during now (_, edited) =
+      ap (λ it. it.entities) (edits_bring last body delta.slots delta.free_head world lagging now delta.has delta.entities took edited)
 
   pub captured_can_apply : CanApplyDelta (λ id world storage removals. CanApply sides.receiver id sides.got baseline' world storage removals) lagging state body
   captured_can_apply = record {
     follows = delta.baseline_token ∙ follows;
-    entities = λ some slots bits. elim delta.entities [
-      | inl (_, bits_are, head_is, _) ↦
-          let same = same_slots slots delta.slots delta.bits (subst (Pairwise IsSlot slots) bits_are bits) delta.slot_bits in
-          ( subst (λ (it : List Entity × ℕ). IsImage it.0 it.1) (λ i. (sym same i, sym head_is i)) delta.image,
-            subst (λ store. Survives store lagging) (sym ((λ i. store_in (same i) (head_is i)) ∙ delta.store)) holds.survives )
-      | inr (none, _, _, _) ↦ absurd (grind only (some, none))
-    ];
+    entities = λ was head has.
+      let (slots, heads) = same_slots was last.slots head last.free_head lagging has took in
+      let made : slots_after was body.entities ≡ delta.slots = ap (λ slots. slots_after slots body.entities) slots ∙ delta.entities.0 in
+      let head_made : head_after head body.entities ≡ delta.free_head = ap (λ head. head_after head body.entities) heads ∙ delta.entities.1 in
+      ( subst (λ (it : List Entity × ℕ). IsImage it.0 it.1) (λ i. (sym made i, sym head_made i)) delta.has.image,
+        subst (λ store. Survives store lagging) (sym ((λ i. store_in (made i) (head_made i)) ∙ delta.has.store)) holds.survives );
     storages = record {
       are_names = are_names;
       distinct = λ one two storage storage' at at' same. sym (is_change one storage at).name_is ∙ same ∙ (is_change two storage' at').name_is;

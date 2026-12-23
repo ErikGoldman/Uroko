@@ -9,7 +9,7 @@ from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped,
     alive_at, below_count, component_is, no_component, own_component, paired_all, paired_next, paired_taken, serializer_of, some_component,
     weakened
 from Rattle.snapshot.crate.needs use capture-loop-index-preserved-goal, capture-returns-goal
-from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal, restore-slots_of-loop-index-preserved-goal, restore-slots_of-returns-goal
+from Rattle.snapshot.crate.needs use impl-Serializer-for-Singleton-T-C-save-returns-goal
 from Rattle.snapshot.specs.Lemmas.Pairs use paired_pushed, take_all, take_next
 from Rattle.snapshot.crate.needs use
     restore-rows_of-loop-place-preserved-goal, restore-rows_of-returns-goal, restore-removals_of-loop-place-preserved-goal,
@@ -31,8 +31,10 @@ from Rattle.snapshot.specs use IsValueOf, Restored
 from Rattle.snapshot.specs.Lemmas.Pairs use paired_all
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
 from native.List use length-set, set
-from Rattle.snapshot.specs use HasEntitiesOf
-from Rattle.snapshot.specs use Entry, value_of, IsCaptureOf, IsNamed, IsSlot, IsStored, component_at, components_below, listed
+from Rattle.snapshot.specs use Entity, HasSlots, edited
+from Rattle.storage.specs.Handles use first_or
+from Rattle.storage.types use NO_INDEX
+from Rattle.snapshot.specs use Entry, value_of, IsCaptureOf, IsNamed, IsStored, component_at, components_below, listed
 from Rattle.persist.specs use Body
 from Rattle.registry.specs use id_if_some
 from Prim.Native.Nat use suc, zero, ◌-◌
@@ -66,45 +68,56 @@ from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.persist.contracts use rows-Rows-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, key-SingletonKey-read-Hidden, registry-Registry-read-Hidden
 from Rattle.bit_buffer.specs use append
-from Rattle.snapshot.specs use value_at_index, payload_of, baseline_value, baseline_singleton, quantized_if
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
+from Rattle.snapshot.specs use shown_at, value_at_index, payload_of, baseline_value, baseline_singleton, quantized_if
 from Rattle.snapshot.specs use now_of as baseline_now
 from Rattle.storage.specs.Columns use now_of
 from RattleGenerated.Prelude use None, Option, inl, inr
 from std.List use append-nil
+from Rattle.storage.specs.Lemmas.Lists use is_in_at
 from std.Path use ap, subst, sym, ◌∙◌
 
 
 -- The value is saved against the baseline's value at the entity's index, if there is a baseline.
-pub impl-Serializer-for-Typed-T-C-save-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
+pub impl-Serializer-for-Typed-T-C-save-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄ → ⦃the-key-Key-read : key-Key-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.impl-Serializer-for-Typed-T-C-save-returns-goal {𝓁}
 impl-Serializer-for-Typed-T-C-save-returns generics known =
     let codec = known.args.self.now.codec in
     let key = known.args.self.now.key in
     let out = known.args.out.old in
+    let index = known.args.entity.index in
+    let walked = known.new-walked.result in
+    let at_index : walked.index ≡ index = grind only (known.new-walked.ensures.value, known.index.ensures.value) in
+    let is_value : baseline_now known.get_walked.result ≡ value_of key known.this-call.ends known.args.parameter-1.now known.args.entity =
+      known.get_walked.ensures.gives ∙ ap (shown_at (Some known.args.values.now.now)) at_index ∙ known.requires.shows.0 index
+      ∙ sym (ap (λ is_alive. cond is_alive (value_at_index key known.this-call.ends known.args.parameter-1.now index) None) known.requires.alive) in
     let wanted = quantized_if generics.C-Codec.quantized codec
-        (baseline_value key known.this-call.ends (baseline_now known.args.baseline) known.args.entity.index) in
+        (baseline_value key known.this-call.ends (baseline_now known.args.parameter-2) known.args.entity.index) in
     let saved = λ (value : Option generics.T.Value). append out (payload_of generics.C-Codec.quantized generics.C-Codec.encoded codec
-        (baseline_value key known.this-call.ends (baseline_now known.args.baseline) known.args.entity.index) value) in
+        (baseline_value key known.this-call.ends (baseline_now known.args.parameter-2) known.args.entity.index) value) in
     record {
       saves =
-    elim known.after-match-get.branch [
+    elim known.after-match-get_walked.branch [
       | inl way ↦
-          let previous : way.quantized_at.result ≡ wanted = grind only (way.quantized_at.ensures.value, way.index.ensures.value) in
+          let previous : way.quantized_walked.result ≡ wanted =
+            way.quantized_walked.ensures.value ∙ ap (quantized_if generics.C-Codec.quantized codec)
+              (ap (shown_at known.args.values.now.was) at_index ∙ known.requires.shows.1 index) in
           way.serialize_against.ensures.value
           ∙ ap (λ p. append out (generics.C-Codec.encoded codec p way.quantize-quantized.result)) previous
           ∙ ap (λ q. append out (generics.C-Codec.encoded codec wanted q)) way.quantize-quantized.ensures.value
-          ∙ ap saved (ap baseline_now (sym way.in-Some.is) ∙ known.get.ensures.value)
+          ∙ ap saved (ap baseline_now (sym way.in-Some.is) ∙ is_value)
       | inr way ↦
           way.end-out
           ∙ (λ i. record { bits = sym (append-nil out.bits) i; cursor = out.cursor })
-          ∙ ap saved (ap baseline_now (sym way.in-None.is) ∙ known.get.ensures.value)
+          ∙ ap saved (ap baseline_now (sym way.in-None.is) ∙ is_value)
     ];
-      fits = (known.requires.unnamed-1, elim known.after-match-get.branch [
+      fits = (known.requires.unnamed-1, elim known.after-match-get_walked.branch [
         | inl way ↦ subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec)
-              (ap baseline_now (sym way.in-Some.is) ∙ known.get.ensures.value)
+              (ap baseline_now (sym way.in-Some.is) ∙ is_value)
               (subst (generics.C-Codec.Fits codec) way.quantize-quantized.ensures.value way.quantize-quantized.ensures.fits)
         | inr way ↦ subst (Quantizes generics.C-Codec.quantized generics.C-Codec.Fits codec)
-              (ap baseline_now (sym way.in-None.is) ∙ known.get.ensures.value) tt
+              (ap baseline_now (sym way.in-None.is) ∙ is_value) tt
       ]);
     }
 
@@ -204,10 +217,6 @@ capture-loop-index-preserved generics known =
     let one_more : index + 1 ≡ suc index = omega in
     let next_below : components_below selected world (index + 1) ≡ below ++ listed selected (world.components index) =
         ap (λ k. components_below selected world k) one_more in
-    let entities : Pairwise IsSlot (take (index + 1) slots) known.borrow-push.new =
-        subst (λ it. Pairwise IsSlot (take (index + 1) slots) it) (sym known.push.ensures.value)
-          (paired_taken IsSlot slots index known.element-slots.value known.loop-index.entities known.to_bits.result
-            known.element-slots.is so_far.1 (known.to_bits.ensures.value, known.to_bits.ensures.index_fits)) in
     let rest : Pairwise IsNamed (components_below selected world (index + 1)) after.names
           × Pairwise Stored (components_below selected world (index + 1)) after.storages =
         elim after.branch [
@@ -233,24 +242,24 @@ capture-loop-index-preserved generics known =
                     let kept = inner.capture_component-storage.ensures.value storage component inner.in_ok-storage.is own in
                     let stored : Stored (length below) component storage =
                         full_storage None known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world) (generics.T-Serializers.entries known.args.serializers.now) component (length below) storage
-                          kept.0 (kept.1 ∙ inner.len-then-is_saved.ensures.value ∙ so_far.2.count) in
+                          kept.0 (kept.1 ∙ inner.len-then-is_saved.ensures.value ∙ so_far.1.count) in
                     (subst (λ them. Pairwise IsNamed them after.names) (sym grown)
                        (subst (λ it. Pairwise IsNamed (below ++ [ component ]) it)
-                         (sym (way.names-is ∙ inner.names-is ∙ inner.push-then-is_saved.ensures.value))
-                         (paired_next IsNamed below known.loop-index.names component inner.from.result so_far.2 named)),
+                         (sym (way.names-is ∙ inner.names-is ∙ inner.push.ensures.value))
+                         (paired_next IsNamed below known.loop-index.names component inner.from.result so_far.1 named)),
                      subst (λ them. Pairwise Stored them after.storages) (sym grown)
                        (subst (λ it. Pairwise Stored (below ++ [ component ]) it)
-                         (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-is_saved-2.ensures.value))
-                         (paired_next Stored below known.loop-index.storages component storage so_far.3 stored)))
+                         (sym (way.storages-is ∙ inner.storages-is ∙ inner.push-then-is_saved.ensures.value))
+                         (paired_next Stored below known.loop-index.storages component storage so_far.2 stored)))
                 | inr inner ↦
                     let left_out : (not (is_internal component.role) && selected component.id) ≡ false = sym saved_is ∙ inner.if-is_saved.is in
                     let same : components_below selected world (index + 1) ≡ below =
                         next_below ∙ ap (λ it. below ++ listed selected it) found.1 ∙ ap (λ it. below ++ it) (listed_skipped selected component left_out)
                         ∙ append-nil below in
                     (subst (λ them. Pairwise IsNamed them after.names) (sym same)
-                       (subst (λ it. Pairwise IsNamed below it) (sym (way.names-is ∙ inner.names-is)) so_far.2),
+                       (subst (λ it. Pairwise IsNamed below it) (sym (way.names-is ∙ inner.names-is)) so_far.1),
                      subst (λ them. Pairwise Stored them after.storages) (sym same)
-                       (subst (λ it. Pairwise Stored below it) (sym (way.storages-is ∙ inner.storages-is)) so_far.3))
+                       (subst (λ it. Pairwise Stored below it) (sym (way.storages-is ∙ inner.storages-is)) so_far.2))
               ]
           | inr way ↦
               let none : world.components index ≡ None =
@@ -258,14 +267,14 @@ capture-loop-index-preserved generics known =
               let same : components_below selected world (index + 1) ≡ below =
                   next_below ∙ ap (λ it. below ++ listed selected it) none ∙ append-nil below in
               (subst (λ them. Pairwise IsNamed them after.names) (sym same)
-                 (subst (λ it. Pairwise IsNamed below it) (sym way.names-is) so_far.2),
+                 (subst (λ it. Pairwise IsNamed below it) (sym way.names-is) so_far.1),
                subst (λ them. Pairwise Stored them after.storages) (sym same)
-                 (subst (λ it. Pairwise Stored below it) (sym way.storages-is) so_far.3))
+                 (subst (λ it. Pairwise Stored below it) (sym way.storages-is) so_far.2))
         ] in
     let few : length after.names ≤ index + 1 = omega only (rest.0.count, below_count selected world (index + 1)) in
-    subst (λ k. (length after.names ≤ k) × Pairwise IsSlot (take k slots) known.borrow-push.new
+    subst (λ k. (length after.names ≤ k)
           × Pairwise IsNamed (components_below selected world k) after.names × Pairwise Stored (components_below selected world k) after.storages)
-      (sym wraps) (few, entities, rest.0, rest.1)
+      (sym wraps) (few, rest.0, rest.1)
 
 pub capture-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture-returns-goal {𝓁}
@@ -276,34 +285,29 @@ capture-returns generics known body is_ok =
     let serializers = generics.T-Serializers.entries known.args.serializers.now in
     let slots = known.entity_slots-slots.result.now in
     let so_far = known.loop-index.invariant in
-    let entities = known.loop-index.entities in
     let every_slot : known.loop-index.index ≡ length slots =
         grind only (known.loop-index.is-between, known.loop-index-test.is, known.len.ensures.value) in
-    let all_slots : Pairwise IsSlot slots entities =
-        paired_all IsSlot slots entities (subst (λ k. Pairwise IsSlot (take k slots) entities) every_slot so_far.1) in
-    let counted : known.loop-index.index ≡ length entities = every_slot ∙ sym all_slots.count in
+    let edits = known.edits_between.result in
+    let made : edited [] edits ≡ slots = known.edits_between.ensures.makes in
+    let head : edits.free_head ≡ first_or NO_INDEX world.entities.free = known.edits_between.ensures.head ∙ known.first_free.ensures.value in
+    let has : HasSlots (edited [] edits) edits.free_head world = subst (λ (it : List Entity × ℕ). HasSlots it.0 it.1 world) (λ i. (sym made i, sym head i))
+        (record { image = known.entity_slots-slots.ensures.valid; store = known.entity_slots-slots.ensures.image }) in
+    let counted : known.loop-index.index ≡ length (edited [] edits) = every_slot ∙ ap length (sym made) in
     let literal : Body = record {
       state_token = known.args.state_token;
       baseline_token = 0;
-      has_entities = true;
-      free_head = known.first_free.result;
-      entities = entities;
+      entities = Some known.edits_between.result;
       names = known.loop-index.names;
       storages = known.loop-index.storages;
     } in
     let built : IsCaptureOf None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers selected known.args.state_token literal = record {
       state_token_is = refl;
       baseline_token = refl;
-      has_entities = refl;
-      free_head = known.first_free.ensures.value;
-      slots = (slots,
-        subst (λ head. store_in slots head ≡ world.entities) (sym known.first_free.ensures.value)
-          known.entity_slots-slots.ensures.image,
-        all_slots);
-      image = subst (IsImage slots) (sym known.first_free.ensures.value) known.entity_slots-slots.ensures.valid;
-      names = subst (λ k. Pairwise IsNamed (components_below selected world k) known.loop-index.names) counted so_far.2;
+      edits = (known.edits_between.result, refl);
+      has = has;
+      names = subst (λ k. Pairwise IsNamed (components_below selected world k) known.loop-index.names) counted so_far.1;
       storages = subst (λ k. Pairwise (IsStored None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers)
-          (components_below selected world k) known.loop-index.storages) counted so_far.3;
+          (components_below selected world k) known.loop-index.storages) counted so_far.2;
     } in
     subst (λ it. IsCaptureOf None ends world (generics.T-Serializers.Saves known.args.serializers.now ends world) serializers selected known.args.state_token it)
       (grind only is_ok) built
@@ -359,6 +363,13 @@ rows_saved_by-loop-position-init generics known =
     let (every_below, pairs_below, rows_below) = subst (RowsBelow keeps Related members known.new-rows.result) (let is : 0 + to ≡ to = omega in is) below in
     (within, wanted, every_below, pairs_below, rows_below)
 
+pub rows_saved_by-live_at-entity-requires {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
+    → needs.rows_saved_by-live_at-entity-requires-goal {𝓁}
+rows_saved_by-live_at-entity-requires generics known =
+    known.entities_with-set.ensures.alive known.element-members.value
+      (is_in_at known.entities_with-set.result.now.members known.loop-position.position
+        (ap (λ members. get_elem? members known.loop-position.position) (sym known.members-members.ensures.value) ∙ known.element-members.is))
+
 pub rows_saved_by-loop-position-preserved {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄
     → rows_saved_by-loop-position-preserved-goal {𝓁}
 rows_saved_by-loop-position-preserved generics known =
@@ -376,13 +387,10 @@ rows_saved_by-loop-position-preserved generics known =
     let index = element.0 in
     let row : Row = record { index = index; dirty = is_dirty_at set position; payload = payload_at (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index } in
     let dirty_is : known.is_dirty_at-dirty.result ≡ row.dirty = known.is_dirty_at-dirty.ensures.value in
-    let member = known.member_entity-entity.result in
-    let at_member : get_elem? set.members position ≡ Some member.index =
-        known.member_entity-entity.ensures.member set (sym known.entities_with-set.ensures.value) in
+    let member = known.live_at-entity.result in
     let is_member : known.element-members.value ≡ index = grind only (known.element-members.is, element.1) in
-    let is_index : index ≡ member.index = grind only (element.1, same_members, at_member) in
     let found : entity_at world.entities.entities index ≡ Some member =
-        ap (λ k. entity_at world.entities.entities k) is_index ∙ alive_at world member known.member_entity-entity.ensures.alive in
+        ap (entity_at world.entities.entities) (sym is_member) ∙ known.live_at-entity.ensures.value in
     let fits : IsSavedAt (baseline_now known.args.baseline) known.this-call.ends world (λ _. generics.S-Serializer.fits known.args.serializer.now known.this-call.ends world) serializer index =
         subst (λ (it : Option Entity). elim it [
             | None ↦ ⊤

@@ -40,7 +40,7 @@ impl Registry {
         if !survive(&self.entities, &entities, self.holder, self.components.values()) {
             return Err(RestoreError::Kills);
         }
-        prune_all(self.components.values_mut(), &self.entities, &entities);
+        prune_all(self.components.values_mut(), &self.entities, &entities, &died(&self.entities, &entities));
         self.entities = entities;
         Ok(())
     }
@@ -141,38 +141,57 @@ fn check(entities: &EntityStore, rows: &[Row], removals: &[Removal]) -> Result<(
     Ok(())
 }
 
+/// The entities of `old` that aren't alive in `new`, by index. Finding them once is far less work than looking up each member
+/// of each component, as few die in a frame.
+fn died(old: &EntityStore, new: &EntityStore) -> Vec<Entity>
+    ensures died { (place : ℕ) (entity : specs.Entity) → get_elem? result place ≡ Some entity → specs.HasDied old.now.entities new.now.entities entity }
+    ensures all { specs.HasEachDead old.now.entities new.now.entities (specs.indices_of result) }
+{
+    let mut died = Vec::new();
+    let slots = old.slots();
+    let mut index = 0;
+    while index < slots.len() {
+        if let Some(entity) = old.at(index as u32) {
+            if !new.is_alive(entity) {
+                died.push(entity);
+            }
+        }
+        index += 1;
+    }
+    died
+}
+
 #[partial]
-fn prune_all(components: &mut [Component], old: &EntityStore, new: &EntityStore)
-    requires {
+fn prune_all(components: &mut [Component], old: &EntityStore, new: &EntityStore, died: &[Entity])
+    requires live {
         (place : ℕ) (component : specs.Component) → get_elem? components.old place ≡ Some component
           → specs.AllLive old.now component.entities.members
     }
-    ensures { specs.AreChanged (specs.IsPrunedLive old.now new.now) components.old components.new }
+    requires died { (place : ℕ) (entity : specs.Entity) → get_elem? died.now place ≡ Some entity → specs.HasDied old.now.entities new.now.entities entity }
+    requires all { specs.HasEachDead old.now.entities new.now.entities (specs.indices_of died.now) }
+    ensures { specs.AreChanged (specs.IsPrunedLive old.now new.now (specs.indices_of died.now)) components.old components.new }
     panics_only_if { ⊤ }
 {
     let mut which = 0;
     while which < components.len() {
-        prune(&mut components[which], old, new);
+        prune(&mut components[which], old, new, died);
         which += 1;
     }
 }
 
-/// Removes, as destroyed, each member whose entity in `old` isn't alive in `new`.
+/// Removes those that died, as destroyed.
 #[partial]
-fn prune(component: &mut Component, old: &EntityStore, new: &EntityStore)
-    requires { specs.AllLive old.now component.old.entities.members }
-    ensures pruned { component.new ≡ specs.pruned old.now.entities new.now.entities component.old }
+fn prune(component: &mut Component, old: &EntityStore, new: &EntityStore, died: &[Entity])
+    requires live { specs.AllLive old.now component.old.entities.members }
+    requires died { (place : ℕ) (entity : specs.Entity) → get_elem? died.now place ≡ Some entity → specs.HasDied old.now.entities new.now.entities entity }
+    requires all { specs.HasEachDead old.now.entities new.now.entities (specs.indices_of died.now) }
+    ensures pruned { component.new ≡ specs.pruned_by old.now.entities new.now.entities component.old (specs.indices_of died.now) }
     ensures live { specs.AllLive new.now component.new.entities.members }
     panics_only_if { ⊤ }
 {
-    let members = component.entities().members().to_vec();
     let mut which = 0;
-    while which < members.len() {
-        if let Some(entity) = old.at(members[which]) {
-            if !new.is_alive(entity) {
-                component.remove_destroyed(entity);
-            }
-        }
+    while which < died.len() {
+        component.remove_destroyed(died[which]);
         which += 1;
     }
 }

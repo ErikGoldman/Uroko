@@ -3,9 +3,9 @@
 mod Accepting where
 
 from Prim.Native.Nat use suc, zero
-from Rattle.registry.specs use AllCleared, AllPruned, Changes, HasName, IsCleared, IsTag, keeps, pruned, kind_at, name_at, singleton_at, with_component
+from Rattle.registry.specs use AllCleared, AllPruned, Changes, HasName, IsCleared, IsTag, keeps, pruned_by, kind_at, name_at, singleton_at, with_component
 from Rattle.registry.specs.Lemmas.Worlds use found_at
-from Rattle.registry.specs.Lemmas.Merging use pruned_same
+from Rattle.registry.specs.Lemmas.Merging use pruned_empty, pruned_same
 from Rattle.registry.specs.Deltas use pruned_if_some
 from Rattle.registry.specs.Worlds use if_is, kind_if_some, name_if_some, singleton_if_some
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
@@ -16,7 +16,8 @@ from Rattle.snapshot.specs.Lemmas.Pairs use own_component
 from Rattle.storage.specs.Lists use IsIn
 from Rattle.snapshot.specs.Bodies use Component, Entities, Entity, IsSame, World, component_at, is_entity
 from Rattle.persist.specs use AreNames, Body, Storage
-from Rattle.snapshot.specs.Bodies use Ends, Excludes, HasEntitiesOf, IsDeltaApplyOf, IsInstalledIn, IsRestoreOf, Pairwise, Removal, TakesEntities, is_internal
+from Rattle.snapshot.specs.Bodies use Ends, Excludes, HasEdited, IsDeltaApplyOf, IsInstalledIn, IsRestoreOf, Pairwise, Removal, TakesEntities, head_after, is_internal, slots_after
+from Rattle.snapshot.specs.Lemmas.Slots use moved_slots
 from Rattle.snapshot.specs.Lemmas.Pairs use inside_of
 from native.List use get_elem?
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], length, take, ◌<◌, ◌∷◌, cond, eqb, false, inl, inr, refl, true, ℕ, ◌≡◌
@@ -80,12 +81,12 @@ pub like_pruned : (world now : World) (before after : Entities) → now.holder �
     → IsLike world now
 like_pruned world now before after holder prunes = record {
   holder = holder;
-  each = λ index. subst (IsLikeAt (world.components index)) (sym (prunes index)) (go (world.components index));
+  each = λ index. subst (IsLikeAt (world.components index)) (sym (prunes.2 index)) (go (world.components index));
 }
   where
-    go : (at : Option Component) → IsLikeAt at (pruned_if_some before after at)
+    go : (at : Option Component) → IsLikeAt at (pruned_if_some before after prunes.0 at)
     go None = refl
-    go (Some component) = (_, refl, pruned_same before after component component.entities.members)
+    go (Some component) = (_, refl, pruned_same before after component prunes.0)
 
 -- ---- What follows of each component
 
@@ -145,15 +146,15 @@ taken_once names storages Installs cleared now place ids are_names distinct inst
 
 -- What the entities are while a delta's storages are applied.
 pub during_entities : (body : Body) (world pruned now : World) → now.entities ≡ pruned.entities → TakesEntities body world pruned
-    → (body.has_entities ≡ true → HasEntitiesOf body now) × (body.has_entities ≡ false → now.entities ≡ world.entities)
-during_entities body world pruned now same (inl (has, entities, _, _, _)) =
-    (λ _. record { slots = entities.slots; bits = entities.bits; store = same ∙ entities.store }, λ lacks. absurd (grind only (has, lacks)))
-during_entities body world pruned now same (inr (lacks, unchanged)) =
-    (λ has. absurd (grind only (has, lacks)), λ _. same ∙ ap (λ (it : World). it.entities) unchanged)
+    → HasEdited body world now
+during_entities body world pruned now same (edited, _) = record {
+      was = edited.was; head = edited.head; before = edited.before;
+      after = moved_slots (slots_after edited.was body.entities) (head_after edited.head body.entities) pruned now edited.after same;
+    }
 
 pub like_taken : (body : Body) (world pruned : World) → TakesEntities body world pruned → IsLike world pruned
-like_taken body world pruned (inl (_, _, holder, _, prunes)) = like_pruned world pruned world.entities.entities pruned.entities.entities holder prunes
-like_taken body world pruned (inr (_, same)) = subst (IsLike world) (sym same) (like_itself world)
+like_taken body world pruned (_, inl (holder, _, prunes)) = like_pruned world pruned world.entities.entities pruned.entities.entities holder prunes
+like_taken body world pruned (_, inr same) = subst (IsLike world) (sym same) (like_itself world)
 
 -- ---- The registry's own components
 
@@ -210,21 +211,21 @@ mod _ (schema now : World) (valid : IsRegistry now) (like : IsLike schema now) (
             found no_name in
       let at_pruned = (found_at applies.pruned component.id component in_pruned).0 in
       let at_index : applies.pruned.components index ≡ Some component = ap applies.pruned.components (sym (valid.registered index component at).0) ∙ at_pruned in
-      ( no_name, elim applies.takes [
-        | inl (_, _, _, _, prunes) ↦
-            let is : Some component ≡ Some (pruned schema.entities.entities applies.pruned.entities.entities was) =
-              sym at_index ∙ prunes index ∙ ap (pruned_if_some schema.entities.entities applies.pruned.entities.entities) at_was in
-            members_pruned schema.entities.entities applies.pruned.entities.entities was component empty is
-        | inr (_, unchanged) ↦
+      ( no_name, elim applies.takes.1 [
+        | inl (_, _, (dead, _, prunes)) ↦
+            let is : Some component ≡ Some (pruned_by schema.entities.entities applies.pruned.entities.entities was dead) =
+              sym at_index ∙ prunes index ∙ ap (pruned_if_some schema.entities.entities applies.pruned.entities.entities dead) at_was in
+            members_pruned schema.entities.entities applies.pruned.entities.entities was component dead empty is
+        | inr unchanged ↦
             let is_was : component ≡ was = grind only (sym at_index ∙ ap (λ (it : World). it.components index) unchanged ∙ at_was) in
             ap (λ (it : Component). it.entities.members) is_was ∙ empty
       ] )
     where
-      members_pruned : (old new : Entities) (was component : Component) → was.entities.members ≡ [] → Some component ≡ Some (pruned old new was)
-          → component.entities.members ≡ []
-      members_pruned old new was component empty is =
-          let same : component ≡ pruned old new was = grind only is in
-          ap (λ (it : Component). it.entities.members) (same ∙ ap (Rattle.registry.specs.Deltas.pruned_by old new was) empty) ∙ empty
+      members_pruned : (old new : Entities) (was component : Component) (dead : List ℕ) → was.entities.members ≡ []
+          → Some component ≡ Some (pruned_by old new was dead) → component.entities.members ≡ []
+      members_pruned old new was component dead empty is =
+          let same : component ≡ pruned_by old new was dead = grind only is in
+          ap (λ (it : Component). it.entities.members) same ∙ pruned_empty old new was dead empty
 
 -- And a registry that a bare schema became can hold what the schema can.
 pub still_holds : (selected : Entity → Bool) (world schema now : World) → IsRegistry now → IsLike schema now → IsBare now → now.holder ≡ world.holder

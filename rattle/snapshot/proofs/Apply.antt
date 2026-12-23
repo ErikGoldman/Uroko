@@ -28,7 +28,7 @@ pub apply-apply_delta-loop-place-preserved {𝓁} : ⦃the-string-String-read : 
     → apply-apply_delta-loop-place-preserved-goal {𝓁}
 apply-apply_delta-loop-place-preserved generics known =
     let inv = known.loop-place.invariant.1 in
-    let pruned = known.if-has_entities.registry in
+    let pruned = known.borrow-take_entities.new in
     let before = known.loop-place.registry in
     let after = known.borrow-apply_storage.new in
     let id = known.in_ok-id.field-0 in
@@ -72,7 +72,7 @@ pub apply-apply_delta-returns-clause-applies {𝓁} : ⦃the-string-String-read 
     → apply-apply_delta-returns-clause-applies-goal {𝓁}
 apply-apply_delta-returns-clause-applies generics known applied is_ok =
     let inv = known.loop-place.invariant.1 in
-    let pruned = known.if-has_entities.registry in
+    let pruned = known.borrow-take_entities.new in
     let original = known.args.body.storages in
     let final = known.loop-place.registry in
     let is_final : applied ≡ final = grind only is_ok in
@@ -101,14 +101,8 @@ pub apply-apply_delta-loop-place-init {𝓁} : ⦃the-string-String-read : strin
     → needs.apply-apply_delta-loop-place-init-goal {𝓁}
 apply-apply_delta-loop-place-init generics known =
     let world = known.args.registry in
-    let pruned = known.if-has_entities.registry in
-    let takes : TakesEntities known.args.body world pruned = elim known.if-has_entities.branch [
-      | inl way ↦
-          let (store, holder, events, prunes) = way.apply_entities.ensures.applies way.in-Ok.field-0 way.in-Ok.is in
-          subst (TakesEntities known.args.body world) (sym way.registry-is)
-            (inl (way.if-has_entities.is, record { slots = way.slots_of.result; bits = way.slots_of.ensures.value; store = store }, holder, events, prunes))
-      | inr way ↦ inr (way.if-has_entities.is, way.registry-is)
-    ] in
+    let pruned = known.borrow-take_entities.new in
+    let takes = known.take_entities.ensures.takes (grind only known.in_ok-take_entities.is) in
     let Applied = IsInstalledIn (λ id storage. IsApplied storage
           (generics.T-Serializers.Applies known.args.serializers.now id known.this-call.ends known.args.baseline.now pruned.entities.entities storage)
           pruned.entities.entities) known.args.body.names pruned pruned in
@@ -127,9 +121,9 @@ mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃
   apply-apply_delta-returns-in_err-id-clause-accepts generics known can =
       let storage = known.element-value.value in
       let at = ap (λ list. get_elem? list known.loop-place.place) (sym known.deref-name.ensures.value) ∙ known.element-value.is in
-      let during = during_entities known.args.body known.args.registry known.if-has_entities.registry known.loop-place.registry
+      let during = during_entities known.args.body known.args.registry known.borrow-take_entities.new known.loop-place.registry
             known.loop-place.invariant.1.entities known.loop-place.invariant.0 in
-      let found = can.storages.found known.loop-place.registry (known.loop-place.invariant.2, during.0, during.1) known.loop-place.place storage (grind only (known.deref-name.ensures.value, known.element-value.is)) in
+      let found = can.storages.found known.loop-place.registry (known.loop-place.invariant.2, during) known.loop-place.place storage (grind only (known.deref-name.ensures.value, known.element-value.is)) in
       let (id, is_ok) = known.component_named-id.ensures.accepts
             (subst (λ names. IsFound known.loop-place.registry names storage.name) (grind only known.deref.ensures.value) found) in
       absurd (grind only (is_ok, known.in_err-id.is))
@@ -152,9 +146,9 @@ mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃
       let at : get_elem? known.args.body.storages known.loop-place.place ≡ Some storage = grind only (known.deref-3.ensures.value, known.element-value-2.is) in
       let same_storage : known.element-value.value ≡ storage = grind only (known.deref-name.ensures.value, known.element-value.is, at) in
       let (text, named, has) = known.component_named-id.ensures.named known.in_ok-id.field-0 known.in_ok-id.is in
-      let during = during_entities known.args.body known.args.registry known.if-has_entities.registry known.loop-place.registry
+      let during = during_entities known.args.body known.args.registry known.borrow-take_entities.new known.loop-place.registry
             known.loop-place.invariant.1.entities known.loop-place.invariant.0 in
-      let can_take = can.storages.each known.loop-place.registry (known.loop-place.invariant.2, during.0, during.1) known.loop-place.place storage at text known.in_ok-id.field-0
+      let can_take = can.storages.each known.loop-place.registry (known.loop-place.invariant.2, during) known.loop-place.place storage at text known.in_ok-id.field-0
             (grind only (named, known.deref.ensures.value, same_storage)) has in
       elim (known.apply_storage.ensures.accepts can_take) [
         | inl (_, ok) ↦ absurd (grind only (ok, known.in_err-apply_storage.is))

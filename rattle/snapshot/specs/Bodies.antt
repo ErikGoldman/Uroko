@@ -3,21 +3,25 @@
 pub from Rattle.registry.specs use is_internal, is_singleton
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌^◌, ◌<◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
+    eqb, not, take, ◌&&◌, ◌≤◌, ◌||◌, Bool, List, None, Option, Some, [], cond, false, length, true, ⊤, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≡◌, ◌↔◌, ◌∷◌, ◌⊎◌
 from Rattle.bit_buffer.specs use Buffer
 from Rattle.registry.types use registry-restore-Row as MemberRow
 from Rattle.persist.types use body-Removal as Saved, rows-Row as Row
+pub from Rattle.persist.types use slots-SlotChange as SlotChange, slots-SlotEdits as SlotEdits
 from Rattle.persist.specs use Body
 pub from Rattle.snapshot.types use sent-Sent as Sent
 from Rattle.snapshot.types use Serializer, WrongSerializer, restore-RestoreError as RestoreError
 from RattleGenerated.Prelude use Err, Ok, Result
-from Rattle.storage.specs.Handles use IsImage, entity_at, first_or, store_in
+from Rattle.storage.specs.Handles use IsImage, entity_at, store_in
 pub from Rattle.storage.specs.Handles use Entities
 from Rattle.storage.specs.Lists use NoneTwice
 from Rattle.storage.specs.Sets use AreIndices, Set, indices_of, is_dirty_at, latest_in
 from Rattle.storage.types use NO_INDEX
 from Rattle.registry.specs.Worlds use KeyValue
-from native.List use get_elem?
+from Rattle.registry.specs.Lending use Shown
+from Rattle.storage.specs.Columns use value_in
+pub from Rattle.registry.specs use alive
+from native.List use get_elem?, set
 pub from Rattle.bit_buffer.specs use append, slice
 pub from Rattle.codec.specs use IfSome, IsNext, now_of, past
 pub from Rattle.registry.specs use DeltaFits, RestoreFits, value_at_index, typed, with_rows, without_removals, with_tag_rows, without_tag_removals,
@@ -99,9 +103,6 @@ components_below selected world (suc count) =
 abbrev pub persisted : Removal → Saved
 persisted removal = record { entity = bits_of removal.entity; flags = cond removal.entity_destroyed 3 1 }
 
-abbrev pub IsSlot : ℕ → Entity → ℕ → Type 0
-IsSlot _ entity bits = HasBits entity bits
-
 abbrev pub IsSaved : ℕ → Removal → Saved → Type 0
 IsSaved _ removal saved = (saved ≡ persisted removal) × (removal.entity.index < 2 ^ 32)
 
@@ -127,6 +128,11 @@ abbrev pub baseline_value : {T : Type 0} → KeyValue T → Ends → Option Worl
 baseline_value _ _ None _ = None
 baseline_value key ends (Some world) index = value_at_index key ends world index
 
+-- The value that a loan of a component's values has at this index, if there is a loan.
+abbrev pub shown_at : {T : Type 0} → Option (Shown T) → ℕ → Option T
+shown_at None _ = None
+shown_at (Some shown) index = value_in shown.members shown.values index
+
 -- The singleton's value in the baseline, if there is one and its holder of singletons is at this index.
 abbrev pub baseline_singleton : {T : Type 0} → KeyValue T → Ends → Option World → ℕ → Option T
 baseline_singleton _ _ None _ = None
@@ -142,26 +148,66 @@ mod _ {A B : Type 0} where
     pub each : (place : ℕ) (item : A) → get_elem? from place ≡ Some item
         → (other : B) × (get_elem? to place ≡ Some other) × Related place item other
 
--- The world's entities are those that these slots stand for.
-pub record HasSlots (entities : List ℕ) (free_head : ℕ) (world : World) : Type 0 where
-  pub slots : List Entity
-  pub bits : Pairwise IsSlot slots entities
-  pub store : world.entities ≡ store_in slots free_head
+-- ---- The entities' slots
 
-abbrev pub HasEntitiesOf : Body → World → Type 0
-HasEntitiesOf body = HasSlots body.entities body.free_head
+-- What has these bits, as `bits_of` has it.
+abbrev pub entity_of : ℕ → Entity
+entity_of bits = record { version = bits / 2 ^ 32; index = bits % 2 ^ 32 }
+
+abbrev pub entities_of : List ℕ → List Entity
+entities_of [] = []
+entities_of (bits ∷ rest) = entity_of bits ∷ entities_of rest
+
+abbrev pub with_changes : List Entity → List SlotChange → List Entity
+with_changes slots [] = slots
+with_changes slots (change ∷ rest) = with_changes (set slots change.place (entity_of change.slot)) rest
+
+abbrev pub edited : List Entity → SlotEdits → List Entity
+edited slots edits = with_changes (take edits.kept slots) edits.changed ++ entities_of edits.added
+
+-- What a receiver's slots, and its free list's head, are after a snapshot: the same if it has no edits.
+abbrev pub slots_after : List Entity → Option SlotEdits → List Entity
+slots_after slots None = slots
+slots_after slots (Some edits) = edited slots edits
+
+abbrev pub head_after : ℕ → Option SlotEdits → ℕ
+head_after head None = head
+head_after _ (Some edits) = edits.free_head
+
+-- The world's entities are the store that these slots make.
+pub record HasSlots (slots : List Entity) (free_head : ℕ) (world : World) : Type 0 where
+  pub image : IsImage slots free_head
+  pub store : store_in slots free_head ≡ world.entities
 
 -- The world's entities are those last sent.
 abbrev pub HasSent : Sent → World → Type 0
-HasSent sent = HasSlots sent.entities sent.free_head
+HasSent sent = HasSlots sent.slots sent.free_head
 
--- What was last sent, once this delta is too.
+abbrev pub nothing_sent : Sent
+nothing_sent = record { state_token = 0; free_head = NO_INDEX; slots = [] }
+
+-- What was last sent, once this snapshot is too.
 abbrev pub advanced : Sent → Body → Sent
-advanced sent delta = record {
-  state_token = delta.state_token;
-  free_head = cond delta.has_entities delta.free_head sent.free_head;
-  entities = cond delta.has_entities delta.entities sent.entities;
+advanced sent body = record {
+  state_token = body.state_token;
+  free_head = head_after sent.free_head body.entities;
+  slots = slots_after sent.slots body.entities;
 }
+
+-- The world's entities are the full snapshot's.
+abbrev pub HasEntitiesOf : Body → World → Type 0
+HasEntitiesOf body = HasSent (advanced nothing_sent body)
+
+-- They are what the delta's edits make of the entities of the world before.
+pub record HasEdited (body : Body) (world now : World) : Type 0 where
+  pub was : List Entity
+  pub head : ℕ
+  pub before : HasSlots was head world
+  pub after : HasSlots (slots_after was body.entities) (head_after head body.entities) now
+
+-- The edits make these slots and this free list's head of what was last sent.
+abbrev pub MakesSlots : (last : Sent) (slots : List Entity) (free_head : ℕ) → Option SlotEdits → Type 0
+MakesSlots last slots free_head edits = (slots_after last.slots edits ≡ slots) × (head_after last.free_head edits ≡ free_head)
 
 -- The rows that `keeps` wants by their dirty flag.
 abbrev pub kept_rows : (Bool → Bool) → List Row → List Row
@@ -196,14 +242,6 @@ changed_components _ _ = []
 abbrev pub numbered : ℕ → List Storage → List Storage
 numbered _ [] = []
 numbered name (storage ∷ rest) = record storage { name = name } ∷ numbered (name + 1) rest
-
--- A delta sends the entities, and the free list's head, unless the same ones were last sent: what it has of them is
--- whether it has them, the slots' bits and the head.
-abbrev pub SendsEntities : (last : Sent) (bits : List ℕ) (free_head : ℕ) (has : Bool) (sent : List ℕ) (sent_head : ℕ)
-    → Type 0
-SendsEntities last bits free_head has sent sent_head =
-    ((has ≡ true) × (sent ≡ bits) × (sent_head ≡ free_head) × (last.entities ≡ bits → ⊥))
-    ⊎ ((has ≡ false) × (sent ≡ []) × (sent_head ≡ last.free_head) × (last.entities ≡ bits))
 
 abbrev pub first_serializer : List Entry → Entity → Option Entry
 first_serializer [] _ = None
@@ -270,19 +308,18 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
     pub storages_are : storages ≡ numbered 0 (changed_storages every)
     pub names_are : Pairwise IsNamed (changed_components components every) names
 
-  -- A delta snapshot of the world since what was last sent, at this state: the entities if they changed, and each
+  -- A delta snapshot of the world since what was last sent, at this state: how the entities changed, and each
   -- component that has dirty rows or removals, with just those.
   pub record IsDeltaOf (serializers : List Entry) (selected : Entity → Bool) (last : Sent) (state_token : ℕ) (body : Body)
       : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
     pub baseline_token : body.baseline_token ≡ last.state_token
     pub slots : List Entity
-    pub bits : List ℕ
-    pub slot_bits : Pairwise IsSlot slots bits
-    pub store : store_in slots (first_or NO_INDEX world.entities.free) ≡ world.entities
-    pub image : IsImage slots (first_or NO_INDEX world.entities.free)
-    pub entities : SendsEntities last bits (first_or NO_INDEX world.entities.free) body.has_entities body.entities body.free_head
-    pub changes : IsDeltaSoFar serializers (components_below selected world (length bits)) body.names body.storages
+    pub free_head : ℕ
+    pub has : HasSlots slots free_head world
+    pub entities : MakesSlots last slots free_head body.entities
+    pub unsent : last.slots ≡ slots → last.free_head ≡ free_head → body.entities ≡ None
+    pub changes : IsDeltaSoFar serializers (components_below selected world (length slots)) body.names body.storages
 
   abbrev pub IsStored : (serializers : List Entry) → ℕ → Component → Storage → Type 0
   IsStored serializers place component storage = IsStorageOf serializers component place storage
@@ -291,13 +328,10 @@ mod _ (baseline : Option World) (ends : Ends) (world : World) (Saves : (componen
   pub record IsCaptureOf (serializers : List Entry) (selected : Entity → Bool) (state_token : ℕ) (body : Body) : Type 0 where
     pub state_token_is : body.state_token ≡ state_token
     pub baseline_token : body.baseline_token ≡ 0
-    pub has_entities : body.has_entities ≡ true
-    pub free_head : body.free_head ≡ first_or NO_INDEX world.entities.free
-    pub slots : (slots : List Entity) × (store_in slots body.free_head ≡ world.entities)
-        × Pairwise IsSlot slots body.entities
-    pub image : IsImage slots.0 body.free_head
-    pub names : Pairwise IsNamed (components_below selected world (length body.entities)) body.names
-    pub storages : Pairwise (IsStored serializers) (components_below selected world (length body.entities)) body.storages
+    pub edits : (edits : SlotEdits) × (body.entities ≡ Some edits)
+    pub has : HasEntitiesOf body world
+    pub names : Pairwise IsNamed (components_below selected world (length (advanced nothing_sent body).slots)) body.names
+    pub storages : Pairwise (IsStored serializers) (components_below selected world (length (advanced nothing_sent body).slots)) body.storages
 
 -- What restoring a storage makes of its component: the saved removals, and either a tag's rows or what the
 -- serializer installs.
@@ -357,13 +391,13 @@ IsApplied storage Applies entities old new =
           × (new ≡ with_tag_rows entities (without_tag_removals old removals) rows))
        ⊎ ((storage.tag ≡ false) × Applies removals old new))
 
--- The world once a delta's entities are taken: if it has them, the body's, with every component's members whose entity
--- is no longer alive dropped; if not, the world as it was.
+-- The world once a delta's entities are taken: if it has edits, every component's members whose entity is no longer alive
+-- are dropped; if not, the world is as it was.
 abbrev pub TakesEntities : Body → (world pruned : World) → Type 0
-TakesEntities body world pruned =
-    ((body.has_entities ≡ true) × HasEntitiesOf body pruned × (pruned.holder ≡ world.holder) × (pruned.events ≡ world.events)
-      × AllPruned world.entities.entities pruned.entities.entities world.components pruned.components)
-    ⊎ ((body.has_entities ≡ false) × (pruned ≡ world))
+TakesEntities body world pruned = HasEdited body world pruned
+    × (((pruned.holder ≡ world.holder) × (pruned.events ≡ world.events)
+        × AllPruned world.entities.entities pruned.entities.entities world.components pruned.components)
+      ⊎ (pruned ≡ world))
 
 -- A registry brought up to date by a delta of its state: its entities taken, then each storage applied to the
 -- component of its name, and no other component changed.

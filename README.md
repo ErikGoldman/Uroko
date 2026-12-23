@@ -192,7 +192,7 @@ are `#![total]`, so each of their functions is also proved to end and never to p
 | `bit_buffer` | Reads give back the bits that were written. |
 | `codec` | Reading gives back each value as its quantizer rounds it, for any codec whose author proves the codec laws, whatever baseline each side has. |
 | `persist` | Reading gives back exactly what was written. It succeeds only on well-formed input: a frame of the expected kind, distinct non-empty names, and a body whose parts would be written as they are read. Writing refuses exactly the bodies that wouldn't read back. |
-| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. Whatever the network loses, repeats or reorders, a client's copy has what the server had at the turn of the last frame that it took. It can't refuse a later turn's frame that is a full snapshot, or a delta of just the state that it has. See the limits below. |
+| `snapshot` | A capture is exactly the registry: its entity slots, its components in index order, and each component's member rows, dirty flags, encoded values and removals. Restoring rebuilds the entities exactly and installs exactly the rows, decoded values and removals that the snapshot holds, or refuses, for reasons it names: an unknown or repeated name, a bad flag, or a destroyed component or job. So a registry restored from a snapshot is a copy of the captured one, with each value as its codec rounds it. A delta holds exactly the dirty rows and removals since the baseline and the entity slots that changed since they were last sent, and applying it merges them as adds and removes would, which brings a registry that lags behind its sender up to date. Whatever the network loses, repeats or reorders, a client's copy has what the server had at the turn of the last frame that it took. It can't refuse a later turn's frame that is a full snapshot, or a delta of just the state that it has. See the limits below. |
 | `storage` | Handles live and die as they should, and the index freed last is reused first. A column maps each entity index to its value. |
 | `erased` | A typed handle reads and writes its column at the type it was made with, without copies. |
 | `groups` | The entities that a group's sets share are exactly the front of each set, in one order. |
@@ -293,7 +293,7 @@ Proofs cover what the contracts state. Tests check the rest:
 - **Unit tests** in each crate.
 - **A differential test** (`rattle/difftest`). It runs seeded random sequences of registry operations, snapshots
   and deltas, and compares the result with a C++ reference implementation.
-- **Byte-for-byte checks of snapshots** against snapshots that the reference wrote.
+- **Byte-for-byte checks of the snapshot format**, so that it can't change unnoticed.
 - **A comparison of the debug server's answers** with the reference's (`rattle/debug_server/cpp`).
 
 ## The debugger

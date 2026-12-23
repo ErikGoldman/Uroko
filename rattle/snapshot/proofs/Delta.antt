@@ -6,13 +6,12 @@ mod Delta ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Option, Bool, List, None, Some, inl, inr, ◌≤◌, [], ◌∷◌, cond, true, false, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌<◌, take, length, refl
 from Rattle.snapshot.crate.needs use
-    slot_bits-loop-index-preserved-goal, slot_bits-returns-goal, are_bits_of-loop-index-preserved-goal, are_bits_of-returns-goal,
     capture_delta-loop-index-preserved-goal, capture_delta-returns-goal
 from Rattle.snapshot.specs.Lemmas.Pairs use paired_all
-from Rattle.snapshot.specs use selects, HasSent, IsDeltaOf, SendsEntities
+from Rattle.snapshot.specs use selects, HasSent, HasSlots, IsDeltaOf
 from Rattle.persist.specs use Body
 from Rattle.snapshot.specs.Lemmas.Pairs use listed_saved, listed_skipped, below_count, below_past_the_last, no_component, own_component, paired_taken, some_component
-from Rattle.snapshot.specs use IsSlot, component_at, components_below, Entry, listed
+from Rattle.snapshot.specs use component_at, components_below, Entry, listed
 from Rattle.registry.specs use id_if_some
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.persist.contracts use rows-Rows-read-Hidden
@@ -27,50 +26,6 @@ from native.List use get_elem?
 from native.Nat use mod-eq_of_lt
 from RattleLanguage.Target use address_space
 from std.Path use ap, subst, sym, ◌∙◌
-
--- ---- Slots and their bits
-
-wraps_not : (index count space : ℕ) → index < count → count < space → (index + 1) % space ≡ index + 1
-wraps_not index count space inside fits = mod-eq_of_lt (omega only (inside, fits))
-
-pub slot_bits-loop-index-preserved {𝓁} : slot_bits-loop-index-preserved-goal {𝓁}
-slot_bits-loop-index-preserved known =
-    let slots = known.args.slots.now in
-    let index = known.loop-index.index in
-    subst (λ count. Pairwise IsSlot (take count slots) known.borrow-push.new)
-      (sym (wraps_not index known.len-2.result (address_space known.target) known.loop-index-test.is known.len-2.range))
-      (subst (Pairwise IsSlot (take (index + 1) slots)) (sym known.push.ensures.value)
-        (paired_taken IsSlot slots index known.element-slots.value known.loop-index.bits known.to_bits.result known.element-slots.is known.loop-index.invariant
-          (known.to_bits.ensures.value, known.to_bits.ensures.index_fits)))
-
-pub slot_bits-returns {𝓁} : slot_bits-returns-goal {𝓁}
-slot_bits-returns known =
-    let slots = known.args.slots.now in
-    let every : known.loop-index.index ≡ length slots = omega only (known.loop-index.is-between, known.loop-index-test.is, known.len-2.ensures.value) in
-    paired_all IsSlot slots known.loop-index.bits (subst (λ count. Pairwise IsSlot (take count slots) known.loop-index.bits) every known.loop-index.invariant)
-
-pub are_bits_of-loop-index-preserved {𝓁} : are_bits_of-loop-index-preserved-goal {𝓁}
-are_bits_of-loop-index-preserved known =
-    let slots = known.args.slots.now in
-    let bits = known.args.bits.now in
-    let index = known.loop-index.index in
-    let (lengths, so_far) = known.loop-index.invariant in
-    (lengths, subst (λ count. Pairwise IsSlot (take count slots) (take count bits))
-      (sym (wraps_not index known.len-3.result (address_space known.target) known.loop-index-test.is known.len-3.range))
-      (subst (Pairwise IsSlot (take (index + 1) slots)) (sym (take_next bits index known.element-bits.value known.element-bits.is))
-        (paired_taken IsSlot slots index known.element-slots.value (take index bits) known.element-bits.value known.element-slots.is so_far
-          (sym known.if-to_bits-bits.is ∙ known.to_bits.ensures.value, known.to_bits.ensures.index_fits))))
-
-pub are_bits_of-returns {𝓁} : are_bits_of-returns-goal {𝓁}
-are_bits_of-returns known =
-    let slots = known.args.slots.now in
-    let bits = known.args.bits.now in
-    let (lengths, so_far) = known.loop-index.invariant in
-    let every : known.loop-index.index ≡ length slots = omega only (known.loop-index.is-between, known.loop-index-test.is, known.len-3.ensures.value) in
-    let all : Pairwise IsSlot (take (length slots) slots) bits =
-      subst (Pairwise IsSlot (take (length slots) slots)) (ap (λ count. take count bits) lengths ∙ take_all bits)
-        (subst (λ count. Pairwise IsSlot (take count slots) (take count bits)) every so_far) in
-    (λ _. paired_all IsSlot slots bits all, λ _. refl)
 
 -- Lists of storages a storage at a time.
 pub changed_pushed : (every : List Storage) (storage : Storage)
@@ -160,7 +115,7 @@ mod _ (baseline : Option World) (ends : Ends) (world : World)
             (sym (components_pushed components so_far.every component storage lengths ∙ grind only unchanged)) so_far.names_are;
       }
 
--- The slots and the changed components so far are all of them, and sent_entities says what the delta has of the
+-- The slots and the changed components so far are all of them, and slot_edits says what the delta has of the
 -- entities.
 pub capture_delta-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-rows-Rows-read : rows-Rows-read-Hidden {𝓁}⦄
     → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → capture_delta-returns-goal {𝓁}
@@ -170,22 +125,18 @@ capture_delta-returns generics known body is_ok =
     let last = known.args.last.now in
     let slots = known.entity_slots-slots.result.now in
     let so_far = known.loop-index.invariant in
-    let sent = known.sent_entities-has_entities.result in
-    let (bits, all_slots, sends) = known.sent_entities-has_entities.ensures.value in
     let end = known.component_index_end.result in
     let at_end : known.loop-index.index ≡ end = grind only (known.loop-index.is-between, known.loop-index-test.is) in
-    let used : length bits ≡ world.entities.used = all_slots.count ∙ known.entity_slots-slots.ensures.used in
-    let every_component : components_below selected world known.loop-index.index ≡ components_below selected world (length bits) =
+    let used : length slots ≡ world.entities.used = known.entity_slots-slots.ensures.used in
+    let every_component : components_below selected world known.loop-index.index ≡ components_below selected world (length slots) =
         ap (components_below selected world) at_end
-        ∙ sym (below_past_the_last selected world end (length bits - end) (length bits)
+        ∙ sym (below_past_the_last selected world end (length slots - end) (length slots)
             (omega only (used, known.component_index_end.ensures.bounded))
             (λ index after before. known.component_index_end.ensures.passes_none index after (omega only (before, used)))) in
     let literal : Body = record {
       state_token = known.args.state_token;
       baseline_token = last.state_token;
-      has_entities = sent.0;
-      free_head = sent.1;
-      entities = sent.2;
+      entities = known.slot_edits-entities.result;
       names = known.loop-index.names;
       storages = known.loop-index.storages;
     } in
@@ -194,11 +145,11 @@ capture_delta-returns generics known body is_ok =
       state_token_is = refl;
       baseline_token = refl;
       slots = slots;
-      bits = bits;
-      slot_bits = all_slots;
-      store = known.entity_slots-slots.ensures.image;
-      image = known.entity_slots-slots.ensures.valid;
-      entities = subst (λ head. SendsEntities last bits head sent.0 sent.2 sent.1) known.first_free.ensures.value sends;
+      free_head = known.first_free.result;
+      has = subst (λ head. HasSlots slots head world) (sym known.first_free.ensures.value)
+        (record { image = known.entity_slots-slots.ensures.valid; store = known.entity_slots-slots.ensures.image });
+      entities = known.slot_edits-entities.ensures.makes;
+      unsent = known.slot_edits-entities.ensures.unsent;
       changes = subst (λ them. IsDeltaSoFar (Some known.args.baseline.now) known.this-call.ends world (generics.T-Serializers.Saves known.args.serializers.now known.this-call.ends world)
           (generics.T-Serializers.entries known.args.serializers.now) them known.loop-index.names known.loop-index.storages)
         every_component so_far.1;

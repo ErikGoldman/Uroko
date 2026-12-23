@@ -22,13 +22,13 @@ pub struct Row {
 pub trait Payload {
     ghost bits: { Self → specs.Ends → List Bool };
     /// What writing it needs.
-    ghost can_write: { Self → Type 0 } = { λ _. ⊤ };
+    ghost can_write: { Self → specs.Ends → Type 0 } = { λ _ _. ⊤ };
 
     /// What having written it shows.
     ghost wrote: { Self → specs.Ends → Type 0 } = { λ _ _. ⊤ };
 
     fn write(&self, out: &mut BitBuffer)
-        requires { can_write self.now }
+        requires { can_write self.now this-call.ends }
         ensures writes { out.new ≡ specs.append out.old (bits self.now this-call.ends) }
         ensures wrote { wrote self.now this-call.ends };
 }
@@ -144,7 +144,7 @@ impl Rows {
     }
 
     pub fn push_value<P: Payload>(&mut self, index: u32, dirty: bool, value: &P)
-        requires { P-Payload.can_write value.now }
+        requires { P-Payload.can_write value.now this-call.ends }
         ensures wrote { P-Payload.wrote value.now this-call.ends }
         ensures adds {
             self.new ≡ self.old ++ [ record {

@@ -1,6 +1,7 @@
 pub mod Histories
 pub mod Places
 pub mod Lists
+pub mod Images
 pub mod Reuse
 pub mod Versions
 pub mod Values

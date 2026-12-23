@@ -62,11 +62,7 @@ tracker-impl-DirtySnapshotTracker-T-S-W-write_full-returns-clause-writes generic
               paired = way.show_valid.ensures.paired;
               like = known.restore.ensures.like way.in-Ok-restore.field-0 way.in-Ok-restore.is;
             },
-            (λ i. record {
-              state_token = known.of-sent.ensures.token i;
-              free_head = known.of-sent.ensures.head i;
-              entities = known.of-sent.ensures.entities i;
-            }),
+            known.of-sent.ensures.value,
             ap (λ it. it.tracked) known.end-self ∙ way.self-tracked-is);
         }
       | inr way ↦ record {
