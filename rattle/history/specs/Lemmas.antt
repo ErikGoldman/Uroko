@@ -3,3 +3,4 @@ pub mod Lists
 pub mod Recording
 pub mod Framing
 pub mod Keeping
+pub mod Fitting

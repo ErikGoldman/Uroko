@@ -1,0 +1,82 @@
+-- A registry takes the rows and removals of an image that fits it, and a recorded one fits.
+
+mod Fitting where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, inl, inr, length, refl, true, ℕ, ◌++◌, ◌≡◌, ◌≢◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.history.specs use
+    AllFit, AreListsOf, ColumnFits, Entities, Entity, IsSetImage, KeyValue, Role, Serves, SetBlocks, SetFits, Singleton, World,
+    component_at, joined, set_of
+from Rattle.registry.specs use
+    AreLive, Component, IsHeldSet, RemovalsFresh, RowsFresh, latest_in, removed_indices, singleton_at
+from Rattle.registry.types use registry-restore-Row as Row
+from Rattle.storage.specs.Lemmas.Lists use at_pushed, eqb_itself, is_in_at, place_of_at
+from Rattle.storage.specs.Lists use NoneTwice
+from Rattle.storage.specs.Sets use Set
+from Rattle.storage.types use sparse_set-Removal as Removal
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+one_place : (list : List ℕ) (n place other : ℕ) → NoneTwice list → get_elem? list place ≡ Some n → get_elem? list other ≡ Some n → place ≡ other
+one_place list n place other distinct at at' =
+    grind only (place_of_at list n place distinct at, place_of_at list n other distinct at')
+
+index_at : (removals : List Removal) (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
+    → get_elem? (removed_indices removals) place ≡ Some removal.entity.index
+index_at [] _ _ at = absurd (grind only at)
+index_at (_ ∷ _) zero _ at = ap (λ (it : Option Removal). elim it [ None ↦ None | Some removal ↦ Some removal.entity.index ]) at
+index_at (_ ∷ rest) (suc place) removal at = index_at rest place removal at
+
+pub rows_fit : (entities : Entities) (image : SetBlocks) (rows : List Row) (removals : List Removal) → SetFits entities image
+    → AreListsOf rows removals image → RowsFresh entities rows × RemovalsFresh removals
+rows_fit entities image rows removals (valid, live) ((_, _, are), removals_are) =
+    (λ place row at.
+      let member = (are.each place row at).0 in
+      let is_live = live row.index (is_in_at (joined image.0) place member) in
+      (grind only is_live, λ earlier other below at' same.
+        let member' = subst (λ n. get_elem? (joined image.0) earlier ≡ Some n) same (are.each earlier other at').0 in
+        absurd (omega only (below, one_place (joined image.0) row.index earlier place valid.distinct member' member))),
+      λ place removal at.
+        let index = of_removal place removal at in
+        (λ reserved. absurd (omega only (valid.removed_in_range removal.entity.index (is_in_at (removed_indices (joined image.1.1)) place index), reserved)),
+          λ earlier other below at' same.
+            let index' = subst (λ n. get_elem? (removed_indices (joined image.1.1)) earlier ≡ Some n) same (of_removal earlier other at') in
+            absurd (omega only (below, one_place (removed_indices (joined image.1.1)) removal.entity.index earlier place valid.removed_once index' index))))
+  where
+    of_removal : (place : ℕ) (removal : Removal) → get_elem? removals place ≡ Some removal
+        → get_elem? (removed_indices (joined image.1.1)) place ≡ Some removal.entity.index
+    of_removal place removal at = index_at (joined image.1.1) place removal (ap (λ them. get_elem? them place) (sym removals_are) ∙ at)
+
+pub fit_pushed : (entities : Entities) (sets : List SetBlocks) (image : SetBlocks) → AllFit entities sets → SetFits entities image
+    → AllFit entities (sets ++ [ image ])
+fit_pushed entities sets image so_far fits place set at = elim (at_pushed sets image place set at) [
+    | inl (_, same) ↦ subst (SetFits entities) (sym same) fits
+    | inr old ↦ so_far place set old
+  ]
+
+none_removed : (removals : List Removal) → latest_in removals ≡ (λ _. None) → removals ≡ []
+none_removed [] _ = refl
+none_removed (first ∷ rest) none =
+    absurd (grind only (sym (ap (λ it. cond it (Some first) (latest_in rest first.entity.index)) (eqb_itself first.entity.index))
+      ∙ ap (λ latest. latest first.entity.index) none))
+
+-- What a recorder takes of a component fits the registry that it is taken from.
+pub column_fits : {T : Type 0} (key : KeyValue T) (role : Role) (world : World) (set : Set) (image : SetBlocks) (values : List (List T))
+    → Serves key role world → IsSetImage image → set_of image ≡ set → AreLive world.entities.entities set.members
+    → (singleton_at world key.id ≡ Some true → IsHeldSet world.holder set) → length (joined values) ≡ length set.members
+    → ColumnFits role world.entities.entities world.holder (image, values)
+column_fits key role world set image values serves valid is live held as_many = record {
+  set = (valid, subst (λ (it : Set). AreLive world.entities.entities it.members) (sym is) live);
+  a_value_each = as_many ∙ ap (λ (it : Set). length it.members) (sym is);
+  held = λ single.
+    let (members, removals) = subst (IsHeldSet world.holder) (sym is) (held (single_at single)) in
+    (members, none_removed (joined image.1.1) removals);
+}
+  where
+    single_at : role ≡ Singleton → singleton_at world key.id ≡ Some true
+    single_at single = go (component_at world key.id) refl
+      where
+        go : (at : Option Component) → component_at world key.id ≡ at → singleton_at world key.id ≡ Some true
+        go None none = absurd (grind only (serves, none))
+        go (Some component) at = grind only (serves, at, single)

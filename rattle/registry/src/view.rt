@@ -374,6 +374,7 @@ impl<'a, T> Read<'a, T> {
     /// Every member's value, by position, for a loop that needs no other component.
     pub fn values(&self) -> &'a [T]
         ensures { result.now ≡ self.now.values }
+        ensures paired { length result.now ≡ length self.now.members }
     {
         self.values
     }

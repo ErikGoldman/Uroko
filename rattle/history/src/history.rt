@@ -49,6 +49,7 @@ impl<R: Recorders> Model for History<R> {
 impl<R: Recorders> History<R> {
     pub fn new(recorders: R, limit: Limit) -> History<R>
         ensures { result ≡ record { recorders = recorders; limit = limit; entries = [] } }
+        ensures restorable { (holder : _) → specs.AreRestorable R-Recorders.ImagesFit holder result.entries }
     {
         History { recorders, limit, entries: VecDeque::new() }
     }
@@ -81,6 +82,10 @@ impl<R: Recorders> History<R> {
               × specs.IsFrame (R-Recorders.has self.old.recorders) (R-Recorders.AreImages self.old.recorders this-call.ends) registry.now frame
               × specs.KeepsNewest self.old.limit frame self.old.entries self.new.entries
         }
+        ensures restorable {
+            specs.AreRestorable R-Recorders.ImagesFit registry.now.holder self.old.entries
+            → specs.AreRestorable R-Recorders.ImagesFit registry.now.holder self.new.entries
+        }
     {
         let nothing = Frame::nothing();
         let newest = before(&self.entries, self.entries.len(), &nothing);
@@ -99,7 +104,11 @@ impl<R: Recorders> History<R> {
     #[partial]
     pub fn rewind(&self, registry: &mut Registry, place: usize) -> Result<(), RewindError>
         ensures refused { (error : _) → result ≡ Err error → error ≢ types.Damaged → registry.new ≡ registry.old }
+        ensures undamaged {
+            specs.AreRestorable R-Recorders.ImagesFit registry.old.holder self.now.entries → result ≢ Err types.Damaged
+        }
         ensures kinds { specs.SameKinds registry.old registry.new }
+        ensures holder { registry.new.holder ≡ registry.old.holder }
         ensures rewinds {
             (done : _) → result ≡ Ok done → (frame : _) × (get_elem? (specs.frames_of self.now.entries) place ≡ Some frame)
               × specs.IsFrame (R-Recorders.has self.now.recorders) (R-Recorders.AreImages self.now.recorders this-call.ends) registry.new frame
@@ -114,6 +123,10 @@ impl<R: Recorders> History<R> {
     pub fn forget_after(&mut self, place: usize)
         ensures settings { (self.new.recorders ≡ self.old.recorders) × (self.new.limit ≡ self.old.limit) }
         ensures { specs.frames_of self.new.entries ≡ take (place + 1) (specs.frames_of self.old.entries) }
+        ensures restorable {
+            (holder : _) → specs.AreRestorable R-Recorders.ImagesFit holder self.old.entries
+            → specs.AreRestorable R-Recorders.ImagesFit holder self.new.entries
+        }
     {
         if place >= self.entries.len() {
             return;

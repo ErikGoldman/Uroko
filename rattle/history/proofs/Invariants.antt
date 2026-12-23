@@ -12,7 +12,7 @@ from Rattle.history.crate.given use
     saved-names-given, saved-write_frames-given, saved-read_frames-given
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.history.specs use
-    AreTagSets, EncodesFrame, EncodesParts, RowsTo, SameButSets, TagsTo, frames_of, named, no_frame, get_or, joined, next_place
+    AllFit, AreTagSets, EncodesFrame, EncodesParts, RowsTo, SameButSets, TagsTo, frames_of, named, no_frame, get_or, joined, next_place
 from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
 from Rattle.history.specs.Lemmas.Keeping use RoomLeft
 from Rattle.history.specs.Lemmas.Lists use ReadTo, WrittenTo
@@ -84,7 +84,8 @@ frame-recorded_tags generics = record {
 
 abbrev pub frame-tag_sets {𝓁} : frame-tag_sets-given {𝓁, _}
 frame-tag_sets = record {
-  loop-place = λ now. AreTagSets now.args.registry.now now.args.tags.now now.sets now.place × (length now.sets ≡ now.place);
+  loop-place = λ now. AreTagSets now.args.registry.now now.args.tags.now now.sets now.place × (length now.sets ≡ now.place)
+      × AllFit now.args.registry.now.entities.entities now.sets;
 }
 
 abbrev pub frame-restore_tags {𝓁} : frame-restore_tags-given {𝓁, _}

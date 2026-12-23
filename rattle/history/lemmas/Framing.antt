@@ -120,6 +120,7 @@ pub same_steps : (first second third : World) → SameButSets first second → S
 same_steps first second third one two = record {
   kinds = λ id. two.kinds id ∙ one.kinds id;
   entities = two.entities ∙ one.entities;
+  holder = two.holder ∙ one.holder;
   events = two.events ∙ one.events;
 }
 

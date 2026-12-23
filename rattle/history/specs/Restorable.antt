@@ -1,0 +1,42 @@
+-- What a frame has to be for `rewind` not to find it damaged. A recorded one always is; a file can hold any.
+
+from RattleGenerated.Prelude use List, Some, [], length, ℕ, ◌≡◌, ◌∷◌
+from Rattle.history.specs.Frames use FrameOf
+from Rattle.history.specs.Histories use EntryOf, frames_of
+from Rattle.history.specs.Recording use ColumnBlocks, Entity, Role, SetBlocks, Singleton, joined
+from Rattle.registry.specs use AreIndices, AreLive, NoneTwice, removed_indices
+from native.List use get_elem?
+pub from Rattle.storage.specs use Entities, IsImage, entities_in
+
+-- The image of some set.
+pub record IsSetImage (image : SetBlocks) : Type 0 where
+  pub paired : length (joined image.1.0) ≡ length (joined image.0)
+  pub distinct : NoneTwice (joined image.0)
+  pub removed_once : NoneTwice (removed_indices (joined image.1.1))
+  pub removed_in_range : AreIndices (removed_indices (joined image.1.1))
+
+abbrev pub SetFits : Entities → SetBlocks → Type 0
+SetFits entities image = IsSetImage image × AreLive entities (joined image.0)
+
+-- What a singleton's image is like: only the holder is a member, and it never left.
+abbrev pub IsHeldImage : Entity → SetBlocks → Type 0
+IsHeldImage holder image = (joined image.0 ≡ [ holder.index ]) × (joined image.1.1 ≡ [])
+
+pub record ColumnFits {T : Type 0} (role : Role) (entities : Entities) (holder : Entity) (image : ColumnBlocks T) : Type 0 where
+  pub set : SetFits entities image.0
+  pub a_value_each : length (joined image.1) ≡ length (joined image.0.0)
+  pub held : role ≡ Singleton → IsHeldImage holder image.0
+
+abbrev pub AllFit : Entities → List SetBlocks → Type 0
+AllFit entities sets = (place : ℕ) (set : SetBlocks) → get_elem? sets place ≡ Some set → SetFits entities set
+
+mod _ {I : Type 0} (ImagesFit : Entities → Entity → I → Type 0) (holder : Entity) where
+  -- A frame that any registry with this holder of singletons, and the frame's components, can be put back to.
+  pub record IsRestorable (frame : FrameOf I) : Type 0 where
+    pub store : IsImage (joined frame.lists.0) frame.first_free
+    pub tag_sets : AllFit (entities_in (joined frame.lists.0)) frame.lists.1.1.1.0
+    pub a_set_each : length frame.lists.1.1.1.0 ≡ length (joined frame.lists.1.1.0)
+    pub images : ImagesFit (entities_in (joined frame.lists.0)) holder frame.lists.1.1.1.1
+
+  abbrev pub AreRestorable : List (EntryOf I) → Type 0
+  AreRestorable entries = (place : ℕ) (frame : FrameOf I) → get_elem? (frames_of entries) place ≡ Some frame → IsRestorable frame

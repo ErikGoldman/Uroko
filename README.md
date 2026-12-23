@@ -215,7 +215,8 @@ crate's `src/`, and the definitions they use are in its `specs/`.
 - **What a history can't see:** a value's `Recorded` law covers what its contract says that it is made of. State behind a shared
   reference, or outside the registry, isn't in a frame.
 - **Damaged frames:** `rewind` checks a frame while it installs it, since a file can hold anything. If it returns `Damaged`, the
-  registry may be left partly restored. That a frame that was really recorded is never `Damaged` isn't proved. `stress` checks it.
+  registry may be left partly restored. A frame that was recorded is proved never to be `Damaged` in the registry that it was
+  recorded from. A loaded one is as good as the history that was saved, but nothing is promised of a file that `save` didn't write.
 - **Jobs:** a frame doesn't have the jobs, which are code. Rewinding leaves them as they are.
 - **The call of a job's body:** in `run_jobs`, a receipt proves that the function it was made with was called. That
   this function is the job's body is proved of each typed job's turn, but not that the turn is the job's.

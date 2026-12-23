@@ -8,8 +8,8 @@ from RattleGenerated.Prelude use
 from Prim.Native.Nat use suc
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, has_some, same_or_not
 from Rattle.registry.specs use
-    Component, Entity, IsEach, IsRegistry, Keeps, Matches, NoneTwice, WalksAll, FindsAt, HasPositions, World, alive, walk_at, component_at, contains, indices_of, kind_if_some,
-    members_at
+    Component, Entity, IsEach, IsRegistry, Keeps, Matches, NoneTwice, WalksAll, FindsAt, HasPositions, World, alive, walk_at, component_at, contains, indices_of, is_singleton, kind_if_some,
+    members_at, singleton_if_some, IsHeldSet
 from Rattle.registry.specs.Lemmas.Worlds use found_at, is_live_of, member_is_live, one_alive
 from Rattle.storage.specs.Sets use Set
 from Rattle.registry.crate.proofs.Visits use InPrefix, Visited, at_is_alive, at_is_dead, both, kept, matches_alive, no_earlier, skipped
@@ -137,6 +137,16 @@ registry-impl-Registry-4-entities_with-returns-clause-alive known member is_memb
     let set = known.entities.result.now in
     let of_id : members_at world known.args.id ≡ Some set = grind only (known.component_at.ensures.value, known.in-Some.is, known.entities.ensures.value) in
     member_is_live world valid known.args.id set of_id member is_member
+
+pub registry-impl-Registry-4-entities_with-returns-clause-held {𝓁} : needs.registry-impl-Registry-4-entities_with-returns-clause-held-goal {𝓁}
+registry-impl-Registry-4-entities_with-returns-clause-held known single =
+    let world = known.args.self.now in
+    let valid = subst IsRegistry (sym known.fields_of-self.is) known.invariant_of-self.valid in
+    let component = known.in-Some.field-0.now in
+    let at : component_at world known.args.id ≡ Some component = grind only (known.component_at.ensures.value, known.in-Some.is) in
+    let is_single : is_singleton component.role ≡ true = grind only (sym (ap singleton_if_some at) ∙ single) in
+    subst (IsHeldSet world.holder) (sym known.entities.ensures.value)
+      (valid.singletons_held known.args.id.index component (found_at world known.args.id component at).0 is_single)
 
 pub registry-impl-Registry-2-member_entity-live_at-requires {𝓁} : needs.registry-impl-Registry-2-member_entity-live_at-requires-goal {𝓁}
 registry-impl-Registry-2-member_entity-live_at-requires known =

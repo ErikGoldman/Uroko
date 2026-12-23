@@ -677,6 +677,7 @@ impl Registry {
         requires { specs.IsComponent self.now id }
         ensures { Some result.now ≡ specs.members_at self.now id }
         ensures alive { specs.AreLive self.now.entities.entities result.now.members }
+        ensures held { specs.singleton_at self.now id ≡ Some true → specs.IsHeldSet self.now.holder result.now }
     {
         let _ = &self.components;
         match self.component_at(id) {

@@ -35,6 +35,7 @@ AreTagSets world tags sets count = (place : ℕ) (tag : Entity) (set : SetBlocks
 pub record SameButSets (old new : World) : Type 0 where
   pub kinds : SameKinds old new
   pub entities : new.entities ≡ old.entities
+  pub holder : new.holder ≡ old.holder
   pub events : new.events ≡ old.events
 
 abbrev pub ListsOf : Type 0 → Type 0

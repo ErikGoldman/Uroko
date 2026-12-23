@@ -7,9 +7,9 @@ use Rattle.history.crate.needs as needs
 from RattleGenerated.Prelude use List, None, Ok, Option, Some, [], drop, inl, inr, length, min, refl, take, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.core.specs.Sequences.Slice use Gets, HasAt
-from Rattle.history.specs use EntryOf, HistoryOf, IsFrame, KeepsFrom, KeepsNewest, frames_of, time_if_some
+from Rattle.history.specs use EntryOf, HistoryOf, IsFrame, IsRestorable, KeepsFrom, KeepsNewest, frames_of, time_if_some
 from Rattle.history.specs.Lemmas.Keeping use
-    RoomLeft, all_room, as_many_frames, before_is, drop_more, frame_added, frame_at, frames_taken, keeps_all, keeps_these, no_frame, none_last, one_before, room_more, without_last
+    RoomLeft, all_room, as_many_frames, before_is, drop_more, frame_added, frame_at, frames_taken, holds_of_kept, in_taken, keeps_all, keeps_these, no_frame, none_last, one_before, room_more, without_last
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
 from RattleLanguage.Target use address_space
@@ -190,3 +190,31 @@ history-impl-History-R-forget_after-returns-clause-unnamed-2 generics known =
     ap (λ (it : HistoryOf _ _). frames_of it.entries) known.end-self ∙ same
     ∙ ap frames_of known.truncate.ensures.value ∙ frames_taken (known.args.place + 1) was.entries
     ∙ ap (λ (it : HistoryOf _ _). take (known.args.place + 1) (frames_of it.entries)) (sym was.is)
+
+-- ---- Every frame that was recorded can be put back
+
+pub history-impl-History-R-record-returns-clause-restorable {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-record-returns-clause-restorable-goal {𝓁}
+unfolding history-impl-History-R-record-returns-clause-records
+history-impl-History-R-record-returns-clause-restorable generics known before =
+    let Holds = IsRestorable generics.R-Recorders.ImagesFit known.args.registry.now.holder in
+    let (frame, _, _, keeps) = history-impl-History-R-record-returns-clause-records generics known tt refl in
+    holds_of_kept Holds known.args.self.old.limit frame known.args.self.old.entries known.args.self.new.entries keeps before
+      (known.take_frame-frame.ensures.restorable known.in_ok-frame.field-0 known.in_ok-frame.is)
+
+pub history-impl-History-R-rewind-returns-clause-undamaged {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-rewind-returns-clause-undamaged-goal {𝓁}
+history-impl-History-R-rewind-returns-clause-undamaged generics known all is =
+    let was = known.fields_of-self in
+    let entry = known.in-Some.field-0.now in
+    let at = got was.entries known.args.place known.get-entry.result known.get-entry.ensures.value known.in-Some.field-0 known.in-Some.is in
+    known.restore_frame.ensures.damaged is
+      (all known.args.place known.fields_of-entry.frame
+        (ap (λ (it : HistoryOf _ _). get_elem? (frames_of it.entries) known.args.place) was.is ∙ frame_at was.entries known.args.place entry at
+          ∙ ap (λ (it : EntryOf _). Some it.frame) known.fields_of-entry.is))
+
+pub history-impl-History-R-forget_after-returns-clause-restorable {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄ → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.history-impl-History-R-forget_after-returns-clause-restorable-goal {𝓁}
+history-impl-History-R-forget_after-returns-clause-restorable generics known _ before place frame at =
+    let taken = history-impl-History-R-forget_after-returns-clause-unnamed-2 generics known in
+    before place frame (in_taken (frames_of known.args.self.old.entries) (known.args.place + 1) place frame (ap (λ them. get_elem? them place) (sym taken) ∙ at))

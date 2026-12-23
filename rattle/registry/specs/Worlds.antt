@@ -106,8 +106,11 @@ IsFreeName world name = (index : ℕ) (component : Component)
 -- ---- What is always so
 
 -- A singleton is on the holder and nothing else, and never leaves it.
+abbrev pub IsHeldSet : Entity → Set → Type 0
+IsHeldSet holder set = (set.members ≡ [ holder.index ]) × (set.removals ≡ (λ _. None))
+
 abbrev pub IsHeldBy : Entity → Component → Type 0
-IsHeldBy holder component = (component.entities.members ≡ [ holder.index ]) × (component.entities.removals ≡ (λ _. None))
+IsHeldBy holder component = IsHeldSet holder component.entities
 
 pub record IsRegistry (world : World) : Type 0 where
   pub registered : (index : ℕ) (component : Component) → world.components index ≡ Some component

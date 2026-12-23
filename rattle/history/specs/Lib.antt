@@ -4,8 +4,10 @@ pub mod Recording
 pub mod Frames
 pub mod Format
 pub mod Histories
+pub mod Restorable
 pub from Bits use *
 pub from Recording use *
 pub from Frames use *
 pub from Format use *
 pub from Histories use *
+pub from Restorable use *

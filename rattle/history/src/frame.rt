@@ -71,7 +71,8 @@ pub enum RewindError {
     WrongKeys,
     /// The frame lacks a component that the registry has now, or an entity that a job or singleton is on.
     OtherComponents,
-    /// The frame is of no registry. A file can have such a frame, and the registry has part of it now.
+    /// The frame is of no registry, and this one has part of it now. Only a file can have such a frame: a recorded one is
+    /// proved never to be `Damaged`.
     Damaged,
 }
 
@@ -97,6 +98,7 @@ fn recorded_tags<R: Recorders>(recorders: &R, registry: &Registry) -> Result<Vec
 fn tag_sets(registry: &Registry, tags: &[Entity], previous: &[SetImage]) -> Vec<SetImage>
     requires { (place : ℕ) (tag : _) → get_elem? tags.now place ≡ Some tag → specs.IsTag registry.now tag }
     ensures { specs.AreTagSets registry.now tags.now result (length tags.now) × (length result ≡ length tags.now) }
+    ensures fit { specs.AllFit registry.now.entities.entities result }
 {
     let nothing = <SetImage as Image>::nothing();
     let mut sets: Vec<SetImage> = Vec::with_capacity(tags.len());
@@ -112,6 +114,7 @@ pub(crate) fn take_frame<R: Recorders>(recorders: &R, registry: &Registry, time:
         (frame : _) → result ≡ Ok frame
         → (frame.time ≡ time) × specs.IsFrame (R-Recorders.has recorders.now) (R-Recorders.AreImages recorders.now this-call.ends) registry.now frame
     }
+    ensures restorable { (frame : _) → result ≡ Ok frame → specs.IsRestorable R-Recorders.ImagesFit registry.now.holder frame }
 {
     if !recorders.are_for(registry) {
         return Err(RecordError::WrongKeys);
@@ -143,6 +146,9 @@ fn restore_tags(registry: &mut Registry, tags: &[Entity], sets: &[SetImage]) -> 
     }
     ensures same { specs.SameButSets registry.old registry.new }
     ensures restores { result ≡ true → specs.AreTagSets registry.new tags.now sets.now (length tags.now) × (length sets.now ≡ length tags.now) }
+    ensures unfit {
+        result ≡ false → length sets.now ≡ length tags.now → ¬ specs.AllFit registry.old.entities.entities sets.now
+    }
 {
     if sets.len() != tags.len() {
         return false;
@@ -160,7 +166,9 @@ fn restore_tags(registry: &mut Registry, tags: &[Entity], sets: &[SetImage]) -> 
 #[partial]
 pub(crate) fn restore_frame<R: Recorders>(recorders: &R, registry: &mut Registry, frame: &Frame<R::Images>) -> Result<(), RewindError>
     ensures refused { (error : _) → result ≡ Err error → error ≢ types.Damaged → registry.new ≡ registry.old }
+    ensures damaged { result ≡ Err types.Damaged → ¬ specs.IsRestorable R-Recorders.ImagesFit registry.old.holder frame.now }
     ensures kinds { specs.SameKinds registry.old registry.new }
+    ensures holder { registry.new.holder ≡ registry.old.holder }
     ensures restores {
         (done : _) → result ≡ Ok done
         → specs.IsFrame (R-Recorders.has recorders.now) (R-Recorders.AreImages recorders.now this-call.ends) registry.new frame.now

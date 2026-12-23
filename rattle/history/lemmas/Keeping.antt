@@ -6,9 +6,10 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, false, leb, length, min, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌, inl, inr, ⊤
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
-from Rattle.history.specs use EntryOf, Fits, FrameOf, KeepsFrom, after_each, frame_before, frames_of, get_or, left_after, total_bytes
+from Rattle.history.specs use EntryOf, Fits, FrameOf, KeepsFrom, KeepsNewest, after_each, frame_before, frames_of, get_or, left_after, total_bytes
 from Rattle.history.specs.Lemmas.Lists use drop_at, take_snoc
 from Rattle.registry.specs.Lemmas.Listing use before_or_past
+from Rattle.storage.specs.Lemmas.Lists use at_pushed
 from Rattle.history.types use Bytes, Time, history-Limit as Limit
 from native.List use get_elem?, take_of_length-le
 from std.Path use ap, subst, sym, ◌∙◌
@@ -193,3 +194,30 @@ last_is [] (suc _) nothing within = absurd (omega only within)
 last_is (first ∷ rest) (suc zero) nothing _ = refl
 last_is (first ∷ rest) (suc (suc place)) nothing within =
     last_is rest (suc place) first (omega only within) ∙ get_or_inside rest place first nothing (omega only within)
+
+-- ---- What holds of every frame
+
+pub in_taken : {A : Type 0} (items : List A) (count place : ℕ) (item : A) → get_elem? (take count items) place ≡ Some item
+    → get_elem? items place ≡ Some item
+in_taken _ zero _ _ at = absurd (grind only at)
+in_taken [] (suc _) _ _ at = absurd (grind only at)
+in_taken (_ ∷ _) (suc _) zero _ at = at
+in_taken (_ ∷ rest) (suc count) (suc place) item at = in_taken rest count place item at
+
+mod _ {I : Type 0} where
+  in_dropped : (count : ℕ) (entries : List (EntryOf I)) (place : ℕ) (frame : FrameOf I) → get_elem? (frames_of (drop count entries)) place ≡ Some frame
+      → (was : ℕ) × (get_elem? (frames_of entries) was ≡ Some frame)
+  in_dropped zero _ place _ at = (place, at)
+  in_dropped (suc _) [] _ _ at = absurd (grind only at)
+  in_dropped (suc count) (_ ∷ rest) place frame at = let (was, there) = in_dropped count rest place frame at in (suc was, there)
+
+  -- What holds of the frames before and of the new one holds of those that are kept.
+  pub holds_of_kept : (Holds : FrameOf I → Type 0) (limit : Limit) (newest : FrameOf I) (old new : List (EntryOf I)) → KeepsNewest limit newest old new
+      → ((place : ℕ) (frame : FrameOf I) → get_elem? (frames_of old) place ≡ Some frame → Holds frame) → Holds newest
+      → (place : ℕ) (frame : FrameOf I) → get_elem? (frames_of new) place ≡ Some frame → Holds frame
+  holds_of_kept Holds _ newest old _ (all, added, (kept, new_is, _)) before last place frame at =
+      let (was, there) = in_dropped kept all place frame (subst (λ them. get_elem? (frames_of them) place ≡ Some frame) new_is at) in
+      elim (at_pushed (frames_of old) newest was frame (ap (λ them. get_elem? them was) (sym added) ∙ there)) [
+        | inl (_, same) ↦ subst Holds (sym same) last
+        | inr older ↦ before was frame older
+      ]

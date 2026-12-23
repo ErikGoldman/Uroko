@@ -51,6 +51,10 @@ AreRowsOf members changes rows =
 abbrev pub RestoresSet : List Row → List Removal → SetBlocks → Type 0
 RestoresSet rows removals image = (set : Set) → Restored rows removals set → set ≡ set_of image
 
+-- The image's own lists, which a registry takes or refuses.
+abbrev pub AreListsOf : List Row → List Removal → SetBlocks → Type 0
+AreListsOf rows removals image = AreRowsOf (joined image.0) (joined image.1.0) rows × (removals ≡ joined image.1.1)
+
 -- That a key is of a component of this registry, of this role.
 abbrev pub Serves : {T : Type 0} → KeyValue T → Role → World → Type 0
 Serves key role world = kind_at world key.id ≡ Some (record { values = Some key.reading.component; role = role })

@@ -8,12 +8,15 @@ from RattleGenerated.Prelude use Err, Ok, Result, Some, [], false, inl, inr, len
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.registry.contracts use key-Key-read-Hidden, registry-Registry-read-Hidden
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.history.specs use AreRowsOf, RowsTo
+from Rattle.history.specs use AreListsOf, AreRowsOf, RowsTo
+from Rattle.history.specs.Lemmas.Fitting use column_fits, rows_fit
 from Rattle.history.specs.Lemmas.Recording use column_restored, restored_is
-from Rattle.registry.specs use Restored
+from Rattle.history.specs.Lemmas.Framing use set_of_component
+from Rattle.registry.specs use Restored, members_at, singleton_at
+from Rattle.storage.contracts use entity-EntityStore-read-Hidden, sparse_set-SparseSet-read-Hidden
 from Rattle.registry.types use registry-restore-Row as Row
 from Rattle.storage.specs.Lemmas.Lists use at_pushed
-from Rattle.storage.specs.Sets use latest_in
+from Rattle.storage.specs.Sets use Set, latest_in
 from RattleLanguage.Target use address_space
 from native.List use get_elem?, length-append
 from native.Nat use mod-eq_of_lt
@@ -75,10 +78,18 @@ pub recorder-impl-Recorder-for-Key-T-restore-returns {𝓁} : ⦃the-BitBuffer-r
 recorder-impl-Recorder-for-Key-T-restore-returns generics known = elim (ok_or_err known.restore_rows.result) [
     | inr (error, is) ↦ record {
         refused = λ _. (known.restore_rows.ensures.refused error is).0;
+        unfit = λ _ fits.
+          let (rows_are, removals_are) = known.rows_and_removals-rows.ensures.lists known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is in
+          let lists : AreListsOf known.deref.result.now known.deref-2.result.now known.args.image.now.0 =
+                (subst (AreRowsOf _ _) (sym known.deref.ensures.value) rows_are, known.deref-2.ensures.value ∙ removals_are) in
+          known.restore_rows.ensures.rejects error is
+            (ap length known.to_vec.ensures.value ∙ fits.a_value_each ∙ lists.0.0,
+              rows_fit known.args.registry.old.entities.entities known.args.image.now.0 known.deref.result.now known.deref-2.result.now fits.set lists);
         restores = λ yes. absurd (grind only (yes, known.is_ok.ensures.value, is));
       }
     | inl (done, is) ↦ record {
         refused = λ no. absurd (grind only (no, known.is_ok.ensures.value, is));
+        unfit = λ no. absurd (grind only (no, known.is_ok.ensures.value, is));
         restores = λ _.
           let (_, changes) = known.restore_rows.ensures.restores done is in
           column_restored known.args.self.now known.this-call.ends known.args.image.now (record {
@@ -96,3 +107,23 @@ recorder-impl-Recorder-for-Key-T-restore-returns generics known = elim (ok_or_er
           });
       }
   ]
+
+pub recorder-impl-Recorders-for-R-L-record-returns {𝓁} : ⦃the-BitBuffer-read : BitBuffer-read-Hidden {𝓁}⦄
+    → ⦃the-entity-EntityStore-read : entity-EntityStore-read-Hidden {𝓁}⦄ → ⦃the-sparse_set-SparseSet-read : sparse_set-SparseSet-read-Hidden {𝓁}⦄
+    → ⦃the-registry-Registry-read : registry-Registry-read-Hidden {𝓁}⦄ → needs.recorder-impl-Recorders-for-R-L-record-returns-goal {𝓁}
+recorder-impl-Recorders-for-R-L-record-returns generics known =
+    let world = known.args.registry.now in
+    let key = generics.R-Recorder.key known.args.self.now.0 in
+    let set = known.entities_with.result.now in
+    let id_is = known.id.ensures.value in
+    let (component, at, set_is) = set_of_component world key.id set (known.entities_with.ensures.value ∙ ap (members_at world) id_is) in
+    let (members, values) = known.read.ensures.value component at in
+    let values_are = known.of-values.ensures.value ∙ known.values.ensures.value in
+    record {
+      value = ((component, at, set_is ∙ sym known.set_image-set.ensures.value, sym values ∙ sym values_are), known.record.ensures.value);
+      fit = (column_fits key generics.R-Recorder.role world set known.set_image-set.result known.of-values.result known.requires.0
+            known.set_image-set.ensures.valid known.set_image-set.ensures.value known.entities_with.ensures.alive
+            (λ single. known.entities_with.ensures.held (ap (singleton_at world) id_is ∙ single))
+            (ap length known.of-values.ensures.value ∙ known.values.ensures.paired ∙ ap length members ∙ ap (λ (it : Set). length it.members) set_is),
+          known.record.ensures.fit);
+    }

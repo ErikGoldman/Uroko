@@ -7,11 +7,13 @@ use Rattle.history.crate.needs as needs
 from RattleGenerated.Prelude use Err, List, Ok, Some, [], false, inl, inr, true, length, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌∷◌
 from Rattle.bit_buffer.contracts use BitBuffer-read-Hidden
 from Rattle.history.specs use
-    AreTagSets, AreTags, Entity, HasSet, IsFrame, SameKinds, SetBlocks, TagsTo, World, joined, kind_at, store_in
+    AllFit, AreListsOf, AreRowsOf, AreTagSets, AreTags, Entity, HasSet, IsFrame, SameKinds, SetBlocks, SetFits, TagsTo, World, joined, kind_at, store_in
+from Rattle.history.specs.Lemmas.Fitting use fit_pushed, rows_fit
 from Rattle.history.specs.Lemmas.Framing use
     one_more_set, same_steps, sets_stay, set_of_component, set_pushed, tag_found, tags_found, tags_stay
 from Rattle.history.crate.proofs.Recorders use ok_or_err
-from Rattle.registry.specs use Restored
+from Rattle.registry.specs use AreLive, Restored
+from Rattle.storage.specs.Sets use Set
 from Rattle.registry.specs.Lemmas.Worlds use found_new, kind_with_same, others_kept
 from Rattle.registry.contracts use registry-Registry-read-Hidden
 from RattleLanguage.Target use address_space
@@ -50,15 +52,18 @@ frame-tag_sets-loop-place-preserved known =
     let tags = known.args.tags.now in
     let sets = known.loop-place.sets in
     let place = known.loop-place.place in
-    let (so_far, as_many) = known.loop-place.invariant in
+    let (so_far, as_many, fit) = known.loop-place.invariant in
     let next : (place + 1) % address_space known.target ≡ place + 1 = mod-eq_of_lt (omega only (known.loop-place-test.is, known.len-2.range)) in
     let found = set_of_component world known.element-tags.value known.entities_with.result.now known.entities_with.ensures.value in
     let image = known.set_image.result in
     let has_it = subst (HasSet world known.element-tags.value) (sym known.set_image.ensures.value) found in
-    subst (λ count. AreTagSets world tags known.borrow-push.new count × (length known.borrow-push.new ≡ count)) (sym next)
-      (subst (λ them. AreTagSets world tags them (place + 1) × (length them ≡ place + 1)) (sym known.push.ensures.value)
+    let entities = world.entities.entities in
+    let fits : SetFits entities image = (known.set_image.ensures.valid,
+          subst (λ (it : Set). AreLive entities it.members) (sym known.set_image.ensures.value) known.entities_with.ensures.alive) in
+    subst (λ count. AreTagSets world tags known.borrow-push.new count × (length known.borrow-push.new ≡ count) × AllFit entities known.borrow-push.new) (sym next)
+      (subst (λ them. AreTagSets world tags them (place + 1) × (length them ≡ place + 1) × AllFit entities them) (sym known.push.ensures.value)
         (set_pushed world tags sets place known.element-tags.value image as_many so_far known.element-tags.is has_it,
-          omega only (length-append sets [ image ], as_many)))
+          omega only (length-append sets [ image ], as_many), fit_pushed entities sets image fit fits))
 
 pub frame-restore_tags-loop-place-preserved {𝓁} : needs.frame-restore_tags-loop-place-preserved-goal {𝓁}
 frame-restore_tags-loop-place-preserved known = elim (ok_or_err known.restore_tag_rows.result) [
@@ -79,12 +84,27 @@ frame-restore_tags-loop-place-preserved known = elim (ok_or_err known.restore_ta
             kinds = λ other. ap (λ it. kind_at it other) changes.world_is
               ∙ kind_with_same known.loop-place.registry id other changes.old changes.new changes.found changes.same;
             entities = ap (λ (it : World). it.entities) changes.world_is;
+            holder = ap (λ (it : World). it.holder) changes.world_is;
             events = ap (λ (it : World). it.events) changes.world_is;
           }),
           subst (AreTagSets new known.args.tags.now known.args.sets.now) (sym next)
             (one_more_set known.args.tags.now known.args.sets.now known.loop-place.registry new place id known.element-sets.value
               known.requires.once so_far known.element-tags.is known.element-sets.is (others_kept changes)
               (changes.new, found_new changes, set_is)))
+  ]
+
+pub frame-restore_tags-returns-then-is_err-clause-unfit {𝓁} : needs.frame-restore_tags-returns-then-is_err-clause-unfit-goal {𝓁}
+frame-restore_tags-returns-then-is_err-clause-unfit known _ _ all = elim (ok_or_err known.restore_tag_rows.result) [
+    | inl (done, is) ↦ absurd (grind only (is, known.is_err.ensures.value, known.if-is_err.is))
+    | inr (error, is) ↦
+        let image = known.element-sets.value in
+        let (rows_are, removals_are) = known.rows_and_removals-rows.ensures.lists known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is in
+        let lists : AreListsOf known.deref.result.now known.deref-2.result.now image =
+              (subst (AreRowsOf _ _) (sym known.deref.ensures.value) rows_are, known.deref-2.ensures.value ∙ removals_are) in
+        let fits = subst (λ it. SetFits it.entities image) (sym known.loop-place.invariant.0.entities)
+              (all known.loop-place.place image known.element-sets.is) in
+        known.restore_tag_rows.ensures.rejects error is
+          (rows_fit known.loop-place.registry.entities.entities image known.deref.result.now known.deref-2.result.now fits lists)
   ]
 
 -- Entities, events, tags and then the recorders' values: each step leaves what those before it restored.
